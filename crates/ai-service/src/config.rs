@@ -100,6 +100,8 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
 
 /// The CID of the index this release's default config names, as
 /// `release.py config` writes it: pins/registry/index.json as one raw block.
+/// `raw_cid` always gives a raw block's CID, so what replaces a config's
+/// index passes the same codec check the config's own CID did.
 pub fn release_index() -> String {
     ai_models::registry::raw_cid(include_bytes!("../../../pins/registry/index.json"))
 }
@@ -588,6 +590,7 @@ parallel = 4
     fn an_index_an_earlier_release_shipped_reads_as_this_release_s() {
         let current = release_index();
         assert!(current.starts_with("bafkrei") && current.len() == 59, "{current}");
+        assert!(!SHIPPED_INDEXES.contains(&INDEX), "the sample index must be one no release shipped");
         let config = |index: &str| format!("mode = \"local\"\n[registry]\nindex = \"{index}\"\n");
         for shipped in SHIPPED_INDEXES {
             let s = Config::parse(&config(shipped)).unwrap().registry_settings().unwrap().unwrap();
