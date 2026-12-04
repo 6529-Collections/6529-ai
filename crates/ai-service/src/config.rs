@@ -79,6 +79,42 @@ impl Serve {
     }
 }
 
+/// Every registry index an earlier release's default config named: each
+/// CID that pins/registry/index.json has had on `main`. Each package keeps
+/// its config across an update, so without this list an install would
+/// read the index of the release it was first installed from, and never
+/// see the models added after it.
+/// `a_new_registry_index_is_listed_as_shipped` fails until a new
+/// index.json's CID is added here.
+pub const SHIPPED_INDEXES: [&str; 5] = [
+    // On main from 14 November 2026.
+    "bafkreidj344xboja6w2dkcolnxq3e73x4oijelfg4rsfunv5kbb7k6iqnq",
+    "bafkreig6qcrimlc6go2gkqdlbjlldcckr4j7f3uuzd3z7w2zwhrcywbaoi",
+    // From 15 November: the release candidates of that day and 0.1.0-rc.1.
+    "bafkreidpoffntpwoqwwiy4ekckbon5aziqmn6avhjotuch4oqdfsqtuzpa",
+    // From 16 November: 0.1.0-rc.2 to 0.1.0-rc.7.
+    "bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy",
+    // From 29 November, with the vLLM entries: 0.1.0-rc.8 and 0.1.0-rc.9.
+    "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
+];
+
+/// The CID of the index this release's default config names, as
+/// `release.py config` writes it: pins/registry/index.json as one raw block.
+pub fn release_index() -> String {
+    ai_models::registry::raw_cid(include_bytes!("../../../pins/registry/index.json"))
+}
+
+/// The index to read for a config whose `[registry] index` is `cid`: this
+/// release's when `cid` is one an earlier release shipped, else `cid`, an
+/// index someone chose.
+pub fn index_for(cid: &str) -> String {
+    if SHIPPED_INDEXES.contains(&cid) {
+        release_index()
+    } else {
+        cid.to_string()
+    }
+}
+
 /// `[registry]`: the interim registry on IPFS, whose models need no
 /// catalog entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -105,7 +141,14 @@ impl Registry {
                 if parsed.codec() != 0x55 {
                     return Err(format!("[registry] index {cid} must name one raw block, a CID that starts bafkrei"));
                 }
-                IndexRef::Cid(cid.clone())
+                let index = index_for(cid);
+                if index != *cid {
+                    log::info!(
+                        "[registry] index names {cid}, the index an earlier release's config named; reading this \
+                         release's, {index}"
+                    );
+                }
+                IndexRef::Cid(index)
             }
             (None, Some(path)) => IndexRef::File(path.clone()),
             _ => return Err("[registry] needs exactly one of index, the index's CID, or index_file".into()),
@@ -538,7 +581,36 @@ parallel = 4
         attached.check(&catalog()).unwrap();
     }
 
-    const INDEX: &str = "bafkreidj344xboja6w2dkcolnxq3e73x4oijelfg4rsfunv5kbb7k6iqnq";
+    /// An index no release shipped: one someone chose, which the config keeps.
+    const INDEX: &str = "bafkreigfxm46igrarmatst5k2wlulnse4hwje35b4gpzboxab7rtnizvn4";
+
+    #[test]
+    fn an_index_an_earlier_release_shipped_reads_as_this_release_s() {
+        let current = release_index();
+        assert!(current.starts_with("bafkrei") && current.len() == 59, "{current}");
+        let config = |index: &str| format!("mode = \"local\"\n[registry]\nindex = \"{index}\"\n");
+        for shipped in SHIPPED_INDEXES {
+            let s = Config::parse(&config(shipped)).unwrap().registry_settings().unwrap().unwrap();
+            assert_eq!(s.index, IndexRef::Cid(current.clone()), "{shipped}");
+        }
+        // An index someone chose stays, and so does a file.
+        let s = Config::parse(&config(INDEX)).unwrap().registry_settings().unwrap().unwrap();
+        assert_eq!(s.index, IndexRef::Cid(INDEX.into()));
+        let file = Config::parse("mode = \"local\"\n[registry]\nindex_file = \"/srv/index.json\"\n").unwrap();
+        assert_eq!(file.registry_settings().unwrap().unwrap().index, IndexRef::File("/srv/index.json".into()));
+    }
+
+    /// release.py config writes the CID of pins/registry/index.json into
+    /// each release's config, so the CID of every index on main must be in
+    /// SHIPPED_INDEXES, or an install of this release would keep this index
+    /// after the next update.
+    #[test]
+    fn a_new_registry_index_is_listed_as_shipped() {
+        let current = release_index();
+        assert!(SHIPPED_INDEXES.contains(&current.as_str()), "add {current} to SHIPPED_INDEXES");
+        let text = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pins/registry/index.json")).unwrap();
+        assert_eq!(ai_models::registry::raw_cid(&text), current);
+    }
 
     #[test]
     fn a_registry_model_needs_no_catalog_entry() {
