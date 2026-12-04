@@ -29,7 +29,7 @@ getrandom = "=0.4.3"
 # The version the 6529 validator's p2p crate pins: TCP with Noise and yamux,
 # QUIC, and the Tor transport in src/tor/ over Arti. No gossip, DNS, relay
 # or Kademlia.
-libp2p = { version = "=0.57.0", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
+libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
 # Tor: Arti 2.7.0, the version the 6529 validator's p2p crate pins, with its
 # features less bridges and pluggable transports. rustls, so no OpenSSL;
 # SQLite, Arti's directory cache, compiled in. The workspace patches
