@@ -17,7 +17,7 @@ The repository, for its public start:
   ran, the limits, a diagram and a build from a fresh clone.
 - CODE_OF_CONDUCT.md (the Contributor Covenant 2.1), REVIEWING.md (a
   reviewer's reading order), CLAUDE.md (which points to AGENTS.md), and
-  `.github/CODEOWNERS` for the `6529ai-maintainers` team.
+  `.github/CODEOWNERS` for the `6529seize-maintainers` team.
 - CONTRIBUTING.md asks for a Developer Certificate of Origin sign-off on
   every commit, which GitHub's DCO app checks. It says how a change is
   merged: two rule sets on `main`, squash merges, and release tags that
