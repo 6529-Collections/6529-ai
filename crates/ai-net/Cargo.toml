@@ -29,7 +29,7 @@ getrandom = "=0.4.3"
 # The version the 6529 validator's p2p crate pins: TCP with Noise and yamux,
 # QUIC, and the Tor transport in src/tor/ over Arti. No gossip, DNS, relay
 # or Kademlia.
-libp2p = { version = "=0.57.0", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
+libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
 # Tor: Arti 2.7.0, the version the 6529 validator's p2p crate pins, with its
 # features less bridges and pluggable transports. rustls, so no OpenSSL;
 # SQLite, Arti's directory cache, compiled in. The workspace patches
@@ -39,7 +39,7 @@ arti-client = { version = "=0.47.0", default-features = false, features = ["toki
 # libp2p's QUIC turns on rustls' ring: src/tor/mod.rs installs aws-lc-rs,
 # Arti's recommendation, when none is set.
 rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
-safelog = "=0.10.0"
+safelog = "=0.10.2"
 # What arti-client doesn't re-export: the cells an onion service answers a
 # stream with, its incoming stream requests, its introduction rate limit and
 # status, the runtime, and the full vanguard mode.

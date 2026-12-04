@@ -31,7 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.11.1"
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "rt", "sync", "time"] }
-toml = "=1.2.1"
+toml = "=1.2.3"
 
 [dev-dependencies]
 # tls.rs's tests: an HTTPS server whose certificate no system trusts, made
