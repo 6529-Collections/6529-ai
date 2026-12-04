@@ -228,10 +228,7 @@ impl Templates {
         if let Some(h) = self.hashes.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return Ok(h.clone());
         }
-        let mut f = std::fs::File::open(path)?;
-        let mut h = Sha256::new();
-        std::io::copy(&mut f, &mut h)?;
-        let digest = hex(&h.finalize());
+        let (digest, _) = crate::workspace::sha256_of(std::fs::File::open(path)?)?;
         self.hashes.lock().unwrap_or_else(|e| e.into_inner()).insert(key, digest.clone());
         Ok(digest)
     }
@@ -385,6 +382,12 @@ mod tests {
             agent_port: 6529,
             init: "/sbin/ai6529-init".into(),
         }
+    }
+
+    #[test]
+    fn a_template_s_folder_is_the_known_answer() {
+        // The first 16 hex digits of SHA-256 of the key's JSON, from hashlib.
+        assert_eq!(key().id(), "3b5942d73ea00a86");
     }
 
     #[test]

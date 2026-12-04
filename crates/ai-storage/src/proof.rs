@@ -584,6 +584,16 @@ mod tests {
         PbLink { cid, name: None, tsize: Some(tsize) }
     }
 
+    /// A challenge's picks, from SHA-256 of the seed, the root and a
+    /// counter. A host and a checker on other versions must pick the same
+    /// blocks; the answer comes from the same steps in Python's hashlib.
+    #[test]
+    fn a_challenge_picks_the_known_answer() {
+        let root = cid_for(RAW, b"");
+        let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
+        assert_eq!(choose_indexes(&root, &seed, 1000, 8), [931, 922, 100, 202, 892, 597, 564, 95]);
+    }
+
     /// A small UnixFS-shaped DAG: a dag-pb root over two dag-pb inner
     /// nodes and a raw leaf, with raw leaves below, one of them shared by
     /// both inner nodes the way a file with a repeated chunk shares it.

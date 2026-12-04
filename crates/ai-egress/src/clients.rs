@@ -445,6 +445,17 @@ mod tests {
         Arc::new(SessionLog::open(&p).unwrap())
     }
 
+    /// A client's token is kept as its SHA-256, the value Python's hashlib
+    /// gives.
+    #[test]
+    fn a_token_is_kept_as_the_known_answer() {
+        let reg = ClientRegistration::with_token(ClientId::new("a").unwrap(), "egress-token", ClientPolicy::default());
+        assert_eq!(
+            crate::records::hex(&reg.token_sha256.unwrap()),
+            "e8f10aecbc6c641458215d13c18b90ea68bb44e45f8837f61f36f1ad1ff65eab"
+        );
+    }
+
     #[test]
     fn ids_are_file_name_safe() {
         assert!(ClientId::new("sess-01_a.b").is_ok());

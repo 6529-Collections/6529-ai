@@ -326,6 +326,16 @@ mod tests {
     use super::*;
     use futures::io::Cursor;
 
+    /// The hash that names a transcription's audio, against Python's hashlib.
+    #[test]
+    fn an_audio_hash_is_the_known_answer() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(&vec![b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
     #[test]
     fn routes_have_their_paths_and_modalities() {
         for r in Route::ALL {

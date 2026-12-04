@@ -1688,6 +1688,20 @@ mod tests {
         assert!(matches!(e, HostError::UnknownSession(_)));
     }
 
+    #[tokio::test]
+    async fn image_and_file_digests_are_the_known_answers() {
+        let dir = temp("known-answers");
+        for (input, want) in crate::fixtures::sha256_answers() {
+            let mut sink = HashSink::default();
+            io::copy(&mut &input[..], &mut sink).unwrap();
+            assert_eq!((sink.digest(), sink.bytes), (format!("sha256:{want}"), input.len() as u64));
+            let file = dir.join("copy");
+            let got = copy_exact(&mut &input[..], input.len() as u64, &file).await.unwrap();
+            assert_eq!(got, want);
+            assert_eq!(std::fs::read(&file).unwrap(), input);
+        }
+    }
+
     #[test]
     fn errors_keep_their_kind_across_the_socket() {
         let cases = [

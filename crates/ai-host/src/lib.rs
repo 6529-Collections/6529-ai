@@ -140,4 +140,19 @@ pub(crate) mod fixtures {
     pub fn spec() -> crate::SessionSpec {
         serde_json::from_str(&read("work-session.spec.json")).unwrap()
     }
+
+    /// SHA-256 inputs and their digests from FIPS 180-2's examples, which
+    /// Python's hashlib gives too: no bytes, one block, two blocks, and a
+    /// million bytes.
+    pub fn sha256_answers() -> Vec<(Vec<u8>, &'static str)> {
+        vec![
+            (Vec::new(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            (b"abc".to_vec(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            (
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".to_vec(),
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            (vec![b'a'; 1_000_000], "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"),
+        ]
+    }
 }
