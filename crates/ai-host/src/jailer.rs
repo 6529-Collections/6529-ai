@@ -324,6 +324,12 @@ mod tests {
     }
 
     #[test]
+    fn a_session_jail_id_is_the_known_answer() {
+        // "s" and the first 20 hex digits of SHA-256 of "session-1", from hashlib.
+        assert_eq!(session_jail_id(&SessionId::new("session-1").unwrap()), "s84097828fc31a8c8d292");
+    }
+
+    #[test]
     fn a_session_jail_has_a_short_id_and_its_slots_user() {
         let j = jailer();
         let id = session_jail_id(&SessionId::new(&"w".repeat(64)).unwrap());
