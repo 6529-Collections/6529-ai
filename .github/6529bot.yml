@@ -17,12 +17,8 @@ reviewKinds:
 commands:
   enabled: true
 
-# The model for code review. The bot's central lanes allow only
-# claude-opus-4-8 for code review today, and a lane they don't allow runs
-# nothing. Move this to claude-opus-5-5 once the bot allows it there.
-lanes:
-  - provider: anthropic
-    model: claude-opus-4-8
+# No lanes key: code review uses the bot's central default model, so a
+# change of model there reaches this repository with no edit here.
 
 # A delivery that would queue more jobs than this is refused whole, so leave
 # room for a maintainer's /6529bot review of several kinds. The bot uses the
