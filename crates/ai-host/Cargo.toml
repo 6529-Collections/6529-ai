@@ -23,7 +23,7 @@ hyper = { version = "=1.12.0", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "=0.10.9"
+sha2 = "=0.11.1"
 # Without the default xattr feature: checkpoints carry files, modes and
 # owners, not extended attributes.
 tar = { version = "=0.4.45", default-features = false }

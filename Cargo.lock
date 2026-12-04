@@ -133,7 +133,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tokio",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -152,7 +152,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "time",
  "tokio",
  "tokio-rustls",
@@ -213,7 +213,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "socket2",
  "tar",
  "tokio",
@@ -230,7 +230,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "zeroize",
 ]
 
@@ -292,7 +292,7 @@ dependencies = [
  "saturating-time",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tokio",
  "tor-cell",
  "tor-config",
@@ -341,7 +341,7 @@ dependencies = [
  "ai-keys",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -372,7 +372,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tokio",
  "tokio-rustls",
  "toml 1.2.1+spec-1.1.0",
@@ -392,7 +392,7 @@ dependencies = [
  "multihash",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tokio",
  "ts-rs",
 ]
@@ -433,7 +433,7 @@ name = "ai-web"
 version = "0.1.0-rc.9"
 dependencies = [
  "ai-types",
- "sha2 0.10.9",
+ "sha2 0.11.1",
 ]
 
 [[package]]
