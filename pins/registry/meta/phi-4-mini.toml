@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for phi-4-mini: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Phi-4-mini-instruct"
+cid_profile = 2
+architecture = "phi3"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Phi-4-mini-instruct-GGUF"
+revision = "78eb92a46fc37e6b524df991ed9aca9bc6aa7b80"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Phi-4-mini-instruct.Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "microsoft/Phi-4-mini-instruct"
+source_revision = "cfbefacb99257ffa30c83adab238a50856ac3083"
+git_sha1 = "8ab7b4964d147858b89544e8ca33203237161edc"
+
+[[file]]
+path = "NOTICE.md"
+role = "notice"
+source_repo = "microsoft/Phi-4-mini-instruct"
+source_revision = "cfbefacb99257ffa30c83adab238a50856ac3083"
+git_sha1 = "56ff7dcadd87eb0bec57dbba00f005b6622c2809"

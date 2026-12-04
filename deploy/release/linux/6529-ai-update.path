@@ -1,0 +1,10 @@
+[Unit]
+Description=Runs 6529 AI's updater at once for Update now
+
+[Path]
+# The service writes this file in its data folder for Update now.
+PathModified=/var/lib/6529-ai/update/now
+Unit=6529-ai-update.service
+
+[Install]
+WantedBy=paths.target

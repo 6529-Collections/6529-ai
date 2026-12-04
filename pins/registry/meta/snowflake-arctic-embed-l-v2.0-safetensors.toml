@@ -1,0 +1,77 @@
+# What pins/ipfs.tsv lacks for snowflake-arctic-embed-l-v2.0-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "snowflake-arctic-embed-l-v2.0"
+publisher = "Snowflake"
+folder = "snowflake-arctic-embed-l-v2.0"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Snowflake/snowflake-arctic-embed-l-v2.0"
+revision = "ac6544c8a46e00af67e330e85a9028c66b8cfd9a"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "553a16bda12e2a6d2bb35de78c6ea264b7856e6a"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "91a1faf6a9239179d70a70347628b182fa6a0cfb"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "b11fb81a2a2b0e6ce5d44aabf2a71bf8c804eaab"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[file]]
+path = "sentencepiece.bpe.model"
+role = "tokenizer"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "b1879d702821e753ffe4245048eee415d54a9385"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "bda426376d27170ae0a14e7d4cf4087efdc39eb5"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "efce2db313fb07148b8299fe289a8aacd66f05bd"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

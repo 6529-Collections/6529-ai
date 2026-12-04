@@ -1,0 +1,66 @@
+# What pins/ipfs.tsv lacks for got-ocr-2.0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GOT-OCR-2.0-hf"
+publisher = "StepFun"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "stepfun-ai/GOT-OCR-2.0-hf"
+revision = "d3017ef2c2c1395888c8d635c5e0508bcb0ac78d"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "7ef8853e38fd8f079d1c3fdb876811aafc889db4"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "ad351c881ba0f8894f365a3585560e9e27c237a3"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "e8a43aa873e54e03b1d24ab2dd9fb7a7ae5963a8"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "83d5f7dc41b50e3755784ddf2a748d5d07eac7da"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "646ebbd36ef2eb39a0b3ffbe279b6e3d8b88b9a7"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "9457e42d30888fd77e65b02e3b972d197418d076"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

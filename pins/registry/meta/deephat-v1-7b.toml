@@ -1,0 +1,114 @@
+# What pins/ipfs.tsv lacks for deephat-v1-7b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# Pinned with the refusal-removed models: a cybersecurity model trained from Qwen/Qwen2.5-Coder-7B.
+
+name = "DeepHat-V1-7B"
+publisher = "DeepHat"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "DeepHat/DeepHat-V1-7B"
+revision = "361a5ce60e67c815ff868a253fdfd54364dbb84f"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "f154eca538f783ad9b127bd5218efff491b14254"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "a02499a1ecc6edb7cc7060dcbaa82fd41ba3357e"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "c1057842caa7aea0b5a27c58614b9bd8cce624bd"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "482ced4679301bf287ebb310bdd1790eb4514232"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "1a475a850156acec503bf0647a58a63f6513dd92"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "108c998c1d89ce5739f698f316ff4b1b34cd7b01"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "a88398d2cecf55345bf2d8bf7af4033d005c1ecf"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true
+
+[[file]]
+path = "deephat_grey_logo.svg"
+role = "extra"
+git_sha1 = "8740c820da4feee0b4ee1bd052e7394c27ce7502"
+
+[[file]]
+path = "deephat_inline_logo.svg"
+role = "extra"
+git_sha1 = "03bdbd2eafbd49c2fd4c6303e0f17c6d261d4c80"
+
+[[file]]
+path = "whiterabbitneo-logo-defcon.png"
+role = "extra"
+git_sha1 = "d62d504f20e081893caee56e4054b716cddadc0f"

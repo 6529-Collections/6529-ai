@@ -1,0 +1,39 @@
+# What pins/ipfs.tsv lacks for chatterbox-turbo: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "chatterbox-turbo"
+cid_profile = 2
+architecture = "gpt2"
+inputs = ["text", "audio"]
+outputs = ["speech"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/chatterbox-turbo-GGUF"
+revision = "66f0393558d0ac1e0337e23a4d15f26e8eca0e12"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "chatterbox-turbo-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-chatterbox-turbo-F16.gguf"
+role = "projector"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "ResembleAI/chatterbox-turbo"
+source_revision = "749d1c1a46eb10492095d68fbcf55691ccf137cd"
+git_sha1 = "7d61412fa834e0e8d9217e86a8ad0bf44de04b6d"

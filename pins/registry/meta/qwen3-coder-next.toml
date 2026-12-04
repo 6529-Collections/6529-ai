@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for qwen3-coder-next: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Coder-Next"
+publisher = "Qwen"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-Coder-Next-GGUF"
+revision = "b82fb7382639d97b38fa7672e526c760c2fb358e"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf"
+
+[[file]]
+path = "Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf"
+
+[[file]]
+path = "Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf"
+
+[[file]]
+path = "Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf"

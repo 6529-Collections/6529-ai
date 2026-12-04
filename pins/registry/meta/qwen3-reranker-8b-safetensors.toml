@@ -1,0 +1,116 @@
+# What pins/ipfs.tsv lacks for qwen3-reranker-8b-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Reranker-8B"
+publisher = "Qwen"
+folder = "qwen3-reranker-8b"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["relevance-score"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-Reranker-8B"
+revision = "77d193c791ed757ca307ee72715aa132723da912"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00005-of-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_LogitScore__config.json"
+role = "config"
+source_path = "1_LogitScore/config.json"
+git_sha1 = "d2c77fa4fc4e2bdba0fbd2caa97f7272f7c9e967"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "f4fd33d9c6d6a732a3d873dc76152079605ac43d"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "756f588f352a94c1352e80d5c4017a281f352990"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "e4f1d3193e99a3e5d7047edf56e93a6e933fa31b"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "29f14152d58abefd2222fe519e0afca49075eb50"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "008ceadb8aca5de2810344509a4ac73352f23428"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "813a773d3bf36aa61b1760d80070c9d72c87e270"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "7345216a0785dc7086e8c245b2a9d3896ce2b756"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "63b97f268a9ddb9c6b34e6d7d8ef531d1fee9cf4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-8B-Base"
+source_revision = "49e3418fbbbca6ecbdf9608b4d22e5a407081db4"
+git_sha1 = "b1245241382ca7935c5a6b1fce4560fde0b7e50c"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,85 @@
+# 6529-ai on a CPU-only Linux instance that serves models from the
+# interim registry on IPFS, with no catalog: x86_64 or Graviton. Beside
+# inference it makes the other four offers, and offers all five on the
+# 6529 AI network: IPFS through Kubo, VMs and hosting in gVisor, and
+# internet access through the recording proxy.
+#
+#   GPU=none TYPE=c8i.4xlarge CONFIG=deploy/aws/registry-cpu.toml REGISTRY_SERVE="qwen3-0.6b" \
+#     REGISTRY_GATEWAYS=URL REGISTRY_PEERS=MULTIADDR BUCKET=name deploy/aws/launch.sh
+#
+# REGISTRY_SERVE names the registry models it serves; this file names
+# none, so each instance of a network can serve other models. While the
+# IPFS offer runs, Kubo dials REGISTRY_PEERS and fetches each model's
+# files by CID, then pins them; REGISTRY_GATEWAYS is the fallback.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 10
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+# The registry built from pins/registry/: 227 entries, every file on
+# 6529's IPFS origin. launch.sh's REGISTRY_GATEWAYS and REGISTRY_PEERS add
+# how to reach it.
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+
+# IPFS: Kubo keeps its repository in /opt/6529-ai/ipfs and pins at most
+# 40 GB, the registry models' files included. Announcing stays off. A
+# registry file from a gateway goes into Kubo by reference, through the
+# filestore, which is on unless filestore = false.
+[offers.ipfs]
+enabled = true
+kubo = "/opt/6529-ai/bin/kubo/ipfs"
+storage_gb = 40
+
+[offers.vm]
+enabled = true
+backend = "gvisor"
+runsc = "/opt/6529-ai/bin/gvisor/runsc"
+max_sessions = 4
+
+[offers.vm.session]
+cpu_millis = 1000
+memory_mb = 1024
+disk_mb = 512
+pids = 256
+
+[offers.hosting]
+enabled = true
+backend = "gvisor"
+runsc = "/opt/6529-ai/bin/gvisor/runsc"
+max_sessions = 2
+
+[offers.hosting.session]
+cpu_millis = 1000
+memory_mb = 1024
+disk_mb = 512
+pids = 256
+
+# The recording proxy, with the defaults: SMTP refused, and no private or
+# link-local address, so no session reaches the metadata service.
+[offers.internet_access]
+enabled = true
+
+[guard]
+low_priority = true
+
+# Every model served here, and the four other offers while they run, go
+# on the network. A requester starts sessions here, checks this
+# computer's pins and sends its sessions' connections out through this
+# proxy. launch.sh lets the network's port in from NETWORK_CIDR only.
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]
+offers = ["vm", "hosting", "ipfs", "internet-access"]

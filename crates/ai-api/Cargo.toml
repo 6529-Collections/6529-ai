@@ -1,0 +1,81 @@
+[package]
+name = "ai-api"
+description = "One OpenAI-compatible API in front of every engine, with keys; local or as a gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ai-egress = { path = "../ai-egress" }
+ai-engines = { path = "../ai-engines" }
+ai-guard = { path = "../ai-guard" }
+ai-host = { path = "../ai-host" }
+ai-keys = { path = "../ai-keys" }
+# MCP: the /mcp server's checks, and the client of the person's servers.
+ai-mcp = { path = "../ai-mcp" }
+ai-models = { path = "../ai-models" }
+ai-net = { path = "../ai-net" }
+ai-probe = { path = "../ai-probe" }
+# The safe gap's record, which the updater reads (docs/updates.md).
+ai-releases = { path = "../ai-releases" }
+ai-storage = { path = "../ai-storage" }
+ai-store = { path = "../ai-store" }
+ai-types.workspace = true
+ai-web = { path = "../ai-web" }
+bytes = "=1.12.1"
+# Checkpoints are encrypted before they go to IPFS: XChaCha20-Poly1305
+# under STREAM, the crate's `stream` feature. libp2p's Noise already brings
+# in this version.
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc", "stream"] }
+cid = "=0.11.3"
+hmac = "=0.13.0"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.12.0", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["http1", "server", "server-graceful", "tokio"] }
+log = "=0.4.35"
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-manual-roots", "stream"] }
+# The Linux guest's archive (guest.rs): a tar, compressed with zstd, read
+# by this pure-Rust decoder. Its frame checksum is left off, since the
+# archive's SHA-256 is checked before anything is unpacked.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.11.1"
+tar = { version = "=0.4.45", default-features = false }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# The folder tool writes through a handle to the target's folder: openat,
+# renameat and fchmod, and the real path of what it opened on macOS.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }
+
+[dev-dependencies]
+# The `ts` features derive the TypeScript declarations that
+# crates/ai-web/static/api-types.d.ts holds; a test here writes and checks it.
+ai-egress = { path = "../ai-egress", features = ["ts"] }
+ai-engines = { path = "../ai-engines", features = ["ts"] }
+ai-guard = { path = "../ai-guard", features = ["ts"] }
+ai-host = { path = "../ai-host", features = ["ts"] }
+ai-net = { path = "../ai-net", features = ["ts"] }
+ai-storage = { path = "../ai-storage", features = ["ts"] }
+ai-store = { path = "../ai-store", features = ["ts"] }
+ai-types = { path = "../ai-types", features = ["ts"] }
+# The images the network tests' stand-in for sd-server makes.
+base64 = "=0.22.1"
+# A local HTTPS server for credential routes: its certificate is made at
+# test time, so no private key sits in the repository.
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+reqwest ={ version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-manual-roots", "stream"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+ts-rs.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The folder tool tells the picked folder from one put in its place by
+# its volume serial number and file index (tools/folder.rs).
+winapi-util = "=0.1.11"

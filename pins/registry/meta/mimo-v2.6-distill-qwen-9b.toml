@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for mimo-v2.6-distill-qwen-9b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiMo-V2.6-Distill-Qwen-9B"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/MiMo-V2.6-Distill-Qwen-9B-GGUF"
+revision = "81baddc39bc48924a88e87b8d31aceb03058e559"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-MiMo-V2.6-Distill-Qwen-9B-Q8_0.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3.5-9B"
+source_revision = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"

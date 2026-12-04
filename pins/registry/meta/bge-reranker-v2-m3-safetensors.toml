@@ -1,0 +1,61 @@
+# What pins/ipfs.tsv lacks for bge-reranker-v2-m3-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "bge-reranker-v2-m3"
+publisher = "BAAI"
+folder = "bge-reranker-v2-m3"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["relevance-score"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "BAAI/bge-reranker-v2-m3"
+revision = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "9f62673cb00ec41dcec8947b9ed16f6f2eb23ba2"
+
+[[file]]
+path = "sentencepiece.bpe.model"
+role = "tokenizer"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "b1879d702821e753ffe4245048eee415d54a9385"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "328a00a9a560aadcf2a3064f917517359eb3cc26"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "553540879ec61aea21df00434c984c0f760a3fcc"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

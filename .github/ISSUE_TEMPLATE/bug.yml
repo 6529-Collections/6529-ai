@@ -1,0 +1,44 @@
+name: Bug
+description: 6529 AI did something it shouldn't, or didn't do what a page says it does.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        A vulnerability goes to private reporting, not here. See SECURITY.md.
+        Remove keys, tokens and anything that identifies your machine or
+        network from what you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The release (Settings, About on the page, or `6529-ai-cli --version`), or the commit you built (`git rev-parse HEAD`).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system and version, CPU, GPU, and the package you installed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What you ran or clicked, and the page or specification section that says what should happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The exact message, and the service's log lines around it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: offers
+    attributes:
+      label: Offers that are on
+      description: "`6529-ai-cli offers` lists them."

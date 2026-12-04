@@ -1,0 +1,512 @@
+//! The 6529 AI network without the chain: a person's 6529 AI uses models
+//! that other providers serve on their machines.
+//!
+//! A computer runs its own libp2p host on a named network. Providers sign a
+//! provider document with their serving key, carrying the account's
+//! authorization of that key, and a standing offer for each model, and
+//! answer `/6529/ai/1/docs` with them. A requester has a list of providers,
+//! which stands in for the chain's provider records: it dials each one at
+//! its contact addresses and fetches its document and offers from it. It
+//! routes an OpenAI request for a model it doesn't serve to the listed
+//! providers that offer it, over `/6529/ai/1/infer`, and fails over between
+//! them: chat and completions with their tool calls, embeddings, images and
+//! speech to text. Nothing is gossiped, and no computer passes on another's
+//! document.
+//!
+//! A provider's document also names the other offers it makes on the
+//! network: VM and hosting sessions on `/6529/ai/1/session`, proofs of
+//! holding its IPFS pins on `/6529/ai/1/hold`, and its internet access
+//! proxy at the far end of `/6529/ai/1/egress`, the tunnel a VM host sends
+//! a session's connections through. With the IPFS offer it also gives its
+//! Kubo's addresses, which other computers' Kubo dials to fetch registry
+//! files from it.
+//!
+//! | Module | Does |
+//! | --- | --- |
+//! | [`network`] | The network's name, its NETWORK_ID and tag, the protocol names |
+//! | [`call`] | The routes, a transcription's upload, whole replies and tool calls |
+//! | [`signed`] | Signed JSON objects and their RFC 8785 canonical form |
+//! | [`grant`] | The account's authorization as a document carries it, and its check |
+//! | [`doc`] | Provider documents, standing offers, model IDs |
+//! | [`book`] | The documents and offers a computer holds, and the rules for taking new ones |
+//! | `listed` | The providers list, dialing it, and fetching each provider's document |
+//! | [`frames`] | The inference stream's frames, quotes, receipts and account proofs |
+//! | [`policy`] | A provider's allowlist, denylist and rate limits |
+//! | [`wire`] | Length-prefixed JSON frames on a stream |
+//! | `host` | The swarm and the state the protocols share |
+//! | `serve` | The provider's side of the protocols, and signing its document and offers |
+//! | [`route`] | The requester's side: routing, failover, warm connections |
+//! | [`services`] | What the session, hold and egress protocols share: the requester's check, calls and answers |
+//! | [`session`] | `/6529/ai/1/session`: VM and hosting sessions for others, their ports, and the proofs that a requester holds a session's secret |
+//! | [`session_secrets`] | The secrets of this computer's sessions on other providers, in `keys/sessions.json` |
+//! | [`hold`] | `/6529/ai/1/hold`: proofs of holding, answered and checked |
+//! | [`egress`] | `/6529/ai/1/egress`: the tunnel to another provider's internet access proxy |
+//! | [`status`] | What the page shows |
+//! | [`transport`] | Direct, Tor or both, and which of a peer's addresses to dial |
+//! | [`tor`] | The Tor client, the libp2p transport over it, and the onion service, from the 6529 validator's p2p crate |
+//! | [`onion`] | Onion addresses in multiaddrs, from the 6529 validator's p2p crate |
+//!
+//! On Tor, a provider publishes an onion service and gives its address in
+//! its document, and a requester dials it through Tor, in an isolation
+//! group for each provider. Not built: reading the providers from chain
+//! records, payment, and the first-contact proofs that need balances.
+
+pub mod book;
+pub mod call;
+pub mod doc;
+pub mod egress;
+pub mod frames;
+pub mod grant;
+pub mod hold;
+mod host;
+mod listed;
+pub mod network;
+pub mod onion;
+pub mod peer_key;
+pub mod policy;
+pub mod route;
+mod serve;
+pub mod services;
+pub mod session;
+pub mod session_secrets;
+pub mod signed;
+pub mod status;
+pub mod tor;
+pub mod transport;
+pub mod wire;
+
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::io::AsyncWriteExt as _;
+use futures::Stream;
+use serde_json::Value;
+use tokio::sync::{mpsc, watch, Notify};
+use tokio::task::JoinHandle;
+
+pub use book::ModelGroup;
+pub use call::{Call, Route, Upload};
+pub use egress::{EgressError, EgressHost, Pipe};
+pub use frames::Usage;
+pub use hold::{HoldBlocks, HoldReport, HoldVerdict};
+pub use host::{
+    now_ms, peer_of, NetConfig, OfferedModel, ProviderSetup, Timing, MAX_UNADMITTED, MAX_UNADMITTED_EACH, ONION_PORT,
+    UNADMITTED_BYTES, UNADMITTED_BYTES_EACH,
+};
+pub use libp2p::identity::Keypair;
+pub use libp2p::{Multiaddr, PeerId};
+pub use listed::{ProviderEntry, MAX_CONTACT, MAX_CONTACT_BYTES};
+pub use network::{NetworkId, DEFAULT_NETWORK};
+pub use policy::Policy;
+pub use route::{ChatEvent, ChatOptions, RouteError};
+pub use services::{BoxIo, Compat, Io, IpfsPeer, NetServices, RemoteError, Requester};
+pub use session::{SessionCall, SessionError, SessionHost};
+pub use status::NetStatus;
+pub use transport::{Dialing, Transport};
+
+use crate::frames::{DocsAnswer, QuoteAnswer, QuoteRequest, MAX_QUOTE_BYTES, VERSION};
+use crate::host::{lock, Inner, Serving};
+use crate::network::QUOTE_PROTOCOL;
+use crate::signed::{hex32, random32};
+use crate::wire::{read_frame, write_frame};
+
+/// The largest provider document on the network, in bytes.
+pub const MAX_DOC_BYTES: usize = 16_384;
+/// The largest standing offer, in bytes.
+pub const MAX_OFFER_BYTES: usize = 2_048;
+pub use egress::EGRESS_PROTOCOL;
+pub use hold::HOLD_PROTOCOL;
+pub use session::SESSION_PROTOCOL;
+
+/// One piece of an engine's reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// Text the engine streamed: the reply's, and its reasoning's.
+    Text { text: String, reasoning: String },
+    /// Tool-call deltas the engine streamed, each as it came in
+    /// `delta.tool_calls`.
+    Tools(Vec<Value>),
+    /// A whole reply, in place of any text: the reply of a route that
+    /// doesn't stream, or an engine's reply other than HTTP 2xx.
+    Reply { status: u16, content_type: String, body: Vec<u8> },
+    /// The end, with the engine's usage when it gave one.
+    Done { usage: Option<Usage>, finish: String },
+}
+
+/// An engine's reply, piece by piece. An `Err` ends it.
+pub type Pieces = Pin<Box<dyn Stream<Item = Result<Piece, String>> + Send>>;
+
+/// Pieces from a channel that an engine's task fills. Dropping them closes
+/// the channel, so the task's next send fails and it can stop.
+pub fn pieces_from(mut rx: mpsc::Receiver<Result<Piece, String>>) -> Pieces {
+    Box::pin(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)))
+}
+
+/// What runs a provider's requests: the service passes them to the engine
+/// that serves the model on this computer.
+pub trait Engine: Send + Sync {
+    /// Runs `call`, whose request names `model`, the provider's own name. A
+    /// streamed route's request has `stream` set. Dropping the pieces stops
+    /// the request.
+    fn run(&self, model: &str, call: Call) -> Pieces;
+}
+
+/// A running host.
+pub struct Net {
+    inner: Arc<Inner>,
+    stop: watch::Sender<bool>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    swarm: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Net {
+    /// Starts the host: listens, serves the protocols, and dials the listed
+    /// providers. It returns once it listens, or after 2 seconds.
+    ///
+    /// # Errors
+    ///
+    /// A listen address it can't use, or a provider whose contact
+    /// [`ProviderEntry::check`] refuses.
+    pub async fn start(cfg: NetConfig) -> Result<Net, String> {
+        let listed = listed::ProviderList::new(cfg.providers.clone())?;
+        let secrets = session_secrets::Secrets::open(cfg.data_dir.as_deref())?;
+        let tor = match (cfg.dialing.transport.uses_tor(), &cfg.data_dir) {
+            (false, _) => None,
+            (true, None) => {
+                return Err(format!("transport {} needs a data folder for Tor's state", cfg.dialing.transport))
+            }
+            (true, Some(data)) => {
+                let settings = tor::TorSettings {
+                    full_vanguards: cfg.onion_service,
+                    ..tor::TorSettings::in_dir(data.join("tor"))
+                }
+                .checked_from(data);
+                Some(tor::Tor::new(&settings).map_err(|e| format!("Tor: {e}"))?)
+            }
+        };
+        let host::Built { swarm, onion } = host::build_swarm(&cfg, tor.as_ref())?;
+        let control = swarm.behaviour().stream.new_control();
+        let local_peer = *swarm.local_peer_id();
+        let (cmd, commands) = mpsc::unbounded_channel();
+        let (stop, stop_rx) = watch::channel(false);
+        let inner = Arc::new(Inner {
+            net: cfg.network.clone(),
+            local_peer,
+            policy: cfg.policy.clone(),
+            prove_account: cfg.prove_account,
+            timing: cfg.timing.clone(),
+            software: cfg.software.clone(),
+            announce: cfg.announce.clone(),
+            book: Mutex::new(book::Book::new(cfg.network.clone())),
+            peers: Mutex::default(),
+            changed: Notify::new(),
+            cmd,
+            control: Mutex::new(control),
+            listen: Mutex::default(),
+            counters: host::Counters::default(),
+            provider: Mutex::new(None),
+            identity: Mutex::new(None),
+            serving: Mutex::new(Serving::Off),
+            republish: Notify::new(),
+            docs_answer: Mutex::default(),
+            accept_delay: Mutex::default(),
+            stats: Mutex::default(),
+            used: Mutex::default(),
+            limiter: policy::Limiter::default(),
+            ttfts: Mutex::default(),
+            rates: Mutex::default(),
+            listed,
+            ext: services::ServiceState::default(),
+            secrets,
+            dialing: cfg.dialing,
+            tor,
+            onion,
+            tor_connected: Mutex::default(),
+            tor_error: Mutex::default(),
+            dial_private_addrs: cfg.dial_private_addrs,
+            unadmitted: Mutex::default(),
+            wrong_receipts: std::sync::atomic::AtomicBool::new(false),
+        });
+        let mut tasks = host::accept_streams(&inner)?;
+        tasks.extend(services::accept_streams(&inner)?);
+        if inner.tor.is_some() {
+            tasks.push(tokio::spawn(host::run_tor(inner.clone(), stop_rx.clone())));
+        }
+        let task = host::SwarmTask { swarm, inner: inner.clone(), commands, stop: stop_rx.clone() };
+        let swarm = tokio::spawn(task.run());
+        tasks.push(tokio::spawn(serve::publisher(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(listed::keep(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(route::keep_warm(inner.clone(), stop_rx)));
+        let want = if cfg.dialing.listens_direct() { cfg.listen.len() } else { 0 } + usize::from(inner.onion.is_some());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while lock(&inner.listen).len() < want && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        log::info!(
+            "network: {} ({}) as peer {local_peer}, on {}{}",
+            inner.net.name(),
+            inner.net.tag(),
+            cfg.dialing.transport,
+            match &inner.onion {
+                Some(o) => format!(", onion service {}", o.address()),
+                None => String::new(),
+            }
+        );
+        Ok(Net { inner, stop, tasks: Mutex::new(tasks), swarm: Mutex::new(Some(swarm)) })
+    }
+
+    /// This computer's peer ID.
+    pub fn peer_id(&self) -> PeerId {
+        self.inner.local_peer
+    }
+
+    /// The network it is on.
+    pub fn network(&self) -> &NetworkId {
+        &self.inner.net
+    }
+
+    /// The addresses it listens on, as libp2p reports them.
+    pub fn listening(&self) -> Vec<Multiaddr> {
+        lock(&self.inner.listen).clone()
+    }
+
+    /// Sets what this computer serves, or None to serve nothing. A change
+    /// signs a new document at once, or as soon as the book takes one from
+    /// its key, which `/6529/ai/1/docs` then answers with.
+    pub fn set_provider(&self, setup: Option<ProviderSetup>) {
+        let mut p = lock(&self.inner.provider);
+        let same = match (&*p, &setup) {
+            (Some(a), Some(b)) => a.same_as(b),
+            (None, None) => true,
+            _ => false,
+        };
+        let off = setup.is_none();
+        *p = setup;
+        drop(p);
+        if off {
+            *lock(&self.inner.serving) = Serving::Off;
+        }
+        if !same {
+            self.inner.republish.notify_one();
+        }
+    }
+
+    /// Sets what this computer serves on the network beside inference. A
+    /// change in the offers its document names signs a new document.
+    pub fn set_services(&self, services: NetServices) {
+        let mut held = lock(&self.inner.ext.services);
+        let changed = held.offers != services.offers || held.ipfs != services.ipfs;
+        *held = services;
+        drop(held);
+        if changed {
+            self.inner.republish.notify_one();
+        }
+    }
+
+    /// The offers beside inference this computer makes on the network now.
+    pub fn service_offers(&self) -> Vec<String> {
+        lock(&self.inner.ext.services).offers.clone()
+    }
+
+    /// The listed providers whose documents name `offer`, such as `vm` or
+    /// `ipfs`, leaving this computer out.
+    pub fn providers_offering(&self, offer: &str) -> Vec<status::ProviderView> {
+        self.status()
+            .providers
+            .into_iter()
+            .filter(|p| !p.this_computer && p.offers.iter().any(|o| o == offer))
+            .collect()
+    }
+
+    /// The Kubo addresses of the listed providers whose documents name the
+    /// IPFS offer now, leaving this computer out: multiaddrs ending in
+    /// `/p2p/<Kubo's peer ID>`, for this computer's Kubo to dial. None on
+    /// Tor without `allow_direct`: Kubo dials directly, which would show
+    /// each provider this computer's IP address. Private and loopback
+    /// addresses, and names, are left out unless the config allows them
+    /// (`dial_private_addrs`).
+    pub fn ipfs_peers(&self) -> Vec<String> {
+        if !self.inner.dialing.direct_transports() {
+            return Vec::new();
+        }
+        let now = now_ms();
+        let docs = lock(&self.inner.book).docs();
+        let addrs = docs
+            .into_iter()
+            .filter(|(d, c)| {
+                c.peer != self.inner.local_peer
+                    && d.body.expires > now
+                    && d.body.offers.iter().any(|o| o == services::IPFS)
+            })
+            .flat_map(|(d, _)| d.body.ipfs_addrs);
+        doc::dialable(addrs, self.inner.dial_private_addrs)
+    }
+
+    /// Serves nothing, and says why on the page: the config offers models,
+    /// but none can be served yet.
+    pub fn set_waiting(&self, why: String) {
+        *lock(&self.inner.provider) = None;
+        *lock(&self.inner.serving) = Serving::Waiting(why);
+    }
+
+    /// Sets the serving key and authorization this computer proves its
+    /// account with, to providers that serve only requesters that do. None
+    /// proves nothing.
+    pub fn set_identity(&self, identity: Option<(Arc<ai_keys::serving::ServingKey>, grant::GrantProof)>) {
+        *lock(&self.inner.identity) = identity;
+    }
+
+    /// The latest authorization that lists `key` in a document this
+    /// computer holds. A computer added to an account on another computer
+    /// learns it here, from that computer's document, once its providers
+    /// list names that computer.
+    pub fn grant_listing(&self, key: &[u8; 32]) -> Option<grant::GrantProof> {
+        lock(&self.inner.book).grant_listing(key)
+    }
+
+    /// Answers `/6529/ai/1/docs` with `answer` as it is, in place of this
+    /// computer's own document and offers, or with its own again when
+    /// None: for tests of what a requester does with a bad answer.
+    #[doc(hidden)]
+    pub fn answer_docs_with(&self, answer: Option<DocsAnswer>) {
+        *lock(&self.inner.docs_answer) = answer;
+    }
+
+    /// Signs each receipt over an output other than the reply sent, as a
+    /// faulty provider would: for tests of what a requester does with a
+    /// receipt that doesn't check.
+    #[doc(hidden)]
+    pub fn sign_wrong_receipts(&self, on: bool) {
+        self.inner.wrong_receipts.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Holds back each `accepted` this computer sends by `delay`, as a slow
+    /// Tor circuit does: for tests of what a requester waits for.
+    #[doc(hidden)]
+    pub fn delay_accepted_by(&self, delay: std::time::Duration) {
+        *lock(&self.inner.accept_delay) = delay;
+    }
+
+    /// Whether this computer serves on the network now.
+    pub fn serving(&self) -> bool {
+        *lock(&self.inner.serving) == Serving::On
+    }
+
+    /// The models the listed providers offer now.
+    pub fn models(&self) -> Vec<ModelGroup> {
+        lock(&self.inner.book).models(now_ms(), Some(&self.inner.local_peer))
+    }
+
+    /// Routes an OpenAI chat request for the model `asked`, as
+    /// [`Net::send`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Net::send`].
+    pub fn chat(
+        &self,
+        asked: &str,
+        request: Value,
+        opts: ChatOptions,
+    ) -> Result<(ModelGroup, mpsc::Receiver<ChatEvent>), RouteError> {
+        self.send(asked, Call::chat(request), opts)
+    }
+
+    /// Routes `call` for the model `asked` to the providers that offer it
+    /// for the call's route. `asked` is `<name>@<8 hex>`, a name, or the
+    /// model's whole ID in hex. The events say which provider serves it,
+    /// carry the reply, and end with `Done` or `Failed`.
+    ///
+    /// # Errors
+    ///
+    /// No provider offers the model for that route, or the request is too
+    /// large or malformed.
+    pub fn send(
+        &self,
+        asked: &str,
+        call: Call,
+        opts: ChatOptions,
+    ) -> Result<(ModelGroup, mpsc::Receiver<ChatEvent>), RouteError> {
+        route::send(&self.inner, asked, call, opts)
+    }
+
+    /// The model on the network that `asked` names for `route`, if a
+    /// provider offers it now.
+    pub fn resolve(&self, asked: &str, route: Route) -> Option<ModelGroup> {
+        lock(&self.inner.book).resolve(asked, Some(route.modality()), now_ms(), Some(&self.inner.local_peer))
+    }
+
+    /// The network models that `entries`, the models an app key names,
+    /// name now: by the whole ID, or by `<name>@<8 hex>` while no other ID
+    /// shares it. A bare name names none.
+    pub fn models_named(&self, entries: &[String]) -> std::collections::HashSet<[u8; 32]> {
+        lock(&self.inner.book).models_named(entries, now_ms(), Some(&self.inner.local_peer))
+    }
+
+    /// Opens a stream to `peer` on `protocol` and hands it over as it is:
+    /// for tests of what a provider does with a stream that keeps to no
+    /// protocol.
+    #[doc(hidden)]
+    pub async fn raw_stream(&self, peer: PeerId, protocol: &'static str) -> Result<libp2p::Stream, String> {
+        let protocol = libp2p::StreamProtocol::new(protocol);
+        self.inner.control().open_stream(peer, protocol).await.map_err(|e| e.to_string())
+    }
+
+    /// Asks `peer` for its offers of `model_id`, or of every model.
+    ///
+    /// # Errors
+    ///
+    /// No connection, no stream, or a broken answer.
+    pub async fn quote(&self, peer: PeerId, model_id: Option<[u8; 32]>) -> Result<QuoteAnswer, String> {
+        let nonce = random32()?;
+        let req = QuoteRequest {
+            version: VERSION,
+            nonce: hex32(&nonce),
+            model_id: model_id.map(|m| hex32(&m)),
+            requester: None,
+        };
+        let work = async {
+            let mut s = self.inner.control().open_stream(peer, QUOTE_PROTOCOL).await.map_err(|e| e.to_string())?;
+            write_frame(&mut s, &req, MAX_QUOTE_BYTES).await.map_err(|e| e.to_string())?;
+            let a = read_frame(&mut s, MAX_QUOTE_BYTES).await.map_err(|e| e.to_string())?;
+            let _ = s.close().await;
+            Ok(a)
+        };
+        tokio::time::timeout(Duration::from_secs(10), work).await.map_err(|_| "no answer in 10 s".to_string())?
+    }
+
+    /// What the page shows.
+    pub fn status(&self) -> NetStatus {
+        status::status(&self.inner)
+    }
+
+    /// Stops the host and closes every connection.
+    pub async fn stop(&self) {
+        let _ = self.stop.send(true);
+        if let Some(o) = &self.inner.onion {
+            o.close();
+        }
+        let swarm = lock(&self.swarm).take();
+        if let Some(s) = swarm {
+            let _ = s.await;
+        }
+        let tasks = std::mem::take(&mut *lock(&self.tasks));
+        for t in tasks {
+            t.abort();
+            let _ = t.await;
+        }
+    }
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        if let Some(o) = &self.inner.onion {
+            o.close();
+        }
+        for t in lock(&self.tasks).iter() {
+            t.abort();
+        }
+    }
+}

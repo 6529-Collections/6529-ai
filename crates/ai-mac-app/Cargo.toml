@@ -1,0 +1,20 @@
+[package]
+name = "ai-mac-app"
+description = "The program of 6529 AI.app on macOS: it runs the app's setup script, and shows the menu bar icon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "6529-ai-app"
+path = "src/main.rs"
+
+[dependencies]
+# The menu bar icon, which this program shows when launchd starts it with
+# `menu` (the LaunchAgent io.6529.ai.menu that the app's script writes).
+ai-tray = { path = "../ai-tray" }

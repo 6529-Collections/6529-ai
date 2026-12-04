@@ -1,0 +1,68 @@
+# What pins/ipfs.tsv lacks for qwen3-4b-mlx-4bit: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-4B-MLX-4bit"
+publisher = "Qwen"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+quantization = "4-bit"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-4B-MLX-4bit"
+revision = "52a5ab34fa604bc8af6d3ce0cac0cab10b7eb495"
+
+[runtime]
+engine = "mlx"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+engine_role = "config"
+git_sha1 = "dfc5c7e1440b19ab7deec7655da2565754f775c9"
+
+[[file]]
+path = "config.json"
+role = "config"
+engine_role = "config"
+git_sha1 = "f4ff4dc09cb9140b03b74b50527c1bfebb5acdd8"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+git_sha1 = "417d038a63fa3de29cfde265caedae14d1a58d92"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+engine_role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

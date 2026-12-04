@@ -1,0 +1,30 @@
+table inet ai6529
+delete table inet ai6529
+table inet ai6529 {
+  set sessions {
+    type ifname . ipv4_addr
+  }
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+    iifname "v6529h*" ip daddr != 10.65.255.254 dnat ip to 10.65.255.254
+    iifname "fc6529t*" ip daddr != 10.65.255.254 dnat ip to 10.65.255.254
+  }
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "v6529h*" ct state established,related accept
+    iifname "fc6529t*" ct state established,related accept
+    iifname . ip saddr {SESSIONS_SET} ip daddr 10.65.255.254 tcp dport 3128 accept
+    iifname "v6529h*" meta l4proto tcp reject with tcp reset
+    iifname "v6529h*" reject
+    iifname "fc6529t*" meta l4proto tcp reject with tcp reset
+    iifname "fc6529t*" reject
+    ip daddr 10.65.255.254 iifname != "lo" drop
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    iifname "v6529h*" reject
+    oifname "v6529h*" reject
+    iifname "fc6529t*" reject
+    oifname "fc6529t*" reject
+  }
+}

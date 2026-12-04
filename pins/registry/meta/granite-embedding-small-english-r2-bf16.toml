@@ -1,0 +1,62 @@
+# What pins/ipfs.tsv lacks for granite-embedding-small-english-r2-bf16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "granite-embedding-small-english-r2"
+publisher = "IBM"
+folder = "granite-embedding-small-english-r2"
+cid_profile = 2
+architecture = "modern-bert"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ibm-granite/granite-embedding-small-english-r2"
+revision = "2ab6fa8ea2d674564defd37171ae19079b864b33"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py granite-embedding-small-english-r2 --outtype bf16 --outfile granite-embedding-small-english-r2-BF16.gguf"
+inputs = [
+  "7fae3727656cff4a760964a58f1e4b31695c97c75d2e26346df32a87d494bbca",
+  "154518e6452854eb11123ce433d165f2773437aa0f36935d2204249b2c327198",
+  "dcbfaf2ee50d358763cbc0c08e5b045ecbf6aeb02dc0e86ffb910029bf9ebb5f",
+  "0580fad756940809b1bc064ce1e7c1275c8b0dd80869562fe0abeb6f7059cb97",
+  "23aa234ef6021d513cdf56947c07aaa6977000d85dcd1fd423f650b3382a39ca",
+  "ea97ecdbcc73713039d8d64dbb05e3689495c96657fbd9a18f5bed381be81049",
+  "6c8aaa9a542084f2457eab775d4eeb51f92a70c0fd9de28d5edb0ddec3c08d30",
+  "c16f1b07f93d05be753ec0acf8cb511d895a8bdb09669f6b156df81e3f96c2eb",
+  "2cf921ebf63fc2421584205d1ad7c4eb2b3c6a0b3bfb964e84e3dfb82103e7fb",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__granite-embedding-small-english-r2-BF16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "cd0cf62b93717e48db1f9f2adb93059b7372d255"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

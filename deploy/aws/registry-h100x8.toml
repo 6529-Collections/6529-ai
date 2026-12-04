@@ -1,0 +1,60 @@
+# 6529-ai on 8 H100 GPUs of 80 GB (p5.48xlarge), serving GLM-5.3 Flash
+# from the interim registry on IPFS, with no catalog: 182 GB in 4 bits,
+# and a projector that lets it read images.
+#
+#   TYPE=p5.48xlarge CONFIG=deploy/aws/registry-h100x8.toml REGISTRY_GATEWAYS=URL REGISTRY_PEERS=MULTIADDR \
+#     BUCKET=name deploy/aws/launch.sh
+#
+# With the IPFS offer on, Kubo dials REGISTRY_PEERS and the Kubo of each
+# instance on the network that offers IPFS, and fetches the files by CID;
+# REGISTRY_GATEWAYS is the fallback. Each file is kept only when its size
+# and SHA-256 match the model's manifest. Each file of 1 GiB or more from
+# a gateway comes in 64 range requests at once: 6529's IPFS origin sent 1
+# to 2 MB/s on each.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 50
+download_connections = 64
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+
+# On all eight GPUs, 640 GB.
+[[serve]]
+model = "glm-5.3-flash"
+context = 65536
+parallel = 4
+
+# IPFS: Kubo keeps its repository in /opt/6529-ai/ipfs and pins at most
+# 250 GB. GLM-5.3 Flash's files take 182.0 GB, and each one is pinned once
+# the whole model is here, so the next instance can fetch it from this
+# one. Until then Kubo's garbage collection, which starts at 90% of the
+# limit, could drop the blocks it fetched. Announcing stays off. A file
+# from a gateway goes into Kubo by reference, through the filestore, which
+# is on unless filestore = false.
+[offers.ipfs]
+enabled = true
+kubo = "/opt/6529-ai/bin/kubo/ipfs"
+storage_gb = 250
+
+# Every model served here goes on the network, and so does the IPFS
+# offer: the provider document gives Kubo's address, which other
+# instances' Kubo dial for the registry files this one holds. launch.sh
+# lets the network's port and Kubo's in from NETWORK_CIDR only.
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]
+offers = ["ipfs"]

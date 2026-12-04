@@ -1,0 +1,88 @@
+# What pins/ipfs.tsv lacks for whisper-tiny-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "whisper-tiny"
+publisher = "OpenAI"
+folder = "whisper-tiny"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "openai/whisper-tiny"
+revision = "169d4a4341b33bc18d8881c4b69c2e104e1cc0af"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "417aa9de49a132dd3eb6a56d3be2718b15f08917"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "4b26dd66b8f7bca37d851d259fdc118315cacc62"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "c2048dfa9fd94a052e62e908d2c4dfb18534b4d2"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "e3d256c988462aa153dcabe2aa38b8e9b436c06f"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "6038932a2a1f09a66991b1c2adae0d14066fa29e"
+
+[[file]]
+path = "normalizer.json"
+role = "tokenizer"
+git_sha1 = "dd6ae819ad738ac1a546e9f9282ef325c33b9ea0"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "bf69932dca4b3719b59fdd8f6cc1978109509f6c"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "1e95340ff836fad1b5932e800fb7b8c5e6d78a74"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "d13b786c04765fb1a06492b53587752cd67665ea"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "d7016e21da8776c8a9d577d0f559600f09a240eb"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0ebbf1f524ea117e0fd826f593cde4be3897f70f"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

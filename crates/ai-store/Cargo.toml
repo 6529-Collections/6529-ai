@@ -1,0 +1,29 @@
+[package]
+name = "ai-store"
+description = "SQLite storage for app keys and API keys, as SHA-256 only"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ai-types.workspace = true
+getrandom = "=0.4.3"
+# The version Arti's directory cache takes (tor-dirmgr 0.47 needs rusqlite
+# below 0.41): two versions of libsqlite3-sys can't link into one program.
+# Its bundled SQLite 3.53 has RUSTSEC-2026-0459, which deny.toml explains.
+# Move to 0.42 again once an Arti release takes it.
+rusqlite = { version = "=0.40.2", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.11.1"
+ts-rs = { workspace = true, optional = true }

@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for gpt-oss-120b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "gpt-oss-120b"
+cid_profile = 2
+architecture = "gpt-oss"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "MXFP4"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/gpt-oss-120b-GGUF"
+revision = "f59990363fbbb67f01bce03e5e7bf0929e3e320b"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gpt-oss-120b-MXFP4.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "openai/gpt-oss-120b"
+source_revision = "b5c939de8f754692c1647ca79fbf85e8c1e70f8a"
+git_sha1 = "7a4a3ea2424c09fbe48d455aed1eaa94d9124835"

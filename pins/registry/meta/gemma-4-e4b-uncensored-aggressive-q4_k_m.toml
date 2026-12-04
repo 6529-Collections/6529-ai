@@ -1,0 +1,43 @@
+# What pins/ipfs.tsv lacks for gemma-4-e4b-uncensored-aggressive-q4_k_m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed google/gemma-4-e4b-it so that
+# it answers requests the original refuses.
+# Its repository tags the license "gemma" and holds no license file; Gemma 4, the
+# model it changes, is under Apache-2.0.
+
+name = "Gemma-4-E4B-Uncensored-HauhauCS-Aggressive"
+folder = "gemma-4-e4b-uncensored-aggressive"
+cid_profile = 2
+architecture = "gemma4"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive"
+revision = "45b6a334b4bcd1d7f37179df58b3b1d66a184e5d"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "60469230005245e71e9121693b704e0c13d7aa39"

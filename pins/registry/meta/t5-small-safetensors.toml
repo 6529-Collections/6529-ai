@@ -1,0 +1,63 @@
+# What pins/ipfs.tsv lacks for t5-small-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "t5-small"
+publisher = "Google"
+folder = "t5-small"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google-t5/t5-small"
+revision = "df1b051c49625cf57a3d0d8d3863ed4d13564fe4"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "378f74060b20f6a9a1ea41b03fc0504466206255"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "d52815623b46b7db1c4b957b5a83a8ad30b0146a"
+
+[[file]]
+path = "spiece.model"
+role = "tokenizer"
+git_sha1 = "4e28ff6ebdf584f5372d9de68867399142435d9a"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "41911369be79611d82d152725113e66206bd7b79"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "4fd6c49c32ecf41886dba213d40030f063c72b07"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "ec7fe4d8539a6aa166b27598bd402329eedc4305"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

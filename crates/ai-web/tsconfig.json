@@ -1,0 +1,24 @@
+{
+  // The page's type check. The browser runs the .js files as they are;
+  // TypeScript only reads them, with their JSDoc types, and writes nothing.
+  // Run from the repository's root:
+  //
+  //   npx -y -p typescript@6.0.3 tsc -p crates/ai-web/tsconfig.json
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["dom", "dom.iterable", "es2022"],
+    "types": [],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["static/*.js", "static/*.d.ts", "js-tests/*.js", "js-tests/*.d.ts"]
+}

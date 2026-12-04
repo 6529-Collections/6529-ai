@@ -1,0 +1,181 @@
+{
+  "account": "0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+  "description": "One account's 6529 AI authorization of two serving keys on each of two networks, from fixed test keys. Test keys only. Each key's pop in a network is its proof for that network, in the order of serving_keys.",
+  "domain_separator": "0x19415e644af0cf78d45472e8576773e374c10f390a7462d0566b267e50715eb9",
+  "domain_type": "EIP712Domain(string name,string version,bytes32 salt)",
+  "grant_type": "ServingGrant(string purpose,address account,bytes32 networkId,uint64 authVersion,ServingKey[] keys)ServingKey(bytes pubkey)",
+  "grant_type_hash": "0x30bfd4d52bd33b5109d9dd0414668af41ccee9fe3ef52dc3c71d31e300c042ce",
+  "key_type_hash": "0x530f1439f44fc1f8ada8c264a5e4260b214f36f016624e79be99e9258f230a12",
+  "networks": [
+    {
+      "grant_hash": "0xdcb1d34a597ce9236e7ecc03a4c8fcbdb081f915e02a8c13edf1c648ff1dfccd",
+      "join_code": "{\"pubkey\":\"0x07d6b38d7bfe900325f93b2ecb9c4da60eaeadf82d1be66ed7778c54dcc19d1f\",\"pop\":\"0xa38d1c4865a7c4ced7b1bfacbe89c0cc27caa8714647a4c77d386b1a563e3e496640ee46be5ad1035b4755d9d7b4c2326573e3bf21b663dccce69b4923c86c09\",\"account\":\"0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826\",\"networkId\":\"0x98d2d1f69b662bfd2cd0ae91c27ceb279e04a1cf9f39be19da3ae06ad1f424ff\"}",
+      "name": "6529-ai-test-1",
+      "network_id": "0x98d2d1f69b662bfd2cd0ae91c27ceb279e04a1cf9f39be19da3ae06ad1f424ff",
+      "network_id_from": "H(\"6529.Network.v1\", keccak256(name), keccak256(name || \" no genesis\")): the network named 6529-ai-test-1, without the chain",
+      "pops": [
+        "0xdfc947e3f0fa8f0df27044c089bd767a61a01b19e45b35a852165cf80792f70c19782f46496bca8d4b18a7c35db08ffded08cd000644f9cc897be4115d62e701",
+        "0xa38d1c4865a7c4ced7b1bfacbe89c0cc27caa8714647a4c77d386b1a563e3e496640ee46be5ad1035b4755d9d7b4c2326573e3bf21b663dccce69b4923c86c09"
+      ],
+      "struct_hash": "0xc53889e0ecd1c72e95b7a2b18b20d032ff9d7b168e2e10d2d2d03561952fb9f4",
+      "typed_data": {
+        "domain": {
+          "name": "6529 AI",
+          "salt": "0x01f526c73688025024ae60ff78aaf44cb0b2a5e53dac8176aff293f02c3f3004",
+          "version": "1"
+        },
+        "message": {
+          "account": "0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+          "authVersion": "1",
+          "keys": [
+            {
+              "pubkey": "0x9d947eab6d88e75aeba5d3dadf53bd7b40a56ea0e2986cdd35b1cac650eee41d"
+            },
+            {
+              "pubkey": "0x07d6b38d7bfe900325f93b2ecb9c4da60eaeadf82d1be66ed7778c54dcc19d1f"
+            }
+          ],
+          "networkId": "0x98d2d1f69b662bfd2cd0ae91c27ceb279e04a1cf9f39be19da3ae06ad1f424ff",
+          "purpose": "These keys may serve 6529 AI offers for this account and nothing else. They cannot move NFTs or funds."
+        },
+        "primaryType": "ServingGrant",
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32"
+            }
+          ],
+          "ServingGrant": [
+            {
+              "name": "purpose",
+              "type": "string"
+            },
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "networkId",
+              "type": "bytes32"
+            },
+            {
+              "name": "authVersion",
+              "type": "uint64"
+            },
+            {
+              "name": "keys",
+              "type": "ServingKey[]"
+            }
+          ],
+          "ServingKey": [
+            {
+              "name": "pubkey",
+              "type": "bytes"
+            }
+          ]
+        }
+      },
+      "wallet_signature": "0x07d887741d550c36d4fc3f4b37b700df6b27321c762ee041182241b8f084ac4f1cf7d829f5f832d9439ecbd293528b3c33cc8f8d8f4752f3e4ef494c131602721c"
+    },
+    {
+      "grant_hash": "0x2e1deb92cc2695205b5914d20b85c87fc4fed162bae7a344dd208598f0162c95",
+      "join_code": "{\"pubkey\":\"0x07d6b38d7bfe900325f93b2ecb9c4da60eaeadf82d1be66ed7778c54dcc19d1f\",\"pop\":\"0x106019d6a9db6ba5117aeb50d2b4aa130a64c541e8550793b1f9f2f863a5db41f53b75f32ecf2a5a012e0e5470f885e1e200147ab11e52e620cc18b9c72bb904\",\"account\":\"0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826\",\"networkId\":\"0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5\"}",
+      "name": "6529-devnet-1",
+      "network_id": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+      "network_id_from": "H(\"6529.Network.v1\", keccak256(chainId), genesisCommitment): the chain 6529-devnet-1 with the genesis commitment keccak256(\"example genesis commitment\")",
+      "pops": [
+        "0x902d4b821e90e40b1ea45dc6d9f33ab8a8d0a6eebae845b94ad072f3f7b3cfb3001f023186070ca8ddc39a5c10eda7428f3777b4d0239b85aaa76ba8dfca3704",
+        "0x106019d6a9db6ba5117aeb50d2b4aa130a64c541e8550793b1f9f2f863a5db41f53b75f32ecf2a5a012e0e5470f885e1e200147ab11e52e620cc18b9c72bb904"
+      ],
+      "struct_hash": "0x3b1f14a23bde437a3978305e8b259bc50e276dd55030cf2d6eafeb9200c34161",
+      "typed_data": {
+        "domain": {
+          "name": "6529 AI",
+          "salt": "0x01f526c73688025024ae60ff78aaf44cb0b2a5e53dac8176aff293f02c3f3004",
+          "version": "1"
+        },
+        "message": {
+          "account": "0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+          "authVersion": "1",
+          "keys": [
+            {
+              "pubkey": "0x9d947eab6d88e75aeba5d3dadf53bd7b40a56ea0e2986cdd35b1cac650eee41d"
+            },
+            {
+              "pubkey": "0x07d6b38d7bfe900325f93b2ecb9c4da60eaeadf82d1be66ed7778c54dcc19d1f"
+            }
+          ],
+          "networkId": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+          "purpose": "These keys may serve 6529 AI offers for this account and nothing else. They cannot move NFTs or funds."
+        },
+        "primaryType": "ServingGrant",
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32"
+            }
+          ],
+          "ServingGrant": [
+            {
+              "name": "purpose",
+              "type": "string"
+            },
+            {
+              "name": "account",
+              "type": "address"
+            },
+            {
+              "name": "networkId",
+              "type": "bytes32"
+            },
+            {
+              "name": "authVersion",
+              "type": "uint64"
+            },
+            {
+              "name": "keys",
+              "type": "ServingKey[]"
+            }
+          ],
+          "ServingKey": [
+            {
+              "name": "pubkey",
+              "type": "bytes"
+            }
+          ]
+        }
+      },
+      "wallet_signature": "0xfd28712b519b9d68b756e3956eac7f7d74e148f8be255237299b584ed43951b45e1c3c6d5e020726136781a5e979727d138603040eca8661dd6e69e3433c115f1c"
+    }
+  ],
+  "registry_domain": "0x01f526c73688025024ae60ff78aaf44cb0b2a5e53dac8176aff293f02c3f3004",
+  "serving_keys": [
+    {
+      "label": "6529 AI test serving key 1",
+      "pubkey": "0x9d947eab6d88e75aeba5d3dadf53bd7b40a56ea0e2986cdd35b1cac650eee41d"
+    },
+    {
+      "label": "6529 AI test serving key 2",
+      "pubkey": "0x07d6b38d7bfe900325f93b2ecb9c4da60eaeadf82d1be66ed7778c54dcc19d1f"
+    }
+  ],
+  "wallet_label": "cow"
+}

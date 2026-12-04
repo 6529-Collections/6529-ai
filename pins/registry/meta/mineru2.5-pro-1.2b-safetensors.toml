@@ -1,0 +1,87 @@
+# What pins/ipfs.tsv lacks for mineru2.5-pro-1.2b-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MinerU2.5-Pro-2605-1.2B"
+publisher = "OpenDataLab"
+folder = "mineru2.5-pro-1.2b"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "opendatalab/MinerU2.5-Pro-2605-1.2B"
+revision = "08aaea840498d49ce16247b6263196cf02814885"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "ee441affbde03aaab1093e09e036397819e82317"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "0fd0c936289431166eb3794fe46578222c55f120"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "3973ad8ffb828cdd565625b5c0edd8b53d3779bd"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "d9604a3ba04db43dc4aa59d1429d2bc7744a7ffb"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "3446fd17813474e7b8350844f7bf422b51b28f40"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "0bedcd9f2b28e6e57d783dd088c69289753e17f5"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "6c226632394ae7474b0d4b13e15793eac2e21ee9"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "b4600696ae5bcd5e37d51fbb70a631c739c87c87"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

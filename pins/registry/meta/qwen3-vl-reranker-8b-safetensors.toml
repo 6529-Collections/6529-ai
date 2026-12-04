@@ -1,0 +1,138 @@
+# What pins/ipfs.tsv lacks for qwen3-vl-reranker-8b-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-VL-Reranker-8B"
+publisher = "Qwen"
+folder = "qwen3-vl-reranker-8b"
+cid_profile = 2
+inputs = ["text", "image", "video"]
+outputs = ["relevance-score"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-VL-Reranker-8B"
+revision = "b212dc8c91a8164aef1ea2de9c1a867611e75c04"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_LogitScore__config.json"
+role = "config"
+source_path = "1_LogitScore/config.json"
+git_sha1 = "d2c77fa4fc4e2bdba0fbd2caa97f7272f7c9e967"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "fa26a3682b08f748dc3ab929be5fd25cbd69038b"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "b7b072b0f83ff8ef052660ac43ce4893ff0ad1ea"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "473d046ae2c09fde761a299ddc91ab5ba3cf67be"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "6d4d74c934b05b8addb0744305eef3674650cd8b"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "fe2b5c24cc5d370950dcb44c33503473a690419b"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "90fad0b3c84027dc002e4968b6a77fd0f59aadc6"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "7eff088a640512f2b82ad99b5b29e6929d964250"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "e32b1d90356f74457edbfca27aa1e121dab7cdc7"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "fec7f182135c384a08ea2fc9635566ca79c45afc"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "additional_chat_templates__reranker.jinja"
+role = "chat-template"
+source_path = "additional_chat_templates/reranker.jinja"
+git_sha1 = "f5f3e23cc4ea84a8592e4ce296f379b10135ab31"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "124386803f142761528f710e77ae483f5f8c4fc4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-VL-8B-Instruct"
+source_revision = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
+git_sha1 = "06fb2c8220b4fb51ccca87dd694ef9d240c36745"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

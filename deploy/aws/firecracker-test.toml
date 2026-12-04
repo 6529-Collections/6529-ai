@@ -1,0 +1,94 @@
+# 6529-ai on a bare-metal instance, whose KVM runs VM and hosting
+# sessions in Firecracker microVMs. Beside them it serves one small model
+# from the interim registry on IPFS without a GPU, pins files through
+# Kubo, and proxies the sessions' traffic through the recording proxy.
+# Because this file names Firecracker, bootstrap.sh installs the pinned
+# release (pins/binaries.tsv) and builds the guest kernel and image with
+# deploy/guest/build.sh (pins/guest.tsv).
+#
+#   GPU=none TYPE=c7i.metal-24xl CONFIG=deploy/aws/firecracker-test.toml \
+#     REGISTRY_PEERS=MULTIADDR REGISTRY_GATEWAYS=URL BUCKET=name deploy/aws/launch.sh
+#
+# Kubo dials REGISTRY_PEERS and fetches the model's files by CID, then
+# pins them; REGISTRY_GATEWAYS is the fallback.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 10
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+
+[[serve]]
+model = "qwen3-4b-gguf"
+context = 16384
+parallel = 2
+
+# IPFS, so a suspended session's checkpoint goes to Kubo and a resume can
+# fetch it by CID. Announcing stays off. A registry file from a gateway
+# goes into Kubo by reference, through the filestore, which is on unless
+# filestore = false.
+[offers.ipfs]
+enabled = true
+kubo = "/opt/6529-ai/bin/kubo/ipfs"
+storage_gb = 20
+
+# VMs: each session boots the guest kernel and image in a microVM of its
+# own. bootstrap.sh puts the image in /opt/6529-ai/host/images as
+# ai6529-guest.ext4.
+[offers.vm]
+enabled = true
+backend = "firecracker"
+firecracker = "/opt/6529-ai/bin/firecracker/firecracker"
+kernel = "/opt/6529-ai/host/kernels/vmlinux"
+max_sessions = 4
+
+[offers.vm.session]
+cpu_millis = 2000
+memory_mb = 1024
+disk_mb = 1024
+pids = 256
+
+[offers.hosting]
+enabled = true
+backend = "firecracker"
+firecracker = "/opt/6529-ai/bin/firecracker/firecracker"
+kernel = "/opt/6529-ai/host/kernels/vmlinux"
+max_sessions = 2
+
+[offers.hosting.session]
+cpu_millis = 1000
+memory_mb = 1024
+disk_mb = 512
+pids = 256
+
+[offers.internet_access]
+enabled = true
+
+[guard]
+low_priority = true
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It also offers the four other offers while they run: a requester
+# starts Firecracker sessions here, checks this computer's pins and sends
+# its sessions' connections out through this proxy. It listens on TCP and
+# UDP port 4529. launch.sh opens that port to the range in NETWORK_CIDR,
+# and bootstrap.sh adds the providers in PROVIDERS and the addresses others
+# reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]
+offers = ["vm", "hosting", "ipfs", "internet-access"]

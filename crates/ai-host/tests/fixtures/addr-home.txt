@@ -1,0 +1,6 @@
+1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+3: wlp2s0    inet 192.168.1.23/24 brd 192.168.1.255 scope global dynamic noprefixroute wlp2s0\       valid_lft 84720sec preferred_lft 84720sec
+4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\       valid_lft forever preferred_lft forever
+5: ai6529-proxy    inet 10.65.255.254/32 scope global ai6529-proxy\       valid_lft forever preferred_lft forever
+7: v6529h0@if6    inet 10.65.0.1/30 scope global v6529h0\       valid_lft forever preferred_lft forever
+9: fc6529t1    inet 10.65.0.5/30 scope global fc6529t1\       valid_lft forever preferred_lft forever

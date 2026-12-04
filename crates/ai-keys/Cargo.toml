@@ -1,0 +1,32 @@
+[package]
+name = "ai-keys"
+description = "The machine's serving key, and the account's authorization of it: the 6529 validator's EIP-712 grant with secp256k1 recovery, copied and changed for 6529 AI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly.
+[dependencies]
+# secp256k1 recovery for the wallet's signature over the authorization.
+# The validator pins 0.13.4, whose crypto-bigint 0.5.5 has RUSTSEC-2026-0387
+# (timing of operations on secret integers); 0.14.0 uses crypto-bigint 0.7.
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+# Ed25519 serving keys, signed and checked under ZIP-215, as the
+# specification's section 3.3 names them: the version the validator's
+# chain-tx tests sign with.
+ed25519-zebra = { version = "=4.0.3", default-features = false, features = ["std"] }
+# A new serving key's 32 random bytes, from the operating system.
+getrandom = "=0.4.3"
+log = "=0.4.35"
+serde.workspace = true
+serde_json.workspace = true
+zeroize = "=1.9.1"
+
+[dev-dependencies]
+# The copies' SHA-256, checked against copied.tsv.
+sha2 = "=0.10.9"

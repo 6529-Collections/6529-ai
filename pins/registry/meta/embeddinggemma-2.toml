@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for embeddinggemma-2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "embeddinggemma-2"
+cid_profile = 2
+architecture = "gemma-embedding2"
+inputs = ["text", "image", "audio"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/embeddinggemma-2-GGUF"
+revision = "6ea3e3a309d12a4779cfda98b8c19800d2d5da71"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "embeddinggemma-2-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-embeddinggemma-2-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "google/embeddinggemma-2"
+source_revision = "f9972ac22e696a105c482202646979e33e4b5a1e"
+git_sha1 = "e11bc7d84028b9b7b930884328fa7189907c4994"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

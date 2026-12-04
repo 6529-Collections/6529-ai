@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for owlvit-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "owlvit-base-patch32"
+publisher = "Google"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/owlvit-base-patch32"
+revision = "cbc355fb364588351c5d51c7f74465e8e7ec6f72"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "6dc59fde669284079dfde3d22f7c63f067479455"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "296097b0c4aadb7efadabd6bb7db67175c46d39f"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ae0c5be6f35217e51c4c000fd325d8de0294e99c"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "2460b9a4e2f76172145e9eef9e26cc3419c53727"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "469be27c5c010538f845f518c4f5e8574c78f7c8"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "3c68c759e1707e960f8263dd41d6289c21a364cd"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

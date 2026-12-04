@@ -1,0 +1,99 @@
+# What pins/ipfs.tsv lacks for moss-tts-v1.5: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MOSS-TTS-v1.5"
+publisher = "OpenMOSS"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["speech"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "OpenMOSS-Team/MOSS-TTS-v1.5"
+revision = "cdd3b911b1585e3f2dbc7775ef10f9926f58850a"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "ddfae7149e06a804f5afbcae068fa77ac4ed103e"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "ae07ffbcefc80e9f53c0c1d786836dbc295c1f6e"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "b5df3b949f047d5949fafa7d42b9cf8693fcbb94"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "82da7c72d0a900d520bfe3ef5e2b3bb95bf87f6d"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "f1e356a4bfa4ead1419a3116957555c1cbfeb26a"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "c75c008749bc999e4749eafb407512f428b01acc"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "92909f8edadc3842c289ccfd7cd5de6a9ac655e4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "332204b0c5964b2ed86441e0f4bedacb0c08a6f5"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

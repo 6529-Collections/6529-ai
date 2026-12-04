@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# Patched copies of third-party crates ([patch.crates-io]); not members.
+exclude = ["crates/ai-net/vendor"]
+
+[patch.crates-io]
+# saturating-time 0.5.0 (MIT OR Apache-2.0, The Tor Project), which Arti's
+# tor-netdoc uses, with the 6529 validator's one fix: its search for the
+# earliest SystemTime never ended on Windows, where a step under 100 ns
+# doesn't move the clock, so Arti 0.47 hung parsing any consensus and never
+# connected to Tor there. crates/ai-net/copied.tsv records the change, and
+# ai-net's tests/platform.rs fails without it. Drop it once Arti moves to
+# saturating-time 0.6, which has the same fix.
+saturating-time = { path = "crates/ai-net/vendor/saturating-time" }
+
+[workspace.package]
+version = "0.1.0-rc.9"
+edition = "2021"
+# The toolchain rust-toolchain.toml pins, and the only one CI tests.
+rust-version = "1.96"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+# No crate has unsafe code. Where an operating system API would need it,
+# the code uses a safe wrapper crate or a system tool instead.
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+ai-types = { path = "crates/ai-types" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+# TypeScript declarations for the chat page's type check. Only ai-api's
+# tests turn it on, through each crate's `ts` feature, so no binary
+# carries it. Its warnings about serde attributes it skips are off: they
+# name `try_from` on the ID types, which state their TypeScript type.
+ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
+
+[profile.release]
+overflow-checks = true

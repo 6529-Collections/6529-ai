@@ -1,0 +1,49 @@
+# What pins/ipfs.tsv lacks for dots.ocr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "dots.ocr"
+cid_profile = 2
+architecture = "qwen2"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+name = "dots.ocr License Agreement"
+class = "conditional"
+conditions = [0, 13]
+summary = "Every copy carries the MIT license and the dots license agreement with their notices. The agreement lists prohibited uses, and a breach of them ends the license."
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/dots.ocr-GGUF"
+revision = "2c093a32ca360a396bc6d87d60408636130b9d9b"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "dots.ocr-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-dots.ocr-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "dots.ocr LICENSE AGREEMENT"
+role = "license"
+source_repo = "rednote-hilab/dots.ocr"
+source_revision = "c0111ce6bc07803dbc267932ffef0ae3a51dc951"
+git_sha1 = "69c62cc31e4eacdb4c9100b90a805f7d5d74210c"
+
+[[file]]
+path = "NOTICE"
+role = "notice"
+source_repo = "rednote-hilab/dots.ocr"
+source_revision = "c0111ce6bc07803dbc267932ffef0ae3a51dc951"
+git_sha1 = "4d433fabf5fc5d02cb6236e567341722c4f8331b"

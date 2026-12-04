@@ -1,0 +1,535 @@
+//! The files and answers the service and the updater pass each other
+//! (`docs/updates.md`, sections 7 and 8), and the rules both apply: which
+//! file this install updates from, the validator's vote window, the
+//! download's wait, the list's age and the safe gap.
+//!
+//! Everything the service writes is a pointer to the updater, which checks
+//! it again against the signed list.
+
+use serde::{Deserialize, Serialize};
+
+/// The format every record here writes.
+pub const RECORD_FORMAT: u32 = 1;
+
+/// How this install updates by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Install {
+    /// Inno Setup's installer, in `C:\Program Files\6529 AI`.
+    Windows,
+    /// The Mac app.
+    Mac,
+    /// The Linux `.deb`.
+    Deb,
+}
+
+impl Install {
+    /// The word the status uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Install::Windows => "windows",
+            Install::Mac => "mac",
+            Install::Deb => "deb",
+        }
+    }
+}
+
+/// The package flavor of a `.deb` install: its package and architecture.
+/// An install updates from its own flavor's file alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebPackage {
+    /// `6529-ai` on x86_64.
+    CpuAmd64,
+    /// `6529-ai-cuda` on x86_64.
+    CudaAmd64,
+    /// `6529-ai` on arm64.
+    CpuArm64,
+    /// `6529-ai-cuda` on arm64.
+    CudaArm64,
+}
+
+impl DebPackage {
+    /// Every flavor.
+    pub const ALL: [DebPackage; 4] =
+        [DebPackage::CpuAmd64, DebPackage::CudaAmd64, DebPackage::CpuArm64, DebPackage::CudaArm64];
+
+    /// The flavor with CUDA or not, for arm64 or x86_64.
+    pub fn of(cuda: bool, arm64: bool) -> DebPackage {
+        match (cuda, arm64) {
+            (false, false) => DebPackage::CpuAmd64,
+            (true, false) => DebPackage::CudaAmd64,
+            (false, true) => DebPackage::CpuArm64,
+            (true, true) => DebPackage::CudaArm64,
+        }
+    }
+
+    /// dpkg's name of the package.
+    pub fn package(self) -> &'static str {
+        match self {
+            DebPackage::CudaAmd64 | DebPackage::CudaArm64 => "6529-ai-cuda",
+            DebPackage::CpuAmd64 | DebPackage::CpuArm64 => "6529-ai",
+        }
+    }
+
+    /// dpkg's architecture.
+    pub fn arch(self) -> &'static str {
+        match self {
+            DebPackage::CpuArm64 | DebPackage::CudaArm64 => "arm64",
+            DebPackage::CpuAmd64 | DebPackage::CudaAmd64 => "amd64",
+        }
+    }
+
+    /// The flavor installed here, as dpkg's records in `info`
+    /// (`/var/lib/dpkg/info`) name its package, for a program built for
+    /// arm64 or x86_64. dpkg names a package's record `NAME.list`, or
+    /// `NAME:ARCH.list` once more than one architecture is configured.
+    /// `None` when no `.deb` of 6529 AI is installed: an install from the
+    /// `.tar.gz`, which updates by hand.
+    pub fn installed(info: &std::path::Path, arm64: bool) -> Option<DebPackage> {
+        let arch = if arm64 { "arm64" } else { "amd64" };
+        let has = |name: &str| {
+            info.join(format!("{name}.list")).is_file() || info.join(format!("{name}:{arch}.list")).is_file()
+        };
+        if has("6529-ai-cuda") {
+            Some(DebPackage::of(true, arm64))
+        } else if has("6529-ai") {
+            Some(DebPackage::of(false, arm64))
+        } else {
+            None
+        }
+    }
+
+    /// Checks a `.deb`'s control fields, as `dpkg-deb -f FILE Package
+    /// Version Architecture` prints them: this flavor's package and
+    /// architecture, and release `version` (`0.1.0~rc.3` for
+    /// `0.1.0-rc.3`).
+    ///
+    /// # Errors
+    ///
+    /// What the file is instead.
+    pub fn check_control(self, fields: &str, version: &str) -> Result<(), String> {
+        let field =
+            |k: &str| fields.lines().find_map(|l| l.strip_prefix(&format!("{k}: "))).unwrap_or("").trim().to_string();
+        let want = version.replacen('-', "~", 1);
+        if field("Package") != self.package() || field("Architecture") != self.arch() || field("Version") != want {
+            return Err(format!(
+                "it is {} {} for {}, not {} {want} for {}",
+                field("Package"),
+                field("Version"),
+                field("Architecture"),
+                self.package(),
+                self.arch()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// This computer's file of release `version` (`docs/updates.md`, section
+/// 2.7).
+pub fn file_name(install: Install, deb: Option<DebPackage>, version: &str) -> Option<String> {
+    match (install, deb) {
+        (Install::Windows, _) => Some(format!("6529-ai-{version}-windows-x64-setup.exe")),
+        (Install::Mac, _) => Some(format!("6529-ai-{version}-macos-arm64.dmg")),
+        (Install::Deb, Some(p)) => Some(format!("{}_{version}_{}.deb", p.package(), p.arch())),
+        (Install::Deb, None) => None,
+    }
+}
+
+/// `update/ready.json` in the data folder: the file the service downloaded
+/// and checked, for the updater to install.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+    /// [`RECORD_FORMAT`].
+    pub format: u32,
+    /// The release.
+    pub version: String,
+    /// The file's name, in `update/download/`.
+    pub name: String,
+    /// Its size.
+    pub size: u64,
+    /// Its SHA-256.
+    pub sha256: String,
+    /// Update now asked for it: install at once, whatever the gap.
+    #[serde(default)]
+    pub now: bool,
+    /// When Update now asked, Unix seconds.
+    #[serde(default)]
+    pub now_at: u64,
+}
+
+/// `update/way-back.json`: the running release's own file, downloaded once
+/// for going back on Windows and the `.deb`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WayBack {
+    /// [`RECORD_FORMAT`].
+    pub format: u32,
+    /// The release.
+    pub version: String,
+    /// The file's name, in `update/way-back/`.
+    pub name: String,
+    /// Its size.
+    pub size: u64,
+    /// Its SHA-256.
+    pub sha256: String,
+}
+
+/// `update.json` in the data folder: the page's switches, which win over
+/// the config's `[update]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Check for new releases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<bool>,
+    /// Install updates automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
+}
+
+/// The settings in force: the page's over the config's.
+pub fn in_force(config_check: bool, config_auto: bool, page: Settings) -> (bool, bool) {
+    (page.check.unwrap_or(config_check), page.auto.unwrap_or(config_auto))
+}
+
+/// An outcome of the updater's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Outcome {
+    /// Installed, and it answered as the new release.
+    Updated,
+    /// It went back to the release before.
+    RolledBack,
+    /// It didn't install, or couldn't go back.
+    Failed,
+    /// A release put back by hand: the newer one isn't installed again by
+    /// itself.
+    ByHand,
+    /// The running release was installed again by hand: no newer release
+    /// installs by itself until Update now.
+    Reinstalled,
+}
+
+/// A release the updater refuses to install by itself, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    /// The release.
+    pub version: String,
+    /// The SHA-256 of its file for this install, when known: a new file of
+    /// the same version is tried again.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// Why.
+    pub outcome: Outcome,
+}
+
+/// `shown/status.json` in the updater's folder, written on every run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdaterStatus {
+    /// [`RECORD_FORMAT`].
+    pub format: u32,
+    /// When this run wrote it, Unix seconds.
+    pub at_unix: u64,
+    /// The updater's own version.
+    pub updater: String,
+    /// `idle`, `installing`, `watching`, `probation` or `going_back`.
+    pub phase: String,
+    /// The installed release, as the updater found it.
+    #[serde(default)]
+    pub installed: Option<String>,
+    /// The release it installs or watches.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// What a ready release waits for, in the page's words.
+    #[serde(default)]
+    pub waiting_for: Option<String>,
+    /// What stops automatic updates, in the page's words.
+    #[serde(default)]
+    pub blocked: Option<String>,
+    /// A step only the person can take, in the page's words: restart.
+    #[serde(default)]
+    pub needs: Option<String>,
+    /// The release it refuses, and why.
+    #[serde(default)]
+    pub refused: Option<Refused>,
+    /// When the probation ends, Unix seconds.
+    #[serde(default)]
+    pub probation_until: Option<u64>,
+    /// The sequence of the newest list it verified.
+    #[serde(default)]
+    pub list_sequence: u64,
+}
+
+/// `shown/result.json`: the updater's last result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdaterResult {
+    /// [`RECORD_FORMAT`].
+    pub format: u32,
+    /// What happened.
+    pub outcome: Outcome,
+    /// The line the page shows.
+    pub line: String,
+    /// The release before.
+    pub from: String,
+    /// The release it installed or tried.
+    pub to: String,
+    /// When, Unix seconds.
+    pub at_unix: u64,
+    /// The sequence of the list that allowed it.
+    pub list_sequence: u64,
+}
+
+/// `GET /ai/v1/update/gap`: whether a restart now is safe, and the little
+/// else the updater reads of the running service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gap {
+    /// The version that runs.
+    pub version: String,
+    /// The service's process ID.
+    pub pid: u32,
+    /// `safe`, `idle` or `busy` ([`GapKind`]).
+    pub gap: GapKind,
+    /// What holds it, in a few words, when not safe.
+    #[serde(default)]
+    pub why: Option<String>,
+    /// Each model the service serves and its engine's state.
+    #[serde(default)]
+    pub models: Vec<ModelState>,
+    /// The service's clock, Unix seconds.
+    pub now_unix: u64,
+    /// When the service started, Unix seconds.
+    pub started_unix: u64,
+}
+
+/// A model the service serves and its engine's state (`ready`, `starting`,
+/// `preparing`, `failed` and the rest of ai-engines' words).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelState {
+    /// The model's name.
+    pub model: String,
+    /// Its engine's state.
+    pub state: String,
+}
+
+/// The safe gap (`docs/updates.md`, section 7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GapKind {
+    /// No request in flight or in the last 5 minutes, nothing downloading
+    /// or starting.
+    Safe,
+    /// Nothing in flight, but a request started within the last 5 minutes.
+    Idle,
+    /// A request in flight, or a model downloading or starting.
+    Busy,
+}
+
+/// How long a request keeps the gap from being safe after it starts.
+pub const QUIET_SECS: u64 = 5 * 60;
+
+/// The longest a normal release waits for a safe gap before it takes an
+/// idle one.
+pub const GAP_PATIENCE_SECS: u64 = 24 * 3600;
+
+/// Whether `now` (Unix seconds) is in the 6529 validator's vote window,
+/// 23:00 to 01:30 UTC, when nothing downloads or installs: 6529 AI often
+/// runs beside a validator.
+pub fn in_vote_window(now: u64) -> bool {
+    let s = now % 86_400;
+    !(3600 + 30 * 60..23 * 3600).contains(&s)
+}
+
+/// The end of the vote window `now` is in, or `now` outside it.
+pub fn after_vote_window(now: u64) -> u64 {
+    if !in_vote_window(now) {
+        return now;
+    }
+    let day = now - now % 86_400;
+    let end_today = day + 3600 + 30 * 60;
+    if now < end_today {
+        end_today
+    } else {
+        end_today + 86_400
+    }
+}
+
+/// When the updater may install, by the gap's kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// Install now.
+    Now,
+    /// Wait: the gap isn't one this release may take.
+    Wait,
+    /// Wait for the vote window to end.
+    VoteWindow,
+}
+
+/// The rule of `docs/updates.md`, section 7.3: Update now installs at once;
+/// an urgent release takes an idle or safe gap; a normal release a safe
+/// gap, or an idle one once it has waited 24 hours since `ready_since`.
+/// Nothing installs in the vote window but Update now.
+pub fn when_to_install(gap: GapKind, urgent: bool, now_asked: bool, ready_since: u64, now: u64) -> When {
+    if now_asked {
+        return When::Now;
+    }
+    if in_vote_window(now) {
+        return When::VoteWindow;
+    }
+    let patient_enough = now.saturating_sub(ready_since) >= GAP_PATIENCE_SECS;
+    match gap {
+        GapKind::Safe => When::Now,
+        GapKind::Idle if urgent || patient_enough => When::Now,
+        _ => When::Wait,
+    }
+}
+
+/// The download's wait after the service first holds a list that offers a
+/// release: 30 minutes to 12 hours, or up to 30 minutes for an urgent one.
+/// `pick` is a random number; the time is kept on disk.
+pub fn download_at(first_seen: u64, urgent: bool, pick: u64) -> u64 {
+    let (lo, hi) = if urgent { (0, 30 * 60) } else { (30 * 60, 12 * 3600) };
+    let at = first_seen + lo + pick % (hi - lo + 1);
+    after_vote_window(at)
+}
+
+/// A list published more than this long ago installs nothing.
+pub const FRESH_SECS: u64 = 30 * 86_400;
+
+/// A list published more than this long ago never says "You're on the
+/// newest release."
+pub const STALE_SECS: u64 = 90 * 86_400;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 20_774 * 86_400;
+
+    #[test]
+    fn each_install_has_its_file() {
+        let v = "0.1.0-rc.3";
+        assert_eq!(file_name(Install::Windows, None, v).unwrap(), "6529-ai-0.1.0-rc.3-windows-x64-setup.exe");
+        assert_eq!(file_name(Install::Mac, None, v).unwrap(), "6529-ai-0.1.0-rc.3-macos-arm64.dmg");
+        assert_eq!(file_name(Install::Deb, Some(DebPackage::CpuAmd64), v).unwrap(), "6529-ai_0.1.0-rc.3_amd64.deb");
+        assert_eq!(
+            file_name(Install::Deb, Some(DebPackage::CudaAmd64), v).unwrap(),
+            "6529-ai-cuda_0.1.0-rc.3_amd64.deb"
+        );
+        assert_eq!(file_name(Install::Deb, Some(DebPackage::CpuArm64), v).unwrap(), "6529-ai_0.1.0-rc.3_arm64.deb");
+        assert_eq!(
+            file_name(Install::Deb, Some(DebPackage::CudaArm64), v).unwrap(),
+            "6529-ai-cuda_0.1.0-rc.3_arm64.deb"
+        );
+        assert_eq!(file_name(Install::Deb, None, v), None);
+    }
+
+    /// Each pair of an installed flavor and another flavor's `.deb`: the
+    /// install finds its own flavor in dpkg's records, names its own file
+    /// alone, and refuses every other flavor's package.
+    #[test]
+    fn each_deb_flavor_updates_from_its_own_package_alone() {
+        let v = "0.1.0-rc.4";
+        let control =
+            |p: DebPackage| format!("Package: {}\nVersion: 0.1.0~rc.4\nArchitecture: {}\n", p.package(), p.arch());
+        let root = std::env::temp_dir().join(format!("ai-releases-deb-{}", std::process::id()));
+        for mine in DebPackage::ALL {
+            let arm64 = mine.arch() == "arm64";
+            for record in [format!("{}.list", mine.package()), format!("{}:{}.list", mine.package(), mine.arch())] {
+                let info = root.join("info");
+                let _ = std::fs::remove_dir_all(&info);
+                std::fs::create_dir_all(&info).unwrap();
+                assert_eq!(DebPackage::installed(&info, arm64), None, "no record: a .tar.gz install");
+                std::fs::write(info.join(&record), "").unwrap();
+                assert_eq!(DebPackage::installed(&info, arm64), Some(mine), "{record}");
+            }
+            assert_eq!(DebPackage::of(mine.package() == "6529-ai-cuda", arm64), mine);
+            let my_file = file_name(Install::Deb, Some(mine), v).unwrap();
+            for other in DebPackage::ALL {
+                let other_file = file_name(Install::Deb, Some(other), v).unwrap();
+                let checked = mine.check_control(&control(other), v);
+                if other == mine {
+                    assert_eq!(other_file, my_file);
+                    assert_eq!(checked, Ok(()));
+                } else {
+                    assert_ne!(other_file, my_file, "{mine:?} must not take {other_file}");
+                    let e = checked.expect_err("another flavor's package is refused");
+                    assert!(e.contains(&format!("not {} 0.1.0~rc.4 for {}", mine.package(), mine.arch())), "{e}");
+                }
+            }
+            assert!(mine.check_control(&control(mine).replace("0.1.0~rc.4", "0.1.0~rc.3"), v).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_vote_window_is_23_to_01_30_utc() {
+        assert!(!in_vote_window(DAY + 22 * 3600 + 3599));
+        assert!(in_vote_window(DAY + 23 * 3600));
+        assert!(in_vote_window(DAY));
+        assert!(in_vote_window(DAY + 3600 + 1799));
+        assert!(!in_vote_window(DAY + 3600 + 1800));
+        assert_eq!(after_vote_window(DAY + 23 * 3600 + 5), DAY + 86_400 + 5400);
+        assert_eq!(after_vote_window(DAY + 60), DAY + 5400);
+        assert_eq!(after_vote_window(DAY + 12 * 3600), DAY + 12 * 3600);
+    }
+
+    #[test]
+    fn the_gap_decides_when_to_install() {
+        let noon = DAY + 12 * 3600;
+        assert_eq!(when_to_install(GapKind::Safe, false, false, noon, noon), When::Now);
+        assert_eq!(when_to_install(GapKind::Idle, false, false, noon, noon), When::Wait);
+        assert_eq!(when_to_install(GapKind::Idle, false, false, noon - GAP_PATIENCE_SECS, noon), When::Now);
+        assert_eq!(when_to_install(GapKind::Busy, false, false, noon - 2 * GAP_PATIENCE_SECS, noon), When::Wait);
+        assert_eq!(when_to_install(GapKind::Idle, true, false, noon, noon), When::Now);
+        assert_eq!(when_to_install(GapKind::Busy, true, false, noon, noon), When::Wait);
+        assert_eq!(when_to_install(GapKind::Busy, false, true, noon, noon), When::Now);
+        let late = DAY + 23 * 3600 + 60;
+        assert_eq!(when_to_install(GapKind::Safe, true, false, late, late), When::VoteWindow);
+        assert_eq!(when_to_install(GapKind::Busy, false, true, late, late), When::Now);
+    }
+
+    #[test]
+    fn the_download_waits_half_an_hour_to_twelve_hours() {
+        let t = DAY + 6 * 3600;
+        assert_eq!(download_at(t, false, 0), t + 1800);
+        assert_eq!(download_at(t, false, 12 * 3600 - 1800), t + 12 * 3600);
+        assert_eq!(download_at(t, true, 0), t);
+        assert_eq!(download_at(t, true, 1800), t + 1800);
+        for pick in [1, 999, 123_456_789, u64::MAX] {
+            let at = download_at(t, false, pick);
+            assert!((t + 1800..=t + 12 * 3600).contains(&at), "{pick}");
+        }
+        // A time in the vote window moves to its end.
+        let evening = DAY + 22 * 3600 + 59 * 60;
+        assert_eq!(download_at(evening, false, 0), DAY + 86_400 + 5400);
+    }
+
+    #[test]
+    fn the_page_wins_over_the_config() {
+        assert_eq!(in_force(true, true, Settings::default()), (true, true));
+        assert_eq!(in_force(true, true, Settings { check: None, auto: Some(false) }), (true, false));
+        assert_eq!(in_force(false, false, Settings { check: Some(true), auto: Some(true) }), (true, true));
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn records_read_back() {
+        let r = Ready {
+            format: 1,
+            version: "0.1.0-rc.3.1".into(),
+            name: "x.deb".into(),
+            size: 9,
+            sha256: "00".repeat(32),
+            now: false,
+            now_at: 0,
+        };
+        let back: Ready = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+        let g: Gap = serde_json::from_str(
+            r#"{"version":"0.1.0-rc.3","pid":7,"gap":"idle","models":[{"model":"m","state":"ready"}],"now_unix":1,"started_unix":0,"later":true}"#,
+        )
+        .unwrap();
+        assert_eq!(g.gap, GapKind::Idle);
+        assert_eq!(serde_json::to_string(&Outcome::RolledBack).unwrap(), "\"ROLLED_BACK\"");
+    }
+}

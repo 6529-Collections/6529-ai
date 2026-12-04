@@ -1,0 +1,27 @@
+# What pins/ipfs.tsv lacks for whisper-large-v3-turbo: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "whisper-large-v3-turbo"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "GGML"
+quantization = "Q5_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggerganov/whisper.cpp"
+revision = "5359861c739e955e79d9a303bcbc70fb988958b1"
+
+[runtime]
+engine = "whisper.cpp"
+
+[[file]]
+path = "ggml-large-v3-turbo-q5_0.bin"
+role = "weights"
+engine_role = "model"

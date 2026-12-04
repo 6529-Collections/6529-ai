@@ -1,0 +1,15 @@
+name: Writing
+
+# 6529 Writer checks the lines a pull request changes, with the voices
+# and rules in .6529-writer.json. A strict hit fails this job and shows
+# as an error on its line. A flagged hit shows as a warning.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  writing:
+    uses: 6529-Collections/6529-writer/.github/workflows/writing.yml@cdf144d43dd35fa4be8c430338a9e923dc855efb # v0.10.0

@@ -1,0 +1,33 @@
+# What pins/ipfs.tsv lacks for illustrious-xl-v2.0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Illustrious-XL-v2.0"
+publisher = "Onoma AI"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "CreativeML-OpenRAIL-M"
+class = "conditional"
+conditions = [0, 1, 13]
+summary = "Every copy carries the license. Its use restrictions bind every user, and an agreement with a user must include them."
+
+[source]
+host = "huggingface.co"
+repo = "OnomaAIResearch/Illustrious-XL-v2.0"
+revision = "69459c1fe6f46db41ab31e6114f05acc0e06bcaa"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "Illustrious-XL-v2.0.safetensors"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "015f982cc80a5e9be33b686f0deb1f054414b43a"

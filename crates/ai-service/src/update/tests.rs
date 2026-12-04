@@ -1,0 +1,553 @@
+//! The release check's rules, against a stand-in server on 127.0.0.1.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use ai_releases::feed::{Release, ReleaseFile};
+use ai_releases::{Feed, SigFile};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::*;
+
+const SECRET: [u8; 32] = [0x65; 32];
+
+fn test_key() -> [u8; 65] {
+    ai_keys::ecdsa::public_key_of_secret(&SECRET).unwrap()
+}
+
+static TEST_KEYS: std::sync::OnceLock<[[u8; 65]; 1]> = std::sync::OnceLock::new();
+
+fn sign(secret: &[u8; 32], json: &[u8]) -> Vec<u8> {
+    let sig = ai_keys::ecdsa::sign_prehash(secret, &ai_releases::digest(json)).unwrap();
+    SigFile::new(&ai_keys::ecdsa::address_of_secret(secret).unwrap().to_string(), &sig).to_bytes()
+}
+
+fn feed(seq: u64, newest: &str, file: (&str, &[u8])) -> Feed {
+    let rel = |v: &str, files: Vec<ReleaseFile>| Release {
+        version: v.into(),
+        channel: "test".into(),
+        severity: None,
+        reason: None,
+        date: "2026-11-17".into(),
+        commit: "a".repeat(40),
+        software_id: format!("0x{}", ai_releases::sha256_hex(v.as_bytes())),
+        notes: "Notes.".into(),
+        notes_url: None,
+        files,
+    };
+    let mut releases = vec![rel(
+        newest,
+        vec![ReleaseFile { name: file.0.into(), size: file.1.len() as u64, sha256: ai_releases::sha256_hex(file.1) }],
+    )];
+    if newest != env!("CARGO_PKG_VERSION") {
+        releases.push(rel(
+            env!("CARGO_PKG_VERSION"),
+            vec![ReleaseFile { name: "x".into(), size: 1, sha256: "0".repeat(64) }],
+        ));
+    }
+    Feed {
+        format: 1,
+        sequence: seq,
+        published: ai_releases::time::format_utc(now_unix() - 60),
+        download_page: None,
+        min_supported: None,
+        deadline: None,
+        deadline_reason: None,
+        unsafe_versions: vec![],
+        releases,
+    }
+}
+
+/// One answer of the stand-in: status, headers, body.
+#[derive(Clone)]
+struct Canned {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    /// Bytes sent before the connection is dropped, for a broken download.
+    cut_at: Option<usize>,
+}
+
+#[derive(Clone, Default)]
+struct Server {
+    routes: Arc<Mutex<HashMap<String, Vec<Canned>>>>,
+    hits: Arc<AtomicUsize>,
+    ranges: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Server {
+    /// Answers `path` with these, in turn; the last one stays.
+    fn set(&self, path: &str, answers: Vec<Canned>) {
+        self.routes.lock().unwrap().insert(path.to_string(), answers);
+    }
+
+    async fn start(&self) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = self.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let me = me.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let mut got = Vec::new();
+                    loop {
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                        if got.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&got).to_string();
+                    let path =
+                        head.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+                    let range = head
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("range:"))
+                        .map(|l| l[6..].trim().to_string());
+                    me.hits.fetch_add(1, Ordering::SeqCst);
+                    me.ranges.lock().unwrap().push(range.clone());
+                    let answer = {
+                        let mut routes = me.routes.lock().unwrap();
+                        match routes.get_mut(&path) {
+                            Some(v) if v.len() > 1 => Some(v.remove(0)),
+                            Some(v) => v.first().cloned(),
+                            None => None,
+                        }
+                    };
+                    let mut a =
+                        answer.unwrap_or(Canned { status: 404, headers: vec![], body: b"no".to_vec(), cut_at: None });
+                    let from = range
+                        .as_deref()
+                        .and_then(|r| r.strip_prefix("bytes="))
+                        .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok());
+                    if let (Some(from), 200) = (from, a.status) {
+                        let total = a.body.len();
+                        a.body = a.body[from.min(total)..].to_vec();
+                        a.status = 206;
+                        a.headers.push((
+                            "Content-Range".into(),
+                            format!("bytes {from}-{}/{total}", total.saturating_sub(1)),
+                        ));
+                    }
+                    let mut out =
+                        format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", a.status, a.body.len());
+                    for (k, v) in &a.headers {
+                        out.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    out.push_str("\r\n");
+                    let _ = sock.write_all(out.as_bytes()).await;
+                    let body = match a.cut_at {
+                        Some(n) => &a.body[..n.min(a.body.len())],
+                        None => &a.body[..],
+                    };
+                    let _ = sock.write_all(body).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+}
+
+fn ok(body: &[u8], pair: Option<&str>) -> Canned {
+    Canned {
+        status: 200,
+        headers: pair.map(|p| vec![("X-Release-List-Pair".to_string(), p.to_string())]).unwrap_or_default(),
+        body: body.to_vec(),
+        cut_at: None,
+    }
+}
+
+fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
+    let cfg = UpdateConfig { url: format!("http://127.0.0.1:{port}/ai/releases.json"), ..UpdateConfig::default() };
+    let engines = ai_engines::Engines::new(ai_engines::SupervisorOptions::default()).unwrap();
+    let u = Updates {
+        data: dir.to_path_buf(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        cfg,
+        here,
+        client: http::Client::new(http::Route::LocalPlain).unwrap(),
+        engines,
+        keys: TEST_KEYS.get_or_init(|| [test_key()]),
+        started: now_unix(),
+        started_mono: Instant::now(),
+        st: Mutex::new(State {
+            held: None,
+            checked: None,
+            error: None,
+            failures: 0,
+            next_check: 0,
+            settings: Settings::default(),
+            auto: None,
+            dl: Dl::Idle,
+            way_back: Dl::Idle,
+            seen: SeenRecord::default(),
+            notes: BTreeMap::new(),
+            now_asked: false,
+            stop_gen: 0,
+        }),
+        wake: Notify::new(),
+    };
+    Arc::new(u)
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("ai-update-{name}-{}-{}", std::process::id(), random_u64() % 100_000));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn checks_come_hourly_and_sooner_after_a_failure() {
+    let now = 1_795_000_123;
+    let next = next_hour_slot(now, 7);
+    assert_eq!(next, now - now % 3600 + 3600 + 7);
+    for f in 1..=3 {
+        let t = next_after_failure(now, f, 12_345);
+        assert!((now + 300..=now + 900).contains(&t), "{f}");
+    }
+    assert_eq!(next_after_failure(now, 4, 9), next_hour_slot(now, 9));
+}
+
+#[test]
+fn the_config_refuses_plain_http_and_odd_channels() {
+    assert!(UpdateConfig::default().check().is_ok());
+    let bad = UpdateConfig { url: "http://6529.io/ai/releases.json".into(), ..UpdateConfig::default() };
+    assert!(bad.check().is_err());
+    let e2e = UpdateConfig { channel: Some("e2e".into()), ..UpdateConfig::default() };
+    assert!(e2e.check().is_err(), "a channel is lowercase letters");
+    let e2e = UpdateConfig { channel: Some("endtoend".into()), ..UpdateConfig::default() };
+    assert!(e2e.check().is_ok());
+}
+
+#[tokio::test]
+async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
+    let server = Server::default();
+    let port = server.start().await;
+    let dir = tmp("check");
+    let u = updates(port, &dir, Here::default());
+    let json = feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let sig = sign(&SECRET, &json);
+    server.set("/ai/releases.json", vec![ok(&json, Some("p1"))]);
+    server.set("/ai/releases.json.sig", vec![ok(&sig, Some("p1"))]);
+    u.check_once().await.unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
+    let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
+    assert_eq!(ai_releases::Held::from_envelope(&kept, &[test_key()]).unwrap().feed.sequence, 100);
+
+    // A lower sequence: refused, the held list stays.
+    let old = feed(99, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    server.set("/ai/releases.json", vec![ok(&old, None)]);
+    server.set("/ai/releases.json.sig", vec![ok(&sign(&SECRET, &old), None)]);
+    let e = u.check_once().await.unwrap_err();
+    assert!(e.contains("older than the one 6529 AI holds"), "{e}");
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
+
+    // A bad signature, and a key 6529 AI doesn't trust.
+    let newer = feed(101, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    server.set("/ai/releases.json", vec![ok(&newer, None)]);
+    server.set("/ai/releases.json.sig", vec![ok(&sig, None)]);
+    assert!(u.check_once().await.unwrap_err().contains("its signature is not 6529's"));
+    server.set("/ai/releases.json.sig", vec![ok(&sign(&[0x77; 32], &newer), None)]);
+    assert!(u.check_once().await.unwrap_err().contains("a key this release does not know"));
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
+    // The service keeps the list it held across a restart.
+    let again = updates(port, &dir, Here::default());
+    again.load_held();
+    assert_eq!(again.lock().held.as_ref().unwrap().feed.sequence, 100);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_mixed_pair_is_fetched_again_and_never_refused() {
+    let server = Server::default();
+    let port = server.start().await;
+    let dir = tmp("pair");
+    let u = updates(port, &dir, Here::default());
+    let json = feed(200, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let sig = sign(&SECRET, &json);
+    // The first pair came from two publishes; the second is whole.
+    server.set("/ai/releases.json", vec![ok(&json, Some("new")), ok(&json, Some("new"))]);
+    server.set("/ai/releases.json.sig", vec![ok(b"{\"old\":1}", Some("old")), ok(&sig, Some("new"))]);
+    u.check_once().await.unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 200);
+    // Mixed three times: "being published", with no refusal.
+    server.set("/ai/releases.json", vec![ok(&json, Some("a"))]);
+    server.set("/ai/releases.json.sig", vec![ok(&sig, Some("b"))]);
+    let e = u.check_once().await.unwrap_err();
+    assert!(e.contains("being published"), "{e}");
+    // Too large: refused before reading on.
+    server.set("/ai/releases.json", vec![ok(&vec![b' '; ai_releases::MAX_FEED_BYTES + 1], None)]);
+    assert!(u.check_once().await.unwrap_err().contains("larger than"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_download_resumes_and_is_kept_only_when_it_matches() {
+    let server = Server::default();
+    let port = server.start().await;
+    let dir = tmp("download");
+    let here = Here {
+        install: Some(ai_releases::records::Install::Windows),
+        deb: None,
+        blocked: None,
+        updater_dir: Some(dir.join("updater")),
+    };
+    let u = updates(port, &dir, here);
+    let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let name = "6529-ai-9.9.9-windows-x64-setup.exe";
+    let json = feed(300, "9.9.9", (name, &body)).canonical();
+    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    let (t, urgent) = u.target().unwrap();
+    assert_eq!((t.name.as_str(), urgent), (name, false));
+    // The first answer breaks off; the second resumes with a range.
+    let path = format!("/ai/download/9.9.9/{name}");
+    server.set(
+        &path,
+        vec![Canned { status: 200, headers: vec![], body: body.clone(), cut_at: Some(70_000) }, ok(&body, None)],
+    );
+    u.start_download(t.clone(), download::Purpose::Update);
+    for _ in 0..200 {
+        if matches!(u.dl_view(), Dl::Ready { .. } | Dl::Failed { .. }) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(u.dl_view(), Dl::Ready { version: "9.9.9".into() });
+    let ranges = server.ranges.lock().unwrap().clone();
+    assert!(
+        ranges.iter().any(|r| r.as_deref().is_some_and(|r| r.starts_with("bytes=") && r != "bytes=0-")),
+        "{ranges:?}"
+    );
+    let ready: ai_releases::records::Ready = store::read_json(&store::ready_path(&dir)).unwrap();
+    assert_eq!((ready.name.as_str(), ready.size, ready.now), (name, body.len() as u64, false));
+    assert_eq!(std::fs::read(store::download_dir(&dir).join(name)).unwrap(), body);
+    // Ready: the next rounds neither read the file again nor fetch it.
+    let hits = server.hits.load(Ordering::SeqCst);
+    let mut marked = body.clone();
+    marked[0] ^= 1;
+    std::fs::write(store::download_dir(&dir).join(name), &marked).unwrap();
+    u.start_download(t.clone(), download::Purpose::Update);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(u.dl_view(), Dl::Ready { version: "9.9.9".into() });
+    assert_eq!(server.hits.load(Ordering::SeqCst), hits);
+    assert_eq!(std::fs::read(store::download_dir(&dir).join(name)).unwrap(), marked);
+    std::fs::write(store::download_dir(&dir).join(name), &body).unwrap();
+
+    // A file that doesn't match the list twice is removed, and fails.
+    let dir2 = tmp("download-bad");
+    let u2 = updates(port, &dir2, Here { updater_dir: None, ..u.here.clone() });
+    u2.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    let mut wrong = body.clone();
+    wrong[5] ^= 1;
+    server.set(&path, vec![ok(&wrong, None)]);
+    u2.start_download(t, download::Purpose::Update);
+    for _ in 0..200 {
+        if matches!(u2.dl_view(), Dl::Ready { .. } | Dl::Failed { .. }) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    match u2.dl_view() {
+        Dl::Failed { why, .. } => assert!(why.contains("didn't match the list twice"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!store::download_dir(&dir2).join(name).exists());
+    assert!(!store::ready_path(&dir2).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[tokio::test]
+async fn a_list_naming_another_file_counts_the_failures_again() {
+    let dir = tmp("refile");
+    let here =
+        Here { install: Some(ai_releases::records::Install::Windows), deb: None, blocked: None, updater_dir: None };
+    let u = updates(1, &dir, here);
+    let name = "6529-ai-9.9.9-windows-x64-setup.exe";
+    let hold = |seq: u64, body: &[u8]| {
+        let json = feed(seq, "9.9.9", (name, body)).canonical();
+        u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    };
+    hold(400, b"one");
+    let later = now_unix() + 86_400;
+    u.lock().auto = Some(AutoRecord {
+        version: "9.9.9".into(),
+        sha256: ai_releases::sha256_hex(b"one"),
+        first_seen: 1,
+        download_at: later,
+        failures: 2,
+        retry_at: later,
+        failed: Some("6529-ai-9.9.9-windows-x64-setup.exe didn't match the list twice".into()),
+    });
+    // The same file: the failure stands, and nothing downloads.
+    u.auto_tick();
+    assert!(u.lock().auto.as_ref().unwrap().failed.is_some());
+    assert_eq!(u.dl_view(), Dl::Idle);
+    // A list naming another file for 9.9.9: its download may come.
+    hold(401, b"two");
+    u.auto_tick();
+    let r = u.lock().auto.clone().unwrap();
+    assert_eq!((r.failed, r.failures, r.retry_at), (None, 0, 0));
+    assert_eq!(r.sha256, ai_releases::sha256_hex(b"two"));
+    assert_eq!(r.download_at, later, "the wait drawn before stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_releases_own_file_comes_only_while_it_is_the_newest() {
+    let server = Server::default();
+    let port = server.start().await;
+    let windows =
+        || Here { install: Some(ai_releases::records::Install::Windows), deb: None, blocked: None, updater_dir: None };
+    let v = env!("CARGO_PKG_VERSION");
+    let name = format!("6529-ai-{v}-windows-x64-setup.exe");
+    let body: Vec<u8> = (0..50_000u32).map(|i| (i % 253) as u8).collect();
+    server.set(&format!("/ai/download/{v}/{name}"), vec![ok(&body, None)]);
+    let noon = ai_releases::time::parse_utc("2026-11-17T12:00:00Z").unwrap();
+    let plan_of = |dir: &std::path::Path| store::read_json::<store::WayBackPlan>(&store::way_back_plan_path(dir));
+    let hold = |u: &Arc<Updates>, json: Vec<u8>| {
+        u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    };
+    // The newest in the list held: a time within 6 hours, then the download.
+    let dir = tmp("wayback-newest");
+    let u = updates(port, &dir, windows());
+    hold(&u, feed(600, v, (&name, &body)).canonical());
+    u.way_back_tick(noon);
+    let plan = plan_of(&dir).unwrap();
+    assert_eq!((plan.version.as_str(), plan.sha256.clone()), (v, ai_releases::sha256_hex(&body)));
+    assert!((noon..=noon + WAY_BACK_SPREAD_SECS).contains(&plan.at), "{plan:?}");
+    let at = noon + 100;
+    store::write_json(&store::way_back_plan_path(&dir), &store::WayBackPlan { at, ..plan }).unwrap();
+    u.way_back_tick(at - 1);
+    assert_eq!(server.hits.load(Ordering::SeqCst), 0, "not before its time");
+    u.way_back_tick(at);
+    for _ in 0..200 {
+        if store::way_back_dir(&dir).join("way-back.json").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read(store::way_back_dir(&dir).join(&name)).unwrap(), body);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A newer release listed before its time: the file never comes, so the
+    // updater has no way back to this release.
+    let dir = tmp("wayback-overtaken");
+    let hits = server.hits.load(Ordering::SeqCst);
+    let u = updates(port, &dir, windows());
+    hold(&u, feed(700, v, (&name, &body)).canonical());
+    u.way_back_tick(noon);
+    let plan = plan_of(&dir).unwrap();
+    let mut newer = feed(701, "9.9.9", ("6529-ai-9.9.9-windows-x64-setup.exe", b"new"));
+    newer.releases[1].files =
+        vec![ReleaseFile { name: name.clone(), size: body.len() as u64, sha256: ai_releases::sha256_hex(&body) }];
+    hold(&u, newer.canonical());
+    u.way_back_tick(plan.at + WAY_BACK_SPREAD_SECS);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(server.hits.load(Ordering::SeqCst), hits);
+    assert!(!store::way_back_dir(&dir).join("way-back.json").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_download_of_another_file_is_not_ready() {
+    let dir = tmp("ready-other");
+    let here =
+        Here { install: Some(ai_releases::records::Install::Windows), deb: None, blocked: None, updater_dir: None };
+    let u = updates(1, &dir, here);
+    let name = "6529-ai-9.9.9-windows-x64-setup.exe";
+    let json = feed(800, "9.9.9", (name, b"signed")).canonical();
+    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    let mut ready = ai_releases::records::Ready {
+        format: 1,
+        version: "9.9.9".into(),
+        name: name.into(),
+        size: 8,
+        sha256: ai_releases::sha256_hex(b"unsigned"),
+        now: false,
+        now_at: 0,
+    };
+    // Kept from a list that named another file for 9.9.9.
+    store::write_json(&store::ready_path(&dir), &ready).unwrap();
+    let v = view::compose(&u);
+    assert!(!v.headline.contains("ready to install"), "{}", v.headline);
+    // The file the list names: ready.
+    ready.size = 6;
+    ready.sha256 = ai_releases::sha256_hex(b"signed");
+    store::write_json(&store::ready_path(&dir), &ready).unwrap();
+    let v = view::compose(&u);
+    assert!(v.headline.starts_with("9.9.9 is ready to install."), "{}", v.headline);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_download_no_longer_to_install_is_removed() {
+    let dir = tmp("leftover");
+    let here =
+        Here { install: Some(ai_releases::records::Install::Windows), deb: None, blocked: None, updater_dir: None };
+    let u = updates(1, &dir, here);
+    let name = "6529-ai-9.9.9-windows-x64-setup.exe";
+    let ready = ai_releases::records::Ready {
+        format: 1,
+        version: "9.9.9".into(),
+        name: name.into(),
+        size: 3,
+        sha256: ai_releases::sha256_hex(b"one"),
+        now: false,
+        now_at: 0,
+    };
+    std::fs::create_dir_all(store::download_dir(&dir)).unwrap();
+    std::fs::write(store::download_dir(&dir).join(name), b"one").unwrap();
+    store::write_json(&store::ready_path(&dir), &ready).unwrap();
+    // No list held yet, as at a start: the download stays.
+    u.auto_tick();
+    assert!(store::ready_path(&dir).exists());
+    // A list that no longer offers 9.9.9: it goes.
+    let json = feed(500, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    u.auto_tick();
+    assert!(!store::ready_path(&dir).exists());
+    assert!(!store::download_dir(&dir).join(name).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_gap_follows_the_requests_in_flight() {
+    let dir = tmp("gap");
+    let u = updates(1, &dir, Here::default());
+    assert_eq!(u.gap_now().gap, GapKind::Safe);
+    let a = u.engines.activity();
+    let g = a.begin();
+    let gap = u.gap_now();
+    assert_eq!((gap.gap, gap.version.as_str()), (GapKind::Busy, env!("CARGO_PKG_VERSION")));
+    drop(g);
+    assert_eq!(u.gap_now().gap, GapKind::Idle, "a request started within 5 minutes");
+    let _ = a.begin_at(now_unix() - 301);
+    assert_eq!(u.gap_now().gap, GapKind::Idle, "the latest start counts");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_switches_persist_and_turning_auto_off_stops_a_download() {
+    let dir = tmp("switch");
+    let u = updates(1, &dir, Here::default());
+    assert_eq!(u.switches(), (true, true));
+    u.set(None, Some(false)).unwrap();
+    assert_eq!(u.switches(), (true, false));
+    let kept: Settings = store::read_json(&store::settings_path(&dir)).unwrap();
+    assert_eq!(kept.auto, Some(false));
+    {
+        let mut st = u.lock();
+        st.dl = Dl::Downloading { version: "v".into(), done: 1, size: 2, rate: 0, eta_unix: None };
+    }
+    let gen = u.lock().stop_gen;
+    u.stop_downloads("test");
+    assert_eq!(u.lock().stop_gen, gen + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

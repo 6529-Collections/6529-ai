@@ -1,0 +1,18 @@
+{
+  "id": "work-1",
+  "kind": "work",
+  "image": {
+    "digest": "sha256:4f1c2ddc0a6a1d3a7b1f0c8a9e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b",
+    "path": "/var/lib/6529-ai/host/images/4f1c2ddc/rootfs"
+  },
+  "process": {
+    "argv": ["codex", "exec", "--full-auto", "fix the failing test"],
+    "env": { "RUST_LOG": "info" }
+  },
+  "limits": {
+    "cpu_millis": 1500,
+    "memory_bytes": 4294967296,
+    "disk_bytes": 2147483648,
+    "pids": 512
+  }
+}

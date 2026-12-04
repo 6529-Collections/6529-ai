@@ -1,0 +1,39 @@
+# What pins/ipfs.tsv lacks for nuextract3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NuExtract3"
+publisher = "NuMind"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "numind/NuExtract3-GGUF"
+revision = "28a1aae6288c5d50bdf999ca2e572240966d669b"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "NuExtract3-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-NuExtract3-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "1d5180a42f1c3383ba7c7bd0a50f0837ef0168df"

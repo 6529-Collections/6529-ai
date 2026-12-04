@@ -1,0 +1,32 @@
+[package]
+name = "ai-engines"
+description = "Starts and watches the inference engines as separate programs on loopback ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ai-models = { path = "../ai-models" }
+ai-types.workspace = true
+getrandom = "=0.4.3"
+log = "=0.4.35"
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-manual-roots"] }
+serde.workspace = true
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+ts-rs = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.31.3", default-features = false, features = ["signal"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }

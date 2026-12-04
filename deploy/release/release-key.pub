@@ -1,0 +1,6 @@
+# 6529 AI's release-list key: ECDSA on secp256k1, in AWS KMS
+# (ECC_SECG_P256K1) in 6529's release-signing account. It signs 6529 AI's
+# release list and nothing else. Only one role can sign with it. Made on
+# 21 November 2026.
+secp256k1 048b71bed9cd1409faf90ad0260ebd633cc7563098137786f2fc52dbc1458943a21e4089dca6bcb31f55f2389e1393f828f6bb2ad0d24e7096b2832397af54ce27
+address 0xe8FA289405f8Bd4227aec6256cCD412aE9d0a37B

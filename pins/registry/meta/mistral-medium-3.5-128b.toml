@@ -1,0 +1,62 @@
+# What pins/ipfs.tsv lacks for mistral-medium-3.5-128b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Mistral-Medium-3.5-128B"
+cid_profile = 2
+architecture = "mistral3"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+name = "Modified MIT License"
+class = "conditional"
+conditions = [0, 5]
+summary = "Every copy carries the license and its attribution notice. A provider whose company, or employer, had more than 20 million US dollars of revenue in the previous month has no rights under the license."
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "month"
+scope = "any use"
+consequence = "no rights"
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Mistral-Medium-3.5-128B-GGUF"
+revision = "c8f5b1477e1b22cd2d819157d450f001f7047298"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Q4_K_M__Mistral-Medium-3.5-128B-Q4_K_M-00001-of-00003.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "Q4_K_M/Mistral-Medium-3.5-128B-Q4_K_M-00001-of-00003.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Medium-3.5-128B-Q4_K_M-00002-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Medium-3.5-128B-Q4_K_M-00002-of-00003.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Medium-3.5-128B-Q4_K_M-00003-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Medium-3.5-128B-Q4_K_M-00003-of-00003.gguf"
+
+[[file]]
+path = "mmproj-F16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "mistralai/Mistral-Medium-3.5-128B"
+source_revision = "22b2b868a15677cfa6061277ed2f653d1349a9ab"
+git_sha1 = "84f5934373961902a63503ab5563636a2d9e2c05"

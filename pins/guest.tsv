@@ -1,0 +1,14 @@
+name	release	url	sha256	bytes	license	status	cid
+linux	6.18.63	https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.63.tar.xz	81764a545072d160748beff4d9de2e7d95aa9f16e8261110288f067a2cc61d71	155385176	GPL-2.0-only	checked	-
+kernel-config	v1.18.0	https://raw.githubusercontent.com/firecracker-microvm/firecracker/v1.18.0/resources/guest_configs/microvm-kernel-ci-x86_64-6.18.config	ba22401a0c7292a4c024ebcd10a562d4a1f1bfd2faed671406d3b159c0cf5215	97971	Apache-2.0	recorded	-
+kernel-config-arm64	v1.18.0	https://raw.githubusercontent.com/firecracker-microvm/firecracker/v1.18.0/resources/guest_configs/microvm-kernel-ci-aarch64-6.18.config	35cce8e8b754a84523ca20dc068fc3f8f03a15523be36a8623bad54e11972e2a	98096	Apache-2.0	recorded	-
+debian	trixie	https://snapshot.debian.org/archive/debian/20261110T000000Z/dists/trixie/InRelease	0584fba32e13e0ab8285fb16c27adea1ec03a73669c18702821094fd6ca86675	140421	-	recorded	-
+debian-security	trixie	https://snapshot.debian.org/archive/debian-security/20261110T000000Z/dists/trixie-security/InRelease	8cfb86ff1190b904539e1c8c2069e9b373ec8add28f59cdab7f4839edb0cb5b6	43409	-	recorded	-
+vmlinux	6.18.63	-	37574689ffd5d456f5cf12b0d05ce469e683ef52b8fa7bb6f6a5b791834a9cf4	27788648	GPL-2.0-only	built	-
+rootfs.ext4	trixie	-	9d820b758db3f031be4cb0e575caa217ba2178a472d7782a5725e5c135b9051d	430964736	per package, see manifest.txt	built	-
+Image-arm64	6.18.63	-	972034a3cd3d7221a780c9dafa81e0b4ca67afcaec71f7dec771e7c0f33fc508	18094592	GPL-2.0-only	built	-
+rootfs-arm64.ext4	trixie	-	733e12a8b14ca62a62229a2a29b84f9a18907f6e932a1a9e8e98227587562af6	465567744	per package, see manifest.txt	built	-
+6529-ai-guest-x86_64.tar.zst	6.18.63	-	c694efca6979435294d3f9ac8c76686e2ce92beead552827c23b3a85e33fa412	75263024	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeig3dl2qyhwx6jutnmrybk4uubtclructdnelgfcivwp5bl36tuh3a
+6529-ai-guest-arm64.tar.zst	6.18.63	-	87131d1f327bccc867ee94ef7feb6df66c7cbf664f638af21c254e51317a224a	74623927	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeicewjovai7n2pzjeegdpjeinh45nfmya4dublwr2ethmqhf5cbrhu
+guest-source	trixie	-	-	560991181	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeibjlwkoqsiuvox2dmaefuqibtqw54zsurzzmdbrqtcddyvt2iwhny
+guest-folder	trixie	-	-	710945099	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeibdyugjwvdx3vsufbrfn7casqevz6errqxihv4urzvm3q7xs6ij2q

@@ -1,0 +1,51 @@
+# What pins/ipfs.tsv lacks for xlm-roberta-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "xlm-roberta-base"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "FacebookAI/xlm-roberta-base"
+revision = "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "1960141250d189366dfb76630ba794a9c104ec07"
+
+[[file]]
+path = "sentencepiece.bpe.model"
+role = "tokenizer"
+git_sha1 = "db9af13bf09fd3028ca32be90d3fb66d5e470399"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "463f3414782c1c9405828c9b31bfa36dda1f45c5"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "34ddbd64a4cd3f2d9d8a9120d3662d0bf91baead"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "512a9832c9065dcb5f323b1c3b0fade85d399769"

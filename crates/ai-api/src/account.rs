@@ -1,0 +1,292 @@
+//! The account this computer serves for: its serving key, the account's
+//! authorization of it, and the drafts a wallet signs.
+//!
+//! | Route | Does |
+//! | --- | --- |
+//! | `GET /ai/v1/account` | This computer's serving key, made the first time, the network drafts name, and the authorization signed last here |
+//! | `POST /ai/v1/account/draft` | Drafts an authorization for this computer's network: `{account, keys, revoke}`. Each key is a public key or a join code |
+//! | `POST /ai/v1/account/authorization` | The wallet's signature for a draft: `{account, authVersion, signature}`. Kept when it recovers to the account |
+//! | `GET /ai/v1/account/authorization` | The authorization signed last here for this computer's network, whole: typed data, each key's proof and the signature |
+//! | `POST /ai/v1/account/join-code` | This computer's join code for `{account}`, for this computer's network |
+//!
+//! The signed authorization stays in `account/` in the data folder. While
+//! the network runs here and this computer serves on it, its provider
+//! document carries the authorization to the network; nothing else sends
+//! it anywhere.
+//!
+//! Every draft names one network ([`ApiState::grant_network`]): the one
+//! running, else the one the config names. An authorization kept here for
+//! another network, or signed before authorizations named one, shows with
+//! `forThisNetwork` false and links nothing, until the wallet signs one for
+//! this network.
+//!
+//! [`ApiState::grant_network`]: crate::ApiState::grant_network
+
+// Handlers return a response either way; see routes.rs.
+#![allow(clippy::result_large_err)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use ai_keys::grant::{self, DraftFile, DraftRequest, Fail, JoinCode, KeySpec};
+use ai_keys::serving::ServingKey;
+use ai_keys::{hex, provisional, Address};
+use ai_net::NetworkId;
+use hyper::body::Incoming;
+use hyper::{Request, Response, StatusCode};
+use serde::Deserialize;
+
+use crate::replies::{
+    AccountReply, AuthorizationReply, AuthorizedKey, DraftReply, GrantDomainReply, GrantNetworkReply, JoinCodeReply,
+};
+use crate::reply::{bad_request, error, json, Body, Reply};
+use crate::routes::{read_body, Ctx};
+
+/// The account folder and the serving key, one request at a time.
+pub struct AccountDesk {
+    data_dir: PathBuf,
+    key: Mutex<Option<Arc<ServingKey>>>,
+    /// Drafts and imports read and write the same files.
+    files: Mutex<()>,
+}
+
+impl AccountDesk {
+    pub fn new(data_dir: PathBuf) -> AccountDesk {
+        AccountDesk { data_dir, key: Mutex::new(None), files: Mutex::new(()) }
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.data_dir.join("account")
+    }
+
+    /// The serving key, made and kept the first time it is needed.
+    fn key(&self) -> Result<Arc<ServingKey>, Response<Body>> {
+        let mut k = self.key.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(k) = k.as_ref() {
+            return Ok(k.clone());
+        }
+        let made = ServingKey::load_or_create(&self.data_dir).map_err(|e| {
+            log::error!("serving key: {e}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", format!("the serving key: {e}"))
+        })?;
+        let made = Arc::new(made);
+        *k = Some(made.clone());
+        Ok(made)
+    }
+}
+
+fn desk(ctx: &Ctx) -> Result<&AccountDesk, Response<Body>> {
+    ctx.state.account.as_ref().ok_or_else(|| {
+        error(StatusCode::SERVICE_UNAVAILABLE, "no_data_folder", "this service has no data folder for the account")
+    })
+}
+
+fn fail(e: Fail) -> Response<Body> {
+    match e {
+        Fail::Usage(m) => bad_request(m),
+        Fail::Conflict(m) => error(StatusCode::CONFLICT, "conflict", m),
+        Fail::Io(m) => {
+            log::error!("account folder: {m}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", m)
+        }
+    }
+}
+
+fn address(s: &str) -> Result<Address, Response<Body>> {
+    Address::parse(s.trim()).map_err(|_| bad_request(format!("{s:?} is not a wallet address: 0x and 40 hex digits")))
+}
+
+fn keys_of(d: &DraftFile) -> Vec<AuthorizedKey> {
+    d.keys.iter().map(|k| AuthorizedKey { pubkey: k.pubkey.clone(), local: k.local }).collect()
+}
+
+fn authorization_reply(d: &DraftFile, mine: &[u8; 32], net: &NetworkId, published: bool) -> AuthorizationReply {
+    let mut keys = keys_of(d);
+    // Whether a key is this computer's, as the key file says now.
+    for (k, dk) in keys.iter_mut().zip(&d.keys) {
+        k.local = dk.public().as_ref() == Some(mine);
+    }
+    let for_this_network = d.names_network(net.id());
+    AuthorizationReply {
+        account: d.account.clone(),
+        network_id: d.network_id.to_ascii_lowercase(),
+        for_this_network,
+        auth_version: d.auth_version,
+        keys,
+        grant_hash: d.grant_hash.clone().unwrap_or_default(),
+        signed_at: d.signed_unix.unwrap_or(0),
+        published: published && for_this_network && d.lists(mine),
+    }
+}
+
+fn network_reply(net: &NetworkId) -> GrantNetworkReply {
+    GrantNetworkReply { name: net.name().to_string(), id: hex::encode0x(net.id()) }
+}
+
+/// Whether this computer serves on the network now, so that its provider
+/// document carries the authorization that lists its key.
+fn serving(ctx: &Ctx) -> bool {
+    ctx.state.network().is_some_and(|n| n.serving())
+}
+
+fn now() -> u64 {
+    u64::try_from(ai_store::now_unix()).unwrap_or(0)
+}
+
+/// `GET /ai/v1/account`.
+pub(crate) fn account(ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let key = d.key()?;
+    let mine = key.public();
+    let net = ctx.state.grant_network();
+    let shown = {
+        let _files = d.files.lock().unwrap_or_else(|p| p.into_inner());
+        grant::shown(&d.dir(), net.id())
+    };
+    let rd = provisional::registry_domain();
+    let linked = shown.as_ref().is_some_and(|a| a.names_network(net.id()) && a.lists(&mine));
+    let published = serving(ctx);
+    Ok(json(
+        StatusCode::OK,
+        &AccountReply {
+            serving_key: hex::encode0x(&mine),
+            linked,
+            authorization: shown.as_ref().map(|a| authorization_reply(a, &mine, &net, published)),
+            published: published && linked,
+            domain: GrantDomainReply {
+                name: provisional::GRANT_DOMAIN_NAME,
+                version: provisional::GRANT_DOMAIN_VERSION,
+                salt: hex::encode0x(&rd),
+            },
+            network: network_reply(&net),
+            purpose: provisional::GRANT_PURPOSE,
+            max_keys: provisional::GRANT_KEYS_MAX as u32,
+        },
+    ))
+}
+
+/// `POST /ai/v1/account/draft`.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DraftBody {
+    account: String,
+    /// Each key: a public key (`0x` and 64 hex digits) of this computer or
+    /// of the account's latest authorization here, or a join code's JSON.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    keys: Vec<String>,
+    /// An authorization with no keys: every key stops.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    revoke: bool,
+}
+
+pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let body = read_body(req, 256 << 10).await?;
+    let b: DraftBody = serde_json::from_slice(&body).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
+    let account = address(&b.account)?;
+    let mut keys = Vec::with_capacity(b.keys.len());
+    for k in &b.keys {
+        if k.trim_start().starts_with('{') {
+            keys.push(KeySpec::Code(JoinCode::parse(k).map_err(bad_request)?));
+        } else {
+            keys.push(KeySpec::Key(k.clone()));
+        }
+    }
+    let key = d.key()?;
+    let rd = provisional::registry_domain();
+    let net = ctx.state.grant_network();
+    let _files = d.files.lock().unwrap_or_else(|p| p.into_inner());
+    let (_, drafted) =
+        grant::draft(&d.dir(), &rd, net.id(), &key, &DraftRequest { account, keys, revoke: b.revoke }, now())
+            .map_err(fail)?;
+    log::info!(
+        "drafted authorization {} for {} with {} keys, for the network {}",
+        drafted.auth_version,
+        drafted.account,
+        drafted.keys.len(),
+        net.name()
+    );
+    Ok(json(
+        StatusCode::OK,
+        &DraftReply {
+            account: drafted.account.clone(),
+            network: network_reply(&net),
+            auth_version: drafted.auth_version,
+            typed_data: drafted.typed_data_text(),
+            digest: drafted.digest.clone(),
+            keys: keys_of(&drafted),
+        },
+    ))
+}
+
+/// `POST /ai/v1/account/authorization`.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SignedBody {
+    account: String,
+    auth_version: u64,
+    /// The wallet's signature: `0x` and 130 hex digits.
+    signature: String,
+}
+
+pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let body = read_body(req, 64 << 10).await?;
+    let b: SignedBody = serde_json::from_slice(&body).map_err(|e| bad_request(format!("bad signature: {e}")))?;
+    let account = address(&b.account)?;
+    let signature = grant::parse_signature(&b.signature).map_err(fail)?;
+    let key = d.key()?;
+    let rd = provisional::registry_domain();
+    let net = ctx.state.grant_network();
+    let _files = d.files.lock().unwrap_or_else(|p| p.into_inner());
+    let signed =
+        grant::import(&d.dir(), &rd, net.id(), &account, Some(b.auth_version), signature, now()).map_err(fail)?;
+    log::info!(
+        "kept authorization {} for {} ({} keys, for the network {}, grant hash {})",
+        signed.auth_version,
+        signed.account,
+        signed.keys.len(),
+        net.name(),
+        signed.grant_hash.as_deref().unwrap_or("")
+    );
+    Ok(json(StatusCode::OK, &authorization_reply(&signed, &key.public(), &net, serving(ctx))))
+}
+
+/// `GET /ai/v1/account/authorization`: the whole file, ready to publish.
+pub(crate) fn signed(ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let net = ctx.state.grant_network();
+    let _files = d.files.lock().unwrap_or_else(|p| p.into_inner());
+    match grant::latest_signed_for(&d.dir(), net.id()) {
+        Some(a) => Ok(json(StatusCode::OK, &a)),
+        None => Err(error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("no authorization is signed on this computer for the network {} yet", net.name()),
+        )),
+    }
+}
+
+/// `POST /ai/v1/account/join-code`.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct JoinCodeBody {
+    account: String,
+}
+
+pub(crate) async fn join_code(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let body = read_body(req, 4 << 10).await?;
+    let b: JoinCodeBody =
+        serde_json::from_slice(&body).map_err(|e| bad_request(format!("bad join code request: {e}")))?;
+    let account = address(&b.account)?;
+    let key = d.key()?;
+    let code = grant::join_code(&key, &provisional::registry_domain(), ctx.state.grant_network().id(), &account);
+    let text = serde_json::to_string(&code).map_err(|e| bad_request(e.to_string()))?;
+    Ok(json(StatusCode::OK, &JoinCodeReply { code: text }))
+}

@@ -1,0 +1,54 @@
+# What pins/ipfs.tsv lacks for ming-image-0.1-design: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Ming-Image-0.1-Design"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Ming-Image"
+revision = "93804ff3747517a318969c5f61b25a57daefe09f"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "ming_image_0.1_design_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "diffusion_models/ming_image_0.1_design_bf16.safetensors"
+
+[[file]]
+path = "ming_image_0.1_ling_mini_2.0_bf16.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "text_encoders/ming_image_0.1_ling_mini_2.0_bf16.safetensors"
+
+[[file]]
+path = "ming_image_vae_bf16.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "vae/ming_image_vae_bf16.safetensors"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+source_path = "mllm/tokenizer.json"
+source_repo = "inclusionAI/Ming-Image-0.1-Design"
+source_revision = "c57c49689d12ef7d4e24a170014f1dc43d3ce258"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "inclusionAI/Ming-Image-0.1-Design"
+source_revision = "c57c49689d12ef7d4e24a170014f1dc43d3ce258"
+git_sha1 = "e304dd551e088c61be4419a4c0f212228ba0139b"

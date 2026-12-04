@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for nomic-embed-text-v1.5: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "nomic-embed-text-v1.5"
+publisher = "Nomic AI"
+cid_profile = 2
+architecture = "nomic-bert"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "nomic-ai/nomic-embed-text-v1.5-GGUF"
+revision = "0188c9bf409793f810680a5a431e7b899c46104c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "nomic-embed-text-v1.5.Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nomic-ai/nomic-embed-text-v1.5"
+source_revision = "e9b6763023c676ca8431644204f50c2b100d9aab"
+git_sha1 = "ad4a073107a2b16e1c7a8b215c5a713c1fe2559c"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

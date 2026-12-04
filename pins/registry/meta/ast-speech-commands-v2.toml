@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for ast-speech-commands-v2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "ast-finetuned-speech-commands-v2"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "BSD-3-Clause"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "MIT/ast-finetuned-speech-commands-v2"
+revision = "315b0b847a3ca207e68b718503ad72066612eacd"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "157733ce76eadf4e7d3ea70c4083d013125698ce"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "c184d51970b382aee3a0ac933bf99d7c3abcc815"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "b231d385aad82ef0839f12806a50962cceecf471"

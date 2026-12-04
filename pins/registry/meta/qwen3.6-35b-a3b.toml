@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for qwen3.6-35b-a3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3.6-35B-A3B"
+cid_profile = 2
+architecture = "qwen35moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Qwen3.6-35B-A3B-GGUF"
+revision = "52f9f9b8052fb9c8b69bba4a95eda0f319ac3d2a"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3.6-35B-A3B-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3.6-35B-A3B-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3.6-35B-A3B"
+source_revision = "345d467b117d1fd5eda9b879a5988de9ae5f47a7"
+git_sha1 = "1d5180a42f1c3383ba7c7bd0a50f0837ef0168df"

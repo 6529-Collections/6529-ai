@@ -1,0 +1,33 @@
+{"model": "granite-embedding-30m-english", "engine": "llama", "base": "granite-embedding-30m-english", "prefix": "", "outtype": "bf16", "mmproj": false, "q4": false}
+{"model": "all-minilm-l6-v2", "engine": "llama", "base": "all-MiniLM-L6-v2", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "ms-marco-minilm-l6-v2", "engine": "llama", "base": "ms-marco-MiniLM-L-6-v2", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "granite-embedding-small-english-r2", "engine": "llama", "base": "granite-embedding-small-english-r2", "prefix": "", "outtype": "bf16", "mmproj": false, "q4": false}
+{"model": "whisper-tiny", "engine": "whisper", "base": "tiny", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "t5-small", "engine": "llama", "base": "t5-small", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "distilbert-sst2", "engine": "llama", "base": "distilbert-base-uncased-finetuned-sst-2-english", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "gte-modernbert-base", "engine": "llama", "base": "gte-modernbert-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "paraphrase-multilingual-minilm-l12-v2", "engine": "llama", "base": "paraphrase-multilingual-MiniLM-L12-v2", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "modernbert-embed-base", "engine": "llama", "base": "modernbert-embed-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "gte-reranker-modernbert-base", "engine": "llama", "base": "gte-reranker-modernbert-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "modernbert-base", "engine": "llama", "base": "ModernBERT-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "flan-t5-base", "engine": "llama", "base": "flan-t5-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "bge-reranker-base", "engine": "llama", "base": "bge-reranker-base", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "snowflake-arctic-embed-l-v2.0", "engine": "llama", "base": "snowflake-arctic-embed-l-v2.0", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "bge-reranker-v2-m3", "engine": "llama", "base": "bge-reranker-v2-m3", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false}
+{"model": "ovisocr2", "engine": "llama", "base": "OvisOCR2", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "mineru2.5-pro-1.2b", "engine": "llama", "base": "MinerU2.5-Pro-2605-1.2B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "teleocr", "engine": "llama", "base": "TeleOCR", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "whisper-large-v3", "engine": "whisper", "base": "large-v3", "prefix": "", "outtype": "f16", "mmproj": false, "q4": false, "memory_max": "8G"}
+{"model": "qwen3-tts-1.7b-customvoice", "engine": "llama", "base": "Qwen3-TTS-12Hz-1.7B-CustomVoice", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "qwen3-tts-1.7b-voicedesign", "engine": "llama", "base": "Qwen3-TTS-12Hz-1.7B-VoiceDesign", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "qwen3-vl-embedding-2b", "engine": "llama", "base": "Qwen3-VL-Embedding-2B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": false}
+{"model": "dots.mocr", "engine": "llama", "base": "dots.mocr", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true}
+{"model": "unlimited-ocr", "engine": "llama", "base": "Unlimited-OCR", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true}
+{"model": "acestep-v1.5", "engine": "llama", "base": "Qwen3-Embedding-0.6B", "prefix": "Qwen3-Embedding-0.6B__", "outtype": "bf16", "mmproj": false, "q4": false}
+{"model": "acestep-v1.5", "engine": "llama", "base": "acestep-5Hz-lm-1.7B", "prefix": "acestep-5Hz-lm-1.7B__", "outtype": "bf16", "mmproj": false, "q4": false}
+{"model": "acestep-5hz-lm-4b", "engine": "llama", "base": "acestep-5Hz-lm-4B", "prefix": "", "outtype": "bf16", "mmproj": false, "q4": true}
+{"model": "lightonocr-3-4b", "engine": "llama", "base": "LightOnOCR-3-4B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true, "flags": ["--no-mtp"]}
+{"model": "robobrain2.5-4b", "engine": "llama", "base": "RoboBrain2.5-4B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true}
+{"model": "qwen3-vl-embedding-8b", "engine": "llama", "base": "Qwen3-VL-Embedding-8B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true}
+{"model": "qwen3-reranker-8b", "engine": "llama", "base": "Qwen3-Reranker-8B", "prefix": "", "outtype": "bf16", "mmproj": false, "q4": true}
+{"model": "qwen3-vl-reranker-8b", "engine": "llama", "base": "Qwen3-VL-Reranker-8B", "prefix": "", "outtype": "bf16", "mmproj": true, "q4": true}

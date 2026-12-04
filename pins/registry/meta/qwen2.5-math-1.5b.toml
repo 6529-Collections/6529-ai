@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for qwen2.5-math-1.5b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen2.5-Math-1.5B-Instruct"
+cid_profile = 2
+architecture = "qwen2"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "lmstudio-community/Qwen2.5-Math-1.5B-Instruct-GGUF"
+revision = "d91b48ccb7bbd545c9140a159c3665345b733071"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen2.5-Math-1.5B-Instruct-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen2.5-Math-1.5B-Instruct"
+source_revision = "aafeb0fc6f22cbf0eaeed126eff8be45b0360a35"
+git_sha1 = "cc375d92d7061b465042e9a1d507cb99598fb97a"

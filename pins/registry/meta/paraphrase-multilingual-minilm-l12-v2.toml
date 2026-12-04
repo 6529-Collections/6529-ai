@@ -1,0 +1,84 @@
+# What pins/ipfs.tsv lacks for paraphrase-multilingual-minilm-l12-v2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "paraphrase-multilingual-MiniLM-L12-v2"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+revision = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "d1514c3162bbe87b343f565fadc62e6c06f04f03"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "c06d5b49495f044e6380e68a60538be17a6bd5d1"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "b974b349cb2d419ada11181750a733ff82f291ad"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "f7640f94e81bb7f4f04daf1668850b38763a13d9"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "5fd10429389515d3e5cccdeda08cae5fea1ae82e"
+
+[[file]]
+path = "sentencepiece.bpe.model"
+role = "tokenizer"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "2ea7ad0e45a9d1d1591782ba7e29a703d0758831"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "3c1b565ae10a15a1d0c31096f834af2fd9359e91"
+
+[[file]]
+path = "unigram.json"
+role = "tokenizer"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "6bedb7f3622d56b7020f33ab93f6996d33242043"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for qwen3.5-122b-a10b-uncensored-aggressive-q8_k_p: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.5-122B-A10B so that
+# it answers requests the original refuses.
+
+name = "Qwen3.5-122B-A10B-Uncensored-HauhauCS-Aggressive"
+folder = "qwen3.5-122b-a10b-uncensored-aggressive"
+cid_profile = 2
+architecture = "qwen35moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_K_P"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HauhauCS/Qwen3.5-122B-A10B-Uncensored-HauhauCS-Aggressive"
+revision = "f4cb0b62dd608c596f0edacd200363676a826abc"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3.5-122B-A10B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3.5-122B-A10B-Uncensored-HauhauCS-Aggressive-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "094ffdd3bd624fae81f4c4f158840184690651f2"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

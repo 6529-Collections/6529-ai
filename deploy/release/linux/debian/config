@@ -1,0 +1,7 @@
+#!/bin/sh
+# Asks the installer's one question, through debconf. A non-interactive
+# install takes its default, alone.
+set -e
+. /usr/share/debconf/confmodule
+db_input high 6529-ai/placement || true
+db_go || true

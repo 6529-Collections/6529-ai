@@ -1,0 +1,49 @@
+# What pins/ipfs.tsv lacks for qwen-image-2.1-turbo-uncensored-encoder-q8_0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3-VL-8B-Instruct, the
+# text encoder of Qwen-Image 2.1 Turbo, so that it answers requests the
+# original refuses. stable-diffusion.cpp takes it as Qwen-Image's --llm;
+# this entry describes it as the model llama.cpp runs with its projector.
+
+name = "Qwen-Image-2.1-Turbo-Uncensored"
+folder = "qwen-image-2.1-turbo-uncensored-encoder"
+cid_profile = 2
+architecture = "qwen3vl"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "AtomicChat/Qwen-Image-2.1-Turbo-Uncensored-GGUF"
+revision = "881a778e306c44920e42536def3e52c3a3ecc7cd"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen-Image-2.1-Turbo-Uncensored-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen-Image-2.1-Turbo-Uncensored-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "f9526512af4f8c95cfd75bb07651a93ac1e26075"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

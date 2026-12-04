@@ -1,0 +1,31 @@
+# Files copied from the 6529 validator's page, so that this page looks and
+# behaves as the validator's does. ai-web's test
+# `copied_files_are_recorded_and_unchanged_since` fails when a file's
+# SHA-256 differs from its row, when a file under static/assets/ has no
+# row, or when a row says "unchanged" for a file that differs from its
+# source. A file built from several of the validator's has a row for each.
+#
+# Columns: the file here; the validator's repository, commit and file; that
+# file's SHA-256 at the commit (`git show COMMIT:FILE | sha256sum`); this
+# file's SHA-256; and "unchanged", or "modified: " and what changed. To
+# change a copy, change it here and say so in its row with its new SHA-256,
+# or change it in the validator first and copy it again.
+#
+# docs/ui-words.md is the validator's docs/ui-words.md at the same commit,
+# and docs/install/link-account.md follows the validator's
+# docs/install/grant.md, each written again where the subject differs, so
+# neither has a row.
+#
+# file	repository	commit	source	source_sha256	sha256	change
+static/assets/app.css	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/app.css	4b082cd519e0000899e488188bc3899dfed068606be762ea7b4b114365adff0f	2fc7cd1f6eb51608ace86c8575adcce38789999a49d3557b52ffb886228c4d95	modified: every comment removed, since they cite the validator's design records, releases and reviews, and one comment added that names the source; the rules unchanged
+static/assets/icons.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/icons.js	cce0f6a1e4ef25b2faee3cf62194e700628945b7b902954ac38549642f18ec5c	58b75075d29c2e345ac4ae347995a95e6b7445d855d0a54ebb59a1291a77f4cb	modified: the first comment, which cited the validator's design record, names page.js's icon() and the source; the icons unchanged
+static/assets/glyph-6529.svg	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/glyph-6529.svg	ef3e2b7badf1a57db02e0ff64a851a66317ae423a08650af305b42a89e35d496	ef3e2b7badf1a57db02e0ff64a851a66317ae423a08650af305b42a89e35d496	unchanged
+static/assets/fonts/Montserrat-Variable.woff2	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/fonts/Montserrat-Variable.woff2	b95f90629e589d82d509174542366d33cdf1fdc58b90686b102c4709bf292006	b95f90629e589d82d509174542366d33cdf1fdc58b90686b102c4709bf292006	unchanged
+static/assets/fonts/SourceCodePro-Regular.woff2	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/fonts/SourceCodePro-Regular.woff2	8badfe75c98da1e8315a52619f177def4618350f7b3e496baf5b8894da2c2ac0	8badfe75c98da1e8315a52619f177def4618350f7b3e496baf5b8894da2c2ac0	unchanged
+static/assets/fonts/OFL.txt	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/fonts/OFL.txt	c728a3aba1e525cd21a459a13dcc23c89c1b04bbefc5f11a0e2b6b9b9ccb77ce	c728a3aba1e525cd21a459a13dcc23c89c1b04bbefc5f11a0e2b6b9b9ccb77ce	unchanged
+static/assets/fonts/SourceCodePro-OFL.txt	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/fonts/SourceCodePro-OFL.txt	1092f40afcc93c66c3abca1bae7bd89caef18fd70f8fea25ac3c5e5258ee5e5b	1092f40afcc93c66c3abca1bae7bd89caef18fd70f8fea25ac3c5e5258ee5e5b	unchanged
+static/grant.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/grant.js	6b07ab2c490f8fa0183dec198178b98b7ba8935318bfb1650bb9828b3af4b3ff	76e62dbd5f60441a1aedf09f756aa19945796d4e0d694eab09d19eda8a6308ab	modified: the domain name "6529 AI", the purpose sentence and the 6529-ai salt; ServingGrant with its networkId and ServingKey(bytes pubkey) in the checks, which refuse a draft for another network than this computer's, 32-byte keys, up to 64, no shares or reference block; drafts and signatures through /ai/v1/account; drawn with this page's el(); JSDoc types; kept: the checks, pasted signatures and addresses, join codes, here for one network, EIP-6963 discovery, the stale-answer rule, the wallet error mapping, the preview, the checks card and the receipt, which say the network carries the authorization while this computer serves, with the preview and the receipt naming the network; left out: shares and the split, the phone link, the app's window, waiting for Ethereum, the account's TDH, terminal commands
+static/grant.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/picture.js	d1ef4a9e4849f28bff13e34e858b6d8c0d595dbefa81500d6ad9692f809b491e	76e62dbd5f60441a1aedf09f756aa19945796d4e0d694eab09d19eda8a6308ab	modified: stripes() and keycode() only, drawn with createElementNS in place of the validator's s(); the day's picture and its name left out
+static/grant.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/assets/lib.js	cf0482eb128f5234bbaf77ca948e28bcf2651a0b34bcb3247b1af6f86906bfe4	76e62dbd5f60441a1aedf09f756aa19945796d4e0d694eab09d19eda8a6308ab	modified: hex(), short() and keyCode() only, short() with three dots for the ellipsis
+js-tests/grant.test.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/tools/grant-check.test.mjs	fff69b3b19f8d875605245a7746c4fc02d72694c0c4ac260b628a1778143a630	12518d31de93d4ff8ea37e29d0f13bcac5be63a0566606a992e3cf15b185a165	modified: the same refusals for ServingGrant's types and its networkId, run on the typed data the service drafts on two networks (ai-keys' vector file), and checks for join codes on one network, pasted signatures and the key dialog's rule
+js-tests/grant.test.js	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/node-ui/tools/grantflow11.test.mjs	4dbaaa956a854fec1b90a5a294ca101195388c9f6af4ce4221e4ff70a08fc206	12518d31de93d4ff8ea37e29d0f13bcac5be63a0566606a992e3cf15b185a165	modified: acceptReply's cases, and the late-signature, late-draft, after-signing, rejection and other-network cases on grant.js's flow with a stand-in wallet and service, without the validator's DOM stand-in

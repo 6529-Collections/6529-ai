@@ -1,0 +1,19 @@
+[package]
+name = "ai-probe"
+description = "Detects the machine and suggests which of the five offers it can make"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ai-types.workspace = true
+# rocm-smi only prints machine-readable output as JSON.
+serde_json.workspace = true
+# 0.36.1 is the newest release whose rust-version (1.75) fits the workspace's 1.85;
+# 0.37 needs 1.88. Only CPU, memory and disks: no processes, networks or rayon.
+sysinfo = { version = "=0.36.1", default-features = false, features = ["system", "disk"] }

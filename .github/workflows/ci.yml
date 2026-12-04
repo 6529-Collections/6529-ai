@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job runs on GitHub's hosted runners and reads no secret. Every
+# action is pinned by commit, cargo-deny by version, and the Rust
+# toolchain by rust-toolchain.toml. Checkout keeps no token in
+# .git/config, since no step pushes.
+
+jobs:
+  docs:
+    name: Docs and tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      # Secrets and identifying details: keys, tokens, host names, cloud
+      # account IDs, regions, IP addresses outside the documentation ranges,
+      # handles. The self-test first plants each kind and checks it is caught.
+      - name: Content check
+        run: |
+          python -I scripts/scrub_check.py --self-test
+          python -I scripts/scrub_check.py
+
+      - name: Tool unit tests
+        run: python -I -m unittest discover -s scripts -p "test_*.py"
+
+      - name: Markdown links
+        run: |
+          python -I scripts/check_links.py --self-test
+          python -I scripts/check_links.py
+
+      - name: Writing
+        # The rules that are never right in this repository; the check
+        # reports the rest without failing.
+        run: python -I scripts/check_writing.py --strict banned,emdash,exclaim,emoji,ids,process,glossary,opening,defensive-heading,mind-reading,self-reference,what-why,opening-caveat,slogan-opener,pointer-ending,disclaimer-pile,negative-close,signpost,trailing,nested,refs
+
+      - name: Shell scripts parse
+        run: for f in deploy/*/*.sh; do bash -n "$f"; echo "ok $f"; done
+
+      # The Ed25519 and secp256k1 code that checks a release's signatures,
+      # against RFC 8032's tests and signatures by the release key; then the
+      # release list's steps on a made-up release.
+      - name: Release key self-test
+        run: python -I deploy/release/release.py self-test
+
+      # The installer's and the Mac app's pictures, drawn again from the
+      # glyph the page carries, must match the committed ones.
+      - name: Icons match the glyph
+        run: python -I deploy/release/icons/make_icons.py --check
+
+  rust:
+    name: Build, lint and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain (pinned by rust-toolchain.toml)
+        run: rustup show active-toolchain
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+
+      - name: Lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: API docs build without warnings
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+      - name: Chat page tests
+        if: runner.os == 'Linux'
+        run: node --test crates/ai-web/js-tests/*.test.js
+
+      # TypeScript reads the page's JSDoc types and writes nothing; npm
+      # fetches it at the pinned version, and none of it ships.
+      - name: Chat page type check
+        if: runner.os == 'Linux'
+        run: npx -y -p typescript@6.0.3 tsc -p crates/ai-web/tsconfig.json
+
+  fresh-clone:
+    name: Fresh clone, release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every crate comes from crates.io and the repository has no
+      # submodule, so a stranger's clone builds with nothing else.
+      - name: No git dependency or submodule
+        run: |
+          if grep -n 'source = "git+' Cargo.lock; then echo "Cargo.lock names a git dependency"; exit 1; fi
+          if [ -e .gitmodules ]; then echo "the repository has submodules"; exit 1; fi
+
+      # An empty CARGO_HOME, so the build downloads every crate itself and
+      # uses no cache from an earlier run.
+      - name: Release build from an empty cargo home
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          mkdir -p "$CARGO_HOME"
+          cargo build --release --locked
+
+      - name: The programs run
+        run: |
+          target/release/6529-ai --version
+          target/release/6529-ai-cli --version
+          target/release/6529-ai-cli probe
+
+  supply-chain:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: cargo-deny 0.20.2 (pinned)
+        run: cargo install cargo-deny --version =0.20.2 --locked
+
+      # Every crate comes from crates.io. First, because it needs no
+      # advisory database, so a new advisory never hides it.
+      - name: Sources
+        run: cargo deny --locked check sources
+
+      - name: Advisories and bans
+        run: cargo deny --locked check advisories bans
+
+      - name: Licenses
+        if: ${{ !cancelled() }}
+        run: cargo deny --locked check licenses

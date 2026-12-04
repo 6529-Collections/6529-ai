@@ -1,0 +1,57 @@
+# What pins/ipfs.tsv lacks for florence-2-base-ft: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Florence-2-base-ft"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/Florence-2-base-ft"
+revision = "f6c1a25888ffc1d945ee8a1a77ac833c7303d46e"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "74a4482afd52515c89ae8d7d388a537a16f5d350"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "85cd7be3568df661ad536b6ab20d59b08ba079ae"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "ad0bcbeb288f0d1373d88e0762e66357f55b8311"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "44784bc58d4cb18d3549ad71e062efcf032d9ef5"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "94a2f4fd50e976bda926c700291522ea1a79323f"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "9e841e7a26e4eb057b24511e7b92d42b257a80e5"

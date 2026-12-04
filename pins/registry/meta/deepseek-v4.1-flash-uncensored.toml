@@ -1,0 +1,388 @@
+# What pins/ipfs.tsv lacks for deepseek-v4.1-flash-uncensored: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed
+# deepseek-ai/DeepSeek-V4.1-Flash-1017 so that it answers requests the
+# original refuses.
+
+name = "DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8"
+cid_profile = 2
+inputs = ["text", "image", "video"]
+outputs = ["text"]
+format = "safetensors"
+quantization = "FP8"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "dealignai/DeepSeek-V4.1-Flash-1017-UNCENSORED-FP8"
+revision = "c19ca5ca4eaeb79d29fdf08aea8327da95b1116a"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00005-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00006-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00007-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00008-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00009-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00010-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00011-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00012-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00013-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00014-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00015-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00016-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00017-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00018-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00019-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00020-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00021-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00022-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00023-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00024-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00025-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00026-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00027-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00028-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00029-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00030-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00031-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00032-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00033-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00034-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00035-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00036-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00037-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00038-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00039-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00040-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00041-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00042-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00043-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00044-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00045-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00046-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00047-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00048-of-00048.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "09917a9139b22d5bf8be52132787f435147b1020"
+
+[[file]]
+path = "inference__config.json"
+role = "config"
+source_path = "inference/config.json"
+git_sha1 = "7a915cc69e21abbc6d7fb939cef5d09c72aa0d24"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "54c85064dd92c8550471302e9ae59bedbbf96ca4"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "6a15814dd25c934028034531da744c689f87ff21"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "f3dad388a2bbfd6a8605bd02754acd86d9ca5112"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "4738de85335851ffdd88d1a60de3f078627ae8db"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "d62e3bef9f054f21b7fc616365850fbf879a99ff"
+
+[[file]]
+path = "dealign_logo.png"
+role = "extra"
+git_sha1 = "a5b3546b4171e1608fc27435e7c4a5118ac29844"
+
+[[file]]
+path = "dealign_mascot.png"
+role = "extra"
+git_sha1 = "da3bf39ad48aeac6a18d0a6928ab0bb8da4d90e9"
+
+[[file]]
+path = "encoding__encoding.py"
+role = "extra"
+source_path = "encoding/encoding.py"
+git_sha1 = "3c7c357dc9ae3ed37adacb8572a2e9498b7d1bcb"
+
+[[file]]
+path = "encoding__test_encoding.py"
+role = "extra"
+source_path = "encoding/test_encoding.py"
+git_sha1 = "63ea61ae6d35efba3e35c5a5a50b9ac077b2d469"
+
+[[file]]
+path = "encoding__tests__test_input_1.json"
+role = "extra"
+source_path = "encoding/tests/test_input_1.json"
+git_sha1 = "c7435727e24c5f7b5cf28b470cf03814101eb37a"
+
+[[file]]
+path = "encoding__tests__test_input_2.json"
+role = "extra"
+source_path = "encoding/tests/test_input_2.json"
+git_sha1 = "132bb05a51e79204324f160cfde2880b5d0077ba"
+
+[[file]]
+path = "encoding__tests__test_input_3.json"
+role = "extra"
+source_path = "encoding/tests/test_input_3.json"
+git_sha1 = "6d2612113c71fb9a897255ec694b7b8a41d0432b"
+
+[[file]]
+path = "encoding__tests__test_input_4.json"
+role = "extra"
+source_path = "encoding/tests/test_input_4.json"
+git_sha1 = "86cd1f0a68075a412654ea10f9558c69162b271a"
+
+[[file]]
+path = "encoding__tests__test_input_5.json"
+role = "extra"
+source_path = "encoding/tests/test_input_5.json"
+git_sha1 = "2a2fa6a89e8118e896ec47abcc5bda30789e6532"
+
+[[file]]
+path = "inference__README.md"
+role = "extra"
+source_path = "inference/README.md"
+git_sha1 = "e0b1d6ddfb4ab06a0dc9b4542826e6d7aa07a77c"
+
+[[file]]
+path = "inference__convert.py"
+role = "extra"
+source_path = "inference/convert.py"
+git_sha1 = "61bd2943648920ce599c4c86dc9bf6316e152fe8"
+
+[[file]]
+path = "inference__engram.py"
+role = "extra"
+source_path = "inference/engram.py"
+git_sha1 = "a36bc6c6b8cbf2d3dbac850863c23b55a7ecb5c7"
+
+[[file]]
+path = "inference__examples__example.txt"
+role = "extra"
+source_path = "inference/examples/example.txt"
+git_sha1 = "9200d36c90f601c0648ee23279abbb29b2228f13"
+
+[[file]]
+path = "inference__examples__example_harmony.json"
+role = "extra"
+source_path = "inference/examples/example_harmony.json"
+git_sha1 = "fae1c2608f8e5b980fcc9dc311cda8e345ecde1c"
+
+[[file]]
+path = "inference__examples__images__carrots.jpeg"
+role = "extra"
+source_path = "inference/examples/images/carrots.jpeg"
+
+[[file]]
+path = "inference__examples__images__corn.jpeg"
+role = "extra"
+source_path = "inference/examples/images/corn.jpeg"
+git_sha1 = "5777d198b83de15eb21243f8aac49074922053fb"
+
+[[file]]
+path = "inference__generate.py"
+role = "extra"
+source_path = "inference/generate.py"
+git_sha1 = "84d4873c4c59ea743e104920a77984f022bfb9f5"
+
+[[file]]
+path = "inference__image_processor.py"
+role = "extra"
+source_path = "inference/image_processor.py"
+git_sha1 = "a50311ece615b72be2c9d4b649a05619c27681e7"
+
+[[file]]
+path = "inference__kernel.py"
+role = "extra"
+source_path = "inference/kernel.py"
+git_sha1 = "3497b8bdc8e959d3b0ccb539fd1745dcf995aa48"
+
+[[file]]
+path = "inference__model.py"
+role = "extra"
+source_path = "inference/model.py"
+git_sha1 = "46cc8310bb64852f3c36c9cc5dd13d47acabf6ee"
+
+[[file]]
+path = "inference__requirements.txt"
+role = "extra"
+source_path = "inference/requirements.txt"
+git_sha1 = "0ac24b86509757adc25e0d7518b16fffbf81a5b1"
+
+[[file]]
+path = "inference__run.sh"
+role = "extra"
+source_path = "inference/run.sh"
+git_sha1 = "e2d52080a88d3053d963bac4bba75116ce73aed4"
+
+[[file]]
+path = "inference__vision.py"
+role = "extra"
+source_path = "inference/vision.py"
+git_sha1 = "77af0bdef9f4649edebac2876cd1df50a147ce98"

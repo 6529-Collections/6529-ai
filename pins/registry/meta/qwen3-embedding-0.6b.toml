@@ -1,0 +1,36 @@
+# What pins/ipfs.tsv lacks for qwen3-embedding-0.6b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Embedding-0.6B"
+publisher = "Qwen"
+cid_profile = 2
+architecture = "qwen3"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-Embedding-0.6B-GGUF"
+revision = "370f27d7550e0def9b39c1f16d3fbaa13aa67728"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3-0.6B-Base"
+source_revision = "da87bfb608c14b7cf20ba1ce41287e8de496c0cd"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

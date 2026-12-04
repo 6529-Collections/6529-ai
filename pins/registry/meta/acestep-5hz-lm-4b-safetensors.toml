@@ -1,0 +1,79 @@
+# What pins/ipfs.tsv lacks for acestep-5hz-lm-4b-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "acestep-5Hz-lm-4B"
+publisher = "ACE-Step"
+folder = "acestep-5hz-lm-4b"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ACE-Step/acestep-5Hz-lm-4B"
+revision = "0a3ec94b557aea7d508da38b31cfe7341f6ff737"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "f072db2e55ae58afe5d64a4aaa358219176c030d"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "639e42fb383cbe3accbf08678deca94ee221f1bd"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "584075018edeacd6dcc031b3e2cbbf90836eba41"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "aa26266349a0f38be608e07138c9047356309551"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "01be9b307daa2d425f7c168c9fb145a286e0afb4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "09b1e911e95bb4543e08bfa19ad93bf53e2bc05f"

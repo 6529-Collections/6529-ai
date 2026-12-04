@@ -1,0 +1,24 @@
+[package]
+name = "ai-mcp"
+description = "The Model Context Protocol: JSON-RPC messages, the server's checks, a client over HTTP and stdio, and the CLI's stdio bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log = "=0.4.35"
+# The client's HTTP transport. The caller passes the client, so the
+# service decides its proxy, roots and redirects.
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-manual-roots"] }
+serde.workspace = true
+serde_json.workspace = true
+# `process` for servers that run as a command, `io-std` for the bridge.
+tokio = { version = "=1.54.1", features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }

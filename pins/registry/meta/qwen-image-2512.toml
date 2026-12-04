@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for qwen-image-2512: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen-Image-2512"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Qwen-Image"
+revision = "1f12b17be14c89b026c51a91d67c32f84bb047bc"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "qwen_image_2512_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/qwen_image_2512_bf16.safetensors"
+
+[[file]]
+path = "qwen_2.5_vl_7b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_2.5_vl_7b.safetensors"
+
+[[file]]
+path = "qwen_image_vae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/qwen_image_vae.safetensors"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen-Image"
+source_revision = "75e0b4be04f60ec59a75f475837eced720f823b6"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

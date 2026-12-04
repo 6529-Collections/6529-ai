@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for nemotron-3.5-bolt-e4b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NVIDIA-Nemotron-3.5-Bolt-E4B"
+cid_profile = 2
+architecture = "gemma4"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF"
+revision = "97f1ffa12ee2af5e1e7804a65ea4c777493dfa4c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "NVIDIA-Nemotron-3.5-Bolt-E4B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-BF16"
+source_revision = "49843eed8db1f1c616c47af75cfd36e07aec0667"
+git_sha1 = "6cdc32f24e03b7ddf4785c4f976a1861ab41d9e5"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

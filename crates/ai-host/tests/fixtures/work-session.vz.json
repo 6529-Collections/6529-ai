@@ -1,0 +1,12 @@
+{
+  "kernel": "/Applications/6529 AI.app/Contents/Resources/6529-ai/guest/Image",
+  "command_line": "console=hvc0 panic=1 ro root=/dev/vda rootfstype=ext4 init=/sbin/ai6529-init ai6529.workspace=/dev/vdb ai6529.pids=512 ai6529.proxy=http://10.65.255.254:3128 ai6529.agent_port=6529 ai6529.egress_port=3128 ai6529.format=1000:1000 ai6529.halt=poweroff",
+  "root_image": "/var/lib/6529-ai/host/images/4f1c2ddc/rootfs",
+  "workspace_image": "/Users/ai/Library/Application Support/6529-ai/host/sessions/work-1/workspace.img",
+  "cpus": 1,
+  "memory_mib": 4096,
+  "console_log": "/Users/ai/Library/Application Support/6529-ai/host/sessions/work-1/console.log",
+  "vsock_socket": "/var/folders/xy/abcdefgh/T/6529-ai-vm/3/v.sock",
+  "agent_port": 6529,
+  "egress_port": 3128
+}

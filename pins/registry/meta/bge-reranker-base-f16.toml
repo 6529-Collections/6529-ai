@@ -1,0 +1,53 @@
+# What pins/ipfs.tsv lacks for bge-reranker-base-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "bge-reranker-base"
+publisher = "BAAI"
+folder = "bge-reranker-base"
+cid_profile = 2
+architecture = "bert"
+inputs = ["text"]
+outputs = ["relevance-score"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "BAAI/bge-reranker-base"
+revision = "2cfc18c9415c912f9d8155881c133215df768a70"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py bge-reranker-base --outtype f16 --outfile bge-reranker-base-F16.gguf"
+inputs = [
+  "289adf7ada1eb6b4afa7589a48a032d45a076cf2e46dcdb3b4cabc33be14f708",
+  "ced967c45fd1902eb92716c9ceeca7c95a936770ea9db611f5a841b926e33fbd",
+  "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+  "d5469a60db23249c7f8945013d78df30b44b6bf686c6bb4740f4223f77b1b535",
+  "9eb652ac4e40cc093272bbbe0f55d521cf67570060227109b5cdc20945a4489e",
+  "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+  "b4223c8c1e95538f8c79168afc501f8b2da06c63221f013b79b28af78b59366d",
+]
+
+[[file]]
+path = "gguf__bge-reranker-base-F16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0b2caedc18bbbcf3270effb2e13f7ff06cdb8b16"

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stops the service before its files go or change. The updater's units
+# stop only on remove: on an upgrade the updater may be what runs dpkg.
+set -e
+case "$1" in
+  remove | upgrade | deconfigure)
+    if [ -d /run/systemd/system ]; then
+      systemctl stop 6529-ai.service >/dev/null 2>&1 || true
+      if [ "$1" != upgrade ]; then
+        systemctl disable 6529-ai.service >/dev/null 2>&1 || true
+        # The sandbox helper ends every session as it stops.
+        systemctl disable --now 6529-ai-sandbox.service >/dev/null 2>&1 || true
+        systemctl disable --now 6529-ai-update.timer 6529-ai-update.path >/dev/null 2>&1 || true
+        # A later install turns the updater on again.
+        rm -f /var/lib/6529-ai-updater/turned-on-once
+      fi
+    fi
+    ;;
+esac
+exit 0

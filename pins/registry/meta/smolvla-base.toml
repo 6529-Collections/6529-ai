@@ -1,0 +1,63 @@
+# What pins/ipfs.tsv lacks for smolvla-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "smolvla_base"
+publisher = "Hugging Face"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["robot-actions"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "lerobot/smolvla_base"
+revision = "5e8d12a6e2975b0e5e5fce7c8caf47c371d257b6"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "policy_postprocessor_step_0_unnormalizer_processor.safetensors"
+role = "weights"
+
+[[file]]
+path = "policy_preprocessor_step_5_normalizer_processor.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "36d4d51c1b01be11b2c7a074ab34bf5ee6db9021"
+
+[[file]]
+path = "policy_postprocessor.json"
+role = "config"
+git_sha1 = "6f8997e5be18c67bad9377dd2cd9622ba38b5ae3"
+
+[[file]]
+path = "policy_preprocessor.json"
+role = "config"
+git_sha1 = "4df8f7cbce54095074f9cf31b663e5af5c006f85"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "HuggingFaceTB/SmolVLM2-500M-Video-Instruct"
+source_revision = "4cde9d208e19519c36917aa170fffc7e381aa0ad"
+git_sha1 = "6121eec63636b076e23d9e2ceb019d5029cb73fb"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

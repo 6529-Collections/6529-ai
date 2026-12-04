@@ -1,0 +1,44 @@
+[Unit]
+Description=6529 AI sandbox helper: runs VM and hosting sessions in gVisor for the 6529 AI service
+After=network-online.target
+Before=6529-ai.service
+
+[Service]
+# Root, and nothing more of root than gVisor's runsc, the sessions'
+# network, their workspaces and their checkpoints need. The service, which
+# runs as ai6529, reaches the helper's socket through the group.
+ExecStart=/opt/6529-ai/bin/6529-ai sandbox-helper --config /etc/6529-ai/6529-ai.toml
+# The helper cleans up what an earlier run left before it listens, and the
+# service, ordered after this unit, looks for the socket once as it starts.
+# So the unit counts as started only once the socket is there, within 30
+# seconds; past that the start fails and Restart= tries again.
+ExecStartPost=/usr/bin/timeout 30 /bin/sh -c 'until [ -S /run/6529-ai-sandbox/sandbox.sock ]; do sleep 0.1; done'
+Group=ai6529
+Restart=on-failure
+RestartSec=5
+# Its images, the sessions' workspaces and its work files; only root
+# changes them. The images folder is readable by everyone.
+StateDirectory=6529-ai-sandbox
+StateDirectoryMode=0755
+# Its socket, and runsc's state, reached by root and group ai6529 only.
+RuntimeDirectory=6529-ai-sandbox
+RuntimeDirectoryMode=0750
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_SETFCAP CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_FSETID
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Network namespaces live under /run/netns.
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# It ends every session before it exits.
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

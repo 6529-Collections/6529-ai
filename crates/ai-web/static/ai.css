@@ -1,0 +1,219 @@
+/* 6529 AI's additions to the validator's stylesheet (assets/app.css, kept
+   unchanged): only what the validator's page has no component for. Every
+   colour, size, radius and font here is one of its tokens. Chat is an
+   app screen: it fills the window under the top bar, its messages scroll,
+   and its composer stays at the bottom. */
+
+[hidden] { display: none !important; }
+
+/* ---------------------------------------------------------------- forms */
+.ai-form { display: grid; gap: 18px; }
+.ai-field { display: grid; gap: 6px; min-width: 0; }
+.card .ai-field .label, .ai-field .label, .ai-system .label {
+  display: block; margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); font-weight: 600; color: var(--ink-2);
+}
+.ai-field .cap { margin: 0; }
+select.input, .ai-select { width: 100%; max-width: 100%; font: inherit; font-size: 16px; color: var(--ink-1); cursor: pointer; }
+.ai-form textarea.input, .ai-system textarea.input, #speech-text {
+  min-height: 0; font: 400 16px/24px var(--sans); color: var(--ink-1); outline: 0;
+}
+.ai-form textarea.input:focus, .ai-system textarea.input:focus { border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
+.ai-form textarea.input::placeholder, .ai-system textarea.input::placeholder { font: inherit; color: var(--ink-3); }
+.ai-check { display: flex; align-items: center; gap: 10px; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); cursor: pointer; }
+.ai-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+.ai-picklist { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.ai-filebtn { cursor: pointer; }
+.ai-status { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.ai-status:empty { display: none; }
+.ai-status.bad { color: var(--fails); }
+.ai-status .g { width: 16px; height: 16px; margin-top: 3px; }
+.ai-wrap { overflow-wrap: anywhere; white-space: normal; }
+audio { width: 100%; }
+
+/* ---------------------------------------------------------------- the key dialog, as the validator's sheet */
+dialog.sheet { margin: auto; max-height: calc(100dvh - 40px); overflow-y: auto; color: var(--ink-2); }
+dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.6); }
+:root[data-theme="light"] dialog.sheet::backdrop { background: rgba(19, 19, 22, 0.35); }
+dialog.sheet .label { display: block; }
+dialog.sheet .rule { margin: 22px 0 14px; }
+.input .eyebtn[aria-pressed="true"] { color: var(--you-ink); }
+
+/* ---------------------------------------------------------------- Image and Speech */
+.ai-results { display: grid; gap: 20px; margin-top: 20px; }
+.ai-imagecard { margin: 0; display: grid; gap: 12px; }
+.ai-imagecard img { display: block; width: 100%; height: auto; border-radius: var(--r-xl); border: 1px solid var(--line); background: var(--surface); }
+#view-image .card, #view-speech .card, .ai-results { max-width: 760px; }
+/* The LoRA's strength: the validator has no slider, so this one takes its accent colour. */
+.ai-range { width: 100%; margin: 0; accent-color: var(--action); cursor: pointer; }
+#image-strength-value { font-variant-numeric: tabular-nums; color: var(--ink-1); }
+
+/* ---------------------------------------------------------------- Provider and Keys */
+.ai-side { display: grid; gap: 20px; align-content: start; }
+.setmain > .card:first-child, .setmain > .fielderr:first-child, .setmain > .small:first-child { margin-top: 0; }
+.keyitem .kwt:empty { display: none; }
+/* A row with no sentence: its How? starts under the title. */
+.setrow .hashow > b + details.how { display: block; margin-left: 0; }
+.keyitem .kname .mono { font-size: var(--fs-key); }
+/* A command's output in a session, as it printed it. */
+.ai-out { margin: 4px 0 0; padding: 8px 10px; max-height: 20em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); }
+.ai-out.bad { color: var(--fails); }
+/* A list's filter: as wide as its words. */
+.ai-filter .ai-select { width: auto; max-width: 280px; height: 40px; }
+/* Start's numbered steps, in the validator's small type. */
+.ai-steps { margin: 0; padding-left: 22px; list-style: decimal; display: grid; gap: 6px; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); }
+.ai-points { margin: 0; padding-left: 22px; list-style: disc; display: grid; gap: 6px; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-2); }
+/* Words the API sends, such as a download's URL, wrap on a phone. */
+.keyitem .kwt p, .setrow > div > span { overflow-wrap: anywhere; }
+/* A label longer than the validator's 160 px column, such as a network
+   model's ID, widens the column on Provider instead of running into its
+   value. */
+@media (min-width: 761px) { .setmain .kv.words { grid-template-columns: minmax(160px, auto) minmax(0, 1fr); } }
+/* The territory's box beside its Save. */
+.ai-territory { width: 150px; }
+
+/* ---------------------------------------------------------------- Chat */
+body.chatting { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+body.chatting main { flex: 1; min-height: 0; display: flex; padding: 0; }
+body.chatting .foot { display: none; }
+.ai-chat { flex: 1; min-width: 0; display: flex; }
+.ai-chats { width: 264px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+.ai-chats > .btn { width: 100%; justify-content: flex-start; }
+.ai-chats > .cap { margin-top: auto; }
+/* The list's one column is the sidebar's width, never the longest title's:
+   a grid track sized by its content grew to a long title's width and
+   pushed that chat's Rename and Delete out of the sidebar. The title gives
+   way with an ellipsis; the two buttons keep their size. */
+.ai-chatlist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.ai-chatitem { display: flex; align-items: center; min-width: 0; border-radius: var(--r-lg); }
+.ai-chatitem:hover, .ai-chatitem.on { background: var(--raised); }
+.ai-chatopen { flex: 1; min-width: 0; padding: 9px 12px; color: var(--ink-3); font-size: 15px; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-chatitem.on .ai-chatopen { color: var(--ink-1); font-weight: 600; }
+.ai-chatopen span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.ai-chatact { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--r-lg); color: var(--ink-3); opacity: 0; }
+.ai-chatact svg { width: 16px; height: 16px; }
+.ai-chatact:hover { color: var(--ink-1); background: var(--line); }
+.ai-chatitem:hover .ai-chatact, .ai-chatitem:focus-within .ai-chatact, .ai-chatitem.on .ai-chatact { opacity: 1; }
+.ai-rename { flex: 1; min-width: 0; height: 36px; margin: 2px; padding: 0 10px; border: 1px solid var(--you); border-radius: var(--r-lg); background: var(--field); color: var(--ink-1); font: inherit; font-size: 15px; outline: 0; }
+.ai-scrim { display: none; }
+.ai-narrow { display: none; }
+
+.ai-convo { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-convobar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
+.ai-convobar .ai-select { width: auto; max-width: 360px; height: 40px; }
+#system-toggle.set::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--you); }
+.ai-system { display: grid; gap: 6px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
+.ai-system textarea.input { max-height: 30vh; }
+
+.ai-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px 24px; }
+.ai-empty { max-width: 760px; margin: 6vh auto 0; }
+.ai-msg { max-width: 760px; margin: 0 auto 26px; }
+.ai-msg.user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.ai-bubble { max-width: 85%; padding: 10px 16px; border-radius: var(--r-xl); background: var(--raised); color: var(--ink-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-msgimages { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.ai-msgimages img { display: block; max-width: 220px; max-height: 220px; object-fit: cover; border-radius: var(--r-xl); border: 1px solid var(--line); }
+.ai-msg .fielderr { padding: 10px 12px; border-radius: var(--r-lg); background: var(--fails-tint); }
+.ai-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: var(--fs-meta); line-height: var(--lh-meta); color: var(--ink-3); }
+.ai-meta .copy { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.ai-meta .copy svg { width: 14px; height: 14px; }
+.ai-thinking { margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--r-xl); }
+.ai-thinking summary { padding: 8px 14px; font-size: var(--fs-meta); color: var(--ink-3); }
+.ai-thinking .md { padding: 0 14px 12px; font-size: 15px; color: var(--ink-3); }
+/* A tool call the page can't run: a note, and what the model sent in a fold. */
+.ai-tools { display: grid; gap: 8px; margin-top: 8px; }
+.ai-tools .ai-thinking { margin-bottom: 0; }
+.ai-toolraw { margin: 0; padding: 0 14px 12px; font-family: var(--mono); font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-3); }
+.ai-toolrun { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-xl); }
+.ai-toolrun[data-state="asking"] { border-color: var(--you-edge); background: var(--you-tint); }
+.ai-toolhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fs-meta); }
+.ai-toolhead .mark { margin-left: auto; }
+.ai-tooltarget { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 13px; }
+.ai-toolask { padding: 10px 12px; max-height: 320px; overflow: auto; border-radius: var(--r-lg); background: var(--raised); }
+/* An app's MCP calls waiting for the person, stacked at the top of every screen. */
+#mcp-asks .ai-asks { flex-direction: column; align-items: stretch; gap: 0; }
+#mcp-asks .ai-ask { margin: 0 0 8px; }
+#mcp-asks .ai-ask b { display: block; }
+.ai-toolrun .ai-thinking { margin-bottom: 0; }
+#tools-toggle.set::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--you); }
+.ai-typing { display: inline-flex; gap: 5px; padding: 8px 0; }
+.ai-typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); animation: ai-pulse 1.2s infinite ease-in-out; }
+.ai-typing span:nth-child(2) { animation-delay: 0.15s; }
+.ai-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ai-pulse { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+/* Text from the models */
+.md { color: var(--ink-2); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 12px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 20px 0 8px; color: var(--ink-1); line-height: 1.3; }
+.md h1 { font-size: 22px; }
+.md h2 { font-size: 19px; }
+.md h3 { font-size: 17px; }
+.md h4, .md h5, .md h6 { font-size: 16px; }
+.md ul, .md ol { margin: 0 0 12px; padding-left: 24px; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li { margin: 4px 0; }
+.md li > ul, .md li > ol { margin: 4px 0; }
+.md em { font-style: italic; color: inherit; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+.md blockquote { margin: 0 0 12px; padding-left: 14px; border-left: 3px solid var(--line-2); color: var(--ink-3); }
+.md code { font-family: var(--mono); font-size: 0.88em; padding: 1px 5px; border-radius: var(--r-sq); background: var(--raised); color: var(--ink-1); }
+.md .code { margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--r-xl); overflow: hidden; background: var(--panel); }
+.md .code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 14px; font-size: 12px; color: var(--ink-3); background: var(--raised); }
+.md .code-head button { padding: 2px 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 600; color: var(--you-ink); }
+.md pre { margin: 0; padding: 12px 14px; overflow-x: auto; }
+.md pre code { padding: 0; background: none; font-size: 13px; line-height: 20px; white-space: pre; }
+.md .table { width: auto; overflow-x: auto; margin: 0 0 14px; }
+.md table { border-collapse: collapse; font-size: var(--fs-meta); }
+.md th, .md td { padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; white-space: normal; }
+.md th { background: var(--raised); color: var(--ink-1); font-weight: 600; }
+.md .align-center { text-align: center; }
+.md .align-right { text-align: right; }
+
+/* The composer */
+.ai-composer { padding: 12px 24px 20px; }
+.ai-composebox { max-width: 760px; margin: 0 auto; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--field-edge); border-radius: var(--r-xl); background: var(--field); box-shadow: var(--shadow-btn); transition: border-color 300ms ease-out, box-shadow 300ms ease-out; }
+.ai-composebox:focus-within { border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
+.ai-composebox .cap { padding: 0 6px; }
+.ai-composerow { display: flex; align-items: flex-end; gap: 8px; }
+#message-input { flex: 1; min-width: 0; padding: 6px 4px; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink-1); font: 400 16px/24px var(--sans); caret-color: var(--you); }
+#message-input::placeholder { color: var(--ink-3); }
+.ai-attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; }
+.ai-attachment { position: relative; }
+.ai-attachment img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--r-lg); border: 1px solid var(--line); }
+.ai-attachment button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--cta); color: var(--cta-ink); }
+.ai-attachment button svg { width: 14px; height: 14px; }
+.ai-drop { position: absolute; inset: 8px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--you); border-radius: var(--r-lens); background: var(--you-tint); color: var(--you-ink); font-weight: 600; pointer-events: none; }
+
+/* The validator's phone width */
+@media (max-width: 760px) {
+  /* Room for the validator's tab bar, fixed at the bottom. */
+  body.chatting main { padding-bottom: 74px; }
+  .ai-narrow { display: grid; flex: none; }
+  .ai-chats { position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; width: min(84vw, 300px); transform: translateX(-100%); transition: transform 0.2s ease; }
+  .ai-chats.open { transform: none; }
+  .ai-scrim { display: block; position: fixed; inset: 0; z-index: 35; background: rgba(0, 0, 0, 0.5); }
+  .ai-chatact { opacity: 1; }
+  .ai-convobar, .ai-system { padding-left: var(--gut); padding-right: var(--gut); }
+  .ai-convobar .ai-select { flex: 1; min-width: 0; }
+  .ai-messages { padding: 20px var(--gut); }
+  .ai-composer { padding: 8px 12px 12px; }
+  .ai-composer .btn { width: auto; height: 40px; }
+  .ai-bubble { max-width: 92%; }
+  .ai-msgimages img { max-width: 160px; max-height: 160px; }
+  .ai-convobar .btn { width: auto; }
+  .ai-chats > .btn { height: 40px; }
+}
+@media (hover: none) { .ai-chatact { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ai-typing span { animation: none; opacity: 0.6; } }
+
+/* ---------------------------------------------------------------- updates */
+/* The tab bar's update indicator sits after the tabs; the result strip and
+   the red banner reuse the validator's flash strip. */
+#tab-update { margin-left: 12px; text-decoration: none; }
+#update-banner a, #update-strip a { color: inherit; text-decoration: none; }
+.ai-notes { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/22px var(--sans); color: var(--ink-2); }
+.ai-progress { width: 100%; height: 8px; accent-color: var(--you); }
+@media (max-width: 760px) { #tab-update { margin-left: 8px; } }

@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for qwen3-asr-1.7b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-ASR-1.7B"
+cid_profile = 2
+architecture = "qwen3vl"
+inputs = ["text", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Qwen3-ASR-1.7B-GGUF"
+revision = "36a678687ba7d07a74ca70ccb0e36902e005fb80"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-ASR-1.7B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3-ASR-1.7B-bf16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-ASR-1.7B"
+source_revision = "7278e1e70fe206f11671096ffdd38061171dd6e5"
+git_sha1 = "3a67d43f21febda213ff36efdb60ef10019af7f3"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

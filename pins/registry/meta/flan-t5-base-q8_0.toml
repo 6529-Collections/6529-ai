@@ -1,0 +1,61 @@
+# What pins/ipfs.tsv lacks for flan-t5-base-q8_0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "flan-t5-base"
+publisher = "Google"
+folder = "flan-t5-base"
+cid_profile = 2
+architecture = "t5"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/flan-t5-base"
+revision = "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py flan-t5-base --outtype q8_0 --outfile flan-t5-base-Q8_0.gguf"
+inputs = [
+  "7c1853dbfa0e4aac093eb109a358b6ab25fe86b7c15185a91322f0ed26f0f940",
+  "f5a1c7e2be8092018d8835128987edf0111637dd98e90599cc80310fef75d95a",
+  "1dfb70afdcedceb9f9fae2f9b68e004ad934361fb35b9b2bd50b45ea90790fc8",
+  "5c87151ef0f72a99d1f766a4c418bd2a1f90aaa30a8e22fe5eca9641daebb64f",
+  "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86",
+  "fe2ebbbbde2985be723e0ce18217853e4020c5e9d35bd07be2c27ab9d3ead57a",
+  "4c55124402e4ce48c7125d04b9af152a125eda9e7c80829f8f99f2ec69f3f68d",
+  "b6fb54f6831f3677f537cdb83d6f822e8705d203c605a9ec4c8192bda5a89828",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__flan-t5-base-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0926373f7a2843e99ce6a2d19f3aa834ebf1f944"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

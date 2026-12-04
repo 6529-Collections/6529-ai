@@ -1,0 +1,305 @@
+space	number	name	section	status
+module	0x10	Inference (6529 AI)	3.1	reserved
+opType	0x1001-0x103F	module 0x10 operations; indices 0x01-0x3F, never reassigned	3.1	reserved
+opType	0x1001	MODEL_REGISTER	3.2, 3.13	proposed
+opType	0x1002	MODEL_WITHDRAW	3.2, 3.13	proposed
+opType	0x1004	PROVIDER_REGISTER	3.3, 3.13	proposed
+opType	0x1005	PROVIDER_UPDATE	3.3, 3.13	proposed
+opType	0x1006	PROVIDER_BOND_ADD	3.3, 3.13	proposed
+opType	0x1007	PROVIDER_EXIT	3.3, 3.13	proposed
+opType	0x1008	PROVIDER_BOND_WITHDRAW	3.3, 3.13	proposed
+opType	0x1009	SERVING_GRANT (posts the account's ServingGrant of 2.4; sets the provider's serving keys)	2.4, 3.3, 3.13	proposed
+opType	0x1010	CHANNEL_OPEN	3.5, 3.13	proposed
+opType	0x1011	CHANNEL_TOPUP	3.5, 3.13	proposed
+opType	0x1012	CHANNEL_CLAIM	3.5, 3.13	proposed
+opType	0x1013	CHANNEL_CLOSE_COOP	3.5, 3.13	proposed
+opType	0x1014	CHANNEL_CLOSE_START	3.5, 3.13	proposed
+opType	0x1015	CHANNEL_REQUEST_POST	3.4, 3.13	reserved
+opType	0x1016	PAY_KEYS_UPDATE	3.5, 3.13	proposed
+opType	0x1018	DEPOSIT_FUND	3.9, 3.13	proposed
+opType	0x1019	DEPOSIT_UNLOCK	3.9, 3.13	proposed
+opType	0x101A	DEPOSIT_WITHDRAW	3.9, 3.13	proposed
+opType	0x101B	TICKET_REDEEM	3.9, 3.13	proposed
+opType	0x1020	ANCHOR_POST	3.6, 3.13	reserved
+opType	0x1030	AUDIT_CHALLENGE	3.7, 3.13	proposed
+opType	0x1031	AUDIT_RESPONSE	3.7, 3.13	proposed
+opType	0x1032	AUDIT_VERDICT	3.7, 3.13	proposed
+opType	0x1033	AUDIT_APPEAL	3.7, 3.13	proposed
+opType	0x1034	FAULT_SUBMIT	3.7, 3.13	proposed
+opType	0x1035	AUDITOR_JOIN	3.7, 3.13	proposed
+opType	0x1036	AUDITOR_UPDATE	3.7, 3.13	proposed
+opType	0x1037	COMMITMENT_REGISTER	3.7, 3.13	proposed
+opType	0x1038	COMMITMENT_RETIRE	3.7, 3.13	proposed
+opType	0x10F0	AI_PAY_SIGN (pseudo-operation: grant right)	3.1	reserved
+opType	0x10F1	AI_TICKET_SIGN (pseudo-operation: grant right)	3.1	reserved
+opType	0x10F2	AI_IDENTIFY (pseudo-operation: grant right)	3.1	reserved
+opType	0x0F38	AI_CHANNEL_SETTLE (queue item)	3.1, 3.5	reserved
+opType	0x0F39	AI_AUDIT_ROUND (queue item)	3.1, 3.7	reserved
+opType	0x0F3A	AI_BOND_RELEASE (queue item)	3.1, 3.13	reserved
+opType	0x0F3B	AI_DEPOSIT_SETTLE (queue item)	3.1, 3.13	reserved
+familyGroup	0x12	6529 AI families; the chain's family range widened to 0x12FF	3.1	reserved
+family	0x1201-0x1210	6529 AI state families	3.1	proposed
+family	0x1201	ModelEntry	3.2, 3.13	proposed
+family	0x1202	Provider	3.3, 3.13	proposed
+family	0x1203	ServingKey	3.3, 3.13	proposed
+family	0x1204	Channel	3.5, 3.13	proposed
+family	0x1205	Anchor	3.6, 3.13	proposed
+family	0x1206	ChannelRequest	3.4, 3.13	proposed
+family	0x1207	Audit	3.7, 3.13	proposed
+family	0x1208	ProofKind	3.7, 3.13	proposed
+family	0x1209	Auditor	3.7, 3.13	proposed
+family	0x120A	Fault: equivocation faults, key faultId	3.7, 3.13	proposed
+family	0x120B	PayerDeposit	3.9, 3.13	proposed
+family	0x120C	TicketUse	3.9, 3.13	proposed
+family	0x120D	ProverCommitment	3.7, 3.13	proposed
+family	0x120E	AuditorModel	3.7, 3.13	proposed
+family	0x120F	PayerTotal	3.1, 3.12, 3.13	proposed
+family	0x1210	ReserveClaim	3.9, 3.13	proposed
+objectKind	0x1201	modelId = DerivedId(manifestSha256, 0, 0x1201)	3.1, 3.2	proposed
+objectKind	0x1204	channelId = ObjectId(txId, 0, 0x1204)	3.1, 3.5	proposed
+objectKind	0x1206	posted request = ObjectId(txId, 0, 0x1206)	3.1, 3.4	proposed
+objectKind	0x1207	auditId = DerivedId(receiptDigest, 1, 0x1207) or DerivedId(commitmentId, 2, 0x1207)	3.1	proposed
+objectKind	0x120B	depositId = ObjectId(txId, 0, 0x120B)	3.1, 3.9	proposed
+error	0x3001-0x30FF	module 0x10 errors: 0x2000 + (0x10 << 8) + k; widens the chain's error range	3.1	reserved
+error	0x3001	MODEL_EXISTS	3.11	proposed
+error	0x3033	(reserved)	3.11	reserved
+error	0x3002	MODEL_FIELD	3.11	proposed
+error	0x3034	OWN_ANCHOR	3.11	proposed
+error	0x3003	CID_FORM	3.11	proposed
+error	0x3035	ANCHOR_EXISTS	3.11	proposed
+error	0x3004	MODEL_UNKNOWN	3.11	proposed
+error	0x3036	REQUEST_EXISTS	3.11	proposed
+error	0x3005	PROOF_KIND	3.11	proposed
+error	0x3041	DEADLINE_PASSED	3.11	proposed
+error	0x3006	PRINCIPAL_STATE	3.11	proposed
+error	0x3043	BAD_PATH_OR_SIG	3.11	proposed
+error	0x3007	PROVIDER_EXISTS	3.11	proposed
+error	0x3044	AUDIT_EXISTS	3.11	proposed
+error	0x3008	SERVING_KEY	3.11	proposed
+error	0x3045	ROUND_STATE	3.11	proposed
+error	0x3009	BOND_LOW	3.11	proposed
+error	0x3046	QUORUM	3.11	proposed
+error	0x300A	CLASSES	3.11	proposed
+error	0x3048	CHALLENGE_LATE	3.11	proposed
+error	0x300B	PROVIDER_VERSION	3.11	proposed
+error	0x3049	NOT_PROVABLE	3.11	proposed
+error	0x3010	PROVIDER_INACTIVE	3.11	proposed
+error	0x304A	APPEAL_CLOSED	3.11	proposed
+error	0x3011	PROVIDER_UNDERBONDED	3.11	proposed
+error	0x304B	NOT_EQUIVOCATION	3.11	proposed
+error	0x3012	PROVIDER_SUSPENDED	3.11	proposed
+error	0x304C	FAULT_EXISTS	3.11	proposed
+error	0x3013	PROVIDER_EXITING	3.11	proposed
+error	0x304D	COMMITMENT_STATE	3.11	proposed
+error	0x3014	WRONG_ASSET	3.11	proposed
+error	0x304E	AUDITOR_REP	3.11	proposed
+error	0x3015	DEPOSIT_BOUNDS	3.11	proposed
+error	0x304F	COMMIT_INDEX	3.11	proposed
+error	0x3016	BAD_EXPIRY	3.11	proposed
+error	0x3050	TOO_FEW_AUDITORS	3.11	proposed
+error	0x3017	VOUCHER_KEYS	3.11	proposed
+error	0x3051	TOO_MANY_PENDING	3.11	proposed
+error	0x3018	REFUND_TARGET	3.11	proposed
+error	0x3052	WITHDRAW_PENDING	3.11	proposed
+error	0x3019	INSUFFICIENT	3.11	proposed
+error	0x3055	PROVIDER_SCOPE	3.11	proposed
+error	0x3020	NOT_CHANNEL_PROVIDER	3.11	proposed
+error	0x3056	DEPOSIT_STATE	3.11	proposed
+error	0x3021	CHANNEL_STATE	3.11	proposed
+error	0x3057	TICKET_LOSES	3.11	proposed
+error	0x3022	BAD_VOUCHER_SIG	3.11	proposed
+error	0x3058	TICKET_USED	3.11	proposed
+error	0x3023	OVER_DEPOSIT	3.11	proposed
+error	0x3059	RAND_MISMATCH	3.11	proposed
+error	0x3024	DEPOSIT_SOURCE	3.11	proposed
+error	0x305A	TICKET_EXPIRED	3.11	proposed
+error	0x3025	KEY_REMOVED	3.11	proposed
+error	0x305B	NOT_OWNER	3.11	proposed
+error	0x3026	PAYER_CAP (a principal's $fake6529 in channels and payer deposits past FAKE_PAYER_CAP)	3.1, 3.11, 3.12	proposed
+error	0x305C	STATUS	3.11	proposed
+error	0x3030	NAMESPACE	3.11	proposed
+error	0x3031	WINDOW_OPEN	3.11	proposed
+error	0x3032	WINDOW_CLOSED	3.11	proposed
+holderKind	6	BOND	3.1	reserved
+holderKind	7	CHANNEL	3.1	reserved
+holderKind	8	PAYER_DEPOSIT	3.1	reserved
+holderKind	9	TICKET_RESERVE	3.1	reserved
+holderKind	10	AUDIT_POOL	3.1	reserved
+holderKind	12	AUDITOR_BOND	3.1	reserved
+holderKind	13	CHALLENGE_DEPOSIT	3.1	reserved
+holderKind	14	APPEAL_DEPOSIT	3.1	reserved
+numberKind	11	PROVIDER	3.1	reserved
+numberKind	13	MODEL	3.1, 3.2, 13.20	proposed
+bodySection	8	INFERENCE (cap sectionCap.8; closed until the open network starts)	3.1	reserved
+anchorNamespace	1	PROVIDER_HOURS	3.6	proposed
+anchorNamespace	2	REQUESTER_ANCHORS	3.6	proposed
+anchorNamespace	3	CHAMPION_ROOTS	3.6, 13.20	proposed
+aiModelKind	1	MODEL	3.2	proposed
+aiModelKind	2	AGENT_IMAGE (a root filesystem for VM and hosting sessions)	3.2, 13.7, 13.20	proposed
+aiModelInputBit	0	text	3.2	proposed
+aiModelInputBit	1	image	3.2	proposed
+aiModelInputBit	2	audio	3.2	proposed
+aiModelInputBit	3	video	3.2	proposed
+aiModelOutputBit	0	text	3.2	proposed
+aiModelOutputBit	1	embedding	3.2	proposed
+aiModelOutputBit	2	relevance score (reranking)	3.2	proposed
+aiModelOutputBit	3	image	3.2	proposed
+aiModelOutputBit	4	speech	3.2	proposed
+aiModelOutputBit	5	music or other audio	3.2	proposed
+aiModelOutputBit	6	video	3.2	proposed
+aiModelOutputBit	7	3D object	3.2	proposed
+aiModelOutputBit	8	robot actions	3.2	proposed
+aiModelOutputBit	9	labels (classification and detection)	3.2	proposed
+aiEngineBit	0	llama.cpp	3.2	proposed
+aiEngineBit	1	MLX	3.2	proposed
+aiEngineBit	2	vLLM	3.2	proposed
+aiEngineBit	3	SGLang	3.2	proposed
+aiEngineBit	4	stable-diffusion.cpp	3.2	proposed
+aiEngineBit	5	whisper.cpp	3.2	proposed
+aiEngineBit	6	intref	3.2	proposed
+aiEngineBit	7	upstream	3.2	proposed
+aiEngineBit	8	PyTorch in a session with no network	3.2	proposed
+aiCidProfile	1	unixfs-v1-2025 (CIDv1, raw leaves, SHA-256, 1 MiB chunks, 1,024 links a node)	3.2	proposed
+aiCidProfile	2	Kubo defaults with 1 MiB chunks (CIDv1, raw leaves, SHA-256, balanced DAG of 174 links a node)	3.2	proposed
+aiLicenseClass	1	PERMISSIVE	3.2	proposed
+aiLicenseClass	2	CONDITIONAL	3.2	proposed
+aiLicenseClass	3	NON_COMMERCIAL	3.2	proposed
+aiLicenseClass	4	CLOSED	3.2	proposed
+aiLicenseConditionBit	0	every copy carries the license or a notice file	3.2	proposed
+aiLicenseConditionBit	1	use restrictions travel with the model as binding terms	3.2	proposed
+aiLicenseConditionBit	2	a name or Built with shown in the product	3.2	proposed
+aiLicenseConditionBit	3	Model-as-a-Service needs the publisher's license first	3.2	proposed
+aiLicenseConditionBit	4	Model-as-a-Service above a revenue limit needs an agreement or review	3.2	proposed
+aiLicenseConditionBit	5	no rights, or no commercial rights, above a revenue limit	3.2	proposed
+aiLicenseConditionBit	6	no commercial rights above a funding limit	3.2	proposed
+aiLicenseConditionBit	7	a separate license above a number of monthly active users	3.2	proposed
+aiLicenseConditionBit	8	territories where the license doesn't apply	3.2	proposed
+aiLicenseConditionBit	9	commercial use needs a notice, or authorization above a limit	3.2	proposed
+aiLicenseConditionBit	10	non-commercial base grant; commercial use has terms of its own	3.2	proposed
+aiLicenseConditionBit	11	no use by anyone who offers a competing product	3.2	proposed
+aiLicenseConditionBit	12	rights end if safety guardrails are removed without a substitute	3.2	proposed
+aiLicenseConditionBit	13	a list of prohibited uses	3.2	proposed
+aiLicenseConditionBit	14	the publisher can change the terms later	3.2	proposed
+aiModelRelation	1	the same weights quantized	3.2	proposed
+aiModelRelation	2	converted to another format	3.2	proposed
+aiModelRelation	3	fine-tuned	3.2	proposed
+aiModelRelation	4	distilled	3.2	proposed
+aiModelRelation	5	an adapter	3.2	proposed
+aiProofKind	1	flashprove-public-v1 (PANEL, PUBLIC_IO)	3.7	proposed
+aiProofKind	2	zk-int-private-v1 (PANEL, PRIVATE_IO)	3.7	proposed
+aiProofKind	3	zk-int-wrap-v1 (CHAIN, PRIVATE_IO)	3.7	proposed
+aiAuditSubject	1	PROOF	3.7	proposed
+aiAuditSubject	2	INCLUSION	3.7	proposed
+aiAuditSubject	3	COMMITMENT	3.7	proposed
+aiFaultKind	1	two AiReceipts, same serving key and (hour, index), different digests (unnamed)	3.7	proposed
+aiFaultKind	2	two AiHourLeafs of one serving key and hour with different digests (unnamed)	3.7	proposed
+aiProviderClassBit	bit 0	FLOAT	3.3	proposed
+aiProviderClassBit	bit 1	PROVED	3.3	proposed
+aiProviderClassBit	bit 2	TEE	3.3	proposed
+aiProviderClassBit	bit 3	UPSTREAM (pass-through to a closed model's API)	3.3, 1.4	proposed
+aiProviderOfferBit	bit 0	INFERENCE	3.3, 1.4	proposed
+aiProviderOfferBit	bit 1	VM	3.3, 1.4	proposed
+aiProviderOfferBit	bit 2	HOSTING	3.3, 1.4	proposed
+aiProviderOfferBit	bit 3	IPFS	3.3, 1.4	proposed
+aiProviderOfferBit	bit 4	EGRESS (internet access)	3.3, 1.4	proposed
+module	0x11	Champions	13.20	proposed
+opType	0x1101-0x113F	module 0x11 operations	13.20	proposed
+opType	0x1101	CHAMPION_CREATE	13.20	proposed
+opType	0x1102	(reserved, unused)	13.20	reserved
+opType	0x1103	CHAMPION_ACT	13.20	proposed
+opType	0x1104	(reserved, unused)	13.20	reserved
+opType	0x1105	(reserved, unused)	13.20	reserved
+opType	0x1106	CHARTER_AMEND	13.20	proposed
+opType	0x1107	CONSTITUTION_AMEND	13.20	proposed
+opType	0x1108	FOUNDER_RESIGN	13.20	proposed
+opType	0x1109	PROXY_TDH_SET	13.20	proposed
+opType	0x110A	RUNNER_OPT_IN (a provider's opt-in to the champion roles)	13.20, 13.4	proposed
+opType	0x110B	WATCHER_REGISTER	13.20	proposed
+opType	0x110C	EXECUTOR_REGISTER	13.20	proposed
+opType	0x110D	MANDATE_SET	13.20	proposed
+opType	0x110E	FREEZE_APPLY (the action of a NETWORK proposal)	13.20, 13.17	proposed
+opType	0x110F	FREEZE_LIFT (the action of a NETWORK proposal)	13.20, 13.17	proposed
+opType	0x1110	CHAMPION_DISSOLVE	13.20	proposed
+opType	0x1111	JURY_RULING_APPLY	13.20	proposed
+opType	0x1112	KEY_COMMITTEE_RESHARE (a committee's first key, each re-share and each refill)	13.20, 13.16	proposed
+opType	0x1113	CHAMPION_VOTE	13.20	proposed
+opType	0x1114	CHAMPION_FINDING (a wake auditor's finding, a re-audit's, or an approved planted act)	13.20, 13.4	proposed
+familyGroup	0x14	Champions families (0x13 left to the chain's Ethereum export view)	13.20	proposed
+family	0x1401	Champion	13.20	proposed
+family	0x1402	CharterVersion	13.20	proposed
+family	0x1403	ActionKind	13.20	proposed
+family	0x1404	RunnerOptIn	13.20	proposed
+family	0x1405	PoolIndex	13.20	proposed
+family	0x1406	(reserved, unused)	13.20	reserved
+family	0x1407	SettledAct	13.20, 13.4	proposed
+family	0x1408	PendingAct	13.20	proposed
+family	0x1409	(reserved, unused)	13.20	reserved
+family	0x140A	SpendWindow (the day's totals)	13.20	proposed
+family	0x140B	Watcher	13.20	proposed
+family	0x140C	Executor	13.20	proposed
+family	0x140D	Loan	13.20	proposed
+family	0x140E	Freeze	13.20	proposed
+family	0x140F	Mandate	13.20	proposed
+family	0x1410	KeyCommittee	13.20	proposed
+family	0x1411	ActVote	13.20	proposed
+family	0x1412	(reserved, unused)	13.20	reserved
+family	0x1413	PoolRoot	13.20	proposed
+error	0x3101-0x31FF	module 0x11 errors	13.20	proposed
+error	0x3101	NOT_DAEMON	13.20	proposed
+error	0x3112	AUDIT_PENDING (an act without the verdicts its approval matrix asks for)	13.20, 13.4	proposed
+error	0x3102	FOUNDER_SIGNATURE	13.20	proposed
+error	0x3113	(reserved, unused)	13.20	reserved
+error	0x3103	SETTINGS	13.20	proposed
+error	0x3114	SCHEMA	13.20	proposed
+error	0x3104	CHARTER_HASH	13.20	proposed
+error	0x3115	KIND_LIMIT	13.20	proposed
+error	0x3105	PROTECTED_FIELD	13.20	proposed
+error	0x3116	DAILY_TOTAL	13.20	proposed
+error	0x3106	VETOED	13.20	proposed
+error	0x3117	MEMORY_ROOT (an act that doesn't name the latest counted wake leaf)	13.20, 13.4	proposed
+error	0x3107	CONSTITUTION_BAR	13.20	proposed
+error	0x3118	ACT_SETTLED	13.20, 13.4	proposed
+error	0x3108	CHAMPION_FROZEN	13.20	proposed
+error	0x3119	POOL_TOO_SMALL	13.20	proposed
+error	0x3109	DORMANT	13.20	proposed
+error	0x311A	(reserved, unused)	13.20	reserved
+error	0x310A	RECUSAL	13.20	proposed
+error	0x311B	(reserved, unused)	13.20	reserved
+error	0x310B	OWN_ENTRY	13.20	proposed
+error	0x311C	ATTESTATION	13.20	proposed
+error	0x310C	LOAN_SCOPE	13.20	proposed
+error	0x311D	MANDATE	13.20	proposed
+error	0x310D	LOAN_DOUBLE_USE	13.20	proposed
+error	0x311E	(reserved, unused)	13.20	reserved
+error	0x310E	HONOR_FLOOR	13.20	proposed
+error	0x311F	NOT_VOTER	13.20	proposed
+error	0x310F	READ_GROUP	13.20	proposed
+error	0x3120	VOTE_CLOSED	13.20	proposed
+error	0x3110	WRITE_GROUP	13.20	proposed
+error	0x3121	LIMITED_KEY	13.20	proposed
+error	0x3111	NOT_DRAWN (a verdict from an auditor not drawn for the act)	13.20, 13.4	proposed
+error	0x3122	SELF_PAY (a payment to the wake's runner or an auditor of the act)	13.20, 13.4	proposed
+error	0x3123	(reserved, unused)	13.20	reserved
+error	0x3124	KIND_PAUSED (an act of a kind paused after a finding)	13.20, 13.4	proposed
+error	0x3125	FREEZE_VOIDED (an apply proposed no later than the latest executed lift, or a lift proposed before the latest executed apply)	13.20, 13.17	proposed
+error	0x3126	RECIPIENT (a recipient or contract a champion's rules don't allow)	13.20, 13.4	proposed
+opType	0x0F20	CHAMPION_APPLY (queue item; champion queue, 1-minute buckets; an act whose vote window closed)	13.20, 13.4	proposed
+opType	0x0F21	(reserved queue item)	13.20	reserved
+opType	0x0F22	LOAN_LAPSE (queue item, queue 1 EXPIRY)	13.20, 13.11	proposed
+opType	0x0F23	FREEZE_LAPSE (queue item, champion queue; settles the acts a freeze held)	13.20, 13.17	proposed
+opType	0x0F24	CHAMPION_MODEL_APPLY (queue item)	13.20, 13.14	proposed
+holderKind	16	(reserved, unused)	13.20	reserved
+holderKind	17	(reserved, unused)	13.20	reserved
+holderKind	18	(reserved, unused)	13.20	reserved
+numberKind	12	CHAMPION	13.20	proposed
+principalKind	1	PERSON	13.20	proposed
+principalKind	2	SHARED (the chain's COMMUNITY kind)	13.20	proposed
+principalKind	3	SYSTEM	13.20	proposed
+principalKind	4	ORGANIZATION	13.20	proposed
+principalKind	5	DAEMON	13.20	proposed
+keyType	16	COMMITTEE (a champion's committee key, BLS12-381; also a payer deposit's key)	13.20, 13.4, 3.9	proposed
+addressVia	6	VAULT (AddressBinding via; 5 is MERGED)	13.20, 13.3	proposed
+executionClass	2C	executives on Ethereum through a Safe module (beside the chain's execution classes 1, 2a and 2b)	13.12, 12 (question 39)	proposed
+family	0x1414	(reserved, unused)	13.20	reserved
+family	0x1415	KeepTerms (the terms on which a freeze keeps a champion's stores paid)	13.20, 13.17	proposed
+family	0x1416	Finding	13.20, 13.4	proposed

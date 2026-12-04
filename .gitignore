@@ -1,0 +1,15 @@
+/target/
+__pycache__/
+# The folder README.md's quick try makes, which holds an owner token.
+/try/
+# The configs bootstrap.sh writes with the launch's values.
+/deploy/aws/*.run.toml
+
+# Model weights and engine downloads live outside the repository, in a
+# cache folder, and are recorded in pins/ by hash. Never commit them.
+*.gguf
+*.safetensors
+*.npz
+*.ggml
+*.bin
+*.tar.gz

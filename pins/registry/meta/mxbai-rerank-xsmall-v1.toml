@@ -1,0 +1,60 @@
+# What pins/ipfs.tsv lacks for mxbai-rerank-xsmall-v1: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "mxbai-rerank-xsmall-v1"
+publisher = "Mixedbread"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["relevance-score"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "mixedbread-ai/mxbai-rerank-xsmall-v1"
+revision = "b5c6e9da73abc3711f593f705371cdbe9e0fe422"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "f602a0b1b8bd8d95847261c2a80b72a612f67eed"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "8ee2b3623dc526b123cde0aaa401755b82299af2"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "83fb22de184abab1b193b1f6001e3015e865e50b"
+
+[[file]]
+path = "spm.model"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "32f09d02dcb997643f7f1388eb7d695de0d95bef"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "7eddb032cc3e251b0008f974256f8f0bd0a46fe4"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "0836af1ebee586b8a261b4e768f6000c3b2c742c"

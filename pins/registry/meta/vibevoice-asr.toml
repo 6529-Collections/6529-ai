@@ -1,0 +1,69 @@
+# What pins/ipfs.tsv lacks for vibevoice-asr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "VibeVoice-ASR"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/VibeVoice-ASR"
+revision = "d0c9efdb8d614685062c04425d91e01b6f37d944"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00005-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00006-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00007-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00008-of-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "2ecc9f450c501030c10bbccee77fb31b899dd651"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "07c48a206a91ab04b8cf17cf6bcd4d881015dfd7"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "501e3de4efe413e63e399bc441c0658f3f802134"

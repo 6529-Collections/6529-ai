@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for gpt-oss-120b-uncensored-aggressive: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed openai/gpt-oss-120b so that
+# it answers requests the original refuses.
+
+name = "GPTOSS-120B-Uncensored-HauhauCS-Aggressive"
+cid_profile = 2
+architecture = "gpt-oss"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "MXFP4"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HauhauCS/GPTOSS-120B-Uncensored-HauhauCS-Aggressive"
+revision = "a0d2e513a5ebbb958e3c212da660b23b254c969f"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "GPTOSS-120B-Uncensored-HauhauCS-Aggressive-MXFP4.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "6ec6819b906fc05ff1e3bfec8ca2178b91d0bf3a"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for glm-ocr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GLM-OCR"
+cid_profile = 2
+architecture = "glm4"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/GLM-OCR-GGUF"
+revision = "65a42de1148dbed2297e922b5dbc7d9b70c36578"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "GLM-OCR-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-GLM-OCR-Q8_0.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "zai-org/GLM-OCR"
+source_revision = "2e85a62840ccac27daa451df36c736c4636b8628"
+git_sha1 = "07c0fadf3f4469cb2505786481ff13fd53899fff"

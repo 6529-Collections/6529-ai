@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for qwen3-embedding-8b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Embedding-8B"
+publisher = "Qwen"
+cid_profile = 2
+architecture = "qwen3"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-Embedding-8B-GGUF"
+revision = "69d0e58a13e463cd99a9b83e3f5fee7c10265fab"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-Embedding-8B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-8B-Base"
+source_revision = "49e3418fbbbca6ecbdf9608b4d22e5a407081db4"
+git_sha1 = "b1245241382ca7935c5a6b1fce4560fde0b7e50c"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

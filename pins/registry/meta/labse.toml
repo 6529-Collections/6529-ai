@@ -1,0 +1,93 @@
+# What pins/ipfs.tsv lacks for labse: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "LaBSE"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/LaBSE"
+revision = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "2_Dense__model.safetensors"
+role = "weights"
+source_path = "2_Dense/model.safetensors"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "da5bfd57e34ca45582e4bdbaa3e6deb9efffa08d"
+
+[[file]]
+path = "2_Dense__config.json"
+role = "config"
+source_path = "2_Dense/config.json"
+git_sha1 = "b0085edb93d8c1b1f4e4e04b60eb6cb6f292443b"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "298eca026c5ea9979542dd8bd200ab1b439c4795"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "b974b349cb2d419ada11181750a733ff82f291ad"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "678c8bb71e6e7258ef1338d8439a42c4f0a54ac4"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "59d594003bf59880a884c574bf88ef7555bb0202"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "b57dd663f5054671fd9c98f9247331f97596d12d"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "da9dfd6c9a5b9b2c866c0374059f6168414ecc2f"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "295793cf5b9bd9b768f85febc637a12f02f3b72c"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "a5945d6ea40c7c2491f5108cf24bf51375fce0c9"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

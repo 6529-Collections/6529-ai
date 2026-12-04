@@ -1,0 +1,50 @@
+# 6529-ai on 4 NVIDIA GPUs of 24 GB or more, such as g5.12xlarge (4
+# A10G) or g6e.12xlarge (4 L40S), serving Qwen3.8-27B-Uncensored-Cyber
+# from the interim registry through vLLM, from its 16-bit safetensors,
+# 55.6 GB, split over the four GPUs with tensor parallel. It reads images,
+# and calls tools through vLLM's qwen3_coder parser, which its registry
+# entry names. bootstrap.sh installs vLLM from pins/vllm.tsv in
+# /opt/6529-ai/vllm, since [engines] names it. vllm-test.sh then serves
+# the same model through llama.cpp, from its 8-bit GGUF over the same
+# GPUs, and measures both.
+#
+#   TYPE=g5.12xlarge CONFIG=deploy/aws/registry-vllm-4gpu.toml \
+#     REGISTRY_GATEWAYS="URL http://127.0.0.1:47811" BUCKET=name deploy/aws/launch.sh
+#
+# As in registry-vllm-one-gpu.toml, a stand-in gateway on 127.0.0.1:47811
+# serves the index and manifests from pins/registry/ until 6529's IPFS
+# origin holds them, and the origin's gateway, URL above, sends the model
+# files. Each file is kept only when its size and SHA-256 match the
+# model's manifest.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 50
+download_connections = 64
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+vllm = "/opt/6529-ai/vllm/bin/vllm"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+gateways = ["http://127.0.0.1:47811"]
+
+# vLLM takes 90% of each GPU, the weights and its KV cache, splits the
+# model over all four, and serves up to 64 requests at once.
+[[serve]]
+model = "qwen3.8-27b-uncensored-cyber-safetensors"
+parallel = 64
+
+# The model served here goes on the network. launch.sh lets the
+# network's port in from NETWORK_CIDR only.
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer dials them.
+dial_private_addrs = true
+offer = ["*"]

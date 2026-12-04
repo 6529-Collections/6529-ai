@@ -1,0 +1,96 @@
+# What pins/ipfs.tsv lacks for huihui-qwen3.8-flash-next-abliterated-v2-q8_0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.8-Flash-Next so that
+# it answers requests the original refuses.
+
+name = "Huihui-Qwen3.8-Flash-Next-abliterated-v2"
+folder = "huihui-qwen3.8-flash-next-abliterated-v2"
+cid_profile = 2
+architecture = "qwen4exp"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "Qwen Community License 1.0"
+class = "conditional"
+conditions = [0, 2, 3]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service or AI work assistant business needs a separate license from Qwen before any commercial use. Internal use, which makes the model available to no third party, is exempt. A commercial product with more than 100 million monthly active users or 20 million US dollars of monthly revenue shows the model's name on its user interface."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[source]
+host = "huggingface.co"
+repo = "huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF"
+revision = "cbc7fba13f1939ac3fa42b18d77ccf43847d74ef"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00001-of-00006.gguf"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00002-of-00006.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00002-of-00006.gguf"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00003-of-00006.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00003-of-00006.gguf"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00004-of-00006.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00004-of-00006.gguf"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00005-of-00006.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00005-of-00006.gguf"
+
+[[file]]
+path = "unsloth-Q8_0__Qwen3.8-Flash-Next-Q8_0-00006-of-00006.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "unsloth-Q8_0/Qwen3.8-Flash-Next-Q8_0-00006-of-00006.gguf"
+
+[[file]]
+path = "mmproj-Qwen3.8-Flash-Next-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "d361dc6a25198ea1faaa62cf0ce570070665c0e9"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3.8-Flash-Next"
+source_revision = "812d96e10a0dd82b69d749e68693698cf6c36daa"
+git_sha1 = "9557a8961782792814714b7488346732c043793d"

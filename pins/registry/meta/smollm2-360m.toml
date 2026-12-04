@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for smollm2-360m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "SmolLM2-360M-Instruct"
+publisher = "Hugging Face"
+cid_profile = 2
+architecture = "llama"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF"
+revision = "593b5a2e04c8f3e4ee880263f93e0bd2901ad47f"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "smollm2-360m-instruct-q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "HuggingFaceTB/SmolLM2-360M-Instruct"
+source_revision = "a10cc1512eabd3dde888204e902eca88bddb4951"
+git_sha1 = "5ed0ef7d7e4c1304d542a073ff5767990d410e2f"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

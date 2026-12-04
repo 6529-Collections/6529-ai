@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for nli-deberta-v3-small: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "nli-deberta-v3-small"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "cross-encoder/nli-deberta-v3-small"
+revision = "fa2804872c3b4bd748f38c0185cc85775361e735"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "69a0f734d3ab525dc1eb951b46f1d0f7dd52230c"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "71b89921f9568175266f31ac7e5ed6c39f008fd3"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "21ee423233314af53c84b2a229398f8b425672f5"
+
+[[file]]
+path = "spm.model"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "12cc2e86bad0e731393847b017b32a7405ebd4f8"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "734481711f0d172bd376a6d06c545286d58d8159"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "microsoft/deberta-v3-small"
+source_revision = "a36c739020e01763fe789b4b85e2df55d6180012"
+git_sha1 = "3681ca9941391658e169811eba1ac3a5ee6c6779"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

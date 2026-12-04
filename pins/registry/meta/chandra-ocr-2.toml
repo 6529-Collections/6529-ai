@@ -1,0 +1,79 @@
+# What pins/ipfs.tsv lacks for chandra-ocr-2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "chandra-ocr-2"
+publisher = "Datalab"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+name = "AI Pubs Open RAIL-M License (Modified)"
+class = "conditional"
+conditions = [0, 1, 5, 6, 11, 13]
+summary = "Every copy carries the license, and its use restrictions bind every user. Except for personal use or research, the model may not be used by an entity with more than 2 million US dollars of gross revenue in the prior year, or more than 2 million US dollars of equity or debt funding raised in total, or by one that offers a product competing with the licensor's."
+
+[[license.limits]]
+kind = "revenue"
+amount = 2000000
+unit = "USD"
+period = "prior year"
+scope = "commercial use"
+consequence = "no rights"
+
+[source]
+host = "huggingface.co"
+repo = "datalab-to/chandra-ocr-2"
+revision = "af93b47dba1b47b6640c86ccf487ed2260ab9a09"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "9dfeb84ace0713eab01f661e1cf927ce143b21e6"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "affcdf188ba614483df3d704e436a8e2da880075"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "be0d97d66db8dcf3e2af39c4eea4fb204b79efa5"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "7ad6acdf4203f22b7b990e36ccc3a1fe38563d5e"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "e1ae0b3a27a64a2e133b765bc6dd5b6c9b054c2b"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "eda48d3e75a8e59a8479ee4ec8b37f76e711d9c1"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "1b4c4435148baae315b9100d4c15ecb234a0bc81"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "8b174b9a9f547bb9e174e9536d3ddb846af76a11"

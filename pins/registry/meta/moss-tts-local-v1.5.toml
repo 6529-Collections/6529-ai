@@ -1,0 +1,82 @@
+# What pins/ipfs.tsv lacks for moss-tts-local-v1.5: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MOSS-TTS-Local-Transformer-v1.5"
+publisher = "OpenMOSS"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["speech"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5"
+revision = "be7766a6735b98bd793f7c79fb720b4d0f5d13b8"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "c9e6b86a7d151bf800bb030831bba929163ad43f"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "9bb021c7cc13f3e886f4be9ca326b68f6b42c461"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "9e5f284c0d74ecf9b9c006194bd5040b1fe3b640"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "a2a920bbe1a549d19078491a836432ca805caa22"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "5426bc4f185cb5a3f45b0c7db3d3379eb6019fed"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "01be9b307daa2d425f7c168c9fb145a286e0afb4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0379bbe8f76599b426cdc294f14b573aa03e81b7"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

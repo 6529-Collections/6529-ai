@@ -1,0 +1,114 @@
+# What pins/ipfs.tsv lacks for mistral-large-4: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Mistral-Large-4-1T-A52B"
+cid_profile = 2
+architecture = "mistral-large4"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+name = "Mistral Ecosystem Open-Weight License"
+class = "conditional"
+conditions = [0, 3]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service business needs a commercial license from Mistral before any commercial use. Internal use, which makes the model available to no third party, is exempt."
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Mistral-Large-4-1T-A52B-GGUF"
+revision = "7d4f13b81e55e1223b3c125a58af4c19bb1ddf6a"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00001-of-00013.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00001-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00002-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00002-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00003-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00003-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00004-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00004-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00005-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00005-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00006-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00006-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00007-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00007-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00008-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00008-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00009-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00009-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00010-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00010-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00011-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00011-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00012-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00012-of-00013.gguf"
+
+[[file]]
+path = "Q4_K_M__Mistral-Large-4-1T-A52B-Q4_K_M-00013-of-00013.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "Q4_K_M/Mistral-Large-4-1T-A52B-Q4_K_M-00013-of-00013.gguf"
+
+[[file]]
+path = "mmproj-F16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "mistralai/Mistral-Large-4-1T-A52B"
+source_revision = "af26e7869af601441d5cdf75a1272469ddc3d059"
+git_sha1 = "5ca372a5dbb897cdc07dd583e8fe9725986f0ea2"

@@ -1,0 +1,43 @@
+# What pins/ipfs.tsv lacks for vibevoice-realtime-0.5b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "VibeVoice-Realtime-0.5B"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["speech"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/VibeVoice-Realtime-0.5B"
+revision = "6bce5f06044837fe6d2c5d7a71a84f0416bd57e4"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "742245da1dbf39a3d2f9d00899b3a7cd3d3dd692"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "a9e96de2e59454e3896969a8c6d04a52a63c7e17"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen2.5-0.5B"
+source_revision = "060db6499f32faf8b98477b0a26969ef7d8b9987"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

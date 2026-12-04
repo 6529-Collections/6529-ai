@@ -1,0 +1,80 @@
+# What pins/ipfs.tsv lacks for qwen3.8-flash-next: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3.8-Flash-Next"
+cid_profile = 2
+architecture = "qwen4exp"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_XL"
+
+[license]
+name = "Qwen Community License 1.0"
+class = "conditional"
+conditions = [0, 2, 3]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service or AI work assistant business needs a separate license from Qwen before any commercial use. Internal use, which makes the model available to no third party, is exempt. A commercial product with more than 100 million monthly active users or 20 million US dollars of monthly revenue shows the model's name on its user interface."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[license.display]
+text = "Qwen3.8-Flash-Next"
+when = "on the user interface of a commercial product or service with more than 100 million monthly active users or 20 million US dollars of monthly revenue"
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Qwen3.8-Flash-Next-GGUF"
+revision = "084c631ac221016019d6e0a863afe92d90edd3b0"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "UD-Q4_K_XL__Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf"
+
+[[file]]
+path = "mmproj-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3.8-Flash-Next"
+source_revision = "812d96e10a0dd82b69d749e68693698cf6c36daa"
+git_sha1 = "9557a8961782792814714b7488346732c043793d"

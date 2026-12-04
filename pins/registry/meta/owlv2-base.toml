@@ -1,0 +1,72 @@
+# What pins/ipfs.tsv lacks for owlv2-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "owlv2-base-patch16-ensemble"
+publisher = "Google"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/owlv2-base-patch16-ensemble"
+revision = "cfd3195ba4ea9592eec887ded089f4c08eff231d"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "dfc1049705d082052a81e7d18bde6d11fc137a0d"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "b24bfd579e8682df31c7794a3e1c3ef6a9a22a7a"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "5ff4ac542d5e800dd3aadbdcda354868b5f24ddd"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "39808ac074d69141c0b2f065d16f56dfa5194cac"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "1c4c373d81adc0c63bb3368a89f4a92574395c2c"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "469be27c5c010538f845f518c4f5e8574c78f7c8"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "f9b9d65cdb5b30e39154300969f765e81bdd9f05"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

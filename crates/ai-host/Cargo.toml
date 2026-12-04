@@ -1,0 +1,49 @@
+[package]
+name = "ai-host"
+description = "The VM and hosting offers: agents' work sessions and long-running apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ai-types.workspace = true
+http-body-util = "=0.1.5"
+log = "=0.4.35"
+hyper = { version = "=1.12.0", features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"
+# Without the default xattr feature: checkpoints carry files, modes and
+# owners, not extended attributes.
+tar = { version = "=0.4.45", default-features = false }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+ts-rs = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# openat and its kin, for a checkpoint's walk through files that whoever
+# owns them may change meanwhile.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }
+
+[target.'cfg(windows)'.dependencies]
+# AF_UNIX on Windows, where OpenVMM's vsock relay listens, through a safe API.
+socket2 = "=0.6.5"
+
+[dev-dependencies]
+# The end-to-end test runs a session's traffic through the real proxy.
+ai-egress = { path = "../ai-egress" }
+# The stand-in VM runner (examples/fake_vm_runner.rs) serves the real
+# guest agent.
+ai-guest = { path = "../ai-guest" }
+hyper = { version = "=1.12.0", features = ["server"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "test-util"] }

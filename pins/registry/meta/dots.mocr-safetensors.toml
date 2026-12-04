@@ -1,0 +1,93 @@
+# What pins/ipfs.tsv lacks for dots.mocr-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "dots.mocr"
+folder = "dots.mocr"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+name = "dots.ocr License Agreement"
+class = "conditional"
+conditions = [0, 13]
+summary = "Every copy carries the MIT license and the dots license agreement with their notices. The agreement lists prohibited uses, and a breach of them ends the license."
+
+[source]
+host = "huggingface.co"
+repo = "dots-studio/dots.mocr"
+revision = "e539fbb52280393adc081b289ec597430a0f9031"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "7ea2c09f6a238715eeaa9e649bb2556fe204c59e"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "8d91aa0aef643754fce3171ac732b551881aff36"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "3bcdf80be0e91f552d1e814bec332e269804ecdc"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "c5e511aefbe5e8e927ff02410fcaee3d31fabe66"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ec36c2f94529d5711c1b4ce135b723bdfe85ee77"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "54a3cca8cde7c075fa20b941ceeb28eb4e7acc4d"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "a7055e5dbff6ce5c1b594ecbf9c2a9e9e83199bd"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.json"
+role = "chat-template"
+git_sha1 = "9a8d9e3ab174f79a45b159aa6aad219d09f5aff5"
+
+[[file]]
+path = "dots.mocr LICENSE AGREEMENT"
+role = "license"
+git_sha1 = "b62768778a215a0330150a31ab84d5ddb348c23d"
+
+[[file]]
+path = "NOTICE"
+role = "notice"
+git_sha1 = "6f361ffa751c712090d001fbfa9b2c90d8b9a731"

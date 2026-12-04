@@ -1,0 +1,111 @@
+# What pins/ipfs.tsv lacks for gr00t-n1.7-3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GR00T-N1.7-3B"
+publisher = "NVIDIA"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["robot-actions"]
+format = "safetensors"
+
+[license]
+name = "NVIDIA Open Model License Agreement"
+class = "conditional"
+conditions = [0, 2, 12, 14]
+summary = "Every copy carries the agreement and a Notice file that reads \"Licensed by NVIDIA Corporation under the NVIDIA Open Model License\". A product that uses this Cosmos model shows \"Built on NVIDIA Cosmos\". The rights end if the model's safety guardrails are bypassed without a similar guardrail, and NVIDIA can update the agreement."
+
+[license.display]
+text = "Built on NVIDIA Cosmos"
+when = "on a related website, user interface, blog post, about page or product documentation"
+
+[source]
+host = "huggingface.co"
+repo = "nvidia/GR00T-N1.7-3B"
+revision = "373d34e2723d928870157d07dc216a19a624b5bb"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "0c6a8210fc314901ff442698001c41775e5400b2"
+
+[[file]]
+path = "embodiment_id.json"
+role = "config"
+git_sha1 = "907dd5cd22ee3b17b24146d86090bfee694efd25"
+
+[[file]]
+path = "experiment_cfg__conf.yaml"
+role = "config"
+source_path = "experiment_cfg/conf.yaml"
+git_sha1 = "10a291d1e04d4b8bfad44be86d246abf3b1a1896"
+
+[[file]]
+path = "experiment_cfg__config.yaml"
+role = "config"
+source_path = "experiment_cfg/config.yaml"
+git_sha1 = "09b9eb7f0713e1d6dd334bba9afb95341fa30424"
+
+[[file]]
+path = "experiment_cfg__dataset_statistics.json"
+role = "config"
+source_path = "experiment_cfg/dataset_statistics.json"
+git_sha1 = "1bd5eb7de6579e0ed0f1f6d77c80437a75602a12"
+
+[[file]]
+path = "experiment_cfg__final_model_config.json"
+role = "config"
+source_path = "experiment_cfg/final_model_config.json"
+git_sha1 = "cb20a2491506b9b361968ae3ecc2595d14718423"
+
+[[file]]
+path = "experiment_cfg__final_processor_config.json"
+role = "config"
+source_path = "experiment_cfg/final_processor_config.json"
+git_sha1 = "39ee249308a68b7dec61bef531a50c1c3738bb9d"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "4761851d9515098ac203474f61221a26cd3a98b6"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "aece333c65884ccb2fde6f7e7907fd25f659fd74"
+
+[[file]]
+path = "statistics.json"
+role = "config"
+git_sha1 = "15fea3895a0eec788853c53484dcb22561008976"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "e401bb2813f2427300e40f8fa211c9541430a2c3"
+
+[[file]]
+path = "NOTICE"
+role = "notice"
+git_sha1 = "b298aaf9280a942fb340bb014de23e5eade5711c"
+
+[[file]]
+path = "trainer_state.json"
+role = "extra"
+git_sha1 = "e7879c5be451f83dc5ecc5feb21955e29a68bf93"
+
+[[file]]
+path = "wandb_config.json"
+role = "extra"
+git_sha1 = "d1ce6832670c1309478e08d8e580705db55a3ea8"

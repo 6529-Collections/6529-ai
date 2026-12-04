@@ -1,0 +1,63 @@
+[
+  {
+    "body": {
+      "mem_size_mib": 4096,
+      "smt": false,
+      "vcpu_count": 2
+    },
+    "method": "PUT",
+    "path": "/machine-config"
+  },
+  {
+    "body": {
+      "boot_args": "console=ttyS0 reboot=k panic=1 pci=off init_on_free=1 ro root=/dev/vda rootfstype=ext4 init=/sbin/ai6529-init ip=10.65.0.14::10.65.0.13:255.255.255.252:work-1:eth0:off ai6529.workspace=/dev/vdb ai6529.pids=512 ai6529.proxy=http://10.65.255.254:3128 ai6529.agent_port=6529",
+      "kernel_image_path": "/var/lib/6529-ai/host/kernels/vmlinux"
+    },
+    "method": "PUT",
+    "path": "/boot-source"
+  },
+  {
+    "body": {
+      "drive_id": "rootfs",
+      "is_read_only": true,
+      "is_root_device": true,
+      "path_on_host": "rootfs.ext4"
+    },
+    "method": "PUT",
+    "path": "/drives/rootfs"
+  },
+  {
+    "body": {
+      "drive_id": "workspace",
+      "is_read_only": false,
+      "is_root_device": false,
+      "path_on_host": "workspace.ext4"
+    },
+    "method": "PUT",
+    "path": "/drives/workspace"
+  },
+  {
+    "body": {
+      "guest_mac": "06:65:29:00:00:03",
+      "host_dev_name": "fc6529t3",
+      "iface_id": "eth0"
+    },
+    "method": "PUT",
+    "path": "/network-interfaces/eth0"
+  },
+  {
+    "body": {
+      "guest_cid": 3,
+      "uds_path": "v.sock"
+    },
+    "method": "PUT",
+    "path": "/vsock"
+  },
+  {
+    "body": {
+      "action_type": "InstanceStart"
+    },
+    "method": "PUT",
+    "path": "/actions"
+  }
+]

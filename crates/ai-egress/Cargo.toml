@@ -1,0 +1,46 @@
+[package]
+name = "ai-egress"
+description = "The internet access offer: an outbound proxy that applies policy and records traffic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ai-types.workspace = true
+base64 = "=0.22.1"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.12.0", features = ["client", "http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+# The certificate authority TLS recording makes for each client, and the
+# certificates it signs for each host, with ring as rustls uses it. The
+# tests also make their local HTTPS servers' certificates with it, so no
+# private key sits in the repository.
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+# The operating system's roots, for the trust bundle a client under TLS
+# recording gets beside its session's certificate authority.
+rustls-native-certs = "=0.8.5"
+# The operating system checks the certificates of the sites the proxy
+# opens HTTPS to, as ai-models' tls.rs has it check the service's own.
+rustls-platform-verifier = "=0.7.1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"
+# The dates on those certificates, in the type rcgen takes. rcgen already
+# depends on this version.
+time = { version = "=0.3.55", default-features = false }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# TLS to a credential route's API and to sites under TLS recording, and
+# TLS with clients under TLS recording, with ring, the provider reqwest
+# already builds rustls with in this workspace.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+ts-rs = { workspace = true, optional = true }

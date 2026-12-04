@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for kev-9b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Kev-9B"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Kev-9B-GGUF"
+revision = "6927aa248a75f163aa8fc46260f7cad718d1565b"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Kev-9B-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3.5-9B-Base"
+source_revision = "68c46c4b3498877f3ef123c856ecfde50c39f404"
+git_sha1 = "1d5180a42f1c3383ba7c7bd0a50f0837ef0168df"

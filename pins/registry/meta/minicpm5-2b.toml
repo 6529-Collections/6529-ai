@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for minicpm5-2b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiniCPM5-2B"
+publisher = "OpenBMB"
+cid_profile = 2
+architecture = "llama"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "openbmb/MiniCPM5-2B-GGUF"
+revision = "8ad02b786ab81e33d465e1c80562640c55ab2877"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "MiniCPM5-2B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "e9f10446ada9c81305d3a1a7f457d1379cc6d002"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,14 @@
+# Prometheus scrapes 6529 AI's GET /metrics on this computer's loopback
+# address. Put the service's port in place of PORT: run/api.json in the
+# data folder has it. The key file holds an app key with the metrics
+# scope, which `6529-ai-cli keys create prometheus --metrics` makes, and
+# which uses no model.
+scrape_configs:
+  - job_name: 6529-ai
+    scrape_interval: 15s
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/6529-ai.key
+    static_configs:
+      - targets: ["127.0.0.1:PORT"]

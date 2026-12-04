@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for da3-large-1.1: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "DA3-LARGE-1.1"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "depth-anything/DA3-LARGE-1.1"
+revision = "0e109ae307c5982f319a67cf6f9f99ccdc0ec97c"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "0680c064efa7a3f8fa5ff4387d7748000fffe987"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "72e52bd3e3041a31999bcff51fd113ff8715860a"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for gemma-4-31b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "gemma-4-31B-it-qat-q4_0"
+publisher = "Google"
+cid_profile = 2
+architecture = "gemma4"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/gemma-4-31B-it-qat-q4_0-gguf"
+revision = "59dde24573e7e61570dba08b18a2e1fe246955ed"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gemma-4-31B_q4_0-it.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "gemma-4-31B-it-mmproj.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "google/gemma-4-31B-it-qat-q4_0-unquantized"
+source_revision = "1e4d8beecacb8b7590c1d8bedd7335f687bf311f"
+git_sha1 = "2db506083c4f671b244912bac55fc26232d3fabf"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

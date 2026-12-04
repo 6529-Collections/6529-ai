@@ -1,0 +1,3 @@
+model	reason
+deepseek-v4.1-flash	DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf fails 6529-ai-cli gguf check: its tensor per_layer_token_embd.weight has ggml type 43, which llama.cpp b12110 stores as 1 byte a value, so its 196613849600 values take 196613849600 bytes, and 6144182800 bytes follow it to the end of the file. A fork of llama.cpp that gives type 43 another size wrote it. The entry deepseek-v4.1-flash-q6k-engram holds the other eight shards and the same table in Q6_K as its eighth.
+deepseek-v4.1-flash-engram-input	unsloth's engram table of DeepSeek V4.1 Flash in Q6_K, one tensor and no model on its own. deploy/ipfs/convert/set-split.py made the eighth shard of deepseek-v4.1-flash-q6k-engram from it, and that entry's conversion names it by SHA-256.

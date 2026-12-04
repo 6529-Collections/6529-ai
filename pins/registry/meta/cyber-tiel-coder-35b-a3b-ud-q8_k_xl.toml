@@ -1,0 +1,43 @@
+# What pins/ipfs.tsv lacks for cyber-tiel-coder-35b-a3b-ud-q8_k_xl: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher quantized
+# huihui-ai/Huihui-Ornith-1.5-35B-A3B-abliterated, a refusal-removed
+# ornith-ai/Ornith-1.5-35B-A3B, with an importance matrix weighted toward
+# security and coding text. The folder holds no license text.
+
+name = "Cyber-Tiel-Coder-35B-A3B"
+folder = "cyber-tiel-coder-35b-a3b"
+cid_profile = 2
+architecture = "qwen35moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q8_K_XL"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "peculiar-ragdoll/Cyber-Tiel-Coder-35B-A3B-GGUF"
+revision = "e59f05c5bda27883c2846bd6163acba3f5e00a8e"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Cyber-Tiel-Coder-35B-A3B-UD-Q8_K_XL.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "16139a10a198c2243d5e04e6053be8a20c281b71"

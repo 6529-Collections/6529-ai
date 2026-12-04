@@ -1,0 +1,134 @@
+name: Nightly
+
+# The slower tests that cargo test skips: a gVisor session as root, a real
+# Kubo, and a request over Tor onion services. docs/TESTING.md, Ignored
+# tests, describes each. A pull request that changes this file runs it too,
+# so a change to it is tested before it merges.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
+      - scripts/fetch_pin.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  gvisor:
+    name: A gVisor session, as root
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Host tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q busybox-static nftables iproute2 e2fsprogs bzip2
+
+      # runsc and its helpers, from the release pins/binaries.tsv names,
+      # kept only when its size and SHA-256 match.
+      - name: gVisor, pinned
+        run: |
+          archive=$(python -I scripts/fetch_pin.py gvisor "$RUNNER_TEMP/download")
+          mkdir -p "$RUNNER_TEMP/gvisor"
+          tar -xf "$archive" -C "$RUNNER_TEMP/gvisor" --no-same-owner
+          "$RUNNER_TEMP/gvisor/runsc" --version
+
+      # The busybox root filesystem deploy/aws/bootstrap.sh makes for its
+      # smoke test.
+      - name: Root filesystem
+        run: |
+          image="$RUNNER_TEMP/rootfs"
+          mkdir -p "$image"/{bin,etc,proc,dev,sys,tmp,workspace}
+          install -m 755 /bin/busybox "$image/bin/busybox"
+          for tool in sh cat echo env ls mkdir rm sleep sync tar true false wget; do
+            ln -sf busybox "$image/bin/$tool"
+          done
+          printf 'root:x:0:0:root:/root:/bin/sh\nagent:x:1000:1000:agent:/workspace:/bin/sh\n' >"$image/etc/passwd"
+          printf 'root:x:0:\nagent:x:1000:\n' >"$image/etc/group"
+
+      # Built as the runner's user, run as root: the test makes network
+      # namespaces, nftables rules and loop mounts.
+      - name: Build the test
+        run: |
+          cargo test --locked -p ai-host --test linux_backends --no-run --message-format=json \
+            | python -I -c 'import json, sys; print(next(m["executable"] for m in map(json.loads, sys.stdin) if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "linux_backends"))' \
+            >"$RUNNER_TEMP/test-bin"
+          cat "$RUNNER_TEMP/test-bin"
+
+      - name: gvisor_session_end_to_end
+        run: |
+          sudo AI_HOST_RUNSC="$RUNNER_TEMP/gvisor/runsc" AI_HOST_ROOTFS="$RUNNER_TEMP/rootfs" \
+            "$(cat "$RUNNER_TEMP/test-bin")" --ignored --exact gvisor_session_end_to_end --nocapture
+
+  kubo:
+    name: A real Kubo
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Kubo, pinned
+        run: |
+          archive=$(python -I scripts/fetch_pin.py kubo "$RUNNER_TEMP/download")
+          tar -xzf "$archive" -C "$RUNNER_TEMP" --no-same-owner
+          "$RUNNER_TEMP/kubo/ipfs" version
+          echo "$RUNNER_TEMP/kubo" >>"$GITHUB_PATH"
+
+      - name: The Kubo tests
+        run: cargo test --locked -p ai-storage -- --ignored a_real_kubo
+
+  network:
+    name: Tor and the machine probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: probe_this_machine
+        run: cargo test --locked -p ai-probe -- --ignored --nocapture probe_this_machine
+
+      # Two services on this runner reach each other through onion services.
+      # Where Tor doesn't connect in 300 seconds the test prints SKIPPED and
+      # passes, so the log says which. An onion service on the public Tor
+      # network is sometimes published but not reachable (on 29 November
+      # 2026 a descriptor upload timed out and every stream to the service
+      # timed out after it), so a failed run is tried once more: a broken
+      # build fails both.
+      - name: A request over onion services
+        run: |
+          for run in 1 2; do
+            if cargo test --locked -p ai-net --test tor -- --ignored --nocapture; then exit 0; fi
+            echo "::warning::the Tor test failed on run $run of 2"
+          done
+          exit 1

@@ -1,0 +1,37 @@
+[package]
+name = "ai-storage"
+description = "The IPFS offer: pins by CID, proofs of holding, serving"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+ai-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "=1.54.1", features = ["rt", "net", "time", "process", "sync", "macros", "fs"] }
+hyper = { version = "=1.12.0", features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "=0.1.5"
+cid = "=0.11.3"
+multihash = "=0.19.5"
+sha2 = "=0.10.9"
+data-encoding = "=2.11.1"
+# The secret on Kubo's RPC API: 32 random bytes from the operating system.
+getrandom = "=0.4.3"
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "time"] }
+hyper = { version = "=1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["server", "tokio"] }

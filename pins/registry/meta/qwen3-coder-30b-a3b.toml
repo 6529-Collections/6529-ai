@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for qwen3-coder-30b-a3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Coder-30B-A3B-Instruct"
+cid_profile = 2
+architecture = "qwen3moe"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF"
+revision = "ef85c7f175f00be8af4e1de0c14e59ce7e5d0db3"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+source_revision = "b2cff646eb4bb1d68355c01b18ae02e7cf42d120"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

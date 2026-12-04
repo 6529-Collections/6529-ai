@@ -1,0 +1,1939 @@
+# What pins/ipfs.tsv lacks for qwen3.8-flash-next-cybersecurity-nvfp4: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.8-Flash-Next so
+# that it answers requests the original refuses, tuned for offensive-security
+# research, and quantized it to NVFP4.
+
+name = "Qwen3.8-Flash-Next-CYBERSECURITY-NVFP4"
+cid_profile = 2
+inputs = ["text", "image", "video"]
+outputs = ["text"]
+format = "safetensors"
+quantization = "NVFP4"
+
+[license]
+name = "Qwen Community License 1.0"
+class = "conditional"
+conditions = [0, 2, 3]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service or AI work assistant business needs a separate license from Qwen before any commercial use. Internal use, which makes the model available to no third party, is exempt. A commercial product with more than 100 million monthly active users or 20 million US dollars of monthly revenue shows the model's name on its user interface."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[source]
+host = "huggingface.co"
+repo = "dealignai/Qwen3.8-Flash-Next-CYBERSECURITY-NVFP4"
+revision = "15ef113c7090844f97f355f400169791dc76c2e3"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "layer-00000-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00000-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00000-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00000-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00001-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00001-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00001-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00001-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00002-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00002-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00002-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00002-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00003-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00003-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00003-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00003-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00004-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00004-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00004-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00004-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00005-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00005-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00005-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00005-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00006-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00006-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00006-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00006-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00007-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00007-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00007-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00007-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00008-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00008-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00008-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00008-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00009-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00009-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00009-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00009-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00010-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00010-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00010-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00010-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00011-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00011-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00011-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00011-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00012-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00012-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00012-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00012-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00013-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00013-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00013-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00013-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00014-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00014-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00014-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00014-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00015-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00015-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00015-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00015-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00016-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00016-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00016-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00016-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00017-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00017-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00017-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00017-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00018-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00018-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00018-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00018-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00019-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00019-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00019-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00019-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00020-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00020-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00020-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00020-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00021-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00021-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00021-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00021-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00022-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00022-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00022-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00022-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00023-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00023-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00023-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00023-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00024-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00024-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00024-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00024-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00025-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00025-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00025-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00025-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00026-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00026-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00026-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00026-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00027-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00027-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00027-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00027-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00028-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00028-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00028-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00028-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00029-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00029-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00029-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00029-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00030-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00030-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00030-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00030-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00031-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00031-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00031-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00031-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00032-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00032-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00032-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00032-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00033-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00033-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00033-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00033-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00034-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00034-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00034-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00034-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00035-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00035-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00035-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00035-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00036-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00036-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00036-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00036-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00037-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00037-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00037-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00037-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00038-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00038-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00038-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00038-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00039-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00039-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00039-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00039-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00040-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00040-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00040-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00040-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00041-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00041-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00041-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00041-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00042-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00042-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00042-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00042-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00043-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00043-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00043-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00043-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00044-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00044-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00044-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00044-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00045-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00045-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00045-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00045-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00046-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00046-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00046-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00046-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00047-experts-0000-0127.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00047-experts-0128-0255.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00047-experts-0256-0383.safetensors"
+role = "weights"
+
+[[file]]
+path = "layer-00047-experts-0384-0511.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-bf16-00001.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-bf16-00010.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-bf16-00011.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-bf16-00012.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00000.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00001.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00003.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00005.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00006.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00007.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00008.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-plefp8-00009.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "ac690fbadfabbba25b73b526880ed1ceea70b14e"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "023756cfadf88e5bf69eefeee3e172f38c448d64"
+
+[[file]]
+path = "hf_quant_config.json"
+role = "config"
+git_sha1 = "5307b85d03386f8d813890063906fe70cbf78327"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "a494e019ca1502219fd0128658b979e5f05ae8e8"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "5de744b3fca2129d7186979ae47c06be33903243"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "c0c686f9c38d70d179fb7b5f5aa7530bc913dda3"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "df9b08f1a5ba298137675d61cd00588b1806f80e"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "9557a8961782792814714b7488346732c043793d"
+
+[[file]]
+path = "aime26_metrics.json"
+role = "extra"
+git_sha1 = "b5ca71b4914a62d3e2b835d1949cfc4f554113cf"
+
+[[file]]
+path = "audit_unchanged_report.json"
+role = "extra"
+git_sha1 = "7f4fd4c96681c25286369827e59b7ea5730cb792"
+
+[[file]]
+path = "banner_uncensored.png"
+role = "extra"
+git_sha1 = "eb6113b096b46e1bb63cc996619dde688d426832"
+
+[[file]]
+path = "conversion_environment.json"
+role = "extra"
+git_sha1 = "d21933d335e6d5bf6e2da338d35af1c1f75e071a"
+
+[[file]]
+path = "gsm8k_metrics.json"
+role = "extra"
+git_sha1 = "8e9b7b12d77a12bb59c3119e09f227d567fd0ee8"
+
+[[file]]
+path = "layer-00000-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "5fda63ded2a9cf44390f9d90067150d6e0b17af0"
+
+[[file]]
+path = "layer-00000-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "8eef8ca48a9a9e7f84c2349b875647d34da3f470"
+
+[[file]]
+path = "layer-00000-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "1f8622eec64edfd0ba11f1c16db197f99a4b06b2"
+
+[[file]]
+path = "layer-00000-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "889625f939585608b0f4e1d43cf4540f195c4aed"
+
+[[file]]
+path = "layer-00001-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "3ee325a2425c9de8f76893a587bd24104b14d741"
+
+[[file]]
+path = "layer-00001-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "bb100ed83a595360217eaf621b564aa888254044"
+
+[[file]]
+path = "layer-00001-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "bdb6e2ef56658f38335af82150a142e225beab2b"
+
+[[file]]
+path = "layer-00001-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "9e1f86f39f20072373f73028fc4bfadbd6c4087d"
+
+[[file]]
+path = "layer-00002-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "c69098976a38e70ac7da24f13ae05f14907dc711"
+
+[[file]]
+path = "layer-00002-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "90755a6c446792f01bd487d5ffd4347dfa749497"
+
+[[file]]
+path = "layer-00002-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "deb90bbc29c3d08b9c5c93e54deb5576778ef79e"
+
+[[file]]
+path = "layer-00002-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "6770379c0bed366c6898a3cfb449211ae6842273"
+
+[[file]]
+path = "layer-00003-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "3395083b72dd216b74a8307eeffaf489ff4621dc"
+
+[[file]]
+path = "layer-00003-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "b9064ffd7119321f2817496903c72ead41427e2f"
+
+[[file]]
+path = "layer-00003-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "d0bf6ec5554c0041a43e9320f111facf03a9d6ba"
+
+[[file]]
+path = "layer-00003-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "c0b6f7a99cdbd9a3634275cc490e8f8cc2fad5a3"
+
+[[file]]
+path = "layer-00004-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "3f473aa4d107531b6cddc710d621ff080cc8a55b"
+
+[[file]]
+path = "layer-00004-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "f58396926880ab214a21fbf70b26b75223423a6c"
+
+[[file]]
+path = "layer-00004-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "734b97f267a6b9ce11b0effe758580b141b3af9f"
+
+[[file]]
+path = "layer-00004-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "7c0cec973ddc0c808e8c58277750908b319e17bc"
+
+[[file]]
+path = "layer-00005-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "60720f4dddaf5084fff3cefd2be66b1712d6ac62"
+
+[[file]]
+path = "layer-00005-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "aebd39b31324de4554173c6a1b0013443f5485b7"
+
+[[file]]
+path = "layer-00005-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "f6e01d8613e292f44b5f5f15dbad651d8b3748d3"
+
+[[file]]
+path = "layer-00005-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "edb1e9962445588823c3c68c81126374c9e64dca"
+
+[[file]]
+path = "layer-00006-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "56db9ea6eb859432e8a72e0af0e970023af8095e"
+
+[[file]]
+path = "layer-00006-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "b35f1e1c1c208456bac6c0309f1336c98e0fd682"
+
+[[file]]
+path = "layer-00006-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "617e82443314793b339669affa2c2d3b84a83240"
+
+[[file]]
+path = "layer-00006-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "3080bc44f8dec3b6ddf1192c2ab45af841d6a0c7"
+
+[[file]]
+path = "layer-00007-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "14b36fc1714fd92805ef3e05793d5f35bf76a0a8"
+
+[[file]]
+path = "layer-00007-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "7b84b0fab2313929e1f7eca3ee20e84a7ef63b64"
+
+[[file]]
+path = "layer-00007-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "eff12003162dc5843c15f7544b3da7eabce8b3a8"
+
+[[file]]
+path = "layer-00007-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "43aefa9d6060521afe8f60f35a0587e57e27e492"
+
+[[file]]
+path = "layer-00008-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "abc2bf194dc7b54e43a72f8c634a7d7bfa235331"
+
+[[file]]
+path = "layer-00008-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "91ac652baafa73d8462905467baab7fa4419554b"
+
+[[file]]
+path = "layer-00008-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "9dec05aee9b876b9524d04a68677ce70446f7893"
+
+[[file]]
+path = "layer-00008-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "aefce07c13afa8283147c1e59b06660c28c5a8d6"
+
+[[file]]
+path = "layer-00009-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "b0a0d21a9a7ba55785d61d2fdf4ede34cc48567a"
+
+[[file]]
+path = "layer-00009-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "3d4c8775e8088a4afdcde0d5befafa16d0c03863"
+
+[[file]]
+path = "layer-00009-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "d36d48d4a2e762f5d6fd34d8b7b6dbd0633e4040"
+
+[[file]]
+path = "layer-00009-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "798e68c3e89b07571ca673ef6e52bd5e110d2a84"
+
+[[file]]
+path = "layer-00010-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "9116daafa64a3276852313de644979e466e9dade"
+
+[[file]]
+path = "layer-00010-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "a1a1c1d80c68ca2550de491a34ac2d04b4743301"
+
+[[file]]
+path = "layer-00010-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "daff9ab53ef6c851ac5cee599147e28e796b2f44"
+
+[[file]]
+path = "layer-00010-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "a2099ce9f3dd615305547f47d0ed60311207e19f"
+
+[[file]]
+path = "layer-00011-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "ffe6c44c32719717a27bf9acb078c5f8e1ca276d"
+
+[[file]]
+path = "layer-00011-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "8a1a9d4bb11815bca0204fa262e63844ea2c72eb"
+
+[[file]]
+path = "layer-00011-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "2421ee9cf763952e84f84ba38ceca17f2d9ee5ea"
+
+[[file]]
+path = "layer-00011-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "12a9394db625b4f8a1f9ad86bc06854b40db6577"
+
+[[file]]
+path = "layer-00012-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "40119bea04889ba39d1acd4766b3cc44f17bec45"
+
+[[file]]
+path = "layer-00012-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "d1eafec9ff24b022169c484b6da6e2d5a49fd2a5"
+
+[[file]]
+path = "layer-00012-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "fb0119b8dbb8af3fd666dd71515cc7b2868cc6eb"
+
+[[file]]
+path = "layer-00012-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "ddabd3038c55b19a85225bb51f8a183477bfe15e"
+
+[[file]]
+path = "layer-00013-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "f4ca13f8c17c8ff35deef35747c8876f43839350"
+
+[[file]]
+path = "layer-00013-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "3d7713fb3c8c7985cd52b854a8599f99ab798d1c"
+
+[[file]]
+path = "layer-00013-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "e9af6a8c8e8504cb9c79c544e31e4ed093fb8022"
+
+[[file]]
+path = "layer-00013-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "1875d6b680f26fae384a8dd34f21c349dbed5052"
+
+[[file]]
+path = "layer-00014-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "c487b2a8c9e38d9327ccb05dc4deacdeef485e39"
+
+[[file]]
+path = "layer-00014-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "a436a07236ad0f75fca2fc3d41ed9eecb003611e"
+
+[[file]]
+path = "layer-00014-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "4fb3a3f01450f6d9174d002c26cb4f35b657e33f"
+
+[[file]]
+path = "layer-00014-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "6dfbf0a510205fbbaebe63b55f01c25c47e4920a"
+
+[[file]]
+path = "layer-00015-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "f657c6400be959b092650162488e6c00e13e59e9"
+
+[[file]]
+path = "layer-00015-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "c67bcb5f1076669a7af0f1fffa976db30adf403a"
+
+[[file]]
+path = "layer-00015-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "cbd7af9419a89b463ddff968f2083f21ac555a0d"
+
+[[file]]
+path = "layer-00015-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "2a6155de1305e248763d2267b4d53727357eed54"
+
+[[file]]
+path = "layer-00016-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "a6a62791679eeda4502b8cec0275cb70f1f62e01"
+
+[[file]]
+path = "layer-00016-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "afb8833abc6a810d6725effcf711cdc46a222e17"
+
+[[file]]
+path = "layer-00016-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "fbb47550621df07a66882b8eb8e7e28bae027275"
+
+[[file]]
+path = "layer-00016-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "8f550d6ad1cd543419e7f9ffe3d30a2bb820e109"
+
+[[file]]
+path = "layer-00017-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "7f9e5873f9e91786953ca0dc1c2a14dbf3b5ec8b"
+
+[[file]]
+path = "layer-00017-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "15ec2260cfb7515b89b1db4d68ffbe20258d3649"
+
+[[file]]
+path = "layer-00017-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "698948ff546e61c0a74c90944da9a74e301e948b"
+
+[[file]]
+path = "layer-00017-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "cf361bdd5ae408e9a843f54972a8b1b643a3256a"
+
+[[file]]
+path = "layer-00018-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "5f9f75fe25fafc5504680bff05df676a39012931"
+
+[[file]]
+path = "layer-00018-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "5f4034c93641f1a3b5dab3943b13647ef728d630"
+
+[[file]]
+path = "layer-00018-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "ed32433b9d040c651fe52995053de7fee837b563"
+
+[[file]]
+path = "layer-00018-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "569aa9af5ba4cc9e45c1f3984d669f6db9f111e2"
+
+[[file]]
+path = "layer-00019-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "bc0ada9c4ec4153e6d7bd23b7027a50b4568f1b3"
+
+[[file]]
+path = "layer-00019-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "2abc0ea34ec2a712c33075069b366862d6fe5a72"
+
+[[file]]
+path = "layer-00019-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "bbe8276903ae05a586c342e1fe713cea2c2685c1"
+
+[[file]]
+path = "layer-00019-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "820568276a7c6853f176f841b1020ff212efbade"
+
+[[file]]
+path = "layer-00020-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "85fb79e8e023112c55523ab9f6ea202b7293dfc4"
+
+[[file]]
+path = "layer-00020-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "8bf1d363d875c00a4264505242235a16a5b3c861"
+
+[[file]]
+path = "layer-00020-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "7ec1549a095b36ee2a777efc747dcb877238965e"
+
+[[file]]
+path = "layer-00020-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "f4a1c9dd2bfcc6910e52ab9f3e14a8cd38214386"
+
+[[file]]
+path = "layer-00021-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "1a4aad7b094f9cd56ea8cdd7690117d2fa4de3b8"
+
+[[file]]
+path = "layer-00021-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "3676540eec0a3d5cc6ad8e588ac68fcdcffb3e8c"
+
+[[file]]
+path = "layer-00021-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "e85b31e7628e7beb66e98e9d33a37f5b001bc272"
+
+[[file]]
+path = "layer-00021-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "4af66242b14ae940d894ae24add2fa3a15e28474"
+
+[[file]]
+path = "layer-00022-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "8b1b5f06d94e3bf824fb73759088732ea63fba3b"
+
+[[file]]
+path = "layer-00022-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "798bf210da83abfd9b0e6db2ffb5cfbb36ac49d8"
+
+[[file]]
+path = "layer-00022-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "bbe48577b392940e62618ad3bd74df690abf663c"
+
+[[file]]
+path = "layer-00022-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "b40dcc8b78825c332e6ffaa4ec8143735a1ab318"
+
+[[file]]
+path = "layer-00023-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "e789ed8b40c6c8f002980fa7b7f145e984020156"
+
+[[file]]
+path = "layer-00023-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "fdf0352939b3f6c57d1224c21b4a8aa35a82daab"
+
+[[file]]
+path = "layer-00023-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "d0bd7eb97d31b1802ca29d537c8255b79816073d"
+
+[[file]]
+path = "layer-00023-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "09030386e6086dafa1fecdbd993bfbd7b6b50bdd"
+
+[[file]]
+path = "layer-00024-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "251eaf797d213d84e22a9c9fd0dded811ce95af4"
+
+[[file]]
+path = "layer-00024-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "48bc0e04aa8c44602a4eb99af22423981e4e89ba"
+
+[[file]]
+path = "layer-00024-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "3c66c0b7fb797fa4d667c23f78a6a6149ef0da76"
+
+[[file]]
+path = "layer-00024-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "8c4d1418cbfaa1e5fbf94e5aeddaab8bca0b4216"
+
+[[file]]
+path = "layer-00025-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "a4495fe6aba46b3f13e669294868c1c266c7d172"
+
+[[file]]
+path = "layer-00025-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "0dd258328a455442d7c5a4d325c5384028dca91f"
+
+[[file]]
+path = "layer-00025-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "28d6a4cc99d37db904d36d6b4f860813f1daebbb"
+
+[[file]]
+path = "layer-00025-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "2d3a8eaf447f66f47b16e1bda107e62799374174"
+
+[[file]]
+path = "layer-00026-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "ae39297519614921a3fb0a2e20ffd6b6aa467c2f"
+
+[[file]]
+path = "layer-00026-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "506c38f0eaa3ccf75bc41e95e51c8f2b4b55d54d"
+
+[[file]]
+path = "layer-00026-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "8f67d00fd04c6ff3d6e884744e3904669e0ab725"
+
+[[file]]
+path = "layer-00026-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "43d6c6b5b79f0d6439a9da12c82bae80af96f913"
+
+[[file]]
+path = "layer-00027-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "42db2e428aa741b060fde122d209ccd987ac2e9a"
+
+[[file]]
+path = "layer-00027-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "6a1dcfa68db9e7e4f2a72053656056f105a0cc81"
+
+[[file]]
+path = "layer-00027-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "2f2ecf57af1d3963173f0da68a485223495dc0dd"
+
+[[file]]
+path = "layer-00027-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "f36e5084dc3ee87eea61fdfd3485b832048af9de"
+
+[[file]]
+path = "layer-00028-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "de81f8165fd3857fc53fd147ef963550cd71ec3d"
+
+[[file]]
+path = "layer-00028-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "c07e8aa252278991e8360013ed2eea3ab90e6076"
+
+[[file]]
+path = "layer-00028-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "9d9d491edcfa86e24b7a7a8e07e7687961e2dd0c"
+
+[[file]]
+path = "layer-00028-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "6a1f1a7f4b881181c51d29b166e3e1e7db72cd89"
+
+[[file]]
+path = "layer-00029-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "f6094faeeae4baf829b05394467a453400dba083"
+
+[[file]]
+path = "layer-00029-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "1f6386032e47845aa5ad82131d3ebaf843ed5d97"
+
+[[file]]
+path = "layer-00029-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "603fbcb053e146f412b8837dbdbe92cb784f7e0d"
+
+[[file]]
+path = "layer-00029-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "67bd56ef9504ebdeb5f0d282cc8fdc13a52b07ea"
+
+[[file]]
+path = "layer-00030-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "2a6efbfaeb85c4fe0fdc0c9e999e05f8de55b0af"
+
+[[file]]
+path = "layer-00030-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "95193359f6b5dd9800eaa55991c77ad237a276d3"
+
+[[file]]
+path = "layer-00030-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "e11f5b426f9ada9f6b87cc23e0238ec0b447f755"
+
+[[file]]
+path = "layer-00030-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "e0c4b6321372abbf9b8fa79de878bf388e68acb5"
+
+[[file]]
+path = "layer-00031-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "cb16cae2bb5a69c85695889d2f9b84f1645afdd6"
+
+[[file]]
+path = "layer-00031-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "41a103c482523a883c3ffecb0a4c8d5a8b5bd755"
+
+[[file]]
+path = "layer-00031-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "80bbe57dca32f2c0700c4707a32e94cc9110f0dd"
+
+[[file]]
+path = "layer-00031-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "a8194b549a9ef7d12b747ce1259cf27015b592e5"
+
+[[file]]
+path = "layer-00032-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "f5a3bbf3acaf0944eccfe9dce3c9c24d3a570f1b"
+
+[[file]]
+path = "layer-00032-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "1ac4fe58fcaf41b0e7f5b81de300376638cc5ca5"
+
+[[file]]
+path = "layer-00032-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "b3df19ef6d1c2cd8ab2dcef362a4f14d7962f908"
+
+[[file]]
+path = "layer-00032-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "4bbb6004ab0a41d312083cd328be81a0ed2e0a2e"
+
+[[file]]
+path = "layer-00033-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "58a88b69ddc0317b7f8bfe1abf6bc407a9295a83"
+
+[[file]]
+path = "layer-00033-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "ffd649ca5bedd394a0ba3fb5a0211abc8bfefc7d"
+
+[[file]]
+path = "layer-00033-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "11ba806aa486f9236fb3ad6447f131bc2649016a"
+
+[[file]]
+path = "layer-00033-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "ee73b2f1c93e143342bb14db04e676eeea61b68d"
+
+[[file]]
+path = "layer-00034-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "d3c6ba5d2914ceb0e905c3b3d830e1a107d3b62a"
+
+[[file]]
+path = "layer-00034-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "cb768686c644dc4eccafdb64a34ce3e037d08c1e"
+
+[[file]]
+path = "layer-00034-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "92628e06afe98dd2320c41633d889b0637de66cf"
+
+[[file]]
+path = "layer-00034-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "bb53f00d9f4e11e7a81d47507b41435d0198e8ab"
+
+[[file]]
+path = "layer-00035-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "b57a6b50d2acfd70c24668fa3d33bdaf342fd2df"
+
+[[file]]
+path = "layer-00035-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "6eff0c821948f4e56871bcf749701d2fa3f84e66"
+
+[[file]]
+path = "layer-00035-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "200edc0c41760d1bee2d49200579cf408e1afd52"
+
+[[file]]
+path = "layer-00035-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "b3c21d0240f15f7f568f74d78fe8dedd08ea1006"
+
+[[file]]
+path = "layer-00036-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "24971165be01bb154271f39bf3d3de550682977e"
+
+[[file]]
+path = "layer-00036-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "571b416e40629d7c12763c031406fe4c884cbce5"
+
+[[file]]
+path = "layer-00036-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "af14f1110923e4219d371887a67c97e8240c36e4"
+
+[[file]]
+path = "layer-00036-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "e9432383b3de3859b6ea78675537acad2c47b391"
+
+[[file]]
+path = "layer-00037-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "895d54aeee83ce4d1adc8f02b3c75235a071988b"
+
+[[file]]
+path = "layer-00037-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "e0eeb1c1f2f77e26bcc73fa31cd46f80fa68c670"
+
+[[file]]
+path = "layer-00037-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "43294a02f26ec42f5bb472f255f2e44dafd7acf0"
+
+[[file]]
+path = "layer-00037-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "7788da91b243427859201ce300d953ee2f2b598c"
+
+[[file]]
+path = "layer-00038-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "2adff2972bf071d1e4aac2168e54e1d3fc1be5c1"
+
+[[file]]
+path = "layer-00038-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "b79b4f9a5ee450a3f6ea4a0d1427342f77e0537a"
+
+[[file]]
+path = "layer-00038-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "778265f0057160b345f72310f0894474a0fb95a4"
+
+[[file]]
+path = "layer-00038-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "233e12ed2f8f25010dc356187f1858f9fd88d258"
+
+[[file]]
+path = "layer-00039-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "863245f382fdb532a96c98b936428496f04a5166"
+
+[[file]]
+path = "layer-00039-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "975b7094d64b4a6342567859b4330c01b3cba75e"
+
+[[file]]
+path = "layer-00039-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "764aabdf274e2d2cebe4c555a00367d41c30bb36"
+
+[[file]]
+path = "layer-00039-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "60e8656089f5faf7e023ab530797e3469d70a7ba"
+
+[[file]]
+path = "layer-00040-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "002b44bdb8087a1a7fbf81f97d738b4eb73aedfd"
+
+[[file]]
+path = "layer-00040-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "bc9561c2d3b7c51a61637cfa7ab542c9b151b1da"
+
+[[file]]
+path = "layer-00040-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "3efb59b8ed27c8be410e59dc530f2e6c34a54f42"
+
+[[file]]
+path = "layer-00040-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "5065d0eecb11f0501276e9d6fc0776f7f7fc1fc5"
+
+[[file]]
+path = "layer-00041-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "d55e9a1f768f4e6492e79c95119e8231b94df831"
+
+[[file]]
+path = "layer-00041-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "bcf53b92f1902a9d409b0a6c191da9b5ea5b562a"
+
+[[file]]
+path = "layer-00041-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "bf464ee1a96c1bf4e43f3d748bd434bbde609b6e"
+
+[[file]]
+path = "layer-00041-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "fae4f83d8f492ec25020ac2d3f52c18d45533fed"
+
+[[file]]
+path = "layer-00042-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "5a8d7df2c71c4e9da141003c486d2855612b934d"
+
+[[file]]
+path = "layer-00042-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "b0eb92ed2cef86e58db11fe6766b9ff8be87b86d"
+
+[[file]]
+path = "layer-00042-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "95ca516dcbbec8b83c9510a5ae4e0821a96a62a5"
+
+[[file]]
+path = "layer-00042-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "1d611d9547dd3f3ad4131906ccb83e5fbb5d42f7"
+
+[[file]]
+path = "layer-00043-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "0c38b287f3bea929f18676fece88f3fa247973c7"
+
+[[file]]
+path = "layer-00043-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "6376b49c8dd1264ebb3fa3f96b45079c3fc50e28"
+
+[[file]]
+path = "layer-00043-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "09f9e2d2556e45b7d9f956ddd811d52a07889fe9"
+
+[[file]]
+path = "layer-00043-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "b1d345c8abd34c86c0867029133a9cf3dfa85d49"
+
+[[file]]
+path = "layer-00044-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "bb6bca2d793ff562625b70f9cc46f6850905dcf5"
+
+[[file]]
+path = "layer-00044-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "b083881f65090e7940d64cda4f22b05ff806973e"
+
+[[file]]
+path = "layer-00044-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "fef65b9b1e1a184f63c3d1606b022d7cdb7a889b"
+
+[[file]]
+path = "layer-00044-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "56333a211ce575210852d8fa36588ae963c7f70f"
+
+[[file]]
+path = "layer-00045-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "ab5d708ccd2585c7fa929d6d4d25d33aab79dc0a"
+
+[[file]]
+path = "layer-00045-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "c90045ab5dfeefa7d3ae16da1445b76d57b07bf2"
+
+[[file]]
+path = "layer-00045-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "cb55a11463f4b895eefa3abc6f932985f2c45785"
+
+[[file]]
+path = "layer-00045-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "dca35b7850124f903f7e4e6fd733502d80ca370e"
+
+[[file]]
+path = "layer-00046-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "fe3ebab119a1d692f6f884fdc2b5bd547a1351b2"
+
+[[file]]
+path = "layer-00046-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "4c6f25e743a9377aeb11bcebe3d2a2f489df92d3"
+
+[[file]]
+path = "layer-00046-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "0b8aa13a74a68e5b11248dc9f89bd510bf98dc0f"
+
+[[file]]
+path = "layer-00046-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "1a162a123e05d43f852754cbc31f390c46048a59"
+
+[[file]]
+path = "layer-00047-experts-0000-0127.complete.json"
+role = "extra"
+git_sha1 = "c137f9332c8fdc829d772b4ec42a1d72836e9f2d"
+
+[[file]]
+path = "layer-00047-experts-0128-0255.complete.json"
+role = "extra"
+git_sha1 = "471a0eb1ac8ae6ac8d141cb5505c9391ce564c57"
+
+[[file]]
+path = "layer-00047-experts-0256-0383.complete.json"
+role = "extra"
+git_sha1 = "bbd023418164140e893dee04553f47d5795d6333"
+
+[[file]]
+path = "layer-00047-experts-0384-0511.complete.json"
+role = "extra"
+git_sha1 = "17f44f339c3df2c5c4e735f0561cc9805bc425af"
+
+[[file]]
+path = "logo.png"
+role = "extra"
+git_sha1 = "b32083fbd39af3a4e521b2d82cca1595420e9387"
+
+[[file]]
+path = "qualification-notes.md"
+role = "extra"
+git_sha1 = "9840e9481040db8ff62c5651c1304b490e31cb80"
+
+[[file]]
+path = "smoke_report.json"
+role = "extra"
+git_sha1 = "4c5518dfa1a4994f47a33cfcf94dcb994bd6fa5c"
+
+[[file]]
+path = "validate_checkpoint_report.json"
+role = "extra"
+git_sha1 = "777ced6cda16cadb819eb222490fcb5728e102e0"
+
+[[file]]
+path = "validate_scales_report.json"
+role = "extra"
+git_sha1 = "3c3be68ef4f63f3c96cb9e712d2c01cd5aedceba"

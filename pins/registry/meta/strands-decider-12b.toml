@@ -1,0 +1,71 @@
+# What pins/ipfs.tsv lacks for strands-decider-12b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "strands-decider-12B-gemma4-v1-2610"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "StrandsAgents/strands-decider-12B-gemma4-v1-2610"
+revision = "1202634aec54c890c3e11b8747db62195f116006"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "head.safetensors"
+role = "weights"
+
+[[file]]
+path = "lora__adapter_model.safetensors"
+role = "weights"
+source_path = "lora/adapter_model.safetensors"
+
+[[file]]
+path = "lora__adapter_config.json"
+role = "config"
+source_path = "lora/adapter_config.json"
+git_sha1 = "b0288b91d9d8a73db8689bbf27d289703d24df58"
+
+[[file]]
+path = "strands_decider_config.json"
+role = "config"
+git_sha1 = "3262513d05c193051d243085cb32a18285d70733"
+
+[[file]]
+path = "train_config.json"
+role = "config"
+git_sha1 = "34e73be0dc6e28393d3e0b71cc05a88ca628bde5"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "bc3271eddabd38c982a63cb086d858430150a828"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+
+[[file]]
+path = "LICENSE.md"
+role = "license"
+git_sha1 = "cc5e28159c0669fc7137fc17a934f8507a08d855"
+
+[[file]]
+path = "provenance.json"
+role = "extra"
+git_sha1 = "9275ae5b2e390a891b742bb03592835eebd00f7f"

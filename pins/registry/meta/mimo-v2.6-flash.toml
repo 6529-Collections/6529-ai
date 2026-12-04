@@ -1,0 +1,32 @@
+# What pins/ipfs.tsv lacks for mimo-v2.6-flash: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiMo-V2.6-Flash-RL"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "MXFP4"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/MiMo-V2.6-Flash-RL-GGUF"
+revision = "de3ce28cec5779ac9195eace412c049bf4d781cd"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "MiMo-V2.6-Flash-RL-MXFP4-00001-of-00002.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "MiMo-V2.6-Flash-RL-MXFP4-00002-of-00002.gguf"
+role = "weights"
+engine_role = "shard"

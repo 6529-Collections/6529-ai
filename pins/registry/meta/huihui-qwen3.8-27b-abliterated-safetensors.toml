@@ -1,0 +1,192 @@
+# What pins/ipfs.tsv lacks for huihui-qwen3.8-27b-abliterated-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.8-27B so that
+# it answers requests the original refuses.
+
+name = "Huihui-Qwen3.8-27B-abliterated"
+folder = "huihui-qwen3.8-27b-abliterated"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
+revision = "739e3c5b89849f6c238ce1e5b70008612ae42cdd"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "safetensors__model-00001-of-00018.safetensors"
+role = "weights"
+source_path = "model-00001-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00002-of-00018.safetensors"
+role = "weights"
+source_path = "model-00002-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00003-of-00018.safetensors"
+role = "weights"
+source_path = "model-00003-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00004-of-00018.safetensors"
+role = "weights"
+source_path = "model-00004-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00005-of-00018.safetensors"
+role = "weights"
+source_path = "model-00005-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00006-of-00018.safetensors"
+role = "weights"
+source_path = "model-00006-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00007-of-00018.safetensors"
+role = "weights"
+source_path = "model-00007-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00008-of-00018.safetensors"
+role = "weights"
+source_path = "model-00008-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00009-of-00018.safetensors"
+role = "weights"
+source_path = "model-00009-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00010-of-00018.safetensors"
+role = "weights"
+source_path = "model-00010-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00011-of-00018.safetensors"
+role = "weights"
+source_path = "model-00011-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00012-of-00018.safetensors"
+role = "weights"
+source_path = "model-00012-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00013-of-00018.safetensors"
+role = "weights"
+source_path = "model-00013-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00014-of-00018.safetensors"
+role = "weights"
+source_path = "model-00014-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00015-of-00018.safetensors"
+role = "weights"
+source_path = "model-00015-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00016-of-00018.safetensors"
+role = "weights"
+source_path = "model-00016-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00017-of-00018.safetensors"
+role = "weights"
+source_path = "model-00017-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__model-00018-of-00018.safetensors"
+role = "weights"
+source_path = "model-00018-of-00018.safetensors"
+
+[[file]]
+path = "safetensors__config.json"
+role = "config"
+source_path = "config.json"
+git_sha1 = "706cebd746c4b6f2b1d1f892630867acfdfd3df8"
+
+[[file]]
+path = "safetensors__generation_config.json"
+role = "config"
+source_path = "generation_config.json"
+git_sha1 = "023756cfadf88e5bf69eefeee3e172f38c448d64"
+
+[[file]]
+path = "safetensors__model.safetensors.index.json"
+role = "config"
+source_path = "model.safetensors.index.json"
+git_sha1 = "da35e3c564457dface7d138f0b6cac284ff8958c"
+
+[[file]]
+path = "safetensors__preprocessor_config.json"
+role = "config"
+source_path = "preprocessor_config.json"
+git_sha1 = "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+
+[[file]]
+path = "safetensors__video_preprocessor_config.json"
+role = "config"
+source_path = "video_preprocessor_config.json"
+git_sha1 = "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+
+[[file]]
+path = "safetensors__merges.txt"
+role = "tokenizer"
+source_path = "merges.txt"
+git_sha1 = "a494e019ca1502219fd0128658b979e5f05ae8e8"
+
+[[file]]
+path = "safetensors__tokenizer.json"
+role = "tokenizer"
+source_path = "tokenizer.json"
+
+[[file]]
+path = "safetensors__tokenizer_config.json"
+role = "tokenizer"
+source_path = "tokenizer_config.json"
+git_sha1 = "5de744b3fca2129d7186979ae47c06be33903243"
+
+[[file]]
+path = "safetensors__vocab.json"
+role = "tokenizer"
+source_path = "vocab.json"
+git_sha1 = "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+
+[[file]]
+path = "safetensors__chat_template.jinja"
+role = "chat-template"
+source_path = "chat_template.jinja"
+git_sha1 = "c0c686f9c38d70d179fb7b5f5aa7530bc913dda3"
+
+[[file]]
+path = "safetensors__README.md"
+role = "model-card"
+source_path = "README.md"
+git_sha1 = "0a513632ff2db19455542f22b95b92022e150191"
+
+[[file]]
+path = "safetensors__LICENSE"
+role = "license"
+source_path = "LICENSE"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"
+
+[[file]]
+path = "safetensors__crc32.txt"
+role = "extra"
+source_path = "crc32.txt"
+git_sha1 = "6de5ee6a0c6596744baee911af0a5cdcb8d99a1e"

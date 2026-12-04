@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for nemotron-3.5-lightning-30b-a3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B"
+cid_profile = 2
+architecture = "nemotron_h_moe"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_M"
+
+[license]
+name = "OpenMDW License Agreement 1.1"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+revision = "f2d3fe3694501008786e81e5f20360cbf715496a"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
+source_revision = "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+git_sha1 = "4d76cc87c9edb280753e3bee3b499ae461113835"

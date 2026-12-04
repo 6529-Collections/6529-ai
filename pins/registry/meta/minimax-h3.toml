@@ -1,0 +1,69 @@
+# What pins/ipfs.tsv lacks for minimax-h3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiniMax-H3"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["video"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+name = "MiniMax H3 Community License Agreement"
+class = "conditional"
+conditions = [0, 1, 2, 8, 9, 13]
+summary = "The license does not apply in the European Union, the United Kingdom, South Korea or the United States, for serving or for pinning. Every copy carries the license, and a distribution carries a NOTICE file with the notice the license gives. Every user must be bound to its use restrictions and acceptable use policy. Commercial use shows \"MiniMax H3\" on the user interface, and above 20 million US dollars of yearly revenue needs MiniMax's written authorization first."
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "year"
+scope = "commercial use"
+consequence = "authorization needed"
+
+[license.territories]
+excluded = ["EU", "GB", "KR", "US"]
+applies_to = ["serve", "pin"]
+
+[license.display]
+text = "MiniMax H3"
+when = "on the user interface of a commercial product or service that uses it"
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/MiniMax-H3"
+revision = "54472221d27c695fca9621b0c3ed52f06c4af707"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "diffusion_models__minimax_h3_fl2va_pruned_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "diffusion_models/minimax_h3_fl2va_pruned_bf16.safetensors"
+
+[[file]]
+path = "text_encoders__qwen3vl_32b_minimax_h3_bf16.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors"
+
+[[file]]
+path = "vae__minimax_h3_audio_vae_fp32.safetensors"
+role = "vae"
+source_path = "vae/minimax_h3_audio_vae_fp32.safetensors"
+
+[[file]]
+path = "vae__minimax_h3_video_vae_fp16.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "vae/minimax_h3_video_vae_fp16.safetensors"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "MiniMaxAI/MiniMax-H3"
+source_revision = "0919fb684102ef115126612f3fbb84d1027e7317"
+git_sha1 = "c389b45855337ccec8ddeb389f4fe902abcd0b19"

@@ -1,0 +1,77 @@
+# What pins/ipfs.tsv lacks for nemotron-parse-2.0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NVIDIA-Nemotron-Parse-2.0"
+publisher = "NVIDIA"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+name = "OpenMDW License Agreement 1.1"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "nvidia/NVIDIA-Nemotron-Parse-2.0"
+revision = "4e021c03edc92e715d5d788921a927d0cbb4b4d1"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "auxiliary_prediction_heads.json"
+role = "config"
+git_sha1 = "9fec53b17271628c810d9cc498851dd10dfc4af6"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "8367573bce3e7cb60dd924a9551de064a641b39a"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "86ee2d8e3d14c0fb43b2645b2f343ff4c0ad245f"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "4e928e1485b42aa6d7c04b098accbb08230e0f75"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "4959a42e3da9cb1fe6173d2096d0ccf3b37bcb44"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "0a7046614fdd6368c44cbb4b182d83a9d18b61bf"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "3214c2f3bb385c69d55c881d87fc8ba2a031d92f"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "48f6677397a294f3c87237f77f5bf4cc7f4b79eb"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "2a257b90f24f9f7f62851a00e29180ef5187fe1c"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "e84714414183cc673d7cc077face89dc59f51516"

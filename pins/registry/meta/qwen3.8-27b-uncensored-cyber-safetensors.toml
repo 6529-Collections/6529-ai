@@ -1,0 +1,152 @@
+# What pins/ipfs.tsv lacks for qwen3.8-27b-uncensored-cyber-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher made it from
+# philbert440/Qwen3.8-27B-Uncensored-Aggressive, a refusal-removed
+# Qwen/Qwen3.8-27B, and tuned it to answer offensive-security questions.
+
+name = "Qwen3.8-27B-Uncensored-Cyber"
+folder = "qwen3.8-27b-uncensored-cyber"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "philbert440/Qwen3.8-27B-Uncensored-Cyber"
+revision = "c3e40d890c50b5ad5e7cb035701316605a7f6d16"
+
+[runtime]
+engine = "vllm"
+# Its chat template writes tool calls as <tool_call><function=...> and its
+# reasoning between <think> tags, which these vLLM parsers read.
+args = ["--enable-auto-tool-choice", "--tool-call-parser", "qwen3_coder", "--reasoning-parser", "qwen3"]
+
+[[file]]
+path = "safetensors__model-00001-of-00002.safetensors"
+role = "weights"
+engine_role = "model"
+source_path = "model-00001-of-00002.safetensors"
+
+[[file]]
+path = "safetensors__model-00002-of-00002.safetensors"
+role = "weights"
+engine_role = "model"
+source_path = "model-00002-of-00002.safetensors"
+
+[[file]]
+path = "safetensors__model-mtp.safetensors"
+role = "weights"
+source_path = "model-mtp.safetensors"
+
+[[file]]
+path = "safetensors__config.json"
+role = "config"
+engine_role = "config"
+source_path = "config.json"
+git_sha1 = "363249681169825e23bcd3c17e48c3a34bfe98e1"
+
+[[file]]
+path = "safetensors__generation_config.json"
+role = "config"
+engine_role = "config"
+source_path = "generation_config.json"
+git_sha1 = "8b9f95da7b8d22a1ef9de7d28c2dc52eeb04d41e"
+
+[[file]]
+path = "safetensors__model.safetensors.index.json"
+role = "config"
+engine_role = "config"
+source_path = "model.safetensors.index.json"
+git_sha1 = "1a53e75ca9f7d245bf7021360779f8fd9edd2c5c"
+
+[[file]]
+path = "safetensors__preprocessor_config.json"
+role = "config"
+engine_role = "config"
+source_path = "preprocessor_config.json"
+git_sha1 = "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+
+[[file]]
+path = "safetensors__processor_config.json"
+role = "config"
+engine_role = "config"
+source_path = "processor_config.json"
+git_sha1 = "33818c7f9e991ad735fd240209f4fa73e6c28c50"
+
+[[file]]
+path = "safetensors__video_preprocessor_config.json"
+role = "config"
+engine_role = "config"
+source_path = "video_preprocessor_config.json"
+git_sha1 = "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+
+[[file]]
+path = "safetensors__merges.txt"
+role = "tokenizer"
+engine_role = "tokenizer"
+source_path = "merges.txt"
+git_sha1 = "a494e019ca1502219fd0128658b979e5f05ae8e8"
+
+[[file]]
+path = "safetensors__tokenizer.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+source_path = "tokenizer.json"
+
+[[file]]
+path = "safetensors__tokenizer_config.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+source_path = "tokenizer_config.json"
+git_sha1 = "d1a20cc3a8838d08eca9de8a7b84d510d60a0524"
+
+[[file]]
+path = "safetensors__vocab.json"
+role = "tokenizer"
+engine_role = "tokenizer"
+source_path = "vocab.json"
+git_sha1 = "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+
+[[file]]
+path = "safetensors__chat_template.jinja"
+role = "chat-template"
+engine_role = "chat-template"
+source_path = "chat_template.jinja"
+git_sha1 = "c0c686f9c38d70d179fb7b5f5aa7530bc913dda3"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "philbert440/Qwen3.8-27B-Uncensored-Cyber-GGUF"
+source_revision = "b2dc3ee9a0216898684d8d0607009626662724d4"
+git_sha1 = "4060e2c3b2e3e49229d5ac0cefc9a6afb33394c5"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true
+
+[[file]]
+path = "safetensors__LICENSE"
+role = "license"
+source_path = "LICENSE"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"
+
+[[file]]
+path = "safetensors__abliteration_meta.json"
+role = "extra"
+source_path = "abliteration_meta.json"
+git_sha1 = "b02d96e4599f652da028fccb1c77a3e4532e2ea4"
+
+[[file]]
+path = "safetensors__crc32.txt"
+role = "extra"
+source_path = "crc32.txt"
+git_sha1 = "6de5ee6a0c6596744baee911af0a5cdcb8d99a1e"

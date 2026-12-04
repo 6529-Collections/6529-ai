@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for nemotron-3-nano-omni-30b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NVIDIA-Nemotron-3-Nano-Omni-30B-A3B"
+cid_profile = 2
+architecture = "nemotron_h_moe"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+name = "NVIDIA Open Model Agreement"
+class = "permissive"
+url = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-agreement/"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-GGUF"
+revision = "71aa019ae91f4424e86ad82a314b9c4398b8a741"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16"
+source_revision = "e5e9932441de940c9a62185c870ea5bcd4cd24e2"
+git_sha1 = "955c1e15985d2db134167b1e8ce069fc7ed9a691"

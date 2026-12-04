@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for dinov2-small: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "dinov2-small"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/dinov2-small"
+revision = "ed25f3a31f01632728cabb09d1542f84ab7b0056"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "5664b325e6258d3960fad8c4c1cff958f3cc2272"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "ff5b47c2edcd1d3556d63c01a65d93b58b9efce1"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "6b3380957df44ed203ec1d5102e1245accbbbba9"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

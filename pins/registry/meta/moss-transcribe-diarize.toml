@@ -1,0 +1,97 @@
+# What pins/ipfs.tsv lacks for moss-transcribe-diarize: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MOSS-Transcribe-Diarize"
+publisher = "OpenMOSS"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "OpenMOSS-Team/MOSS-Transcribe-Diarize"
+revision = "10304d926740cf5a5cee05a268086e3265197910"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00000-of-00001.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "87f0b37e0048e8b10b914cfa0dbfe887f96fab01"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "70fb308092f1563e0d716b7e1933e44ca3ff438c"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "97047f804b673b7f4192d72823262ea790f32208"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "c876ba478425fdf8bc1d36b35fa165a151284602"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "5a3d630b8cb8387a082a36897413f49011180ba6"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "f8ef6420f8887c88dc6e100c77f580c462e3b37e"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "9211db1411b2480fd0698b12fb1b34d08449e9f6"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "5ca582503c59658be22ee87b6e86ad3fa0eb3135"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

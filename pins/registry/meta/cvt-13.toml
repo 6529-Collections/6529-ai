@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for cvt-13: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "cvt-13"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/cvt-13"
+revision = "84e365a5f6a5ca987486abb25f3d8e5265cdc44d"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "d4199177f1f437ea2d7e9ec39a76471c09c6eac3"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "9a46cca81138ce49069d63f688ae5750882df07e"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "e6b61c424f23a9c661b7dd61165a5b361e699e14"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

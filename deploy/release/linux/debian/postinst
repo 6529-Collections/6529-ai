@@ -1,0 +1,24 @@
+#!/bin/sh
+# Sets the service up with the debconf answer and starts it
+# (/opt/6529-ai/share/setup.sh), then turns the updater's timer and path
+# unit on the first time this package is configured (docs/updates.md,
+# section 8.3). A timer you turned off stays off on an upgrade: the mark
+# in /var/lib/6529-ai-updater says it was turned on once.
+set -e
+. /usr/share/debconf/confmodule
+if [ "$1" = configure ]; then
+  db_get 6529-ai/placement || RET=alone
+  placement="$RET"
+  db_stop
+  /opt/6529-ai/share/setup.sh "${placement:-alone}"
+  if [ -d /run/systemd/system ]; then
+    mkdir -p /var/lib/6529-ai-updater
+    chmod 711 /var/lib/6529-ai-updater
+    if [ ! -e /var/lib/6529-ai-updater/turned-on-once ]; then
+      systemctl enable --now 6529-ai-update.timer 6529-ai-update.path >/dev/null 2>&1 || true
+      : >/var/lib/6529-ai-updater/turned-on-once
+      echo "6529 AI: automatic updates are on; sudo systemctl disable --now 6529-ai-update.timer turns the updater off"
+    fi
+  fi
+fi
+exit 0

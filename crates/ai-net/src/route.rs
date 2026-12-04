@@ -1,0 +1,812 @@
+//! The requester's side: routing a request to the listed providers, with
+//! the failover of the specification's section 4.4, and keeping
+//! connections warm to the providers of the models this computer uses.
+//!
+//! Failover, for one request:
+//! - a provider that doesn't answer `open` within 3 s, or sends no first
+//!   token within twice its offer's `ttftP95Ms`, at least 8 s and at most
+//!   120 s, is cancelled, and the next provider gets the request. The start
+//!   of a whole reply, such as an image, may take twice `ttftP95Ms`, at
+//!   least 60 s and at most 10 minutes. No figure in an offer makes a
+//!   requester wait longer than that;
+//! - a stream that stops for 5 s, or breaks, is cancelled, and the next
+//!   provider gets the request with the reply so far as the start of the
+//!   assistant's message, or of a completion's prompt, so it goes on from
+//!   there. A reply that holds a tool call, or a completion whose prompt
+//!   isn't one string, can't go on that way, and the request ends there;
+//! - a whole reply that breaks off, or whose receipt doesn't check, is
+//!   thrown away, and the next provider starts it again: none of it has
+//!   reached the caller;
+//! - a streamed reply whose receipt doesn't check ends with the reply as it
+//!   came, marked as unverified, and its receipt left out;
+//! - a streamed reply that passes [`MAX_STREAMED_BYTES`],
+//!   [`MAX_STREAMED_FRAMES`] or [`MAX_TOOL_DELTAS`] is cancelled, and the
+//!   request ends there. The caller takes the reply's pieces from a channel
+//!   of 64, and the provider's stream is read only as fast as the caller
+//!   takes them;
+//! - a refusal, or an engine's reply other than HTTP 2xx, sends the request
+//!   to the next provider. When no provider serves it, the last engine
+//!   reply goes back as it came;
+//! - at most 3 providers are tried, and none once 30 s have passed since
+//!   the request began. A stream that is running when the 30 s pass runs
+//!   on to its end;
+//! - over Tor, failover moves only among providers with a connection up:
+//!   a provider reached through its onion service with none is tried only
+//!   first.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ai_keys::{Address, B32};
+use futures::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use libp2p::PeerId;
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use crate::book::{Candidate, ModelGroup};
+use crate::call::{
+    body_commit, read_data, reply_commit, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES, MAX_STREAMED_BYTES,
+    MAX_STREAMED_FRAMES, MAX_TOOL_DELTAS, MAX_UPLOAD_BYTES,
+};
+use crate::frames::{
+    input_commit, Frame, Open, Receipt, RefuseCode, RequesterProof, Usage, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME,
+    MAX_REQUEST_BYTES, VERSION,
+};
+use crate::host::{lock, now_ms, Counters, Inner, ProviderStats};
+use crate::network::INFER_PROTOCOL;
+use crate::signed::{hex32, parse32, random32, Signed};
+use crate::wire::{read_frame, write_frame, WireError};
+
+/// The most time a transcription's upload to one provider may take.
+const UPLOAD_WAIT: Duration = Duration::from_secs(120);
+
+/// What a routed request sends back, in order: `Provider` before each
+/// provider's reply; then `Delta`s on a streamed route, or one `Body`;
+/// then one `Done`. Or `Failed`, which ends it.
+#[derive(Clone, Debug)]
+pub enum ChatEvent {
+    /// A provider accepted the request. `continued` is true when it goes on
+    /// from where another provider stopped.
+    Provider { peer: PeerId, account: Address, key: [u8; 32], continued: bool },
+    /// A piece of a streamed reply. `tools` holds tool-call deltas as the
+    /// provider's engine streamed them.
+    Delta { text: String, reasoning: String, tools: Vec<Value> },
+    /// A whole reply: the reply of a route that doesn't stream, or, on any
+    /// route, the last engine reply other than HTTP 2xx when no provider
+    /// served the request.
+    Body { status: u16, content_type: String, body: Vec<u8> },
+    Done {
+        usage: Usage,
+        finish: String,
+        /// The receipts that check, one for each provider that served.
+        receipts: Vec<Signed<Receipt>>,
+        /// Why the last provider's receipt doesn't check, when it doesn't:
+        /// its streamed reply came, and nothing proves what it signed for,
+        /// so its receipt is left out of `receipts`.
+        unverified: Option<String>,
+    },
+    /// No provider served the request. `code` is `no_provider` or
+    /// `provider_refused`.
+    Failed { code: &'static str, message: String },
+}
+
+/// Choices a request makes about routing.
+#[derive(Clone, Debug, Default)]
+pub struct ChatOptions {
+    /// Try this provider first.
+    pub pin: Option<PeerId>,
+}
+
+/// Why a request couldn't be routed at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RouteError {
+    /// No model by that name or ID on the network, for that route.
+    NotFound(String),
+    /// The model is there, but no provider offers it now.
+    NoProvider(String),
+    /// The request is not a JSON object, or lacks the file its route needs.
+    BadRequest(String),
+    /// The request or its file is over the network's limit.
+    TooLarge(String),
+}
+
+impl std::fmt::Display for RouteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RouteError::NotFound(m)
+            | RouteError::NoProvider(m)
+            | RouteError::BadRequest(m)
+            | RouteError::TooLarge(m) => f.write_str(m),
+        }
+    }
+}
+
+/// Routes `call` for the model `asked`, as [`crate::Net::send`] says.
+pub(crate) fn send(
+    inner: &Arc<Inner>,
+    asked: &str,
+    mut call: Call,
+    opts: ChatOptions,
+) -> Result<(ModelGroup, mpsc::Receiver<ChatEvent>), RouteError> {
+    if !call.request.is_object() {
+        return Err(RouteError::BadRequest("the request must be a JSON object".into()));
+    }
+    match (&call.upload, call.route) {
+        (None, Route::Transcriptions) => {
+            return Err(RouteError::BadRequest("a transcription needs its audio file".into()));
+        }
+        (Some(_), r) if r != Route::Transcriptions => {
+            return Err(RouteError::BadRequest(format!("{r} sends no file")));
+        }
+        (Some(u), _) if u.bytes.is_empty() || u.bytes.len() > MAX_UPLOAD_BYTES => {
+            return Err(RouteError::TooLarge(format!(
+                "the network takes an audio file of 1 to {MAX_UPLOAD_BYTES} bytes, and this one has {}",
+                u.bytes.len()
+            )));
+        }
+        _ => {}
+    }
+    // The request names its file, so the receipt's input commitment covers
+    // the audio's SHA-256.
+    if let Some(u) = &call.upload {
+        let meta = serde_json::to_value(FileMeta::of(u)).unwrap_or_default();
+        if let Some(obj) = call.request.as_object_mut() {
+            obj.insert("file".into(), meta);
+        }
+    }
+    let size = serde_json::to_vec(&call.request).map(|b| b.len()).unwrap_or(usize::MAX);
+    if size > MAX_REQUEST_BYTES {
+        return Err(RouteError::TooLarge(format!(
+            "a request to the network is at most {MAX_REQUEST_BYTES} bytes as JSON, and this one is {size}"
+        )));
+    }
+    let now = now_ms();
+    let route = call.route;
+    let (group, candidates) = {
+        let book = lock(&inner.book);
+        let group = book
+            .resolve(asked, Some(route.modality()), now, Some(&inner.local_peer))
+            .ok_or_else(|| RouteError::NotFound(format!("no provider on the network offers {asked} for {route}")))?;
+        let c = book.candidates(&group.model_id, now, Some(&inner.local_peer));
+        (group, c)
+    };
+    if candidates.is_empty() {
+        return Err(RouteError::NoProvider(format!("no provider offers {} now", group.id)));
+    }
+    lock(&inner.used).insert(group.model_id, Instant::now());
+    Counters::add(&inner.counters.sent);
+    let ranked = rank(inner, candidates, opts.pin.as_ref());
+    let (tx, rx) = mpsc::channel(64);
+    let inner = inner.clone();
+    let model_id = group.model_id;
+    tokio::spawn(async move { run(inner, model_id, ranked, Arc::new(call), tx).await });
+    Ok((group, rx))
+}
+
+/// Providers in the order to try them: the pinned one, then those with a
+/// connection up, then fewer recent failures, then the faster first token.
+pub(crate) fn rank(inner: &Inner, mut c: Vec<Candidate>, pin: Option<&PeerId>) -> Vec<Candidate> {
+    let stats = lock(&inner.stats);
+    let peers = lock(&inner.peers);
+    let key = |x: &Candidate| {
+        let s = stats.get(&x.peer).cloned().unwrap_or_default();
+        let recent = s.last_failure.is_some_and(|t| t.elapsed() < Duration::from_secs(600));
+        let connected = peers.get(&x.peer).is_some_and(|p| p.connections > 0);
+        let ttft = s.ttft_ms.unwrap_or_else(|| stated_ttft_ms(&inner.timing, x.offer.ttft_p95_ms));
+        (pin != Some(&x.peer), if recent { s.failures } else { 0 }, !connected, ttft)
+    };
+    c.sort_by_cached_key(|x| key(x));
+    c
+}
+
+/// A whole reply and its receipt.
+struct Whole {
+    status: u16,
+    content_type: String,
+    body: Vec<u8>,
+    usage: Usage,
+    finish: String,
+    receipt: Signed<Receipt>,
+}
+
+impl Whole {
+    fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+enum Outcome {
+    /// A streamed reply ran to its end, with its receipt, or why the
+    /// receipt doesn't check.
+    Done {
+        usage: Usage,
+        finish: String,
+        receipt: Result<Box<Signed<Receipt>>, String>,
+    },
+    /// A whole reply came, with a receipt that checks.
+    Whole(Box<Whole>),
+    Refused(RefuseCode, String),
+    Failed(String),
+    /// The streamed reply passed a bound on what this computer holds of it:
+    /// the request ends.
+    TooLarge(String),
+}
+
+/// The streamed reply so far, which the next provider continues: the one
+/// copy this computer keeps of it.
+#[derive(Default)]
+struct Reply {
+    text: String,
+    reasoning: String,
+    tools: Vec<Value>,
+    /// What it holds, as [`MAX_STREAMED_BYTES`] counts it, and the frames
+    /// it came in.
+    bytes: usize,
+    frames: usize,
+}
+
+impl Reply {
+    fn started(&self) -> bool {
+        !self.text.is_empty() || !self.reasoning.is_empty() || !self.tools.is_empty()
+    }
+
+    /// Adds one `tokens` frame's pieces, or says which bound they would
+    /// pass, before taking any of them.
+    fn take(&mut self, text: &str, reasoning: &str, tools: &[Value]) -> Result<(), String> {
+        let tool_bytes = tools.iter().fold(0usize, |n, t| n.saturating_add(json_len(t)));
+        let bytes = self.bytes.saturating_add(text.len()).saturating_add(reasoning.len()).saturating_add(tool_bytes);
+        if self.frames >= MAX_STREAMED_FRAMES {
+            return Err(format!("a streamed reply of over {MAX_STREAMED_FRAMES} frames"));
+        }
+        if bytes > MAX_STREAMED_BYTES {
+            return Err(format!("a streamed reply of over {MAX_STREAMED_BYTES} bytes"));
+        }
+        if self.tools.len().saturating_add(tools.len()) > MAX_TOOL_DELTAS {
+            return Err(format!("a streamed reply of over {MAX_TOOL_DELTAS} tool-call deltas"));
+        }
+        self.frames += 1;
+        self.bytes = bytes;
+        self.text.push_str(text);
+        self.reasoning.push_str(reasoning);
+        self.tools.extend_from_slice(tools);
+        Ok(())
+    }
+}
+
+/// The length of `v` as JSON.
+fn json_len(v: &Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut c = Count(0);
+    let _ = serde_json::to_writer(&mut c, v);
+    c.0
+}
+
+/// The request for the next provider: the caller's, or, once part of a
+/// streamed reply has reached the caller, one that goes on from it. None
+/// when no request can: a tool call can't be continued, and a completion's
+/// prompt can be only when it is one string.
+fn next_request(route: Route, request: &Value, reply: &Reply) -> Option<Value> {
+    if !reply.started() || !route.streams() {
+        return Some(request.clone());
+    }
+    if !reply.tools.is_empty() {
+        return None;
+    }
+    if reply.text.is_empty() {
+        // Reasoning text only: the next provider starts the reply again.
+        return Some(request.clone());
+    }
+    match route {
+        Route::Completions => {
+            let prompt = request.get("prompt").and_then(Value::as_str)?;
+            let mut r = request.clone();
+            r["prompt"] = Value::String(format!("{prompt}{}", reply.text));
+            Some(r)
+        }
+        _ => Some(with_prefix(request, &reply.text)),
+    }
+}
+
+async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc<Call>, tx: mpsc::Sender<ChatEvent>) {
+    let begun = Instant::now();
+    let t = inner.timing.clone();
+    let mut reply = Reply::default();
+    let mut receipts = Vec::new();
+    let mut refusals: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    // The last engine reply other than HTTP 2xx, which the caller gets when
+    // no provider serves the request.
+    let mut answer: Option<Box<Whole>> = None;
+    let mut stuck = false;
+    let mut tried = 0usize;
+    let count = ranked.len();
+    for (i, cand) in ranked.into_iter().enumerate() {
+        if tried >= t.max_providers || begun.elapsed() >= t.budget {
+            break;
+        }
+        // A new onion connection takes 5 s or more, so failover moves only
+        // among providers with a connection up. The first provider tried
+        // is dialed when it has none.
+        if tried > 0 && !inner.connected(&cand.peer) && inner.over_tor(&cand.peer) {
+            continue;
+        }
+        let Some(req) = next_request(call.route, &call.request, &reply) else {
+            stuck = true;
+            break;
+        };
+        tried += 1;
+        let after = Next { more: i + 1 < count && tried < t.max_providers, begun };
+        if tried > 1 {
+            Counters::add(&inner.counters.failovers);
+        }
+        let continued = reply.started();
+        let outcome = attempt(&inner, &cand, &model_id, &call, req, continued, after, &mut reply, &tx).await;
+        let failed = |why: &str| {
+            let mut s = lock(&inner.stats);
+            let st: &mut ProviderStats = s.entry(cand.peer).or_default();
+            st.failures += 1;
+            st.last_failure = Some(Instant::now());
+            log::info!("network: {} failed: {why}", cand.peer);
+        };
+        match outcome {
+            Outcome::Done { usage, finish, receipt } => {
+                // The reply has reached the caller already. A receipt that
+                // doesn't check counts as the provider's failure, not as
+                // work it served, and the caller hears why.
+                let unverified = match receipt {
+                    Ok(r) => {
+                        receipts.push(*r);
+                        served(&inner, &cand.peer);
+                        None
+                    }
+                    Err(why) => {
+                        failed(&why);
+                        Some(format!("{}: {why}", short_peer(&cand.peer)))
+                    }
+                };
+                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified }).await;
+                return;
+            }
+            Outcome::Whole(w) if w.ok() => {
+                served(&inner, &cand.peer);
+                let Whole { status, content_type, body, usage, finish, receipt } = *w;
+                receipts.push(receipt);
+                let _ = tx.send(ChatEvent::Body { status, content_type, body }).await;
+                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None }).await;
+                return;
+            }
+            Outcome::TooLarge(why) => {
+                failed(&why);
+                Counters::add(&inner.counters.send_failed);
+                let message = format!("{} sent {why}, so the request ends there", short_peer(&cand.peer));
+                let _ = tx.send(ChatEvent::Failed { code: "no_provider", message }).await;
+                return;
+            }
+            Outcome::Whole(w) => {
+                let why = format!("{}'s engine answered HTTP {}", short_peer(&cand.peer), w.status);
+                if w.status >= 500 {
+                    failed(&why);
+                } else {
+                    log::info!("network: {why}");
+                }
+                refusals.push(why);
+                receipts.push(w.receipt.clone());
+                answer = Some(w);
+            }
+            Outcome::Refused(code, why) => {
+                log::info!("network: {} refused: {}: {why}", cand.peer, code.as_str());
+                refusals.push(format!("{} refused ({}): {why}", short_peer(&cand.peer), code.as_str()));
+            }
+            Outcome::Failed(why) => {
+                failed(&why);
+                failures.push(format!("{}: {why}", short_peer(&cand.peer)));
+            }
+        }
+        if tx.is_closed() {
+            return;
+        }
+    }
+    if let Some(w) = answer {
+        let Whole { status, content_type, body, usage, finish, .. } = *w;
+        let _ = tx.send(ChatEvent::Body { status, content_type, body }).await;
+        let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None }).await;
+        return;
+    }
+    Counters::add(&inner.counters.send_failed);
+    let (code, message) = if stuck {
+        let why = if reply.tools.is_empty() { "a completion whose prompt is not one string" } else { "a tool call" };
+        let m =
+            format!("the reply stopped partway, and no other provider can go on from {why}: {}", failures.join("; "));
+        ("no_provider", m)
+    } else if failures.is_empty() && !refusals.is_empty() {
+        ("provider_refused", format!("every provider tried refused: {}", refusals.join("; ")))
+    } else {
+        let mut m = format!("no provider answered within {tried} tries and {} s", t.budget.as_secs());
+        let all: Vec<String> = failures.into_iter().chain(refusals).collect();
+        if !all.is_empty() {
+            m.push_str(": ");
+            m.push_str(&all.join("; "));
+        }
+        ("no_provider", m)
+    };
+    let message: String = message.chars().take(2000).collect();
+    let _ = tx.send(ChatEvent::Failed { code, message }).await;
+}
+
+fn served(inner: &Inner, peer: &PeerId) {
+    let mut s = lock(&inner.stats);
+    let st = s.entry(*peer).or_default();
+    st.served += 1;
+    st.failures = 0;
+}
+
+fn short_peer(p: &PeerId) -> String {
+    let s = p.to_string();
+    format!("provider {}", &s[s.len().saturating_sub(8)..])
+}
+
+/// The request with the reply so far as the last, unfinished assistant
+/// message. Engines that continue such a message, as llama.cpp's server
+/// does with most chat templates, go on from it.
+fn with_prefix(request: &Value, so_far: &str) -> Value {
+    let mut r = request.clone();
+    if let Some(msgs) = r.get_mut("messages").and_then(Value::as_array_mut) {
+        msgs.push(serde_json::json!({"role": "assistant", "content": so_far}));
+    }
+    r
+}
+
+async fn read_with(rd: &mut (impl futures::io::AsyncRead + Unpin), limit: Duration) -> Result<Frame, String> {
+    match tokio::time::timeout(limit, read_frame::<_, Frame>(rd, MAX_PROVIDER_FRAME)).await {
+        Ok(Ok(f)) => Ok(f),
+        Ok(Err(WireError::Closed)) => Err("the provider closed the stream".into()),
+        Ok(Err(e)) => Err(format!("the stream broke: {e}")),
+        Err(_) => Err(format!("nothing for {} s", limit.as_secs_f32())),
+    }
+}
+
+/// Whether a provider is left to try after this one.
+#[derive(Clone, Copy)]
+struct Next {
+    /// Another candidate remains, within the most providers to try.
+    more: bool,
+    /// When the request began, for the budget.
+    begun: Instant,
+}
+
+impl Next {
+    /// No provider is left to move on to: none remains, or the budget is
+    /// spent. Then cancelling a slow stream would only end the request.
+    fn none(&self, t: &crate::host::Timing) -> bool {
+        !self.more || self.begun.elapsed() >= t.budget
+    }
+}
+
+/// How long a provider gets for its first token, or for the start of a
+/// whole reply, while another provider is left to try: twice its offer's
+/// `ttftP95Ms`, at least the floor, and at most what the lone-provider
+/// wait allows, 120 s for a first token and 10 minutes for a whole reply.
+/// A figure the offer states beyond that counts as that.
+pub(crate) fn first_wait(t: &crate::host::Timing, route: Route, ttft_p95_ms: u32) -> Duration {
+    let (floor, cap) =
+        if route.streams() { (t.first_token_floor, t.last_first_token) } else { (t.body_floor, t.last_body) };
+    (Duration::from_millis(u64::from(ttft_p95_ms)) * 2).max(floor).min(cap.max(floor))
+}
+
+/// A provider's stated time to the first token, as ranking reads it: at
+/// most half the lone-provider wait for a first token, the most the wait
+/// for it can grow by the figure.
+fn stated_ttft_ms(t: &crate::host::Timing, ttft_p95_ms: u32) -> u64 {
+    u64::from(ttft_p95_ms).min(t.last_first_token.as_millis() as u64 / 2)
+}
+
+/// Keeps this computer's measure of a provider's time to the first token,
+/// or to the start of a whole reply.
+fn note_first(inner: &Inner, peer: &PeerId, since: Instant) {
+    let ms = since.elapsed().as_millis() as u64;
+    let mut s = lock(&inner.stats);
+    let st = s.entry(*peer).or_default();
+    st.ttft_ms = Some(st.ttft_ms.map_or(ms, |old| (old * 3 + ms) / 4));
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn attempt(
+    inner: &Arc<Inner>,
+    cand: &Candidate,
+    model_id: &B32,
+    call: &Call,
+    mut request: Value,
+    continued: bool,
+    next: Next,
+    reply: &mut Reply,
+    tx: &mpsc::Sender<ChatEvent>,
+) -> Outcome {
+    let t = &inner.timing;
+    let route = call.route;
+    if !inner.connected(&cand.peer) {
+        inner.dial_peer(&cand.peer);
+    }
+    if !inner.wait_connected(&cand.peer, t.connect).await {
+        return Outcome::Failed(format!("no connection within {} s", t.connect.as_secs()));
+    }
+    let stream = match tokio::time::timeout(t.connect, inner.control().open_stream(cand.peer, INFER_PROTOCOL)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Outcome::Failed(format!("no stream: {e}")),
+        Err(_) => return Outcome::Failed("no stream in time".into()),
+    };
+    let (mut rd, mut wr) = stream.split();
+    let (Ok(request_id), Ok(salt_in), Ok(salt_out)) = (random32(), random32(), random32()) else {
+        return Outcome::Failed("this computer has no randomness".into());
+    };
+    if let Some(obj) = request.as_object_mut() {
+        obj.insert("model".into(), Value::String(cand.offer.model.clone()));
+        obj.remove("x6529");
+    }
+    let requester = if cand.offer.require_account && inner.prove_account {
+        let identity = lock(&inner.identity).clone();
+        identity.map(|(key, grant)| {
+            RequesterProof::sign(&inner.net, &key, &grant, &request_id, &cand.peer, &inner.local_peer)
+        })
+    } else {
+        None
+    };
+    let open = Open {
+        version: VERSION,
+        request_id: hex32(&request_id),
+        model_id: hex32(model_id),
+        route,
+        request: request.clone(),
+        salt_in: hex32(&salt_in),
+        salt_out: hex32(&salt_out),
+        requester,
+    };
+    if let Err(e) = write_frame(&mut wr, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await {
+        return Outcome::Failed(format!("sending the request: {e}"));
+    }
+    let cancel = |mut wr: futures::io::WriteHalf<libp2p::Stream>, why: String| async move {
+        let _ = write_frame(&mut wr, &Frame::Cancel { reason: why }, 4096).await;
+        let _ = wr.close().await;
+    };
+    // With no provider left to move on to, giving up would only end the
+    // request, so a slow answer gets the lone provider's wait for a first
+    // token. Over a slow Tor circuit one round trip can outlast `accept`.
+    let accept = if next.none(t) { t.accept.max(t.last_first_token) } else { t.accept };
+    match read_with(&mut rd, accept).await {
+        Ok(Frame::Accepted { key, .. }) => {
+            if parse32(&key).ok() != Some(cand.key) {
+                cancel(wr, "served by a key other than the offer's".into()).await;
+                return Outcome::Failed(format!("accepted with key {key}, not the offer's"));
+            }
+        }
+        Ok(Frame::Refused { code, reason }) => return Outcome::Refused(code, reason),
+        Ok(Frame::Cancel { reason }) => return Outcome::Failed(reason),
+        Ok(_) => {
+            cancel(wr, "expected accepted or refused".into()).await;
+            return Outcome::Failed("an answer out of order".into());
+        }
+        Err(e) => {
+            cancel(wr, "no answer in time".into()).await;
+            return Outcome::Failed(format!("no answer to open: {e}"));
+        }
+    }
+    let _ = tx.send(ChatEvent::Provider { peer: cand.peer, account: cand.account, key: cand.key, continued }).await;
+    if let Some(u) = &call.upload {
+        match tokio::time::timeout(UPLOAD_WAIT, write_data(&mut wr, &u.bytes)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Outcome::Failed(format!("sending the audio: {e}")),
+            Err(_) => {
+                cancel(wr, "the upload took too long".into()).await;
+                return Outcome::Failed(format!("sending the audio took over {} s", UPLOAD_WAIT.as_secs()));
+            }
+        }
+    }
+    // The clock for the first token starts once the provider has the whole
+    // request.
+    let opened = Instant::now();
+    let first_limit = first_wait(t, route, cand.offer.ttft_p95_ms);
+    let last_floor = if route.streams() { t.last_first_token } else { t.last_body };
+    let mut got = 0u64;
+    // Where this provider's part of the reply starts, for its receipt.
+    let mine = (reply.text.len(), reply.reasoning.len(), reply.tools.len());
+    loop {
+        // With no provider left to move on to, a slow provider gets longer
+        // before the request gives up on it.
+        let limit = match (got == 0, next.none(t)) {
+            (true, false) => first_limit.saturating_sub(opened.elapsed()),
+            (true, true) => first_limit.max(last_floor).saturating_sub(opened.elapsed()),
+            (false, false) => t.stall,
+            (false, true) => t.stall.max(t.last_stall),
+        };
+        match read_with(&mut rd, limit).await {
+            Ok(Frame::Tokens { from, count, text, reasoning, tools }) => {
+                if !route.streams() {
+                    cancel(wr, "tokens on a route whose reply comes whole".into()).await;
+                    return Outcome::Failed(format!("tokens on {route}, whose reply comes whole"));
+                }
+                if from != got {
+                    cancel(wr, "tokens out of order".into()).await;
+                    return Outcome::Failed(format!("tokens from {from} after {got}"));
+                }
+                if let Err(why) = reply.take(&text, &reasoning, &tools) {
+                    cancel(wr, format!("{why}, more than the requester takes")).await;
+                    return Outcome::TooLarge(why);
+                }
+                if got == 0 {
+                    note_first(inner, &cand.peer, opened);
+                }
+                got += u64::from(count);
+                // A caller that reads slowly holds the next frame back: the
+                // channel takes 64 pieces.
+                if tx.send(ChatEvent::Delta { text, reasoning, tools }).await.is_err() {
+                    cancel(wr, "the requester stopped".into()).await;
+                    return Outcome::Failed("the requester stopped".into());
+                }
+            }
+            Ok(Frame::Reply { status, content_type, bytes }) => {
+                let fault = if got > 0 {
+                    Some("a whole reply after tokens".to_string())
+                } else if bytes > MAX_REPLY_BYTES as u64 {
+                    Some(format!("a reply of {bytes} bytes, over {MAX_REPLY_BYTES}"))
+                } else if route.streams() && (200..300).contains(&status) {
+                    Some(format!("a whole reply with HTTP {status} on {route}, which streams"))
+                } else {
+                    None
+                };
+                if let Some(why) = fault {
+                    cancel(wr, why.clone()).await;
+                    return Outcome::Failed(why);
+                }
+                note_first(inner, &cand.peer, opened);
+                let gap = if next.none(t) { t.stall.max(t.last_stall) } else { t.stall };
+                let body = match read_data(&mut rd, bytes, gap).await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        cancel(wr, e.clone()).await;
+                        return Outcome::Failed(e);
+                    }
+                };
+                let (usage, finish, receipt) = match read_with(&mut rd, gap).await {
+                    Ok(Frame::Final { usage, finish, receipt }) => (usage, finish, receipt),
+                    Ok(Frame::Cancel { reason }) => return Outcome::Failed(format!("the provider stopped: {reason}")),
+                    Ok(_) => {
+                        cancel(wr, "expected final after the reply".into()).await;
+                        return Outcome::Failed("a frame out of order after the reply".into());
+                    }
+                    Err(e) => {
+                        cancel(wr, e.clone()).await;
+                        return Outcome::Failed(e);
+                    }
+                };
+                let sent = Sent { route, request_id: &request_id, model_id, salt_in: &salt_in, request: &request };
+                if let Err(e) = check_receipt(inner, cand, &receipt, &sent, &body_commit(&salt_out, &body)) {
+                    log::warn!("network: {}'s receipt doesn't match what it sent: {e}", cand.peer);
+                    return Outcome::Failed(format!("its receipt doesn't check: {e}"));
+                }
+                return Outcome::Whole(Box::new(Whole {
+                    status,
+                    content_type,
+                    body,
+                    usage,
+                    finish,
+                    receipt: *receipt,
+                }));
+            }
+            Ok(Frame::Final { usage, finish, receipt }) => {
+                if !route.streams() {
+                    return Outcome::Failed(format!("the provider ended {route} with no reply"));
+                }
+                let sent = Sent { route, request_id: &request_id, model_id, salt_in: &salt_in, request: &request };
+                let output =
+                    reply_commit(&salt_out, &reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
+                let receipt = match check_receipt(inner, cand, &receipt, &sent, &output) {
+                    Ok(()) => Ok(receipt),
+                    Err(e) => {
+                        log::warn!("network: {}'s receipt doesn't match what it sent: {e}", cand.peer);
+                        Err(format!("its receipt doesn't check: {e}"))
+                    }
+                };
+                return Outcome::Done { usage, finish, receipt };
+            }
+            Ok(Frame::Cancel { reason }) => return Outcome::Failed(format!("the provider stopped: {reason}")),
+            Ok(_) => {
+                cancel(wr, "a frame out of order".into()).await;
+                return Outcome::Failed("a frame out of order".into());
+            }
+            Err(e) => {
+                cancel(wr, e.clone()).await;
+                return Outcome::Failed(e);
+            }
+        }
+    }
+}
+
+/// What this computer sent, which the receipt commits to.
+struct Sent<'a> {
+    route: Route,
+    request_id: &'a B32,
+    model_id: &'a B32,
+    salt_in: &'a B32,
+    request: &'a Value,
+}
+
+/// Checks a receipt against what this computer sent and the commitment to
+/// what it received, `output`.
+fn check_receipt(
+    inner: &Inner,
+    cand: &Candidate,
+    receipt: &Signed<Receipt>,
+    sent: &Sent<'_>,
+    output: &B32,
+) -> Result<(), String> {
+    let key = receipt.verify(&inner.net)?;
+    if key != cand.key {
+        return Err("signed by another key".into());
+    }
+    let r = &receipt.body;
+    if parse32(&r.request_id).ok() != Some(*sent.request_id)
+        || parse32(&r.model_id).ok() != Some(*sent.model_id)
+        || r.route != sent.route
+    {
+        return Err("for another request".into());
+    }
+    if parse32(&r.input).ok() != Some(input_commit(sent.salt_in, sent.request)) {
+        return Err("its input commitment differs from the request sent".into());
+    }
+    if parse32(&r.output).ok() != Some(*output) {
+        return Err("its output commitment differs from the reply received".into());
+    }
+    Ok(())
+}
+
+/// Keeps connections up to the best 3 providers of each model used in the
+/// last 10 minutes, so failover moves among providers already connected.
+pub(crate) async fn keep_warm(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = tick.tick() => {}
+        }
+        let models: Vec<B32> = {
+            let mut used = lock(&inner.used);
+            used.retain(|_, at| at.elapsed() < Duration::from_secs(600));
+            used.keys().copied().collect()
+        };
+        let now = now_ms();
+        for m in models {
+            let c = lock(&inner.book).candidates(&m, now, Some(&inner.local_peer));
+            for cand in rank(&inner, c, None).into_iter().take(3) {
+                if !inner.connected(&cand.peer) {
+                    inner.dial_peer(&cand.peer);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offers_stated_figure_counts_only_up_to_the_lone_provider_wait() {
+        let t = crate::host::Timing::default();
+        assert_eq!(first_wait(&t, Route::Chat, 0), Duration::from_secs(8), "the floor");
+        assert_eq!(first_wait(&t, Route::Completions, 20_000), Duration::from_secs(40), "twice the figure");
+        assert_eq!(first_wait(&t, Route::Chat, 60_000), Duration::from_secs(120));
+        assert_eq!(first_wait(&t, Route::Chat, u32::MAX), Duration::from_secs(120), "never past 120 s");
+        assert_eq!(first_wait(&t, Route::Images, 0), Duration::from_secs(60));
+        assert_eq!(first_wait(&t, Route::Embeddings, u32::MAX), Duration::from_secs(600), "never past 10 minutes");
+        assert_eq!(stated_ttft_ms(&t, u32::MAX), 60_000, "ranks as if it said 60 s");
+        assert_eq!(stated_ttft_ms(&t, 900), 900);
+    }
+}

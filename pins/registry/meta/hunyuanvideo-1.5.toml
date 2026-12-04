@@ -1,0 +1,72 @@
+# What pins/ipfs.tsv lacks for hunyuanvideo-1.5: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "HunyuanVideo-1.5"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["video"]
+format = "safetensors"
+quantization = "FP16"
+
+[license]
+name = "Tencent Hunyuan Community License Agreement"
+class = "conditional"
+conditions = [0, 1, 7, 8, 13]
+summary = "The license does not apply in the European Union, the United Kingdom or South Korea, for serving or for pinning. Every copy carries the license, and a distribution carries a Notice file with the notice the license gives. Every agreement with a user must include the use restrictions and the acceptable use policy. A licensee whose products had more than 100 million monthly active users on the release date needs a license from Tencent."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "any use"
+consequence = "license needed"
+
+[license.territories]
+excluded = ["EU", "GB", "KR"]
+applies_to = ["serve", "pin"]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Hunyuan-Video-1.5"
+revision = "1405a2b738c29b890cf6d03fc038d8d3e92eeed7"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "split_files__diffusion_models__hunyuanvideo1.5_720p_t2v_fp16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/hunyuanvideo1.5_720p_t2v_fp16.safetensors"
+
+[[file]]
+path = "split_files__text_encoders__byt5_small_glyphxl_fp16.safetensors"
+role = "text-encoder"
+source_path = "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors"
+
+[[file]]
+path = "split_files__text_encoders__qwen_2.5_vl_7b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_2.5_vl_7b.safetensors"
+
+[[file]]
+path = "split_files__vae__hunyuanvideo15_vae_fp16.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/hunyuanvideo15_vae_fp16.safetensors"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "tencent/HunyuanVideo-1.5"
+source_revision = "9b49404b3f5df2a8f0b31df27a0c7ab872e7b038"
+git_sha1 = "a0bca49da1b27585f8b4b7012727392e5c309e8e"
+
+[[file]]
+path = "NOTICE"
+role = "notice"
+source_repo = "tencent/HunyuanVideo-1.5"
+source_revision = "9b49404b3f5df2a8f0b31df27a0c7ab872e7b038"
+git_sha1 = "9541f414992a89fabf023bd80e11dee10cb19684"

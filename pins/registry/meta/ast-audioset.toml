@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for ast-audioset: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "ast-finetuned-audioset-10-10-0.4593"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "BSD-3-Clause"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "MIT/ast-finetuned-audioset-10-10-0.4593"
+revision = "f826b80d28226b62986cc218e5cec390b1096902"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "9b822c630bc1a61312ac702cca4d8fb5a524e729"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "d93e9e561c374604096fd5868c97e08130638f72"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "fc4ece98b629cab4731db057bebdc4240fda9239"

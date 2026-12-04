@@ -1,0 +1,36 @@
+# What pins/ipfs.tsv lacks for carbon-x: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Carbon-X"
+publisher = "Hugging Face"
+cid_profile = 2
+architecture = "qwen3"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HuggingFaceBio/Carbon-X-GGUF"
+revision = "ee736d861ae7a2d9778cccb815858a45d47815cc"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "carbon-x-q4_k_m.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen3-14B"
+source_revision = "40c069824f4251a91eefaf281ebe4c544efd3e18"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

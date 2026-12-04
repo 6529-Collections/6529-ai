@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for grounding-dino-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "grounding-dino-base"
+publisher = "IDEA Research"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "IDEA-Research/grounding-dino-base"
+revision = "12bdfa3120f3e7ec7b434d90674b3396eccf88eb"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "5a7f6206a1e488c54316e1f594311dd47a03a41b"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "5cb45d963917ed130ce46a93204b349cbec21131"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "a8b3208c2884c4efb86e49300fdd3dc877220cdf"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "ed97a84add5f9b2091e756765ad3ba087a345e17"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "14c920e1b2effe7cc8f522a2be907758f828c9f1"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

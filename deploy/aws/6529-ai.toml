@@ -1,0 +1,103 @@
+# 6529-ai on the demo instance: the models it serves and the GPUs each one
+# gets. The service starts and watches an engine for each, with one
+# OpenAI-compatible API in front of them all.
+#
+#   6529-ai --config deploy/aws/6529-ai.toml
+#
+# Relative paths are read from this file's folder.
+
+# "local": 127.0.0.1 and [::1] only, the owner token and app keys.
+# "gateway": also `listen` below, with API keys only (6529-ai-cli keys create).
+mode = "local"
+
+# Models go in models/<id>/, the same place bootstrap.sh puts them, so a
+# machine it set up needs no second download. Files that came without
+# 6529-ai are hashed once, then trusted while their size and time stay put.
+data_dir = "/opt/6529-ai"
+catalog = "demo-catalog.toml"
+
+# The API: http://127.0.0.1:8000/v1. Through an SSM port forward, open
+# http://127.0.0.1:8000 on your computer, not localhost: the service refuses
+# any other Host header, which stops DNS rebinding.
+port = 8000
+
+# For a gateway, uncomment; the management API stays on 127.0.0.1 at port.
+# mode = "gateway"
+# listen = "0.0.0.0:8443"
+
+# Refuse a download that would leave less than this free, in GB.
+disk_reserve_gb = 50
+parallel_downloads = 2
+# download_connections = 8: range requests at once for each file of 1 GiB or more; 1 is one stream.
+
+# The engines bootstrap.sh builds. whisper-server runs with --convert, which
+# turns browser recordings (WebM/Opus, MP4) into WAV with ffmpeg; install it
+# first: apt-get install ffmpeg.
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+# The GPU layout for 8 GPUs of 141 GB (p5en.48xlarge). Change it for other
+# machines. Each engine gets a free loopback port of its own.
+[[serve]]
+model = "deepseek-v4.1-flash"
+gpus = "0,1,2,3,4"
+context = 131072
+parallel = 4
+
+[[serve]]
+model = "mimo-v2.6-flash"
+gpus = "5,6"
+context = 131072
+parallel = 4
+
+[[serve]]
+model = "qwen3.8-27b"
+gpus = "7"
+context = 65536
+parallel = 4
+
+[[serve]]
+model = "qwen3-coder-next"
+gpus = "7"
+context = 131072
+parallel = 2
+
+[[serve]]
+model = "z-image-turbo"
+gpus = "7"
+
+[[serve]]
+model = "whisper-large-v3-turbo"
+gpus = "7"
+
+# A closed model, passed through to its provider: add its [[model]] to the
+# catalog (demo-catalog.toml has an example), set the key's environment
+# variable for the service, and serve it:
+#
+# [[serve]]
+# model = "openai-chat"
+#
+# An engine you started yourself on this machine's loopback can be used
+# instead of starting one. The service takes it as ready, and does not
+# watch or restart it:
+#
+# [[serve]]
+# model = "whisper-large-v3-turbo"
+# url = "http://127.0.0.1:8006"
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It listens on TCP and UDP port 4529. launch.sh opens that port to the
+# range in NETWORK_CIDR, and bootstrap.sh adds the providers in PROVIDERS
+# and the addresses others reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]

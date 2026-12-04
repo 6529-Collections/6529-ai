@@ -1,0 +1,60 @@
+#!/bin/sh
+# apt remove keeps the config, the data folder, the updater's folder, the
+# sandbox helper's folder and the user ai6529; apt purge deletes them too,
+# with the models and keys in the data folder and the sessions' images.
+# Purge deletes the place for chats' folders, /var/lib/6529-ai-folders,
+# and its group only when it is empty: it holds the person's files.
+#
+# 6529-ai and 6529-ai-cuda share all of those. When one replaced the other
+# (Conflicts and Replaces), apt keeps the old package's record as removed,
+# and purging it later leaves them to the package that is still installed.
+# Paths take dpkg's DPKG_ROOT, empty for the running system, which the
+# tests set to a folder of their own.
+#
+# A purge sources debconf's confmodule before it does or says anything:
+# that runs this script again from its start, with standard output as
+# the pipe to debconf, which reads each line there as a command. So every
+# message goes to standard error; one on standard output failed the purge
+# with code 128.
+set -e
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+if [ "$1" = purge ]; then
+  debconf=no
+  if [ -z "$DPKG_ROOT" ] && [ -e /usr/share/debconf/confmodule ]; then
+    . /usr/share/debconf/confmodule
+    debconf=yes
+  fi
+  case "${DPKG_MAINTSCRIPT_PACKAGE:-6529-ai}" in
+    6529-ai-cuda) other=6529-ai ;;
+    *) other=6529-ai-cuda ;;
+  esac
+  # dpkg-query prints "install ok installed" and the like, and nothing for
+  # a package it has no record of.
+  status=$(dpkg-query -W -f='${Status}' "$other" 2>/dev/null || true)
+  case "$status" in
+    "" | *" not-installed" | *" config-files") shared=no ;;
+    *) shared=yes ;;
+  esac
+  if [ "$shared" = yes ]; then
+    echo "6529 AI: $other is installed and uses the config, the data folder and the user ai6529, so the purge keeps them." >&2
+  else
+    # /opt/6529-ai/vllm is the environment vllm-install.sh made, which
+    # dpkg doesn't know.
+    rm -rf "$DPKG_ROOT/etc/6529-ai" "$DPKG_ROOT/var/lib/6529-ai" \
+      "$DPKG_ROOT/var/lib/6529-ai-updater" "$DPKG_ROOT/var/lib/6529-ai-sandbox" "$DPKG_ROOT/opt/6529-ai/vllm"
+    if getent passwd ai6529 >/dev/null; then userdel ai6529 || true; fi
+    if getent group ai6529 >/dev/null; then groupdel ai6529 2>/dev/null || true; fi
+    folders="$DPKG_ROOT/var/lib/6529-ai-folders"
+    if [ -d "$folders" ] && ! rmdir "$folders" 2>/dev/null; then
+      echo "6529 AI: kept /var/lib/6529-ai-folders, which still holds chats' folders, and its group 6529-ai-folders; delete them when you no longer need them: sudo rm -r /var/lib/6529-ai-folders && sudo groupdel 6529-ai-folders" >&2
+    elif getent group 6529-ai-folders >/dev/null; then
+      groupdel 6529-ai-folders 2>/dev/null || true
+    fi
+  fi
+  if [ "$debconf" = yes ]; then
+    db_purge || true
+  fi
+fi
+exit 0

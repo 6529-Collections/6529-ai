@@ -1,0 +1,38 @@
+{
+  "writer": "0.10.0",
+  "default_voice": "technical",
+  "voices": {
+    "AGENTS.md": "developer",
+    "CONTRIBUTING.md": "developer",
+    ".github/**": "developer",
+    "crates/**": "developer",
+    "scripts/**": "developer"
+  },
+  "include": [
+    "**/*.md"
+  ],
+  "frozen": {
+    "CHANGELOG.md": "Its history names releases, versions and fixes on purpose.",
+    "CLAUDE.md": "One line that includes AGENTS.md.",
+    "vendor/": "Third-party code, kept as its authors wrote it.",
+    "node_modules/": "Third-party code, kept as its authors wrote it.",
+    ".claude/skills/": "Copied unchanged from the 6529 Writer release that .github/workflows/writing.yml pins."
+  },
+  "word_lists": {
+    "docs/glossary.md": [
+      "banned",
+      "glossary",
+      "flagged"
+    ]
+  },
+  "glossary": "docs/glossary.md",
+  "false_claims": [
+    {
+      "claim": "\\b(6529 AI|the service|the code|the codebase) (is|has been|was) audited\\b",
+      "why": "6529 AI has had no security audit."
+    }
+  ],
+  "raise": [
+    "false-claim"
+  ]
+}

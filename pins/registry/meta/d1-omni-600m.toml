@@ -1,0 +1,48 @@
+# What pins/ipfs.tsv lacks for d1-omni-600m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "d1-omni-600M"
+publisher = "Liquid AI"
+cid_profile = 2
+architecture = "lfm2"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "LFM Open License v1.0"
+class = "conditional"
+conditions = [0, 5]
+summary = "Every copy carries the license and its notices. Commercial use is licensed only to an entity with less than 10 million US dollars of annual revenue."
+
+[[license.limits]]
+kind = "revenue"
+amount = 10000000
+unit = "USD"
+period = "year"
+scope = "commercial use"
+consequence = "no rights"
+
+[source]
+host = "huggingface.co"
+repo = "LiquidAI/d1-omni-600M-GGUF"
+revision = "8eb2d2a1c5404bba8a34a88bd8e159c242197d51"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "d1-omni-600M-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-d1-omni-600M-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "272d23491019471e6776d23ae995f41b164ea34c"

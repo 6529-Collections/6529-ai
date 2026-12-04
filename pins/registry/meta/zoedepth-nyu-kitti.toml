@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for zoedepth-nyu-kitti: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "zoedepth-nyu-kitti"
+publisher = "Intel"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Intel/zoedepth-nyu-kitti"
+revision = "f364d4c7936e91f465abba182208dd68142bf0ca"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "e8532797bf1f6a13d451c3be04f03e1887f27420"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "d17dd54c24e07e4a201ad0791c8a16c2cc9f7eaa"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "ed7a23206cf6113480587ac57057091a8e198325"

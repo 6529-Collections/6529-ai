@@ -1,0 +1,54 @@
+# What pins/ipfs.tsv lacks for vibevoice-1.5b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "VibeVoice-1.5B"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["speech"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/VibeVoice-1.5B"
+revision = "c00898d257e6b46004e3e2866a47534085fb685a"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00003.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00003.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00003.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "17feb5528f948e364cde8640523c5ff3927131ae"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "e18709430e1002a3a43906f82cc4a5cb0181fdd1"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "3222200e715275bc2ab78999d046ffba304e4ee9"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "6ae92ce805e3654a5abaf7235a1f11f58d7f6559"

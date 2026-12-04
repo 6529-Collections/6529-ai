@@ -1,0 +1,59 @@
+# What pins/ipfs.tsv lacks for mistral-small-4-119b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Mistral-Small-4-119B-2603"
+cid_profile = 2
+architecture = "mistral4"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Mistral-Small-4-119B-2603-GGUF"
+revision = "bd93c721735aa32c035c0f19e738cb3371fd56ff"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00001-of-00003.gguf"
+
+[[file]]
+path = "Mistral-Small-4-119B-2603-UD-Q4_K_M-00002-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00002-of-00003.gguf"
+
+[[file]]
+path = "Mistral-Small-4-119B-2603-UD-Q4_K_M-00003-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/Mistral-Small-4-119B-2603-UD-Q4_K_M-00003-of-00003.gguf"
+
+[[file]]
+path = "mmproj-F16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "mistralai/Mistral-Small-4-119B-2603"
+source_revision = "a11f36bebf709121056b1dbcc943d1c6afbe494d"
+git_sha1 = "b0308faf71529b2a533d3134d2ce5452274a3b5b"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

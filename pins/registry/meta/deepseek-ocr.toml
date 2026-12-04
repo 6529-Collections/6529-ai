@@ -1,0 +1,33 @@
+# What pins/ipfs.tsv lacks for deepseek-ocr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "DeepSeek-OCR"
+cid_profile = 2
+architecture = "deepseek2-ocr"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/DeepSeek-OCR-GGUF"
+revision = "7086620c3e417c744eb30dd3090fd053c6bb2e5e"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "DeepSeek-OCR-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-DeepSeek-OCR-Q8_0.gguf"
+role = "projector"
+engine_role = "vision"

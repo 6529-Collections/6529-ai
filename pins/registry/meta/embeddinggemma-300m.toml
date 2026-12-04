@@ -1,0 +1,37 @@
+# What pins/ipfs.tsv lacks for embeddinggemma-300m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "embeddinggemma-300M"
+cid_profile = 2
+architecture = "gemma-embedding"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "Gemma Terms of Use"
+class = "conditional"
+url = "https://ai.google.dev/gemma/terms"
+conditions = [0, 1, 13, 14]
+summary = "Every copy carries the Gemma Terms of Use. Its use restrictions, the Gemma Prohibited Use Policy, bind every user, who must be given them. Google can update the terms."
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/embeddinggemma-300M-GGUF"
+revision = "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "embeddinggemma-300M-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "google/embeddinggemma-300M"
+source_revision = "57c266a740f537b4dc058e1b0cda161fd15afa75"
+git_sha1 = "bb84d064c9b5cb7ab468a6c56b00717181eab744"

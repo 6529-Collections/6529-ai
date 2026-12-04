@@ -1,0 +1,53 @@
+# What pins/ipfs.tsv lacks for hunyuanocr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "HunyuanOCR"
+cid_profile = 2
+architecture = "hunyuan_vl"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "Tencent Hunyuan Community License Agreement"
+class = "conditional"
+conditions = [0, 1, 7, 8, 13]
+summary = "The license does not apply in the European Union, the United Kingdom or South Korea, for serving or for pinning. Every copy carries the license, and a distribution carries a Notice file with the notice the license gives. Every agreement with a user must include the use restrictions and the acceptable use policy. A licensee whose products had more than 100 million monthly active users on the release date needs a license from Tencent."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "any use"
+consequence = "license needed"
+
+[license.territories]
+excluded = ["EU", "GB", "KR"]
+applies_to = ["serve", "pin"]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/HunyuanOCR-GGUF"
+revision = "8e070c9ad79e4ca97a9b4daa2f1ce17e8759afb1"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "HunyuanOCR-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-HunyuanOCR-bf16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "tencent/HunyuanOCR"
+source_revision = "47644ecc4fc854efa4f505155158831f36773ee4"
+git_sha1 = "f1d5a0983b3d3b588a1378ef60c788ba3c654c4f"

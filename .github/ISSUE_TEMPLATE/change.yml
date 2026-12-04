@@ -1,0 +1,35 @@
+name: Change
+description: Propose a change to what 6529 AI does, offers, accepts, records or sends.
+labels: [change]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        A change to what a provider offers, accepts, records or sends
+        changes docs/specification.md first. The maintainers agree on the
+        change here before a pull request.
+  - type: input
+    id: section
+    attributes:
+      label: Specification section
+      description: The section of docs/specification.md this touches, such as 2.4, or "new".
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What someone can't do today, with an example.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The proposed change
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and privacy impact
+      description: What an agent, a peer, a web page or a model host could do differently, and what others would learn.

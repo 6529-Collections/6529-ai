@@ -1,0 +1,256 @@
+# What pins/ipfs.tsv lacks for kimi-k3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Kimi-K3"
+cid_profile = 2
+architecture = "kimi-k3"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_XL"
+
+[license]
+name = "Kimi K3 License"
+class = "conditional"
+conditions = [0, 2, 4]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service business with more than 20 million US dollars of revenue over any 12 months needs an agreement with Moonshot AI before any commercial use. A commercial product with more than 100 million monthly active users or 20 million US dollars of monthly revenue shows \"Kimi K3\" on its user interface. Internal use is exempt from both."
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "12 months"
+scope = "model as a service"
+consequence = "agreement needed"
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 100000000
+unit = "users"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "month"
+scope = "commercial use"
+consequence = "show name"
+
+[license.display]
+text = "Kimi K3"
+when = "on the user interface of a commercial product or service with more than 100 million monthly active users or 20 million US dollars of monthly revenue"
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Kimi-K3-GGUF"
+revision = "a0836360ce58dfec088d966a97f2ddc8a606279b"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00001-of-00032.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00001-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00002-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00002-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00003-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00003-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00004-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00004-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00005-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00005-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00006-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00006-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00007-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00007-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00008-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00008-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00009-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00009-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00010-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00010-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00011-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00011-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00012-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00012-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00013-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00013-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00014-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00014-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00015-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00015-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00016-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00016-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00017-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00017-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00018-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00018-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00019-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00019-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00020-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00020-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00021-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00021-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00022-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00022-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00023-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00023-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00024-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00024-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00025-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00025-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00026-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00026-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00027-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00027-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00028-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00028-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00029-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00029-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00030-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00030-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00031-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00031-of-00032.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__Kimi-K3-UD-Q4_K_XL-00032-of-00032.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/Kimi-K3-UD-Q4_K_XL-00032-of-00032.gguf"
+
+[[file]]
+path = "mmproj-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "moonshotai/Kimi-K3"
+source_revision = "f831ab66814297da540d832a5235f8e904f29d06"
+git_sha1 = "97c0111bba229b0981b1d74e34bacef723ca8f7b"

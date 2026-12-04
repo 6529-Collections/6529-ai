@@ -1,0 +1,62 @@
+# What pins/ipfs.tsv lacks for deepseek-ocr-2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "DeepSeek-OCR-2"
+publisher = "DeepSeek"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "deepseek-ai/DeepSeek-OCR-2"
+revision = "aaa02f3811945a91062062994c5c4a3f4c0af2b0"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-000001.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "bf67e90876829f88e146c9873e2537ba77f2d203"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "7d80f3c53327ff3fead4558299cd8786c00e34dd"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "9153af2ad5e59ad9cf24fed29cf286fcf10d389a"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "d59d312be868edc63b195e19e256c730dba685ad"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "c93a1c4d2ecf31bb5a9ec39eb73dfbf915aaf77e"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "ba9d4175d69cde58ad9f68a76a4758df091eaffa"
+
+[[file]]
+path = "LICENSE.txt"
+role = "license"
+git_sha1 = "78a3bb92155448004aca4c07b09613808f9585df"

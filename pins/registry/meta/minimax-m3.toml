@@ -1,0 +1,85 @@
+# What pins/ipfs.tsv lacks for minimax-m3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiniMax-M3"
+cid_profile = 2
+architecture = "minimax-m3"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_M"
+
+[license]
+name = "MiniMax Community License"
+class = "conditional"
+conditions = [0, 2, 9, 10, 13]
+summary = "The base grant is for non-commercial use. Every copy carries the license and its notice. Commercial use shows \"Built with MiniMax M3\" and sends MiniMax a one-time notice, at the address and with the subject line the license gives. Above 20 million US dollars of yearly revenue it needs MiniMax's written authorization first. The license lists prohibited uses, military use among them."
+
+[[license.limits]]
+kind = "revenue"
+amount = 20000000
+unit = "USD"
+period = "year"
+scope = "commercial use"
+consequence = "authorization needed"
+
+[license.display]
+text = "Built with MiniMax M3"
+when = "for any commercial use, on a related website, user interface, blog post, about page or product documentation"
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/MiniMax-M3-GGUF"
+revision = "abdce34b5ab2e7dd9260130415c01a1f25561210"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00001-of-00007.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00001-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00002-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00002-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00003-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00003-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00004-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00004-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00005-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00005-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00006-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00006-of-00007.gguf"
+
+[[file]]
+path = "UD-Q4_K_M__MiniMax-M3-UD-Q4_K_M-00007-of-00007.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_M/MiniMax-M3-UD-Q4_K_M-00007-of-00007.gguf"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "MiniMaxAI/MiniMax-M3"
+source_revision = "d95e30cb912fe3021bb9c2ba66a8ce60b6c937a9"
+git_sha1 = "f413dfa3bbb4d3713823106599052624b91434d9"

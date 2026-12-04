@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for gemma-4-31b-heretic-q4_k_m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed google/gemma-4-31B-it so that
+# it answers requests the original refuses.
+
+name = "gemma-4-31B-it-uncensored-heretic"
+folder = "gemma-4-31b-heretic"
+cid_profile = 2
+architecture = "gemma4"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "llmfan46/gemma-4-31B-it-uncensored-heretic-GGUF"
+revision = "eee61b81461ac75eb920a24ca9e5d420bb66e33d"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gemma-4-31B-it-uncensored-heretic-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "gemma-4-31B-it-mmproj-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "131dd5e5b2580b5e6a3fd8e7de704504ba1c1fd0"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

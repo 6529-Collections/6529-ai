@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for nemotron-3.5-super-vl-120b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B"
+cid_profile = 2
+architecture = "nemotron_h_moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_0"
+
+[license]
+name = "OpenMDW License Agreement 1.1"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF"
+revision = "0747493850e6852c09ad7241a6422938efa11dde"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+source_revision = "fb0ee0bc6b3f70342afd8d84cb80dbadbaa8a1fe"
+git_sha1 = "898062af5716830b04819ab017622de8b86e7899"

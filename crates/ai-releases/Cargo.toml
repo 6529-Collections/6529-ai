@@ -1,0 +1,30 @@
+[package]
+name = "ai-releases"
+description = "6529 AI's signed release list (docs/updates.md): the 6529 validator's format 1 in 6529 AI's domain, the check of 6529's signature with the keys built into each release, the order of versions, the envelope it is kept in, what a list says to a running build, the records the service and the updater pass each other, and the words of each update state. Pure: no I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# `test-feed` builds a 6529 AI that also trusts the end to end tests' key
+# (TEST_FEED_KEY), for testing automatic updates with test releases on
+# real computers. Its secret is kept outside the repository, and
+# `6529-ai --version` says so on a second line. No release is such a
+# build: release.py manifest refuses a package whose programs hold the
+# key's bytes or TEST_FEED_MARK.
+[features]
+test-feed = []
+
+# Every version is pinned exactly. The crate reads no file, clock or
+# network: the service, the command line and the updater hand it bytes and
+# the time.
+[dependencies]
+# secp256k1 and keccak-256: the signature's check and the key's address.
+ai-keys = { path = "../ai-keys" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"

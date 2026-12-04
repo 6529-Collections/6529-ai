@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for glm-4.7-flash: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GLM-4.7-Flash"
+cid_profile = 2
+architecture = "deepseek2"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/GLM-4.7-Flash-GGUF"
+revision = "7559e96b7e324ab405897dc2b91492b0f376ad4a"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "GLM-4.7-Flash-Q4_K.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "zai-org/GLM-4.7-Flash"
+source_revision = "7dd20894a642a0aa287e9827cb1a1f7f91386b67"
+git_sha1 = "08ba74499e9f19eb5c5c77cbe4538b3164fa521b"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Runs 6529 AI's updater 5 minutes after boot and every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

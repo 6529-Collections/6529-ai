@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for whisper-tiny-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGML files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+# convert-h5-to-ggml.py also reads Whisper's mel filters, which
+# deploy/ipfs/convert/make-mel-filters.py computes, and writes
+# ggml-model.bin, which convert.py renames.
+
+name = "whisper-tiny"
+publisher = "OpenAI"
+folder = "whisper-tiny"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "GGML"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "openai/whisper-tiny"
+revision = "169d4a4341b33bc18d8881c4b69c2e104e1cc0af"
+
+[runtime]
+engine = "whisper.cpp"
+
+[conversion]
+tool = "whisper.cpp v1.9.5 models/convert-h5-to-ggml.py"
+tool_commit = "d1be6fde11ac6e0407606b4e42fe72d34add8037"
+command = "python models/convert-h5-to-ggml.py tiny whisper-assets ."
+inputs = [
+  "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+  "ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98",
+  "a5d5325911f16e74001a72fa13d6e208eee51548f994646de1f4b4cc8b35b512",
+  "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+  "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+  "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+  "9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666",
+  "e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691",
+  "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+  "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce",
+  "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9",
+  "57a3bbbbf1e79369e4d1ced790812a1723b43a256c1b43fc70cc2f3339ae9881",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__ggml-tiny.bin"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0ebbf1f524ea117e0fd826f593cde4be3897f70f"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

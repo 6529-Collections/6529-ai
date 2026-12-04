@@ -1,0 +1,55 @@
+# What pins/ipfs.tsv lacks for moss-image-sft: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MOSS-Image-SFT"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/MOSS-Image"
+revision = "2929efe3cdd506c0a430bcfca70a9a8d805cc095"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "moss_image_sft_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "diffusion_models/moss_image_sft_bf16.safetensors"
+
+[[file]]
+path = "Qwen3.5-9B-Q4_K_M.gguf"
+role = "text-encoder"
+engine_role = "llm"
+source_repo = "unsloth/Qwen3.5-9B-GGUF"
+source_revision = "3885219b6810b007914f3a7950a8d1b469d598a5"
+
+[[file]]
+path = "flux2-vae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "vae/flux2-vae.safetensors"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+source_path = "tokenizer/tokenizer.json"
+source_repo = "OpenMOSS-Team/MOSS-Image-Base"
+source_revision = "85975793d8b3d432f1b6e27f352abaa4c2a4c0d3"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "OpenMOSS-Team/MOSS-Image-Base"
+source_revision = "85975793d8b3d432f1b6e27f352abaa4c2a4c0d3"
+git_sha1 = "d645695673349e3947e8e5ae42332d0ac3164cd7"

@@ -1,0 +1,56 @@
+# What pins/ipfs.tsv lacks for bart-large-mnli: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "bart-large-mnli"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/bart-large-mnli"
+revision = "d7645e127eaf1aefc7862fd59a17a5aa8558b8ce"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "dfc96c728b40cc131e46b1c424c8e072d52b6d74"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "ad0bcbeb288f0d1373d88e0762e66357f55b8311"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "be4d21d94f3b4687e5a54d84bf6ab46ed0f8defd"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "0a39732b2d8be8e493cab3da68b68cc3e28221de"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "f67b8475b37be4707f603d2612c6e97db72fa26c"

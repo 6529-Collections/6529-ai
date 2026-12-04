@@ -1,0 +1,73 @@
+[package]
+name = "ai-service"
+description = "The 6529 AI service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "6529-ai"
+path = "src/main.rs"
+
+# `test-feed` trusts the end to end tests' release-list key (ai-releases).
+# `test-exit-at-start` makes the service exit as it starts, for the end to
+# end test of going back. Neither is in a release.
+[features]
+test-feed = ["ai-releases/test-feed"]
+test-exit-at-start = []
+
+[dependencies]
+ai-api = { path = "../ai-api" }
+ai-egress = { path = "../ai-egress" }
+ai-engines = { path = "../ai-engines" }
+ai-guard = { path = "../ai-guard" }
+ai-host = { path = "../ai-host" }
+ai-keys = { path = "../ai-keys" }
+ai-models = { path = "../ai-models" }
+ai-net = { path = "../ai-net" }
+ai-probe = { path = "../ai-probe" }
+# The release list, its check and the update words (docs/updates.md).
+ai-releases = { path = "../ai-releases" }
+ai-storage = { path = "../ai-storage" }
+ai-store = { path = "../ai-store" }
+ai-types.workspace = true
+bytes = "=1.12.1"
+# A random wait for each check and download, from the operating system.
+getrandom = "=0.4.3"
+# The release check's HTTPS: one request per connection, over a Tor stream
+# or TCP (src/update/http.rs).
+http-body-util = "=0.1.5"
+hyper = { version = "=1.12.0", features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+log = "=0.4.35"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+# A downloaded release's SHA-256.
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+toml = "=1.2.1"
+
+# Whether this Mac account can replace the app, and Update now's
+# launchctl kickstart of the updater's agent.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }
+
+# Windows: the service drops an administrator's full token, which Task
+# Scheduler gives its task (src/lower.rs). deelevate (MIT, by the author
+# of WezTerm, which uses it to drop its own elevation) wraps the token
+# calls behind safe functions: SaferComputeTokenFromLevel, the medium
+# integrity label and CreateProcessAsUser. Its console bridge brings
+# termwiz, which the service never calls: it uses only Token and Command.
+[target.'cfg(windows)'.dependencies]
+deelevate = "=0.2.0"
+
+[dev-dependencies]
+# A stand-in IPFS gateway reads and writes its socket by hand.
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }

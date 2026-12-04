@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for depth-anything-v2-small: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Depth-Anything-V2-Small-hf"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "depth-anything/Depth-Anything-V2-Small-hf"
+revision = "5426e4f0f36572d16453bbda7a8389317b1bef99"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "9207d3a304e86517dab21638c559d8b3195d41b6"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "a7822a90a0e91a14d50d1996953bac8f389a4377"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "2beda67327d9ea6b655b1cbae711342038eab576"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

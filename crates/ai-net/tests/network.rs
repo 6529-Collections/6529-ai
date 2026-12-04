@@ -1,0 +1,828 @@
+//! Computers on localhost ports, in one process: providers with a fake engine
+//! that streams tokens, and requesters that route to the providers they
+//! list.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ai_keys::serving::ServingKey;
+use ai_keys::Address;
+use ai_net::call::MAX_STREAMED_BYTES;
+use ai_net::doc::{model_id, DocModel, ModelManifest, Offer, ProviderDoc};
+use ai_net::frames::{DocsAnswer, Frame, Open, QuoteAnswer, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME};
+use ai_net::grant::{sign_for_tests, GrantProof};
+use ai_net::signed::{hex32, Signed};
+use ai_net::status::{ListedState, ListedView};
+use ai_net::{
+    Call, ChatEvent, ChatOptions, Engine, Keypair, Net, NetConfig, NetworkId, OfferedModel, Piece, Pieces, Policy,
+    ProviderEntry, ProviderSetup, Timing, Usage,
+};
+use libp2p::Multiaddr;
+use serde_json::{json, Value};
+
+/// An engine that streams `tokens` pieces, `name0 name1 ...`, one every
+/// `delay`, and hangs for good before piece `hang_at` when set. A request's
+/// `max_tokens` makes it fewer.
+#[derive(Clone)]
+struct Fake {
+    name: &'static str,
+    tokens: usize,
+    hang_at: Option<usize>,
+    delay: Duration,
+    /// Before the first piece, on top of `delay`.
+    first_delay: Duration,
+    seen: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Fake {
+    fn new(name: &'static str) -> Fake {
+        Fake {
+            name,
+            tokens: 6,
+            hang_at: None,
+            delay: Duration::from_millis(20),
+            first_delay: Duration::ZERO,
+            seen: Arc::default(),
+        }
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Engine for Fake {
+    fn run(&self, _model: &str, call: Call) -> Pieces {
+        let tokens = call.request["max_tokens"].as_u64().map_or(self.tokens, |m| self.tokens.min(m as usize));
+        self.seen.lock().unwrap().push(call.request);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        let me = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(me.first_delay).await;
+            for i in 0..tokens {
+                if me.hang_at == Some(i) {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(me.delay).await;
+                let piece = Piece::Text { text: format!("{}{i} ", me.name), reasoning: String::new() };
+                if tx.send(Ok(piece)).await.is_err() {
+                    return;
+                }
+            }
+            let usage = Usage { prompt_tokens: 5, completion_tokens: tokens as u64 };
+            let _ = tx.send(Ok(Piece::Done { usage: Some(usage), finish: "stop".into() })).await;
+        });
+        Box::pin(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)))
+    }
+}
+
+fn timing() -> Timing {
+    Timing {
+        accept: Duration::from_secs(3),
+        first_token_floor: Duration::from_secs(4),
+        stall: Duration::from_secs(1),
+        budget: Duration::from_secs(20),
+        max_providers: 3,
+        publish_every: Duration::from_secs(300),
+        refresh: Duration::from_secs(2),
+        connect: Duration::from_secs(5),
+        last_first_token: Duration::from_secs(4),
+        last_stall: Duration::from_secs(3),
+        body_floor: Duration::from_secs(4),
+        last_body: Duration::from_secs(4),
+        identify: Duration::from_secs(30),
+    }
+}
+
+fn net() -> NetworkId {
+    NetworkId::new("6529-ai-test-net").unwrap()
+}
+
+async fn start(policy: Policy, providers: Vec<Multiaddr>, quic: bool) -> Net {
+    start_with(policy, providers.into_iter().map(ProviderEntry::at).collect(), quic, timing()).await
+}
+
+async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing) -> Net {
+    let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
+    Net::start(NetConfig {
+        network: net(),
+        listen: vec![listen.parse().unwrap()],
+        announce: vec![],
+        providers,
+        peer_key: Keypair::generate_ed25519(),
+        policy,
+        prove_account: true,
+        timing,
+        software: "6529-ai/test".into(),
+        data_dir: None,
+        dialing: ai_net::Dialing::DIRECT,
+        onion_service: false,
+        dial_private_addrs: true,
+    })
+    .await
+    .unwrap()
+}
+
+/// A computer's address with its peer ID.
+fn addr_of(n: &Net) -> Multiaddr {
+    format!("{}/p2p/{}", contact_of(n), n.peer_id()).parse().unwrap()
+}
+
+/// A computer's address alone, as a provider record's contact gives it.
+fn contact_of(n: &Net) -> Multiaddr {
+    n.listening().into_iter().next().expect("listening")
+}
+
+fn the_model() -> [u8; 32] {
+    model_id(&ModelManifest {
+        id: "m".into(),
+        engine: "llama-cpp".into(),
+        files: vec![("m.gguf".into(), "ab".repeat(32), 1000)],
+        upstream: None,
+    })
+}
+
+/// An account: its wallet secret, and a serving key the account's
+/// authorization lists.
+struct Account {
+    key: Arc<ServingKey>,
+    grant: GrantProof,
+}
+
+fn account(wallet: u8, key: u8) -> Account {
+    let key = Arc::new(ServingKey::from_secret([key; 32]));
+    let grant = sign_for_tests(&[wallet; 32], &net(), 1, &[key.public()]).unwrap();
+    Account { key, grant }
+}
+
+fn serve(n: &Net, a: &Account, engine: &Fake) {
+    serve_with(n, a, Arc::new(engine.clone()));
+}
+
+fn serve_with(n: &Net, a: &Account, engine: Arc<dyn Engine>) {
+    n.set_provider(Some(ProviderSetup {
+        key: a.key.clone(),
+        grant: a.grant.clone(),
+        models: vec![OfferedModel {
+            name: "m".into(),
+            model_id: the_model(),
+            class: "float".into(),
+            modality: "chat".into(),
+            max_context: 4096,
+        }],
+        upstreams: vec![],
+        engine,
+    }));
+}
+
+/// Waits until `n` sees `want` providers of the model.
+async fn wait_for_providers(n: &Net, want: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let got = n.models().iter().find(|g| g.name == "m").map_or(0, |g| g.providers);
+        if got >= want {
+            return;
+        }
+        assert!(Instant::now() < deadline, "saw {got} providers of m, not {want}: {:#?}", n.status());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Waits until each of `n`'s listed providers passes `done`, and returns
+/// them.
+async fn wait_listed(n: &Net, done: impl Fn(&ListedView) -> bool) -> Vec<ListedView> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let listed = n.status().listed;
+        if listed.iter().all(&done) {
+            return listed;
+        }
+        assert!(Instant::now() < deadline, "the listed providers: {listed:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A document `key` signed under `grant`, naming `peer`, with the model.
+fn doc_for(key: &ServingKey, grant: &GrantProof, peer: &libp2p::PeerId, n: &Net) -> Signed<ProviderDoc> {
+    let now = ai_net::now_ms();
+    let body = ProviderDoc {
+        version: now,
+        expires: now + 600_000,
+        grant: grant.clone(),
+        peer: peer.to_string(),
+        addrs: vec![],
+        offers: vec!["inference".into()],
+        ipfs_addrs: vec![],
+        isolation: Default::default(),
+        models: vec![DocModel { name: "m".into(), model_id: hex32(&the_model()), class: "float".into() }],
+        upstreams: vec![],
+        require_account: false,
+        software: "6529-ai/test".into(),
+    };
+    Signed::sign(body, key, n.network()).unwrap()
+}
+
+/// A standing offer of the model, signed by `key`.
+fn offer_for(key: &ServingKey, account: &str, peer: &libp2p::PeerId, n: &Net) -> Signed<Offer> {
+    let now = ai_net::now_ms();
+    let body = Offer {
+        account: account.into(),
+        peer: peer.to_string(),
+        model: "m".into(),
+        model_id: hex32(&the_model()),
+        class: "float".into(),
+        modality: "chat".into(),
+        max_context: 0,
+        max_concurrent: 1,
+        ttft_p95_ms: 0,
+        tokens_per_sec: 0,
+        require_account: false,
+        issued: now,
+        valid_until: now + 600_000,
+    };
+    Signed::sign(body, key, n.network()).unwrap()
+}
+
+fn request() -> Value {
+    json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 16})
+}
+
+/// Every event of a routed request, with the text put together.
+async fn collect(mut rx: tokio::sync::mpsc::Receiver<ChatEvent>) -> (Vec<ChatEvent>, String) {
+    let mut events = Vec::new();
+    let mut text = String::new();
+    while let Some(e) = tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an event in 30 s") {
+        if let ChatEvent::Delta { text: t, .. } = &e {
+            text.push_str(t);
+        }
+        let end = matches!(e, ChatEvent::Done { .. } | ChatEvent::Failed { .. });
+        events.push(e);
+        if end {
+            break;
+        }
+    }
+    (events, text)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_requester_routes_to_the_providers_it_lists() {
+    let (pa, pb) = (account(0x11, 1), account(0x22, 2));
+    let (ea, eb) = (Fake::new("a"), Fake::new("b"));
+    // Two providers with no list, which serve all the same; the second
+    // listens on QUIC, so both transports carry requests.
+    let p1 = start(Policy::default(), vec![], false).await;
+    serve(&p1, &pa, &ea);
+    let p2 = start(Policy::default(), vec![], true).await;
+    serve(&p2, &pb, &eb);
+    // The first is listed by its address alone, as a provider record's
+    // contact gives it; the second with its peer ID.
+    let r = start(Policy::default(), vec![contact_of(&p1), addr_of(&p2)], false).await;
+    wait_for_providers(&r, 2).await;
+    let listed = wait_listed(&r, |l| l.state == ListedState::Reached).await;
+    // A provider shows as reached once its document is kept, and the fetch
+    // that kept it is noted with it.
+    assert!(listed.iter().all(|l| l.problem.is_none() && l.fetched.is_some()), "{listed:#?}");
+    let peers: Vec<Option<String>> = listed.iter().map(|l| l.peer_id.clone()).collect();
+    assert_eq!(peers, [Some(p1.peer_id().to_string()), Some(p2.peer_id().to_string())], "the peers that answered");
+    assert_eq!(listed[0].contact, [contact_of(&p1).to_string()]);
+    assert_eq!(
+        (listed[0].account.as_deref(), listed[0].models.as_slice()),
+        (Some(pa.grant.account.as_str()), &["m".to_string()][..])
+    );
+    assert!(p1.status().listed.is_empty() && p2.status().listed.is_empty(), "a provider needs no list");
+
+    let models = r.models();
+    assert_eq!(models.len(), 1);
+    assert!(models[0].id.starts_with("m@"), "{}", models[0].id);
+    for pin in [p1.peer_id(), p2.peer_id()] {
+        let (group, rx) = r.chat("m", request(), ChatOptions { pin: Some(pin) }).unwrap();
+        assert_eq!(group.model_id, the_model());
+        let (events, text) = collect(rx).await;
+        let ChatEvent::Provider { peer, account, continued, .. } = &events[0] else { panic!("{events:?}") };
+        assert_eq!(*peer, pin);
+        assert!(!continued);
+        let (want_account, name) = if pin == p1.peer_id() { (&pa, "a") } else { (&pb, "b") };
+        assert_eq!(account.to_string(), want_account.grant.account);
+        assert_eq!(text, format!("{name}0 {name}1 {name}2 {name}3 {name}4 {name}5 "));
+        let Some(ChatEvent::Done { usage, finish, receipts, unverified: None }) = events.last() else {
+            panic!("{events:?}")
+        };
+        assert_eq!((usage.completion_tokens, finish.as_str()), (6, "stop"));
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].verify(r.network()).unwrap(), want_account.key.public(), "signed by its serving key");
+    }
+    // The provider got the request with its own model name and no x6529.
+    assert_eq!(ea.requests()[0]["model"], "m");
+    assert_eq!(ea.requests()[0]["stream"], true);
+    // By ID, and a quote.
+    let id = r.models()[0].id.clone();
+    let (_, rx) = r.chat(&id, request(), ChatOptions::default()).unwrap();
+    assert!(matches!(collect(rx).await.0.last(), Some(ChatEvent::Done { .. })));
+    match r.quote(p2.peer_id(), Some(the_model())).await.unwrap() {
+        QuoteAnswer::Offers { offers, .. } => {
+            assert_eq!(offers.len(), 1);
+            assert_eq!(offers[0].body.peer, p2.peer_id().to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(r.chat("nope", request(), ChatOptions::default()).is_err(), "a model nobody offers");
+    let s1 = p1.status();
+    let s2 = p2.status();
+    assert_eq!(s1.counts.served + s2.counts.served, 3);
+    assert_eq!(r.status().counts.sent, 3);
+    assert_eq!(r.status().providers.len(), 2);
+    assert!(s1.providers.iter().all(|p| p.this_computer), "a computer with no list holds only its own document");
+    for n in [r, p2, p1] {
+        n.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_computer_of_the_account_learns_its_authorization_from_the_first() {
+    // The account's wallet signed, on the first computer, an authorization
+    // that lists both computers' keys. The second holds none of its own.
+    let (first_key, second_key) = (Arc::new(ServingKey::from_secret([31; 32])), ServingKey::from_secret([32; 32]));
+    let grant = sign_for_tests(&[0x77; 32], &net(), 2, &[first_key.public(), second_key.public()]).unwrap();
+    let first = start(Policy::default(), vec![], false).await;
+    serve(&first, &Account { key: first_key, grant: grant.clone() }, &Fake::new("f"));
+    let second = start(Policy::default(), vec![contact_of(&first)], false).await;
+    let unlisted = start(Policy::default(), vec![], false).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while second.grant_listing(&second_key.public()).is_none() {
+        assert!(Instant::now() < deadline, "the second computer never learned it: {:#?}", second.status().listed);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(second.grant_listing(&second_key.public()), Some(grant));
+    assert_eq!(second.grant_listing(&ServingKey::from_secret([99; 32]).public()), None);
+    assert_eq!(unlisted.grant_listing(&second_key.public()), None, "a computer that doesn't list the first");
+    for n in [unlisted, second, first] {
+        n.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_fails_over_between_two_listed_providers() {
+    let (pa, pb) = (account(0x11, 3), account(0x22, 4));
+    // The first provider stops answering after 3 tokens, and then drops
+    // off the network.
+    let ea = Fake { hang_at: Some(3), ..Fake::new("a") };
+    let eb = Fake::new("b");
+    let hub = start(Policy::default(), vec![], false).await;
+    serve(&hub, &pb, &eb);
+    let p1 = start(Policy::default(), vec![], false).await;
+    serve(&p1, &pa, &ea);
+    let r = start(Policy::default(), vec![addr_of(&hub), contact_of(&p1)], false).await;
+    wait_for_providers(&r, 2).await;
+
+    let (_, mut rx) = r.chat("m", request(), ChatOptions { pin: Some(p1.peer_id()) }).unwrap();
+    let mut events = Vec::new();
+    let mut text = String::new();
+    while text.len() < "a0 a1 a2 ".len() {
+        let e = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+        if let ChatEvent::Delta { text: t, .. } = &e {
+            text.push_str(t);
+        }
+        events.push(e);
+    }
+    assert_eq!(text, "a0 a1 a2 ");
+    p1.stop().await;
+    let (rest, more) = collect(rx).await;
+    events.extend(rest);
+    text.push_str(&more);
+    let providers: Vec<(libp2p::PeerId, bool)> = events
+        .iter()
+        .filter_map(|e| match e {
+            ChatEvent::Provider { peer, continued, .. } => Some((*peer, *continued)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(providers, vec![(p1.peer_id(), false), (hub.peer_id(), true)], "{events:?}");
+    assert_eq!(text, "a0 a1 a2 b0 b1 b2 b3 b4 b5 ");
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    // The second provider got the reply so far as the assistant's message.
+    let sent = eb.requests().pop().unwrap();
+    let last = sent["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last, json!({"role": "assistant", "content": "a0 a1 a2 "}));
+    assert_eq!(r.status().counts.failovers, 1);
+
+    // The provider that dropped off is still in the book until its offer
+    // expires, and the list shows that no connection is up.
+    let gone = Some(p1.peer_id().to_string());
+    let listed = wait_listed(&r, |l| l.peer_id != gone || l.state == ListedState::Unreached).await;
+    assert_eq!((listed[0].state, listed[1].models.as_slice()), (ListedState::Reached, &["m".to_string()][..]));
+
+    // A provider that stalls without dropping is left after the stall time.
+    let ec = Fake { hang_at: Some(2), ..Fake::new("c") };
+    let p3 = start(Policy::default(), vec![], false).await;
+    serve(&p3, &account(0x33, 5), &ec);
+    let r2 = start(Policy::default(), vec![contact_of(&p3), contact_of(&hub)], false).await;
+    wait_for_providers(&r2, 2).await;
+    let (_, rx) = r2.chat("m", request(), ChatOptions { pin: Some(p3.peer_id()) }).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "c0 c1 b0 b1 b2 b3 b4 b5 ", "{events:?}");
+    for n in [r2, r, p3, hub] {
+        n.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_hands_out_only_its_own_document() {
+    // The first provider lists the second, so it holds the second's
+    // document; a requester that lists only the first never gets it.
+    let (pa, pb) = (account(0x11, 14), account(0x22, 15));
+    let second = start(Policy::default(), vec![], false).await;
+    serve(&second, &pb, &Fake::new("b"));
+    let first = start(Policy::default(), vec![contact_of(&second)], false).await;
+    serve(&first, &pa, &Fake::new("a"));
+    wait_for_providers(&first, 1).await;
+    assert_eq!(first.status().providers.len(), 2, "its own and the second's");
+    let r = start(Policy::default(), vec![contact_of(&first)], false).await;
+    wait_for_providers(&r, 1).await;
+    // Two rounds of the requester's refresh, 2 s each.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let s = r.status();
+    assert_eq!(s.providers.len(), 1, "{:#?}", s.providers);
+    assert_eq!(s.providers[0].peer_id, first.peer_id().to_string());
+    assert_eq!(r.models()[0].providers, 1);
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(second.peer_id()) }).unwrap();
+    let ChatEvent::Provider { peer, .. } = collect(rx).await.0.remove(0) else { panic!("no provider") };
+    assert_eq!(peer, first.peer_id(), "the pin names a provider this computer doesn't hold");
+    for n in [r, first, second] {
+        n.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_document_that_fails_the_lists_checks_is_refused() {
+    let good = account(0x11, 16);
+    let stranger = libp2p::identity::Keypair::generate_ed25519().public().to_peer_id();
+    // One answers with a valid document that names another peer, with its
+    // offer.
+    let liar = start(Policy::default(), vec![], false).await;
+    let doc = doc_for(&good.key, &good.grant, &stranger, &liar);
+    let offer = offer_for(&good.key, &good.grant.account, &stranger, &liar);
+    liar.answer_docs_with(Some(DocsAnswer { doc: Some(doc), offers: vec![offer] }));
+    // One with an authorization changed after the wallet signed it: its
+    // signature recovers to another address.
+    let forger = start(Policy::default(), vec![], false).await;
+    let key = ServingKey::from_secret([7; 32]);
+    let mut forged = sign_for_tests(&[0x44; 32], &net(), 1, &[ServingKey::from_secret([8; 32]).public()]).unwrap();
+    forged.keys = vec![ai_keys::hex::encode0x(&key.public())];
+    forger.answer_docs_with(Some(DocsAnswer {
+        doc: Some(doc_for(&key, &forged, &forger.peer_id(), &forger)),
+        offers: vec![],
+    }));
+    // One that serves for its own account, listed under another.
+    let honest = start(Policy::default(), vec![], false).await;
+    serve(&honest, &good, &Fake::new("h"));
+    let elsewhere = ProviderEntry { account: Some(Address([0x42; 20])), ..ProviderEntry::at(contact_of(&honest)) };
+    // One whose document is signed by a key the provider's record wouldn't
+    // list as active.
+    let rotated = start(Policy::default(), vec![], false).await;
+    let other = account(0x55, 17);
+    serve(&rotated, &other, &Fake::new("o"));
+    let inactive = ProviderEntry { keys: vec![[9; 32]], ..ProviderEntry::at(contact_of(&rotated)) };
+    // One whose document passes every other check, and is larger than any
+    // a provider signs.
+    let bloated = start(Policy::default(), vec![], false).await;
+    let big = account(0x66, 18);
+    let mut body = doc_for(&big.key, &big.grant, &bloated.peer_id(), &bloated).body;
+    body.models = (0..64u8)
+        .map(|i| DocModel { name: format!("{i:0>128}"), model_id: hex32(&[i; 32]), class: "float".into() })
+        .collect();
+    body.addrs = (0..16).map(|i| format!("/dns4/{}{i:0>3}.example/tcp/4529", "a".repeat(200))).collect();
+    let signed = Signed::sign(body, &big.key, bloated.network()).unwrap();
+    assert!(serde_json::to_vec(&signed).unwrap().len() > ai_net::MAX_DOC_BYTES);
+    ai_net::doc::check_doc(&signed, bloated.network(), ai_net::now_ms()).expect("every other check passes");
+    bloated.answer_docs_with(Some(DocsAnswer { doc: Some(signed), offers: vec![] }));
+    let entries = vec![
+        ProviderEntry::at(contact_of(&liar)),
+        ProviderEntry::at(addr_of(&forger)),
+        elsewhere,
+        inactive,
+        ProviderEntry::at(addr_of(&bloated)),
+    ];
+    let r = start_with(Policy::default(), entries, false, timing()).await;
+    // A provider that hasn't signed its document yet says it serves none.
+    let refused = |l: &ListedView| l.problem.as_deref().is_some_and(|p| !p.contains("serves no provider document"));
+    let listed = wait_listed(&r, refused).await;
+    let problems: Vec<String> = listed.iter().map(|l| l.problem.clone().unwrap()).collect();
+    assert!(problems[0].contains(&format!("a document for peer \"{stranger}\"")), "{}", problems[0]);
+    assert!(problems[1].contains("its document is refused") && problems[1].contains("recovers to"), "{}", problems[1]);
+    assert!(problems[2].contains("the list names 0x4242"), "{}", problems[2]);
+    assert!(problems[3].contains("not among the provider's active keys"), "{}", problems[3]);
+    assert!(problems[4].contains(&format!("over the {} a provider signs", ai_net::MAX_DOC_BYTES)), "{}", problems[4]);
+    assert!(listed.iter().all(|l| l.state == ListedState::Connected), "{listed:#?}");
+    let s = r.status();
+    assert!(s.providers.is_empty() && r.models().is_empty(), "{:#?}", s.providers);
+    // Listed as it is, the honest one is taken.
+    let fair = start(Policy::default(), vec![contact_of(&honest)], false).await;
+    wait_for_providers(&fair, 1).await;
+    for n in [fair, r, bloated, rotated, honest, forger, liar] {
+        n.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denied_account_is_refused() {
+    let provider = account(0x11, 9);
+    let denied = account(0x55, 10);
+    let allowed = account(0x66, 11);
+    let denied_address = Address::parse(&denied.grant.account).unwrap();
+    let policy = Policy { require_account: true, deny_accounts: [denied_address].into(), ..Policy::default() };
+    let p = start(policy, vec![], false).await;
+    serve(&p, &provider, &Fake::new("p"));
+    let mut requesters = Vec::new();
+    for who in [Some(&denied), Some(&allowed), None] {
+        let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+        r.set_identity(who.map(|a| (a.key.clone(), a.grant.clone())));
+        wait_for_providers(&r, 1).await;
+        requesters.push(r);
+    }
+    let mut outcomes = Vec::new();
+    for r in &requesters {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        outcomes.push(collect(rx).await.0.pop().unwrap());
+    }
+    match &outcomes[0] {
+        ChatEvent::Failed { code, message } => {
+            assert_eq!(*code, "provider_refused");
+            assert!(message.contains(&format!("doesn't serve {}", denied.grant.account)), "{message}");
+        }
+        other => panic!("the denied account was served: {other:?}"),
+    }
+    assert!(matches!(outcomes[1], ChatEvent::Done { .. }), "{:?}", outcomes[1]);
+    match &outcomes[2] {
+        ChatEvent::Failed { message, .. } => assert!(message.contains("prove their account"), "{message}"),
+        other => panic!("a requester without an account was served: {other:?}"),
+    }
+    assert_eq!(p.status().counts.refused, 2);
+    assert_eq!(p.status().counts.served, 1);
+    for r in requesters {
+        r.stop().await;
+    }
+    p.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn computers_on_another_network_are_dropped() {
+    let other = Net::start(NetConfig {
+        network: NetworkId::new("another-net").unwrap(),
+        listen: vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()],
+        announce: vec![],
+        providers: vec![],
+        peer_key: Keypair::generate_ed25519(),
+        policy: Policy::default(),
+        prove_account: false,
+        timing: timing(),
+        software: "6529-ai/test".into(),
+        data_dir: None,
+        dialing: ai_net::Dialing::DIRECT,
+        onion_service: false,
+        dial_private_addrs: true,
+    })
+    .await
+    .unwrap();
+    serve(&other, &account(0x11, 12), &Fake::new("o"));
+    let a = start(Policy::default(), vec![contact_of(&other)], false).await;
+    let listed = wait_listed(&a, |l| l.problem.as_deref().is_some_and(|p| p.contains("another network"))).await;
+    assert_ne!(listed[0].state, ListedState::Reached);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(a.status().providers.is_empty(), "a document from another network");
+    assert!(a.models().is_empty());
+    other.stop().await;
+    a.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_provider_left_alone_gets_to_finish() {
+    // The only provider takes longer to its first token, and between
+    // tokens, than the limits that move a request on. With nobody to move
+    // on to, the requester waits up to the longer limits instead.
+    let slow = Fake {
+        tokens: 3,
+        delay: Duration::from_millis(900),
+        first_delay: Duration::from_millis(1500),
+        ..Fake::new("s")
+    };
+    let short = Timing {
+        first_token_floor: Duration::from_millis(500),
+        stall: Duration::from_millis(400),
+        last_first_token: Duration::from_secs(10),
+        last_stall: Duration::from_secs(5),
+        ..timing()
+    };
+    let p = start_with(Policy::default(), vec![], false, short.clone()).await;
+    serve(&p, &account(0x11, 13), &slow);
+    let r = start_with(Policy::default(), vec![ProviderEntry::at(addr_of(&p))], false, short).await;
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "s0 s1 s2 ", "{events:?}");
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })));
+    r.stop().await;
+    p.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_slow_to_accept_is_left_for_another_and_waited_for_alone() {
+    // The provider answers `open` after longer than `accept`, as over a Tor
+    // circuit whose round trip takes seconds. With another provider to try,
+    // the requester moves on; with none, it waits, since giving up would
+    // only end the request.
+    let t = Timing { last_first_token: Duration::from_secs(10), ..timing() };
+    let slow = start_with(Policy::default(), vec![], false, t.clone()).await;
+    serve(&slow, &account(0x11, 15), &Fake::new("s"));
+    slow.delay_accepted_by(Duration::from_secs(4));
+    let quick = start_with(Policy::default(), vec![], false, t.clone()).await;
+    serve(&quick, &account(0x22, 16), &Fake::new("q"));
+    let both = vec![ProviderEntry::at(addr_of(&slow)), ProviderEntry::at(addr_of(&quick))];
+    let r = start_with(Policy::default(), both, false, t.clone()).await;
+    wait_for_providers(&r, 2).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(slow.peer_id()) }).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "q0 q1 q2 q3 q4 q5 ", "left after accept, 3 s: {events:?}");
+
+    let alone = start_with(Policy::default(), vec![ProviderEntry::at(addr_of(&slow))], false, t).await;
+    wait_for_providers(&alone, 1).await;
+    let began = Instant::now();
+    let (_, rx) = alone.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "s0 s1 s2 s3 s4 s5 ", "the lone provider served: {events:?}");
+    assert!(began.elapsed() >= Duration::from_secs(4), "it waited for the late accepted");
+    for n in [alone, r, quick, slow] {
+        n.stop().await;
+    }
+}
+
+/// An engine that streams pieces of 8 KiB as fast as it can, for good,
+/// counts those taken, and notes when nobody takes them any more.
+#[derive(Default)]
+struct Endless {
+    stopped: Arc<AtomicBool>,
+    sent: Arc<AtomicUsize>,
+}
+
+impl Engine for Endless {
+    fn run(&self, _model: &str, _call: Call) -> Pieces {
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let (stopped, sent) = (self.stopped.clone(), self.sent.clone());
+        tokio::spawn(async move {
+            let piece = "x".repeat(8 << 10);
+            loop {
+                if tx.send(Ok(Piece::Text { text: piece.clone(), reasoning: String::new() })).await.is_err() {
+                    stopped.store(true, Ordering::SeqCst);
+                    return;
+                }
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        ai_net::pieces_from(rx)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reply_that_streams_without_end_stops_at_the_requesters_bound() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let p = start(Policy::default(), vec![], false).await;
+    serve_with(&p, &account(0x11, 43), Arc::new(Endless { stopped: stopped.clone(), ..Endless::default() }));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let (_, mut rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let mut got = 0usize;
+    let end = loop {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an event in 30 s") {
+            Some(ChatEvent::Delta { text, .. }) => {
+                got += text.len();
+                assert!(got <= MAX_STREAMED_BYTES, "the caller got {got} bytes, past the bound");
+            }
+            Some(ChatEvent::Provider { .. }) => {}
+            Some(e) => break e,
+            None => panic!("the request ended without a last event"),
+        }
+    };
+    match &end {
+        ChatEvent::Failed { code, message } => {
+            assert_eq!(*code, "no_provider");
+            assert!(message.contains(&format!("a streamed reply of over {MAX_STREAMED_BYTES} bytes")), "{message}");
+        }
+        other => panic!("an endless reply ended with {other:?}"),
+    }
+    assert!(got > MAX_STREAMED_BYTES - (256 << 10), "the caller got the reply up to the bound, {got} bytes");
+    // The provider hears the cancel, and stops its engine.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !stopped.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the provider's engine still streams");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    r.stop().await;
+    p.stop().await;
+}
+
+/// The account's wallet signs a second authorization, which leaves the
+/// first computer's key out. Once a provider learns of it, here from the
+/// proof the account's second computer sends, it refuses the first key and
+/// ends the request that key's proof opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_a_newer_authorization_leaves_out_is_refused_and_its_request_ends() {
+    let wallet = [0x78; 32];
+    let (old_key, new_key) = (Arc::new(ServingKey::from_secret([44; 32])), Arc::new(ServingKey::from_secret([45; 32])));
+    let first = sign_for_tests(&wallet, &net(), 1, &[old_key.public()]).unwrap();
+    let second = sign_for_tests(&wallet, &net(), 2, &[new_key.public()]).unwrap();
+    let slow = Fake { tokens: 1000, delay: Duration::from_millis(50), ..Fake::new("p") };
+    let p = start(Policy { require_account: true, ..Policy::default() }, vec![], false).await;
+    serve(&p, &account(0x11, 46), &slow);
+    let old = start(Policy::default(), vec![addr_of(&p)], false).await;
+    old.set_identity(Some((old_key, first)));
+    let new = start(Policy::default(), vec![addr_of(&p)], false).await;
+    new.set_identity(Some((new_key, second)));
+    wait_for_providers(&old, 1).await;
+    wait_for_providers(&new, 1).await;
+
+    // The old key's long request runs.
+    let long = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1000});
+    let (_, mut running) = old.chat("m", long, ChatOptions::default()).unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), running.recv()).await.expect("an event in 30 s") {
+            Some(ChatEvent::Delta { .. }) => break,
+            Some(ChatEvent::Provider { .. }) => {}
+            other => panic!("the old key's request didn't start: {other:?}"),
+        }
+    }
+    // The second computer's request carries the newer authorization.
+    let (_, rx) = new.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    // The running request ends, long before its 1000 tokens.
+    let (events, _) = collect(running).await;
+    match events.last() {
+        Some(ChatEvent::Failed { message, .. }) => {
+            assert!(message.contains("the account proof no longer counts"), "{message}");
+            assert!(message.contains("authorization 2 of"), "{message}");
+        }
+        other => panic!("the old key's request ran on: {other:?}"),
+    }
+    // A new request by the old key is refused.
+    let (_, rx) = old.chat("m", request(), ChatOptions::default()).unwrap();
+    match collect(rx).await.0.last() {
+        Some(ChatEvent::Failed { code, message }) => {
+            assert_eq!(*code, "provider_refused");
+            assert!(message.contains("leaves this key out"), "{message}");
+        }
+        other => panic!("the old key was served: {other:?}"),
+    }
+    for n in [old, new, p] {
+        n.stop().await;
+    }
+}
+
+/// A requester stops reading, so the provider's stream runs out of room
+/// and its write waits, then cancels and closes its side. The provider
+/// leaves the write that waits, and its engine stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_stops_when_a_requester_that_stopped_reading_cancels() {
+    let engine = Endless::default();
+    let (stopped, sent) = (engine.stopped.clone(), engine.sent.clone());
+    let p = start(Policy::default(), vec![], false).await;
+    serve_with(&p, &account(0x11, 47), Arc::new(engine));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let mut s = r.raw_stream(p.peer_id(), "/6529/ai/1/infer").await.unwrap();
+    let open = Open {
+        version: 1,
+        request_id: hex32(&[1; 32]),
+        model_id: hex32(&the_model()),
+        route: Default::default(),
+        request: request(),
+        salt_in: hex32(&[2; 32]),
+        salt_out: hex32(&[3; 32]),
+        requester: None,
+    };
+    ai_net::wire::write_frame(&mut s, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await.unwrap();
+    let accepted: Frame = ai_net::wire::read_frame(&mut s, MAX_PROVIDER_FRAME).await.unwrap();
+    assert!(matches!(accepted, Frame::Accepted { .. }), "{accepted:?}");
+    // Nothing more is read: once the stream has no room, the provider's
+    // write waits, and its engine stops being taken from.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut last = 0;
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let now = sent.load(Ordering::SeqCst);
+        if now == last {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the provider still sends, {now} pieces");
+        last = now;
+    }
+    ai_net::wire::write_frame(&mut s, &Frame::Cancel { reason: "enough".into() }, 4096).await.unwrap();
+    futures::AsyncWriteExt::close(&mut s).await.unwrap();
+    drop(s);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !stopped.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the provider's engine still waits, after {last} pieces");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    r.stop().await;
+    p.stop().await;
+}

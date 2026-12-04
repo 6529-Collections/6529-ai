@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for rtdetr-v2-r18vd: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "rtdetr_v2_r18vd"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "PekingU/rtdetr_v2_r18vd"
+revision = "5650961749fa93567c0d46fc7f43ea4f9e914107"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "6f984c30c65857419deeeebfdf7dc4e7d7bce6f8"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "fcdff16b42e5ebc51d28f59184490c6eff91a88b"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "37d358fb4e1d91881c4081fc8df0b75d0c2cd99e"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

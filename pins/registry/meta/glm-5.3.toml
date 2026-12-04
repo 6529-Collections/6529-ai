@@ -1,0 +1,103 @@
+# What pins/ipfs.tsv lacks for glm-5.3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GLM-5.3"
+cid_profile = 2
+architecture = "glm-dsa"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q4_K_XL"
+
+[license]
+name = "GLM-5.3 License"
+class = "conditional"
+conditions = [0, 4]
+summary = "Every copy carries the license and its notice. A provider that runs a Model-as-a-Service business with more than 10 billion US dollars of revenue over any 12 months must pass Z.AI's security review before any commercial use."
+
+[[license.limits]]
+kind = "revenue"
+amount = 10000000000
+unit = "USD"
+period = "12 months"
+scope = "model as a service"
+consequence = "security review"
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/GLM-5.3-GGUF"
+revision = "346b3591c7f28d1a23716f97a065ecf12ec14771"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00001-of-00011.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00001-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00002-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00002-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00003-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00003-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00004-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00004-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00005-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00005-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00006-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00006-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00007-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00007-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00008-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00008-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00009-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00009-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00010-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00010-of-00011.gguf"
+
+[[file]]
+path = "UD-Q4_K_XL__GLM-5.3-UD-Q4_K_XL-00011-of-00011.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "UD-Q4_K_XL/GLM-5.3-UD-Q4_K_XL-00011-of-00011.gguf"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "f860919cd5a5377c0bc9d590ea9d1b8743475ca5"

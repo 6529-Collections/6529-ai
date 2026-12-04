@@ -1,0 +1,48 @@
+# What pins/ipfs.tsv lacks for qwen3.8-27b-uncensored-cyber-q4_k_m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher made it from
+# philbert440/Qwen3.8-27B-Uncensored-Aggressive, a refusal-removed
+# Qwen/Qwen3.8-27B, and tuned it to answer offensive-security questions.
+
+name = "Qwen3.8-27B-Uncensored-Cyber"
+folder = "qwen3.8-27b-uncensored-cyber"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "philbert440/Qwen3.8-27B-Uncensored-Cyber-GGUF"
+revision = "b2dc3ee9a0216898684d8d0607009626662724d4"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3.8-27B-Uncensored-Cyber-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3.8-27B-Uncensored-Cyber-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "4060e2c3b2e3e49229d5ac0cefc9a6afb33394c5"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

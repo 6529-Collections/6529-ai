@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for minicpm-v-4.7-35b-a3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiniCPM-V-4.7-35B-A3B"
+publisher = "OpenBMB"
+cid_profile = 2
+architecture = "qwen35moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "openbmb/MiniCPM-V-4.7-35B-A3B-gguf"
+revision = "adc779c0f3c4936016d7124395ccf260ec696567"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-model-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "openbmb/MiniCPM-V-4.7-35B-A3B"
+source_revision = "98e79ba972b586ac6146d3505771ce1467e199ba"
+git_sha1 = "e442949b9339a3783cd2bd2401570175529afb09"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for qwen3-vl-8b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-VL-8B-Instruct"
+publisher = "Qwen"
+cid_profile = 2
+architecture = "qwen3vl"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-VL-8B-Instruct-GGUF"
+revision = "f982a07559d4a2f6c8744d840bf6fccab30eea96"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3VL-8B-Instruct-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-VL-8B-Instruct"
+source_revision = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
+git_sha1 = "06fb2c8220b4fb51ccca87dd694ef9d240c36745"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

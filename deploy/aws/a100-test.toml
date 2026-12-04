@@ -1,0 +1,66 @@
+# 6529-ai on 8 GPUs of 40 GB (p4d.24xlarge, A100), for a GPU test while the
+# account's quota allows 96 vCPUs of P instances but not the 192 of
+# p5en.48xlarge. The same pinned models as 6529-ai.toml, without DeepSeek,
+# which needs more than this machine's 320 GB of GPU memory.
+#
+#   CONFIG=deploy/aws/a100-test.toml deploy/aws/bootstrap.sh
+#
+# llama.cpp fits each model to its GPUs itself (its --fit, on by default):
+# whatever does not fit stays in the machine's 1.1 TB of RAM, mostly MoE
+# experts, and runs on the CPU.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+catalog = "demo-catalog.toml"
+port = 8000
+disk_reserve_gb = 50
+parallel_downloads = 2
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+# MiMo's 167 GB across five GPUs.
+[[serve]]
+model = "mimo-v2.6-flash"
+gpus = "0,1,2,3,4"
+context = 65536
+parallel = 2
+
+[[serve]]
+model = "qwen3.8-27b"
+gpus = "5"
+context = 32768
+parallel = 2
+
+# Images and speech share one GPU: about 22 GB together.
+[[serve]]
+model = "z-image-turbo"
+gpus = "6"
+
+[[serve]]
+model = "whisper-large-v3-turbo"
+gpus = "6"
+
+# 48 GB on a 40 GB GPU: llama.cpp keeps some experts in RAM.
+[[serve]]
+model = "qwen3-coder-next"
+gpus = "7"
+context = 65536
+parallel = 2
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It listens on TCP and UDP port 4529. launch.sh opens that port to the
+# range in NETWORK_CIDR, and bootstrap.sh adds the providers in PROVIDERS
+# and the addresses others reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]

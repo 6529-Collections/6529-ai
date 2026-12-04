@@ -1,0 +1,31 @@
+[Unit]
+Description=6529 AI: open-weights AI models and the 6529 AI network
+After=network-online.target 6529-ai-sandbox.service
+Wants=network-online.target
+
+[Service]
+User=ai6529
+Group=ai6529
+ExecStart=/opt/6529-ai/bin/6529-ai --config /etc/6529-ai/6529-ai.toml
+Restart=on-failure
+RestartSec=10
+# systemd makes /var/lib/6529-ai, the data folder, owned by ai6529 and
+# readable by it alone. The engines keep their caches under HOME.
+StateDirectory=6529-ai
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/6529-ai
+# Sessions run through the sandbox helper, 6529-ai-sandbox.service.
+Environment=AI_6529_SANDBOX_HELPER=/run/6529-ai-sandbox/sandbox.sock
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Chats' folders: the one place outside the data folder the service may
+# write, which folders.sh makes for the group 6529-ai-folders. The "-"
+# lets the service start while it is missing.
+ReadWritePaths=-/var/lib/6529-ai-folders
+Environment=AI_6529_FOLDERS=/var/lib/6529-ai-folders
+
+[Install]
+WantedBy=multi-user.target

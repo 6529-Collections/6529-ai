@@ -1,0 +1,56 @@
+# What pins/ipfs.tsv lacks for nemotron-3.5-asr-streaming-0.6b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "nemotron-3.5-asr-streaming-0.6b"
+publisher = "NVIDIA"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+name = "OpenMDW License Agreement 1.1"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "nvidia/nemotron-3.5-asr-streaming-0.6b"
+revision = "ea30d66debe3740a08b573244286791d423d6b3e"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "3ba627e56b655f0600b652b273c6d1e05fbc78e4"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "b7ca70126139d1bfe866146bb414f372903effdb"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "d430fe73aa4a2a97b2a0ea606f768b5e71765c3d"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "425c659bba34d7116233c6e102d2948c26e114f7"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "33e468c971b257265e23a56ca113d2e86b363b30"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0895dd071a831de8198d84ce219cd0640d8c8999"

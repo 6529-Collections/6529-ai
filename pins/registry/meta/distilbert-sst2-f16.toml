@@ -1,0 +1,57 @@
+# What pins/ipfs.tsv lacks for distilbert-sst2-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "distilbert-base-uncased-finetuned-sst-2-english"
+folder = "distilbert-sst2"
+cid_profile = 2
+architecture = "bert"
+inputs = ["text"]
+outputs = ["labels"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "distilbert/distilbert-base-uncased-finetuned-sst-2-english"
+revision = "714eb0fa89d2f80546fda750413ed43d93601a13"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py distilbert-base-uncased-finetuned-sst-2-english --outtype f16 --outfile distilbert-base-uncased-finetuned-sst-2-english-F16.gguf"
+inputs = [
+  "582122c8f414793d131e10022ce9ba04e3811a9da6389137ee2f18665b4f4d15",
+  "7c3919835e442510166d267fe7cbe847e0c51cd26d9ba07b89a57b952b49b8aa",
+  "5ab9097b4149371c5fd52b2d6e26cb6f9c07c0d19fcfdda895b1adad6b57c3e0",
+  "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+  "75f17282923fea5b541df92640e2d8646c4ff5e8e3e16ed0a7e4e50ee7588851",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__distilbert-base-uncased-finetuned-sst-2-english-F16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "ebf6c698d8ea8e13695550773d47438c4124ffee"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

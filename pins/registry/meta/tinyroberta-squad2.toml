@@ -1,0 +1,61 @@
+# What pins/ipfs.tsv lacks for tinyroberta-squad2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "tinyroberta-squad2"
+publisher = "deepset"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "CC-BY-4.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "deepset/tinyroberta-squad2"
+revision = "12b287c9df677e28b07f0a023850dba68c997dbf"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "9f355b9ad53dd4a461c905ee61c1a7eb2eb29673"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "6636bda4a1fd7a63653dffb22683b8162c8de956"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "2ea7ad0e45a9d1d1591782ba7e29a703d0758831"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "75801df688e89a96f642b98cbdd97288f5207518"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "aac38a7e77d26ab014535f08e19d6b98023a7c71"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "1399c9dff0eac301e14d2827ed46908929c38f42"

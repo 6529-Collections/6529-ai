@@ -1,0 +1,48 @@
+# 6529-ai on one NVIDIA GPU of 48 GB, such as g6e.4xlarge (an L40S),
+# serving Foundation-Sec-8B-Reasoning from the interim registry through
+# vLLM, from its 16-bit safetensors, 16.1 GB. bootstrap.sh installs vLLM
+# from pins/vllm.tsv in /opt/6529-ai/vllm, since [engines] names it.
+# vllm-test.sh then serves the same model through llama.cpp, from its
+# 8-bit GGUF, and through vLLM, one at a time, and measures both.
+#
+#   TYPE=g6e.4xlarge CONFIG=deploy/aws/registry-vllm-one-gpu.toml \
+#     REGISTRY_GATEWAYS="URL http://127.0.0.1:47811" BUCKET=name deploy/aws/launch.sh
+#
+# The index below is the one pins/registry/ holds, the first with a vLLM
+# entry. Until 6529's IPFS origin holds it and its manifests, a stand-in
+# gateway on 127.0.0.1:47811 serves them from pins/registry/
+# (registry-standin.py, which bootstrap.sh starts). The origin's gateway,
+# URL above, sends the model files, which it holds already. Each file is
+# kept only when its size and SHA-256 match the model's manifest.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 50
+download_connections = 64
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+vllm = "/opt/6529-ai/vllm/bin/vllm"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+gateways = ["http://127.0.0.1:47811"]
+
+# vLLM takes 90% of the GPU, the weights and its KV cache, and serves up
+# to 64 requests at once.
+[[serve]]
+model = "foundation-sec-8b-reasoning-safetensors"
+parallel = 64
+
+# The model served here goes on the network. launch.sh lets the
+# network's port in from NETWORK_CIDR only.
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer dials them.
+dial_private_addrs = true
+offer = ["*"]

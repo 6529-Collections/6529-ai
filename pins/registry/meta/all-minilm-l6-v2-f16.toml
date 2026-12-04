@@ -1,0 +1,66 @@
+# What pins/ipfs.tsv lacks for all-minilm-l6-v2-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "all-MiniLM-L6-v2"
+folder = "all-minilm-l6-v2"
+cid_profile = 2
+architecture = "bert"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/all-MiniLM-L6-v2"
+revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py all-MiniLM-L6-v2 --outtype f16 --outfile all-MiniLM-L6-v2-F16.gguf"
+inputs = [
+  "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23",
+  "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
+  "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3",
+  "32edcb108fc2516b920734a862ae0692bcae1c5d45d5f8d972cb0d53434a4c54",
+  "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+  "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf",
+  "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7",
+  "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+  "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+  "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
+  "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+  "4c0efe99b6adc8fac8ed3af25f7fcb81ce0e832bd4543158c39bdb6c65d2f63e",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__all-MiniLM-L6-v2-F16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nreimers/MiniLM-L6-H384-uncased"
+source_revision = "3276f0fac9d818781d7a1327b3ff818fc4e643c0"
+git_sha1 = "c5debeda4750d0a0f6e377c734d9c564b841d919"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

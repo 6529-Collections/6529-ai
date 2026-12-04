@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for gemma-4-e4b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "gemma-4-E4B-it"
+cid_profile = 2
+architecture = "gemma4"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/gemma-4-E4B-it-GGUF"
+revision = "8903cb408c7df39cde2ed15fac397e6d7be92951"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gemma-4-E4B-it-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-gemma-4-E4B-it-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "google/gemma-4-E4B-it"
+source_revision = "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c"
+git_sha1 = "0a4a3bf163f3a4248d7c46ca32b96dcabd1ab2f4"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

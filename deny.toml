@@ -1,0 +1,141 @@
+# cargo-deny: what the workspace may depend on. CI runs, with cargo-deny
+# 0.20.2 pinned (.github/workflows/ci.yml):
+#
+#   cargo deny --locked check sources
+#   cargo deny --locked check advisories bans
+#   cargo deny --locked check licenses
+#
+# The advisory check reads the RustSec database as it is at run time, so a
+# new advisory against any crate in Cargo.lock fails CI until the crate is
+# updated or listed under [advisories] ignore, with the reason.
+
+[graph]
+# Every feature of every workspace crate.
+all-features = true
+# The systems 6529 AI is built for: the release packages' and CI's. A crate
+# that only another system compiles, such as rustls-platform-verifier's
+# root list for WebAssembly (webpki-root-certs, CDLA-Permissive-2.0) or its
+# Android code, is in Cargo.lock but in no program, and is left out.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# Vulnerable, unsound, unmaintained and yanked crates, anywhere in the
+# graph, fail the check.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # paste 1.0.15 (unmaintained, archived): a macro crate that runs only
+    # at build time, through netlink-packet-core, which libp2p's TCP and
+    # QUIC transports use (if-watch) to follow the machine's addresses on
+    # Linux. No maintained release exists to move to. The 6529 validator
+    # ignores it for the same crates.
+    { id = "RUSTSEC-2024-0436", reason = "build-time macro only, through libp2p's if-watch; no maintained release" },
+    # rsa 0.9.10, through Arti's key handling (tor-key-forge): the Marvin
+    # timing attack needs an attacker to time RSA private-key operations.
+    # The Tor client and onion service in ai-net hold no RSA private key:
+    # relays' RSA keys are only checked, and onion service keys are
+    # Ed25519. No fixed release exists. The validator ignores it for the
+    # same crates.
+    { id = "RUSTSEC-2023-0071", reason = "no RSA private-key operation in ai-net's Tor client; no fixed rsa release" },
+    # libsqlite3-sys 0.38.2 bundles SQLite 3.53.2, which can return stale
+    # memory when it opens a database beside a crafted -wal file. Arti's
+    # tor-dirmgr 0.47 takes rusqlite below 0.41 only, and two versions of
+    # libsqlite3-sys can't link into one program, so ai-store uses
+    # rusqlite 0.40.2 as well. Both open databases only in the data folder
+    # (ai-store's, and Arti's directory cache), and whoever can write
+    # files there can already change the serving key beside them. Drop it
+    # once an Arti release takes rusqlite 0.41 or later.
+    { id = "RUSTSEC-2026-0459", reason = "SQLite opens only the service's own files in the data folder; tor-dirmgr 0.47 needs rusqlite 0.40" },
+    # humantime 2.4.0 (unmaintained, as chrono, which it wraps, now is): no
+    # known flaw. Arti 0.47 reads durations in its config with it, through
+    # humantime-serde; ai-net builds that config in code. Drop it once an
+    # Arti release moves off humantime.
+    { id = "RUSTSEC-2026-0542", reason = "unmaintained, no known flaw; Arti 0.47's config reads durations with it" },
+    # ai-tray takes tao 0.37 and tray-icon 0.26 on Windows and macOS only,
+    # for the tray and menu bar icon. tao's Linux branch brings GTK3 and
+    # glib 0.18, which no 6529 AI build compiles or links (`cargo tree -i
+    # glib --target x86_64-unknown-linux-gnu` prints nothing), and this
+    # check reads every target's edges of a crate in the graph, so two
+    # advisories on that branch show up. The 6529 validator ignores them for
+    # the same crates.
+    # glib 0.18.5: VariantStrIter is unsound; the fix is in glib 0.20, which
+    # tao's GTK3 branch doesn't use.
+    { id = "RUSTSEC-2024-0429", reason = "glib only in tao's Linux GTK3 branch, which no build links: ai-tray takes tao on Windows and macOS alone" },
+    # proc-macro-error 1.0.4 (unmaintained), a build-time macro crate under
+    # glib-macros and gtk3-macros, the same branch.
+    { id = "RUSTSEC-2024-0370", reason = "build-time macro under glib-macros and gtk3-macros, in tao's Linux GTK3 branch, which no build links" },
+    # curve25519-dalek 4.1.3 (ed25519-dalek 2, under Arti's tor-llcrypto)
+    # and 5.0.0 (ed25519-dalek 3 and x25519-dalek 3, under libp2p-noise):
+    # the AVX-512 backend can get a scalar multiplication wrong. 4.1.3
+    # picks that backend only when built with a nightly compiler, and 5.0.0
+    # only with --cfg curve25519_dalek_backend="avx512" or the avx512ifma
+    # and avx512vl target features. Every 6529 AI build uses the stable
+    # toolchain rust-toolchain.toml pins, and sets no such cfg or feature
+    # (build.sh's RUSTFLAGS add crt-static on Windows alone), so the serial
+    # or AVX2 backend runs. ed25519-dalek 2 takes curve25519-dalek 4 alone,
+    # which has no fixed release.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only: stable toolchain, no avx512 cfg or target feature in any build" },
+]
+
+[licenses]
+# Every crate must be under one of these, or offer one in an OR
+# expression. All are permissive, or file-level copyleft (MPL-2.0), and all
+# allow shipping in an Apache-2.0 program. A new license fails the check
+# until it is reviewed and added. Arti's tree brought BSD-2-Clause
+# (coarsetime, zstd-sys), CC0-1.0 (notify) and MPL-2.0 (option-ext, and
+# priority-queue's MPL-2.0 branch); the validator allows the same.
+confidence-threshold = 0.93
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# One crate under another license, by name: terminfo 0.7.5 (WTFPL, which
+# grants every right and asks nothing), under termwiz, under deelevate,
+# which the Windows service uses to drop an administrator's full token.
+# The service calls none of termwiz or terminfo: they serve deelevate's
+# console bridge.
+exceptions = [
+    { allow = ["WTFPL"], crate = "terminfo" },
+]
+
+[licenses.private]
+# The workspace's own crates are Apache-2.0 (LICENSE) and not published.
+ignore = true
+
+[bans]
+# Duplicate versions and wildcard paths are left to review.
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    # Gossipsub's 2026 advisories are on GitHub only, not in the RustSec
+    # database that the advisory check reads, so the fixed version is
+    # required here: GHSA-g3g5-x568-qvqx (fixed in 0.50.0) and
+    # GHSA-vrx6-jcp8-vm7m (0.50.1), each a way for one peer to grow a
+    # computer's memory without bound. No crate here takes gossipsub now;
+    # the rule keeps a version below the fix from coming back with one.
+    { crate = "libp2p-gossipsub:<0.50.1", reason = "GHSA-g3g5-x568-qvqx and GHSA-vrx6-jcp8-vm7m, fixed in 0.50.1" },
+]
+
+[sources]
+# crates.io only. A crate from another registry or a git repository fails
+# the check until it is reviewed and listed here.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

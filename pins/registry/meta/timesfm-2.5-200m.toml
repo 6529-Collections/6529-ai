@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for timesfm-2.5-200m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "timesfm-2.5-200m-transformers"
+publisher = "Google"
+cid_profile = 2
+inputs = []
+outputs = []
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/timesfm-2.5-200m-transformers"
+revision = "5a9806b9b291fad9233b5249d88263f1846304d3"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "96c4a6d9064440246b891ac8083af6a3a9382ace"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0aac9fa3e661322d455ce25a9c6dba6f62d074f0"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

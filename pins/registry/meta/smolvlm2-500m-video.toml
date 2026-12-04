@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for smolvlm2-500m-video: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "SmolVLM2-500M-Video-Instruct"
+cid_profile = 2
+architecture = "llama"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/SmolVLM2-500M-Video-Instruct-GGUF"
+revision = "ccd7aae53bcb1997355c2f094959e72b3642ce17"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-SmolVLM2-500M-Video-Instruct-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "HuggingFaceTB/SmolVLM2-500M-Video-Instruct"
+source_revision = "4cde9d208e19519c36917aa170fffc7e381aa0ad"
+git_sha1 = "6121eec63636b076e23d9e2ceb019d5029cb73fb"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,110 @@
+# What pins/ipfs.tsv lacks for qwen3-vl-embedding-2b-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-VL-Embedding-2B"
+publisher = "Qwen"
+folder = "qwen3-vl-embedding-2b"
+cid_profile = 2
+inputs = ["text", "image", "video"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Qwen/Qwen3-VL-Embedding-2B"
+revision = "9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "4a43bdd1fde87716f74fb5e1c7324b933288b93b"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "e426469143f8255335f039fa32c959584558d1cc"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "45201cb7fdb6b2546b0887a0f4f29d01df334ca4"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "0de5a64717df8bf17171bd792d02296e76b83c06"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "0dfe4c69669474dcbc3a9cb2880759b51c888973"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "17ab6283e805090588f5c045177996d0140ac267"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "e32b1d90356f74457edbfca27aa1e121dab7cdc7"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "1d4fba2de0e94e8f97e08927cfb7d084160c2880"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "a0b161f8af53a32ce7e659103babce500990a863"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-VL-2B-Instruct"
+source_revision = "89644892e4d85e24eaac8bacfd4f463576704203"
+git_sha1 = "13afcb1d2c695b57ebe4ee740db48671069566ce"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,79 @@
+# What pins/ipfs.tsv lacks for foundation-sec-8b-reasoning-q8_0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# Pinned with the refusal-removed models: a security model from Foundation AI at Cisco, built on Llama 3.1 8B.
+
+name = "Foundation-Sec-8B-Reasoning"
+publisher = "Foundation AI at Cisco"
+folder = "foundation-sec-8b-reasoning"
+cid_profile = 2
+architecture = "llama"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "Apache License 2.0 and Llama 3.1 Community License"
+class = "conditional"
+conditions = [0, 2, 7, 13]
+summary = "Every copy carries both licenses and the Llama 3.1 notice. A product that contains the model shows \"Built with Llama\". A licensee whose products had more than 700 million monthly active users in the month before the Llama 3.1 release needs a license from Meta. Llama's acceptable use policy lists prohibited uses."
+
+[[license.limits]]
+kind = "monthlyActiveUsers"
+amount = 700000000
+unit = "users"
+period = "month"
+scope = "any use"
+consequence = "license needed"
+
+[license.display]
+text = "Built with Llama"
+when = "on a related website, user interface, blog post, about page or product documentation, when the model or a product that contains it is distributed or made available"
+
+[source]
+host = "huggingface.co"
+repo = "fdtn-ai/Foundation-Sec-8B-Reasoning-Q8_0-GGUF"
+revision = "010378322d06cccff4cb64ad62997411f2bd511f"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gguf__foundation-sec-8b-reasoning-q8_0.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "foundation-sec-8b-reasoning-q8_0.gguf"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "fdtn-ai/Foundation-Sec-8B-Reasoning"
+source_revision = "63c930c82d7646226d33502bec5870019738400e"
+git_sha1 = "c97df18b3c86065476ceda3cd2f32dffdb9abef2"
+
+[[file]]
+path = "gguf__README.md"
+role = "model-card"
+source_path = "README.md"
+git_sha1 = "7384f9eb9e5aa6938109547612dbfc1c6ea4892d"
+
+[[file]]
+path = "LICENSE_APACHE2.md"
+role = "license"
+source_repo = "fdtn-ai/Foundation-Sec-8B-Reasoning"
+source_revision = "63c930c82d7646226d33502bec5870019738400e"
+git_sha1 = "d645695673349e3947e8e5ae42332d0ac3164cd7"
+
+[[file]]
+path = "LICENSE_LLAMA31.md"
+role = "license"
+source_repo = "fdtn-ai/Foundation-Sec-8B-Reasoning"
+source_revision = "63c930c82d7646226d33502bec5870019738400e"
+git_sha1 = "9b25f5a3b5ec4d213429582118fcd3eb189ab5ea"
+
+[[file]]
+path = "NOTICE.md"
+role = "notice"
+source_repo = "fdtn-ai/Foundation-Sec-8B-Reasoning"
+source_revision = "63c930c82d7646226d33502bec5870019738400e"
+git_sha1 = "fea869347a1aa8711d64742f6ec81bd754a9243e"

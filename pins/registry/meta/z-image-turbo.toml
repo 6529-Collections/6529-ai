@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for z-image-turbo: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Z-Image-Turbo"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/z_image_turbo"
+revision = "6fc90a3b1b653e935a0d175e260736de25b84df5"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+args = ["--steps", "9", "--cfg-scale", "1.0", "-W", "1024", "-H", "1024"]
+
+[[file]]
+path = "z_image_turbo_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/z_image_turbo_bf16.safetensors"
+
+[[file]]
+path = "qwen_3_4b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_3_4b.safetensors"
+
+[[file]]
+path = "ae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/ae.safetensors"

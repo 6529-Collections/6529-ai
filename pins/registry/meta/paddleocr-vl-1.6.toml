@@ -1,0 +1,44 @@
+# What pins/ipfs.tsv lacks for paddleocr-vl-1.6: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "PaddleOCR-VL-1.6"
+publisher = "PaddlePaddle"
+cid_profile = 2
+architecture = "paddleocr"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "PaddlePaddle/PaddleOCR-VL-1.6-GGUF"
+revision = "511b09642bb324401f15f97cc23bc67e8f0a291d"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "PaddleOCR-VL-1.6-GGUF.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "cc04233e55388315f706b87f4614b2299f689b3d"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

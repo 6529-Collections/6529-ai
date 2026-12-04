@@ -1,0 +1,13 @@
+[Unit]
+Description=6529 AI's updater: installs a release the service downloaded, once every check passes
+# docs/updates.md, section 8.3. The .deb's scripts never stop this unit on
+# an upgrade: it runs dpkg itself.
+After=network-online.target 6529-ai.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/6529-ai/bin/6529-ai-cli update install-ready
+# An install, its 10-minute watch and a way back fit in this.
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,53 @@
+# What pins/ipfs.tsv lacks for wan2.2-ti2v-5b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Wan2.2-TI2V-5B"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["video"]
+format = "safetensors"
+quantization = "FP16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Wan-2.2"
+revision = "ee6f4a40737a995bf5818954cfce6d59443b0f04"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "wan2.2_ti2v_5B_fp16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+
+[[file]]
+path = "umt5_xxl_fp16.safetensors"
+role = "text-encoder"
+engine_role = "t5xxl"
+source_path = "split_files/text_encoders/umt5_xxl_fp16.safetensors"
+
+[[file]]
+path = "wan2.2_vae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/wan2.2_vae.safetensors"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nvidia/ChronoEdit-14B-Diffusers"
+source_revision = "26b33e0d056203dc30c733ad02b86ac225eb17d5"
+git_sha1 = "ba6c2768909397d17a5b04beb107e3517cb2cdca"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

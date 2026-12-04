@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for flux2-klein-4b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "FLUX.2-klein-4B"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Flux-2-Klein-4B"
+revision = "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "flux-2-klein-4b.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/flux-2-klein-4b.safetensors"
+
+[[file]]
+path = "qwen_3_4b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_3_4b.safetensors"
+
+[[file]]
+path = "flux2-vae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/flux2-vae.safetensors"
+
+[[file]]
+path = "LICENSE.md"
+role = "license"
+source_repo = "black-forest-labs/FLUX.2-klein-4B"
+source_revision = "e7b7dc27f91deacad38e78976d1f2b499d76a294"
+git_sha1 = "0afa7632c1a195ea6627a3c53e6ebf18d1be3aa5"

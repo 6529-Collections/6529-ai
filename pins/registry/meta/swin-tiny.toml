@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for swin-tiny: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "swin-tiny-patch4-window7-224"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/swin-tiny-patch4-window7-224"
+revision = "d00d478bfaf1f417d34a1186673ad4b4be264c51"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "c72bb2cf9a7473811b9a8675e7f8aa00bf3984ec"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "34c8f616806761bfc501024d35eaa7cfdb20b79b"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "721c72eeaa751a1419f7810d3c6c4f62becb0409"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

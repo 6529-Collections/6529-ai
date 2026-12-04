@@ -1,0 +1,3 @@
+model	file	license	engine	url	sha256	git_blob_sha1	bytes	cid	status
+watercolor-style-lora-sdxl	watercolor_v1_sdxl.safetensors	Apache-2.0	stable-diffusion.cpp	https://huggingface.co/ostris/watercolor_style_lora_sdxl/resolve/0b65af0ac64347c8a35b82b4695ef5eadeffd5d7/watercolor_v1_sdxl.safetensors	d375ae7e68e1377305c168b0550a0fda33925421f570f87870fb19278786e9ac		11860808		checked
+embroidery-style-lora-sdxl	embroidered_style_v1_sdxl.safetensors	Apache-2.0	stable-diffusion.cpp	https://huggingface.co/ostris/embroidery_style_lora_sdxl/resolve/757dd6cdb7701bd958eeaf47bac8ef369f24db4f/embroidered_style_v1_sdxl.safetensors	4d8693c5950ae7453cd90adfa65401ab010f2f1c5b193c61c8da1eefaa1a77d7		11860824		checked

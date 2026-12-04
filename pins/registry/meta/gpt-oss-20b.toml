@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for gpt-oss-20b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "gpt-oss-20b"
+cid_profile = 2
+architecture = "gpt-oss"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "MXFP4"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/gpt-oss-20b-GGUF"
+revision = "41e8a94d15d62070b36cf4553a0250717ecf46b8"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gpt-oss-20b-MXFP4.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "openai/gpt-oss-20b"
+source_revision = "6cee5e81ee83917806bbde320786a8fb61efebee"
+git_sha1 = "7a4a3ea2424c09fbe48d455aed1eaa94d9124835"

@@ -1,0 +1,53 @@
+# 6529-ai on an EC2 Mac (mac-m4pro.metal, Apple silicon): the engines
+# built with Metal, and a small chat model from the interim registry on
+# IPFS, with no catalog. It makes inference and the IPFS offer: the VM
+# and hosting offers need Linux. bootstrap-mac.sh installs Kubo from
+# pins/binaries.tsv, so the model's files come through Kubo from the
+# peers in REGISTRY_PEERS and other providers, or from REGISTRY_GATEWAYS.
+# [network] doesn't list ipfs under offers, so this Mac's provider
+# document gives no Kubo address and other providers don't fetch from it.
+#
+#   TYPE=mac-m4pro.metal HOST_ID=ID REGISTRY_GATEWAYS=URL BUCKET=name deploy/aws/launch.sh
+#
+# REGISTRY_SERVE adds more registry models.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 10
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+
+[[serve]]
+model = "qwen3-4b-gguf"
+context = 16384
+parallel = 2
+
+[offers.ipfs]
+enabled = true
+kubo = "/opt/6529-ai/bin/kubo/ipfs"
+storage_gb = 20
+
+[guard]
+low_priority = true
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It listens on TCP and UDP port 4529. launch.sh opens that port to the
+# range in NETWORK_CIDR, and bootstrap-mac.sh adds the providers in
+# PROVIDERS and the addresses others reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]

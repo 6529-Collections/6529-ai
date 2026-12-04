@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>6529 AI</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/ai.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body class="has-tabbar">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="#chat"><img class="glyph" src="/assets/glyph-6529.svg" alt=""><span class="word"><span class="wname">6529 AI</span></span></a>
+    <div class="topmid">
+      <nav class="nav" aria-label="Screens">
+        <a href="#chat" id="tab-chat" data-view="chat">Chat</a>
+        <a href="#image" id="tab-image" data-view="image">Image</a>
+        <a href="#speech" id="tab-speech" data-view="speech">Speech</a>
+        <a href="#provider" id="tab-provider" data-view="provider">Provider</a>
+        <a href="#keys" id="tab-keys" data-view="keys">Keys</a>
+        <a href="#settings" id="tab-settings" data-view="settings">Settings</a>
+      </nav>
+      <a href="#update" id="tab-update" class="status calm" hidden></a>
+    </div>
+    <div class="topend">
+      <button type="button" id="key-button" class="status calm" aria-haspopup="dialog"></button>
+      <button type="button" id="menu-button" class="iconbtn menubtn" aria-label="Menu" aria-controls="topmenu" aria-expanded="false"></button>
+    </div>
+  </div>
+  <div class="topmenu" id="topmenu">
+    <div class="wrap">
+      <nav class="menulist" aria-label="Menu">
+        <a href="#chat" data-view="chat">Chat</a>
+        <a href="#image" data-view="image">Image</a>
+        <a href="#speech" data-view="speech">Speech</a>
+        <a href="#provider" data-view="provider">Provider</a>
+        <a href="#keys" data-view="keys">Keys</a>
+        <a href="#settings" data-view="settings">Settings</a>
+      </nav>
+    </div>
+  </div>
+</header>
+<div id="update-banner" class="flash bad" role="alert" hidden>
+  <div class="wrap">
+    <a href="#update" class="grow" id="update-banner-text"></a>
+  </div>
+</div>
+<div id="update-strip" class="flash" role="status" hidden>
+  <div class="wrap">
+    <span id="update-strip-icon"></span>
+    <a href="#update" id="update-strip-text" class="grow"></a>
+    <button type="button" id="update-strip-close" class="iconbtn" aria-label="Close"></button>
+  </div>
+</div>
+
+<div id="notice" class="flash" role="alert" hidden>
+  <div class="wrap">
+    <span id="notice-icon"></span>
+    <span id="notice-text" class="grow"></span>
+    <button type="button" id="notice-key" class="btn btn-sm btn-ghost" hidden>Paste an app key</button>
+    <button type="button" id="notice-close" class="iconbtn" aria-label="Close"></button>
+  </div>
+</div>
+
+<div id="mcp-asks" class="flash" role="region" aria-label="Calls that wait for your answer" hidden></div>
+
+<main id="main" tabindex="-1">
+  <section id="view-chat" class="ai-chat" aria-labelledby="tab-chat">
+    <aside id="sidebar" class="ai-chats" aria-label="Chats">
+      <button type="button" id="new-chat" class="btn btn-sm btn-ghost"><span>New chat</span></button>
+      <ul id="chat-list" class="ai-chatlist"></ul>
+      <p class="cap">Chats are kept in this browser only.</p>
+    </aside>
+    <div id="scrim" class="ai-scrim" hidden></div>
+
+    <div id="chat-main" class="ai-convo">
+      <div class="ai-convobar">
+        <button type="button" id="sidebar-toggle" class="iconbtn ai-narrow" aria-controls="sidebar" aria-expanded="false" aria-label="Show chats"></button>
+        <label class="vh" for="chat-model">Chat model</label>
+        <select id="chat-model" class="input ai-select"></select>
+        <button type="button" id="system-toggle" class="btn btn-sm btn-ghost" aria-controls="system-box" aria-expanded="false">System prompt</button>
+        <button type="button" id="tools-toggle" class="btn btn-sm btn-ghost" aria-pressed="false" hidden>Tools</button>
+        <button type="button" id="folder-toggle" class="btn btn-sm btn-ghost" aria-controls="folder-box" aria-expanded="false" hidden>Folder</button>
+      </div>
+      <div id="folder-box" class="ai-system" hidden>
+        <form id="folder-form" class="ai-field">
+          <label class="label" for="folder-path">Folder for this chat</label>
+          <p id="folder-line" class="small"></p>
+          <p id="folder-place" class="small" hidden></p>
+          <div class="btns"><button type="button" id="folder-make" class="btn btn-sm btn-primary" hidden>Make a folder there</button></div>
+          <div class="ai-composerow">
+            <div class="input grow"><input type="text" id="folder-path" autocomplete="off" spellcheck="false" placeholder="Full path, such as /home/you/project"></div>
+            <button type="submit" class="btn btn-sm btn-primary">Use this folder</button>
+            <button type="button" id="folder-forget" class="btn btn-sm btn-ghost" hidden>Stop using it</button>
+          </div>
+          <p id="folder-error" class="fielderr" role="alert" hidden></p>
+        </form>
+      </div>
+      <div id="system-box" class="ai-system" hidden>
+        <label class="label" for="system-prompt">System prompt for this chat</label>
+        <textarea id="system-prompt" class="input" rows="3" placeholder="For example: answer briefly, in plain words."></textarea>
+      </div>
+
+      <div id="messages" class="ai-messages"></div>
+
+      <form id="composer" class="ai-composer">
+        <div class="ai-composebox">
+          <div id="attachments" class="ai-attachments" hidden></div>
+          <p id="vision-note" class="cap" hidden>This model isn't marked as reading images. Pick one marked "reads images".</p>
+          <p id="upstream-note" class="cap" hidden></p>
+          <p id="tools-note" class="cap" hidden></p>
+          <div class="ai-composerow">
+            <button type="button" id="attach" class="iconbtn" aria-label="Attach an image" title="Attach an image"></button>
+            <input type="file" id="attach-input" accept="image/*" multiple hidden>
+            <label class="vh" for="message-input">Message</label>
+            <textarea id="message-input" rows="1" placeholder="Message"></textarea>
+            <button type="submit" id="send" class="btn btn-sm btn-primary">Send</button>
+            <button type="button" id="stop" class="btn btn-sm btn-danger" hidden>Stop</button>
+          </div>
+        </div>
+      </form>
+      <div id="drop-hint" class="ai-drop" hidden>Drop an image to attach it</div>
+    </div>
+  </section>
+
+  <section id="view-image" aria-labelledby="tab-image" hidden>
+    <div class="wrap">
+      <div class="pagehead">
+        <div data-answer="">
+          <div class="eyebrow1"><span class="label">Image</span></div>
+          <h1 class="display mt12">Make an image from words.</h1>
+          <p class="lede">Describe it and pick a size; the server's image model draws it. Images stay until you leave this page.</p>
+        </div>
+      </div>
+      <form id="image-form" class="card ai-form">
+        <div class="ai-field">
+          <label class="label" for="image-model">Model</label>
+          <select id="image-model" class="input ai-select"></select>
+        </div>
+        <div class="ai-field" id="image-lora-field" hidden>
+          <label class="label" for="image-lora">LoRA</label>
+          <select id="image-lora" class="input ai-select"></select>
+          <p id="image-lora-note" class="cap" hidden></p>
+        </div>
+        <div class="ai-field" id="image-strength-field" hidden>
+          <label class="label" for="image-strength">Strength <span id="image-strength-value">1.00</span></label>
+          <input type="range" id="image-strength" class="ai-range" min="0" max="2" step="0.05" value="1">
+        </div>
+        <div class="ai-field" id="image-prompt-field">
+          <label class="label" for="image-prompt">Describe the image</label>
+          <textarea id="image-prompt" class="input" rows="3" placeholder="A lighthouse on a cliff at dawn, painted in watercolor"></textarea>
+        </div>
+        <div class="ai-field" id="image-seed-field" hidden>
+          <label class="label" for="image-seed">Seed</label>
+          <input type="number" id="image-seed" class="input" min="0" step="1" placeholder="Random">
+          <p class="cap">This model draws from a seed alone. The same seed and steps give the same image.</p>
+        </div>
+        <div class="ai-field" id="image-steps-field" hidden>
+          <label class="label" for="image-steps">Steps</label>
+          <input type="number" id="image-steps" class="input" min="1" max="1000" step="1" value="50">
+        </div>
+        <div class="ai-field" id="image-size-field">
+          <label class="label" for="image-size">Size</label>
+          <select id="image-size" class="input ai-select">
+            <option value="1024x1024">Square, 1024 x 1024</option>
+            <option value="768x768">Square, 768 x 768</option>
+            <option value="512x512">Square, 512 x 512</option>
+            <option value="1216x832">Landscape, 1216 x 832</option>
+            <option value="832x1216">Portrait, 832 x 1216</option>
+            <option value="1344x768">Wide, 1344 x 768</option>
+          </select>
+        </div>
+        <div class="btns">
+          <button type="submit" id="image-go" class="btn btn-primary">Make the image</button>
+          <button type="button" id="image-cancel" class="btn btn-ghost" hidden>Cancel</button>
+        </div>
+        <p id="image-status" class="ai-status" role="status"></p>
+      </form>
+      <div id="image-loras" class="card mt20" hidden></div>
+      <div id="image-results" class="ai-results"></div>
+    </div>
+  </section>
+
+  <section id="view-speech" aria-labelledby="tab-speech" hidden>
+    <div class="wrap">
+      <div class="pagehead">
+        <div data-answer="">
+          <div class="eyebrow1"><span class="label">Speech</span></div>
+          <h1 class="display mt12">Turn speech into text.</h1>
+          <p class="lede">Record, or choose an audio or video file. The server's speech model writes down the words.</p>
+        </div>
+      </div>
+      <form id="speech-form" class="card ai-form">
+        <div class="ai-field">
+          <label class="label" for="speech-model">Model</label>
+          <select id="speech-model" class="input ai-select"></select>
+        </div>
+        <div class="btns">
+          <button type="button" id="record" class="btn btn-primary">Record</button>
+          <label id="audio-label" class="btn btn-ghost ai-filebtn"><span>Choose a file</span><input type="file" id="audio-file" accept="audio/*,video/*" hidden></label>
+          <span id="record-time" class="cap" role="status"></span>
+        </div>
+        <audio id="audio-preview" controls hidden></audio>
+        <div class="btns">
+          <button type="submit" id="transcribe" class="btn btn-ghost" disabled>Transcribe</button>
+          <button type="button" id="transcribe-cancel" class="btn btn-ghost" hidden>Cancel</button>
+        </div>
+        <p id="speech-status" class="ai-status" role="status"></p>
+      </form>
+      <div id="speech-result" class="card mt20 ai-form" hidden>
+        <div class="ai-field">
+          <label class="label" for="speech-text">Text</label>
+          <textarea id="speech-text" class="input" rows="6"></textarea>
+        </div>
+        <div class="btns">
+          <button type="button" id="speech-copy" class="btn btn-sm btn-ghost"><span>Copy the text</span></button>
+          <button type="button" id="speech-to-chat" class="btn btn-sm btn-ghost"><span>Send to chat</span></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-provider" aria-labelledby="tab-provider" hidden>
+    <div class="wrap" id="provider-root"></div>
+  </section>
+
+  <section id="view-keys" aria-labelledby="tab-keys" hidden>
+    <div class="wrap" id="keys-root"></div>
+  </section>
+  <section id="view-update" aria-label="Update" hidden>
+    <div class="wrap" id="update-root"></div>
+  </section>
+  <section id="view-settings" aria-labelledby="tab-settings" hidden>
+    <div class="wrap" id="settings-root"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>Your chats and app key are kept in this browser only.</span>
+    <span>The API is at /v1, for OpenAI's SDKs and other apps.</span>
+  </div>
+</footer>
+
+<nav class="tabbar" aria-label="Screens">
+  <a href="#chat" data-view="chat" data-icon="chat"><span>Chat</span></a>
+  <a href="#image" data-view="image" data-icon="image"><span>Image</span></a>
+  <a href="#speech" data-view="speech" data-icon="mic"><span>Speech</span></a>
+  <a href="#provider" data-view="provider" data-icon="rack"><span>Provider</span></a>
+  <a href="#keys" data-view="keys" data-icon="key"><span>Keys</span></a>
+  <a href="#settings" data-view="settings" data-icon="gear"><span>Settings</span></a>
+</nav>
+
+<dialog id="key-dialog" class="sheet" aria-labelledby="key-title">
+  <form id="key-form">
+    <span class="label">This browser</span>
+    <h2 class="h2 mt8" id="key-title">Sign-in and app key</h2>
+    <p id="session-line" class="small mt8"></p>
+    <div class="btns mt8"><button type="button" id="session-out" class="btn btn-sm btn-ghost" hidden>Sign out</button></div>
+    <hr class="rule">
+    <span class="label">App key</span>
+    <p class="small mt8">An app key lets this browser chat without signing in, with the models it names. It is kept in this browser and sent with each request.</p>
+    <label class="vh" for="key-input">App key</label>
+    <div class="input mt16"><input type="password" id="key-input" autocomplete="off" spellcheck="false" placeholder="6529ai_..."><button type="button" id="key-show" class="eyebtn" aria-label="Show the key" aria-pressed="false"></button></div>
+    <p id="key-error" class="fielderr" role="alert" hidden></p>
+    <div class="btns mt16">
+      <button type="submit" class="btn btn-primary">Save the key</button>
+      <button type="button" id="key-cancel" class="btn btn-ghost">Cancel</button>
+      <button type="button" id="key-remove" class="btn btn-quiet">Remove the key</button>
+    </div>
+    <hr class="rule">
+    <span class="label">Theme</span>
+    <div id="theme-choice" class="btns mt8" role="radiogroup" aria-label="Theme"></div>
+    <hr class="rule">
+    <span class="label">Models on this server</span>
+    <div id="model-groups" class="mt8"></div>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,65 @@
+# What pins/ipfs.tsv lacks for siglip2-so400m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "siglip2-so400m-patch14-384"
+publisher = "Google"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/siglip2-so400m-patch14-384"
+revision = "e8e487298228002f3d8a82e0cd5c8ea9c567f57f"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "7c1e0ed1759922fc4eb362d3b405958e829f364d"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "e9e084ab5a0d74573432f1dcf11c1bdd8d9b3655"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "8d6368f7e735fbe4781bf6e956b7c6ad0586df80"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer.model"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "d97c5412159422c3b56fbc99076b1dcc25dd7856"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "e0386c29fd9eeb225c4050c8830d2f5aad97bdc9"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

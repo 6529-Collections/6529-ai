@@ -1,0 +1,41 @@
+# 6529-ai on 8 GPUs of 80 GB or more, such as p5.48xlarge's H100s,
+# serving DeepSeek V4.1 Flash from the interim registry on IPFS, with no
+# catalog: unsloth's UD-Q4_K_XL shards, with the engram table in Q6_K as
+# the eighth shard, 459 GB in all. llama.cpp keeps the engram table's
+# 161 GB out of GPU memory, and the rest took 311 GB on a p5en.48xlarge,
+# 8 H200 GPUs (deploy/aws/README.md).
+#
+#   TYPE=p5.48xlarge MARKET=spot CONFIG=deploy/aws/registry-deepseek-h100x8.toml REGISTRY_GATEWAYS=URL \
+#     BUCKET=name deploy/aws/launch.sh
+#
+# The IPFS offer is off, so the files come from REGISTRY_GATEWAYS alone,
+# each checked against the model's manifest. Each file of 64 MiB or more
+# comes in 64 range requests at once.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+port = 8000
+disk_reserve_gb = 50
+download_connections = 64
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[registry]
+index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+
+# On all eight GPUs, 640 GB.
+[[serve]]
+model = "deepseek-v4.1-flash-q6k-engram"
+context = 32768
+parallel = 2
+
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+dial_private_addrs = true
+offer = ["*"]

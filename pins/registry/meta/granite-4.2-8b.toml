@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for granite-4.2-8b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "granite-4.2-8b"
+publisher = "IBM"
+cid_profile = 2
+architecture = "granite"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ibm-granite/granite-4.2-8b-GGUF"
+revision = "93f3f6a8938ee922b784cf4e5b4203cd3428df8f"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "granite-4.2-8b-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "ibm-granite/granite-4.2-8b"
+source_revision = "a7042144125ce5ae64f89610e8289647fc000b9a"
+git_sha1 = "890a314c2ebbc583063be9281d1472c56d6f4888"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,402 @@
+//! The sums both sides keep while a channel pays for a stream, as
+//! specification.md's 4.3 and 6.4 set them out.
+//!
+//! - **Cumulative.** Each voucher authorizes a total, never an increment.
+//!   The provider keeps only the highest, so a voucher lost or sent twice
+//!   pays nothing twice.
+//! - **The credit window.** The opening voucher authorizes what the channel
+//!   was charged so far, the request's input, and `creditTokens` output
+//!   tokens. The payer sends a voucher every `voucherEveryTokens` tokens to
+//!   stay `creditTokens` ahead. The provider sends a token only while the
+//!   charge stays within the newest voucher, so it risks nothing, and the
+//!   payer risks at most the input and `creditTokens` of output.
+//! - **Receipts.** At the end the provider's receipt states the charge and
+//!   the channel's new total. The payer checks both against the prices and
+//!   its own count, and acknowledges with a voucher that names the receipt.
+//!   Unused authorization carries over to the channel's next request.
+//!
+//! One stream at a time per channel: the payer sends the next request once
+//! the last one's receipt is in.
+
+use ai_keys::B32;
+
+use crate::messages::{AiVoucher, PayKey, PaySigner};
+
+/// A million: prices are per million tokens.
+pub const MILLION: u128 = 1_000_000;
+/// A voucher dated this far ahead of the provider's clock is still taken
+/// in a stream: clocks differ.
+pub const CLOCK_SKEW_MS: u64 = 60_000;
+
+/// An offer's prices, in base units of the payment asset per million
+/// tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prices {
+    pub in_per_m: u128,
+    pub out_per_m: u128,
+}
+
+impl Prices {
+    /// A request's charge: `floor((nIn x priceIn + nOut x priceOut) /
+    /// 1,000,000)`, as part B's vectors compute it.
+    pub fn charge(&self, n_in: u64, n_out: u64) -> u128 {
+        let a = u128::from(n_in).saturating_mul(self.in_per_m);
+        let b = u128::from(n_out).saturating_mul(self.out_per_m);
+        a.saturating_add(b) / MILLION
+    }
+}
+
+/// An offer's terms for paying inside a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Terms {
+    pub prices: Prices,
+    /// Output tokens paid for ahead of delivery: 256 unless the offer says.
+    pub credit_tokens: u64,
+    /// How often the payer sends a voucher during a stream: every 128
+    /// tokens unless the offer says.
+    pub voucher_every: u64,
+}
+
+impl Terms {
+    pub fn new(prices: Prices) -> Terms {
+        Terms { prices, credit_tokens: 256, voucher_every: 128 }
+    }
+
+    fn credit(&self) -> u128 {
+        self.prices.charge(0, self.credit_tokens)
+    }
+}
+
+/// A voucher and its signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedVoucher {
+    pub voucher: AiVoucher,
+    pub sig: Vec<u8>,
+}
+
+/// The money fields of a receipt, which the payer checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReceiptMoney {
+    pub digest: B32,
+    pub channel_id: B32,
+    pub prev_receipt: B32,
+    pub prices: Prices,
+    pub n_in: u64,
+    pub n_out: u64,
+    pub charge: u128,
+    pub cumulative: u128,
+}
+
+/// The payer's side of one channel.
+pub struct PayerTab {
+    pub channel_id: B32,
+    /// The channel's provider, as an address word.
+    pub provider: B32,
+    pub terms: Terms,
+    pub network_id: B32,
+    signer: PaySigner,
+    /// The most any voucher can authorize: the channel's deposit.
+    deposited: u128,
+    /// The newest voucher's `cumulative`.
+    authorized: u128,
+    /// The newest accepted receipt's `cumulative`.
+    charged: u128,
+    seq: u64,
+    last_receipt: B32,
+    /// The open stream: its input tokens as the payer counts them, and the
+    /// output count at its last voucher.
+    stream_in: u64,
+    voucher_at: u64,
+}
+
+impl PayerTab {
+    pub fn new(
+        channel_id: B32,
+        provider: B32,
+        deposited: u128,
+        terms: Terms,
+        network_id: B32,
+        signer: PaySigner,
+    ) -> PayerTab {
+        PayerTab {
+            channel_id,
+            provider,
+            terms,
+            network_id,
+            signer,
+            deposited,
+            authorized: 0,
+            charged: 0,
+            seq: 0,
+            last_receipt: [0; 32],
+            stream_in: 0,
+            voucher_at: 0,
+        }
+    }
+
+    pub fn authorized(&self) -> u128 {
+        self.authorized
+    }
+
+    pub fn charged(&self) -> u128 {
+        self.charged
+    }
+
+    /// The pay key that signs this tab's vouchers.
+    pub fn pay_key(&self) -> PayKey {
+        self.signer.pay_key()
+    }
+
+    fn voucher(&mut self, cumulative: u128, now_ms: u64) -> SignedVoucher {
+        let cumulative = cumulative.max(self.authorized);
+        self.seq += 1;
+        let voucher = AiVoucher {
+            channel_id: self.channel_id,
+            provider: self.provider,
+            cumulative,
+            increase: cumulative - self.authorized,
+            seq: self.seq,
+            last_receipt: self.last_receipt,
+            issued_at: now_ms,
+        };
+        self.authorized = cumulative;
+        let sig = self.signer.sign(&voucher.digest(&self.network_id));
+        SignedVoucher { voucher, sig }
+    }
+
+    /// The opening voucher of a request whose input is at most `n_in`
+    /// tokens. The payer can't count the input without the model's
+    /// tokenizer, so it passes a bound it can count: the request's size in
+    /// bytes plus the chat template's allowance, since no token is shorter
+    /// than a byte. The voucher authorizes that much input, and
+    /// [`PayerTab::on_receipt`] refuses a receipt that charges more.
+    ///
+    /// # Errors
+    ///
+    /// When the deposit can't cover the input and the credit window.
+    pub fn open(&mut self, n_in: u64, now_ms: u64) -> Result<SignedVoucher, String> {
+        let want = self.charged.saturating_add(self.terms.prices.charge(n_in, 0)).saturating_add(self.terms.credit());
+        if want > self.deposited {
+            return Err(format!(
+                "the channel holds {} and this request needs {want} authorized: top it up or open another",
+                self.deposited
+            ));
+        }
+        self.stream_in = n_in;
+        self.voucher_at = 0;
+        Ok(self.voucher(want, now_ms))
+    }
+
+    /// The voucher to send once `n_out` output tokens have arrived, when one
+    /// is due: every `voucher_every` tokens, to keep `credit_tokens` ahead.
+    /// At the deposit's end it authorizes the whole deposit and no more.
+    pub fn on_tokens(&mut self, n_out: u64, now_ms: u64) -> Option<SignedVoucher> {
+        if n_out < self.voucher_at.saturating_add(self.terms.voucher_every) {
+            return None;
+        }
+        self.voucher_at = n_out;
+        let spent = self.charged.saturating_add(self.terms.prices.charge(self.stream_in, n_out));
+        let want = spent.saturating_add(self.terms.credit()).min(self.deposited);
+        (want > self.authorized).then(|| self.voucher(want, now_ms))
+    }
+
+    /// Checks the receipt that ends a request, whose reply held `n_out`
+    /// tokens as the payer counted them, and returns the acknowledging
+    /// voucher, which names it.
+    ///
+    /// # Errors
+    ///
+    /// What doesn't add up. Then the payer sends no acknowledgment and
+    /// pauses the channel, and keeps the receipt as evidence.
+    pub fn on_receipt(&mut self, r: &ReceiptMoney, n_out: u64, now_ms: u64) -> Result<SignedVoucher, String> {
+        if r.channel_id != self.channel_id {
+            return Err("the receipt is for another channel".into());
+        }
+        if r.prices != self.terms.prices {
+            return Err("the receipt's prices aren't the offer's".into());
+        }
+        // The output count is the sum of the provider's own `tokens` frames.
+        // The input count is the provider's word, up to the bound the
+        // request was opened with.
+        if r.n_out != n_out {
+            return Err(format!("the receipt counts {} tokens out, and the stream carried {n_out}", r.n_out));
+        }
+        if r.n_in > self.stream_in {
+            return Err(format!(
+                "the receipt counts {} tokens in, over the {} the request can come to",
+                r.n_in, self.stream_in
+            ));
+        }
+        let charge = self.terms.prices.charge(r.n_in, r.n_out);
+        if r.charge != charge {
+            return Err(format!("the receipt charges {}, and its counts at its prices come to {charge}", r.charge));
+        }
+        if r.cumulative != self.charged.saturating_add(charge) {
+            return Err(format!(
+                "the receipt's total is {}, and the channel's was {} before this charge of {charge}",
+                r.cumulative, self.charged
+            ));
+        }
+        if r.prev_receipt != self.last_receipt {
+            return Err("the receipt doesn't follow the last receipt this computer accepted".into());
+        }
+        if r.cumulative > self.authorized {
+            return Err(format!("the receipt's total {} is over the {} authorized", r.cumulative, self.authorized));
+        }
+        self.charged = r.cumulative;
+        self.last_receipt = r.digest;
+        self.stream_in = 0;
+        Ok(self.voucher(self.authorized, now_ms))
+    }
+}
+
+/// A key slot of a channel: the key, and when it stops paying, or 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeySlot {
+    pub key: PayKey,
+    pub remove_at: u64,
+}
+
+/// What the provider knows of a channel: from the chain's Channel record,
+/// or a stand-in until the chain carries channels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelView {
+    pub channel_id: B32,
+    pub provider: B32,
+    pub deposited: u128,
+    /// Paid out to the provider by claims so far.
+    pub paid: u128,
+    pub keys: Vec<KeySlot>,
+    pub open: bool,
+    /// The channel stops serving at this time, Unix milliseconds.
+    pub expires_at: u64,
+    /// Keys the payer revoked everywhere, with when they stop paying.
+    pub revoked: Vec<(PayKey, u64)>,
+}
+
+impl ChannelView {
+    /// The slot of a key that pays at `now_ms` and signed `sig` over `digest`.
+    fn signer(&self, digest: &B32, sig: &[u8], now_ms: u64) -> Option<usize> {
+        self.keys.iter().position(|s| {
+            let live = s.remove_at == 0 || now_ms < s.remove_at;
+            let revoked = self.revoked.iter().any(|(k, at)| *k == s.key && now_ms >= *at);
+            live && !revoked && s.key.verifies(digest, sig)
+        })
+    }
+}
+
+/// The provider's side of one channel.
+pub struct ProviderMeter {
+    pub channel: ChannelView,
+    pub terms: Terms,
+    pub network_id: B32,
+    /// The highest voucher taken, which the provider claims.
+    best: Option<SignedVoucher>,
+    authorized: u128,
+    seq: u64,
+    charged: u128,
+    last_receipt: B32,
+}
+
+impl ProviderMeter {
+    /// A meter that starts from the channel's claims so far, and from the
+    /// last receipt the provider signed for it and that receipt's total.
+    pub fn new(channel: ChannelView, terms: Terms, network_id: B32, charged: u128, last_receipt: B32) -> ProviderMeter {
+        let charged = charged.max(channel.paid);
+        ProviderMeter { channel, terms, network_id, best: None, authorized: charged, seq: 0, charged, last_receipt }
+    }
+
+    pub fn authorized(&self) -> u128 {
+        self.authorized
+    }
+
+    pub fn charged(&self) -> u128 {
+        self.charged
+    }
+
+    /// The voucher to claim: the highest taken.
+    pub fn best(&self) -> Option<&SignedVoucher> {
+        self.best.as_ref()
+    }
+
+    /// Takes a voucher, as the chain's claim would check it, and more.
+    ///
+    /// # Errors
+    ///
+    /// Why it isn't taken. The voucher is ignored then; the stream goes on
+    /// within what the earlier vouchers authorized.
+    pub fn take(&mut self, v: &SignedVoucher, now_ms: u64) -> Result<(), String> {
+        let ch = &self.channel;
+        let x = &v.voucher;
+        if !ch.open || now_ms >= ch.expires_at {
+            return Err("the channel is closed or expired".into());
+        }
+        if x.channel_id != ch.channel_id || x.provider != ch.provider {
+            return Err("the voucher is for another channel or provider".into());
+        }
+        if ch.signer(&x.digest(&self.network_id), &v.sig, now_ms).is_none() {
+            return Err("no key of the channel that pays now signed the voucher".into());
+        }
+        if x.seq <= self.seq {
+            return Err(format!("the voucher's seq {} isn't past {}", x.seq, self.seq));
+        }
+        if x.cumulative > ch.deposited {
+            return Err(format!("the voucher authorizes {}, over the {} deposited", x.cumulative, ch.deposited));
+        }
+        if x.cumulative < self.authorized {
+            return Err(format!(
+                "the voucher authorizes {}, below the {} already taken",
+                x.cumulative, self.authorized
+            ));
+        }
+        if x.increase != x.cumulative - self.authorized {
+            return Err(format!(
+                "the voucher says it adds {}, and it adds {}",
+                x.increase,
+                x.cumulative - self.authorized
+            ));
+        }
+        if x.issued_at > now_ms.saturating_add(CLOCK_SKEW_MS) {
+            return Err("the voucher can't be claimed until later".into());
+        }
+        self.authorized = x.cumulative;
+        self.seq = x.seq;
+        // The chain pays by `cumulative` alone, and `seq` only rises, so
+        // among equal totals the newest is kept: it names the newest receipt.
+        if self.best.as_ref().is_none_or(|b| x.cumulative >= b.voucher.cumulative) {
+            self.best = Some(v.clone());
+        }
+        Ok(())
+    }
+
+    /// Whether the provider may send output up to `n_out` tokens of a
+    /// request of `n_in` input tokens: the charge stays within the newest
+    /// voucher.
+    pub fn may_send(&self, n_in: u64, n_out: u64) -> bool {
+        self.charged.saturating_add(self.terms.prices.charge(n_in, n_out)) <= self.authorized
+    }
+
+    /// The money fields of the request's receipt, and the channel's new
+    /// total. The provider signs the receipt, then calls
+    /// [`ProviderMeter::signed`] with its digest.
+    pub fn finish(&mut self, n_in: u64, n_out: u64) -> ReceiptMoney {
+        let charge = self.terms.prices.charge(n_in, n_out);
+        let cumulative = self.charged.saturating_add(charge);
+        ReceiptMoney {
+            digest: [0; 32],
+            channel_id: self.channel.channel_id,
+            prev_receipt: self.last_receipt,
+            prices: self.terms.prices,
+            n_in,
+            n_out,
+            charge,
+            cumulative,
+        }
+    }
+
+    /// Records the receipt signed with `money`, whose digest is `digest`.
+    pub fn signed(&mut self, money: &ReceiptMoney, digest: B32) {
+        self.charged = money.cumulative;
+        self.last_receipt = digest;
+    }
+}

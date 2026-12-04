@@ -1,0 +1,62 @@
+# What pins/ipfs.tsv lacks for sam2.1-hiera-tiny: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "sam2.1-hiera-tiny"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["image", "video"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/sam2.1-hiera-tiny"
+revision = "de431c4043854a71d8101e17995dfe596bf101a5"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "e8fa1e6d6d31299bba32d2f5759c2d156c8a6bd1"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "8499e53cb79bf1786a890021550e6994b9808f39"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "7556f607c3581a19f545de09d8b3fc98502b9f36"
+
+[[file]]
+path = "sam2.1_hiera_t.yaml"
+role = "config"
+git_sha1 = "983c2ea031b7a17db439fe89fa8b7bd426ecd9bb"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "aceb9b5b612e726cea11ae4db21c0964629aac3a"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "12b65bdbc03bb143004d17be09037c39c19d6c5e"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

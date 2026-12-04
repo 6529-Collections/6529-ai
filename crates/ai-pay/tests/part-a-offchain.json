@@ -1,0 +1,82 @@
+{
+ "domain": {
+  "name": "6529 AI",
+  "registryDomain": "H(\"6529.RegistryDomain.v1\", keccak256(\"6529-ai\"))",
+  "salt": "0x01f526c73688025024ae60ff78aaf44cb0b2a5e53dac8176aff293f02c3f3004",
+  "separator": "0x19415e644af0cf78d45472e8576773e374c10f390a7462d0566b267e50715eb9",
+  "version": "1"
+ },
+ "messages": [
+  {
+   "digest": "0xcc5a2e99b846eb4efbfe29ffc654d56420507f4a356a39b5cc4a12e2fd702349",
+   "name": "AiVoucher by an Ed25519 voucher key",
+   "signature": "0x58f6abd9af918be2172eac469271c4794961fcc70e5bb56973be88ba3b7531a040d9e56d2705cf000588470f29834baf3cf3055060c5b5ec08c8ebab576fd301",
+   "type": "AiVoucher",
+   "value": {
+    "channelId": "0x6c5cce5680cb9ad20093368a85bdc14ede33885c0cbe6dbb4631d2ce45c3e3fd",
+    "cumulative": 1000000000000000000,
+    "increase": 250000000000000000,
+    "issuedAt": 1800552690000,
+    "issuedAtSeconds": 1800552690,
+    "lastReceipt": "0x18b13aa05afbb438d54c8051d3f754ebddcc30bcf2ca4ed9a5b8adbab7fd282e",
+    "networkId": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+    "provider": "0x000000000000000000000000cd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+    "seq": 1
+   }
+  },
+  {
+   "digest": "0xcc5a2e99b846eb4efbfe29ffc654d56420507f4a356a39b5cc4a12e2fd702349",
+   "name": "AiVoucher by a secp256k1 voucher key",
+   "signature": "0x1e9799ea91189aaaaf0ad738044245eef108fe70f64f0cda9af612036495eba14d0812501e764d71e3ca76acfe19e7d1d1f13b264454ed498a351d0f3d2095e21b",
+   "type": "AiVoucher",
+   "value": {
+    "channelId": "0x6c5cce5680cb9ad20093368a85bdc14ede33885c0cbe6dbb4631d2ce45c3e3fd",
+    "cumulative": 1000000000000000000,
+    "increase": 250000000000000000,
+    "issuedAt": 1800552690000,
+    "issuedAtSeconds": 1800552690,
+    "lastReceipt": "0x18b13aa05afbb438d54c8051d3f754ebddcc30bcf2ca4ed9a5b8adbab7fd282e",
+    "networkId": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+    "provider": "0x000000000000000000000000cd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+    "seq": 1
+   }
+  },
+  {
+   "digest": "0xefc43be84a44418d2bfea6f118f646d3cc20298b5ee7e8daefbdbc2ebfc91ee8",
+   "name": "AiChannelClose signed by a voucher key and by the provider's wallet",
+   "provider": "0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+   "providerSignature": "0xc6149e440f6fa2cda6fb2e4db367c912d8791c7809f55a1eb0b13a448ddf05c544f739e0499a641bf373c46497513ceffda681e9f06771d8025b93dd1a3292b51b",
+   "signature": "0x4810871665e3847d36c47d530735d62656353c04d802ee1870aedad352d28cce35e9e22b8f68819a5aeafccae82205a71ee4aff2a35b101892b601c1d027ea0e",
+   "type": "AiChannelClose",
+   "value": {
+    "channelId": "0x6c5cce5680cb9ad20093368a85bdc14ede33885c0cbe6dbb4631d2ce45c3e3fd",
+    "finalPaid": 500000000000000000,
+    "networkId": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+    "provider": "0x000000000000000000000000cd2a3d9f938e13cd947ec05abc7fe734df8dd826",
+    "validUntil": 1800556290000,
+    "validUntilSeconds": 1800556290
+   }
+  }
+ ],
+ "networkId": "0x53929f81f84ac199d1155e0cff0ae25cc43ca45d7434abdabf675c583f1c02b5",
+ "secpVoucherKey": {
+  "address": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+  "role": "a secp256k1 voucher key, never a signer of transactions",
+  "secretFrom": "Anvil's default account 2",
+  "word": "0x0000000000000000000000003c44cdddb6a900fa2b585dd299e03d12fa4293bc"
+ },
+ "source": "docs/chain-transactions-a-vectors.json on the chain-tx-a branch at 61ace4a: its AiVoucher and AiChannelClose messages, the domain and the type hashes",
+ "typeHashes": {
+  "AiChannelClose": "0x86ced52a72f0de3fad7499b75a732e0273df049c38c9fb932072e8d216b6adc2",
+  "AiVoucher": "0x3d88ca245eae5387289320548bcc2db59bac456760a5207628a486e911bc8b35"
+ },
+ "types": {
+  "AiChannelClose": "AiChannelClose(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 finalPaid,uint64 validUntil,uint64 validUntilSeconds)",
+  "AiVoucher": "AiVoucher(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 cumulative,uint128 increase,uint64 seq,bytes32 lastReceipt,uint64 issuedAt,uint64 issuedAtSeconds)"
+ },
+ "voucherKey1": {
+  "label": "6529 AI test voucher key 1",
+  "publicKey": "0x0dcb6b40f441c9071414f631d9596221d13710f8fd6af90bc258d52fb5eebdcd",
+  "seedFrom": "keccak256(label)"
+ }
+}

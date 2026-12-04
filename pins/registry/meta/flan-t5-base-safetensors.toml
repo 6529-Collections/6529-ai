@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for flan-t5-base-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "flan-t5-base"
+publisher = "Google"
+folder = "flan-t5-base"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/flan-t5-base"
+revision = "7bcac572ce56db69c1ea7c8af255c5d7c9672fc2"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "d41e16cd4cd58621695da4f94132f516d07251af"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "d52815623b46b7db1c4b957b5a83a8ad30b0146a"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+
+[[file]]
+path = "spiece.model"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "fc669fbad1a6a82119ca3e1fa75db33ee22ca47d"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "e3685b0cb5c8909cf3e7d72ffc16ca94c861bdfb"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "0926373f7a2843e99ce6a2d19f3aa834ebf1f944"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

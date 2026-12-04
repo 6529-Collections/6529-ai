@@ -1,0 +1,90 @@
+# What pins/ipfs.tsv lacks for all-minilm-l6-v2-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "all-MiniLM-L6-v2"
+folder = "all-minilm-l6-v2"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/all-MiniLM-L6-v2"
+revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "d1514c3162bbe87b343f565fadc62e6c06f04f03"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "fd1b291129c607e5d49799f87cb219b27f98acdf"
+
+[[file]]
+path = "data_config.json"
+role = "config"
+git_sha1 = "2e85f0eac205cf444bdf97ede4935603ca6a0416"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "59d594003bf59880a884c574bf88ef7555bb0202"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "cb202bfe2e3c98645018a6d12f182a434c9d3e02"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nreimers/MiniLM-L6-H384-uncased"
+source_revision = "3276f0fac9d818781d7a1327b3ff818fc4e643c0"
+git_sha1 = "c5debeda4750d0a0f6e377c734d9c564b841d919"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

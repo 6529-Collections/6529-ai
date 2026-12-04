@@ -1,0 +1,42 @@
+# What pins/ipfs.tsv lacks for olmo-2-1b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "OLMo-2-0425-1B-Instruct"
+publisher = "Ai2"
+cid_profile = 2
+architecture = "olmo2"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "allenai/OLMo-2-0425-1B-Instruct-GGUF"
+revision = "62f8c199538474c3e33ed5d7e0580abd66686a27"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "OLMo-2-0425-1B-Instruct-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "allenai/OLMo-2-0425-1B-Instruct"
+source_revision = "48d788eca847d4d7548f375ad03d3c9312f6139e"
+git_sha1 = "80ab37293236987d7106c848f690542e99a83d9e"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

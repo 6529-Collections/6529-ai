@@ -1,0 +1,73 @@
+# What pins/ipfs.tsv lacks for unlimited-ocr-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Unlimited-OCR"
+publisher = "Baidu"
+folder = "unlimited-ocr"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "baidu/Unlimited-OCR"
+revision = "8249d20b2822a7d8a4c22c8d8c9069b5ac36bda3"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "412a934a31556c28a1f4731a3f6e733826ea24e6"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "3236e9b6b072280d9d5f90599ccd5d26e8f9691f"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "a699f13c50d79ec59ea9bf6ade351661ed1b8d8a"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "d43392a3a30215cea81f106e759f2342810554c6"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "d59d312be868edc63b195e19e256c730dba685ad"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "c93a1c4d2ecf31bb5a9ec39eb73dfbf915aaf77e"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "ba9d4175d69cde58ad9f68a76a4758df091eaffa"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "3a9f5919ec2bd5cd517befd1c58de67ca204d3a7"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "890d455ae73d1d930eee703ce1e5478783ec9154"

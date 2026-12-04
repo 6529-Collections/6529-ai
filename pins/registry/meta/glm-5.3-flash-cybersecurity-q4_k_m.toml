@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for glm-5.3-flash-cybersecurity-q4_k_m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: dealignai/GLM-5.3-Flash-CYBERSECURITY-W4A16 is
+# zai-org/GLM-5.3-Flash changed so that it answers requests the original
+# refuses, in 4-bit weights. The GGUF file is that model converted by
+# SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF. The folder holds no license text.
+
+name = "GLM-5.3-Flash-CYBERSECURITY"
+folder = "glm-5.3-flash-cybersecurity"
+cid_profile = 2
+architecture = "glm5-next"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF"
+revision = "e8b51a5b8a4519cf12a54b4982fe9c791920cf28"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "gguf__GLM-5.3-Flash-CYBER-Q4_K_M-MTP.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "GLM-5.3-Flash-CYBER-Q4_K_M-MTP.gguf"
+
+[[file]]
+path = "gguf__README.md"
+role = "model-card"
+source_path = "README.md"
+git_sha1 = "b5417585dacd199bfbcb994a04ff9da2f32256b4"

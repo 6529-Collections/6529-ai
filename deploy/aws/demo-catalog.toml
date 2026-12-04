@@ -1,0 +1,219 @@
+# The demo's models, for 6529-ai's catalog. Each file is pinned by URL,
+# size and SHA-256, the same pins as demo-models.tsv; a unit test in
+# ai-models checks that the two agree.
+#
+# Roles tell the engine adapter which flag gets which file:
+#   llama.cpp: "model" (the first shard, passed with -m), "shard" (the rest,
+#     found by llama.cpp next to the first), "vision" (--mmproj).
+#   whisper.cpp: "model".
+#   stable-diffusion.cpp: the flag's name, such as "diffusion-model", "llm",
+#     "vae" (--diffusion-model, --llm, --vae).
+# `args` holds flags that belong to the model, not to the machine; GPUs,
+# context size and slots are in the service config.
+
+[[model]]
+id = "deepseek-v4.1-flash"
+engine = "llama-cpp"
+modality = "chat"
+license = "MIT"
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf"
+role = "model"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00009.gguf"
+sha256 = "cc15d470afcb030558bbc4d8e2ccd840182e2e95de1a95198138efe63a5fd99f"
+bytes = 5780589
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00009.gguf"
+sha256 = "17df217d8fc26a39f21ea40805dc6ab788c7ce8623a59a95c431051df7eafc94"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00003-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00003-of-00009.gguf"
+sha256 = "0c8065f620a049cb437024c54ff12c314c94603a1cc683f5191be4689d6d6d3b"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00004-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00004-of-00009.gguf"
+sha256 = "3bd8b2ebf8f51d8708a73ae0895f8d4acc7e4c983ba4e89d038492b203cc89ac"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00005-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00005-of-00009.gguf"
+sha256 = "929054a6bbf3701765779b58c37988b6c6284a3b8413901858b59c0e95f37cc3"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00006-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00006-of-00009.gguf"
+sha256 = "49d3de04bd6a09de786c9ef7db900eae02ee9fd391573f91a923013d7d5b24d3"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00007-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00007-of-00009.gguf"
+sha256 = "f18feae5878dd680f1ea87ecd1d84f4fb098480298b25a3162dcbdab8dc2ca5b"
+bytes = 48129640000
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00008-of-00009.gguf"
+sha256 = "12df293355efbd104b088a77e13ee22410fb1ec3f7ab3863947f09896e64bec7"
+bytes = 202758032592
+
+[[model.file]]
+name = "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00009-of-00009.gguf"
+role = "shard"
+url = "https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1017-GGUF/resolve/2688c0c3c2c3b052ec4f6d10a8417b0ef7ee4eba/UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00009-of-00009.gguf"
+sha256 = "c21ad6105a780bc2f44eb7dd41f9b1a1efb4e8ec87618f60b733bc2652bd2ffe"
+bytes = 9165923392
+
+[[model]]
+id = "mimo-v2.6-flash"
+engine = "llama-cpp"
+modality = "chat"
+license = "MIT"
+
+[[model.file]]
+name = "MiMo-V2.6-Flash-RL-MXFP4-00001-of-00002.gguf"
+role = "model"
+url = "https://huggingface.co/ggml-org/MiMo-V2.6-Flash-RL-GGUF/resolve/de3ce28cec5779ac9195eace412c049bf4d781cd/MiMo-V2.6-Flash-RL-MXFP4-00001-of-00002.gguf"
+sha256 = "bfe6e56f0d5db768371a6f5133cadf480a7f45194ba5c2b7a6aa6f21e4813f5a"
+bytes = 5948736
+
+[[model.file]]
+name = "MiMo-V2.6-Flash-RL-MXFP4-00002-of-00002.gguf"
+role = "shard"
+url = "https://huggingface.co/ggml-org/MiMo-V2.6-Flash-RL-GGUF/resolve/de3ce28cec5779ac9195eace412c049bf4d781cd/MiMo-V2.6-Flash-RL-MXFP4-00002-of-00002.gguf"
+sha256 = "10b74ff85577de18b336718c19905a50bcbccfee9cae7b9edd446667084f623c"
+bytes = 167363516512
+
+[[model]]
+id = "qwen3-coder-next"
+engine = "llama-cpp"
+modality = "chat"
+license = "Apache-2.0"
+capabilities = ["tools"]
+
+[[model.file]]
+name = "Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf"
+role = "model"
+url = "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/b82fb7382639d97b38fa7672e526c760c2fb358e/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00001-of-00004.gguf"
+sha256 = "6bcfc9f9c37901eeb92172e2ab871224dab36a453d263bcb2547f737409534da"
+bytes = 15524827040
+
+[[model.file]]
+name = "Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf"
+role = "shard"
+url = "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/b82fb7382639d97b38fa7672e526c760c2fb358e/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00002-of-00004.gguf"
+sha256 = "817def0691ee9d08bf3dc4444be7aed29c9e52091e8fa9d97901ce7e7f6f01d3"
+bytes = 14872168352
+
+[[model.file]]
+name = "Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf"
+role = "shard"
+url = "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/b82fb7382639d97b38fa7672e526c760c2fb358e/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00003-of-00004.gguf"
+sha256 = "23aa634d47dca9b4ca3ea249384e6f01951b24c83cdc076f37f6f43d6c99883f"
+bytes = 14503294496
+
+[[model.file]]
+name = "Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf"
+role = "shard"
+url = "https://huggingface.co/Qwen/Qwen3-Coder-Next-GGUF/resolve/b82fb7382639d97b38fa7672e526c760c2fb358e/Qwen3-Coder-Next-Q4_K_M/Qwen3-Coder-Next-Q4_K_M-00004-of-00004.gguf"
+sha256 = "249c768cc5f130dc731567d6edcbdacc48e14dec9e02c5dbe2b2185d2c5bdb2b"
+bytes = 3510702144
+
+[[model]]
+id = "qwen3.8-27b"
+engine = "llama-cpp"
+modality = "chat"
+license = "Apache-2.0"
+capabilities = ["tools"]
+
+[[model.file]]
+name = "Qwen3.8-27B-Q8_0.gguf"
+role = "model"
+url = "https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF/resolve/c1869413dece09109e55b7dcc2c77ef382b0d0bd/Qwen3.8-27B-Q8_0.gguf"
+sha256 = "6bc9e7220d8400574fd62df25f04a961cb5cbb0d766cf0118c21c36c0059c35a"
+bytes = 28595763840
+
+[[model.file]]
+name = "mmproj-Qwen3.8-27B-BF16.gguf"
+role = "vision"
+url = "https://huggingface.co/ggml-org/Qwen3.8-27B-GGUF/resolve/c1869413dece09109e55b7dcc2c77ef382b0d0bd/mmproj-Qwen3.8-27B-BF16.gguf"
+sha256 = "de2a49866988ea272c43dc2a43ee2662c25725a717ca5b9059ea420a97f53fe8"
+bytes = 931145888
+
+[[model]]
+id = "z-image-turbo"
+engine = "stable-diffusion-cpp"
+modality = "image"
+license = "Apache-2.0"
+# Z-Image Turbo is distilled for 9 steps without guidance.
+args = ["--steps", "9", "--cfg-scale", "1.0", "-W", "1024", "-H", "1024"]
+
+[[model.file]]
+name = "z_image_turbo_bf16.safetensors"
+role = "diffusion-model"
+url = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/diffusion_models/z_image_turbo_bf16.safetensors"
+sha256 = "2407613050b809ffdff18a4ac99af83ea6b95443ecebdf80e064a79c825574a6"
+bytes = 12309866400
+
+[[model.file]]
+name = "qwen_3_4b.safetensors"
+role = "llm"
+url = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors"
+sha256 = "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"
+bytes = 8044982048
+
+[[model.file]]
+name = "ae.safetensors"
+role = "vae"
+url = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/vae/ae.safetensors"
+sha256 = "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+bytes = 335304388
+
+[[model]]
+id = "whisper-large-v3-turbo"
+engine = "whisper-cpp"
+modality = "speech-to-text"
+license = "MIT"
+
+[[model.file]]
+name = "ggml-large-v3-turbo-q5_0.bin"
+role = "model"
+url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+sha256 = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+bytes = 574041195
+
+# Closed models, passed through to their providers' OpenAI-compatible APIs.
+# The key is read from the named environment variable or file when the
+# service starts; it never goes in this file. Uncomment one, set its model
+# name, and list it under [[serve]] in the config.
+#
+# [[model]]
+# id = "openai-chat"
+# engine = "upstream"
+# modality = "chat"
+# license = "LicenseRef-OpenAI-Terms"
+# [model.upstream]
+# base_url = "https://api.openai.com/v1"
+# model = "the model's name at OpenAI"
+# key_env = "OPENAI_API_KEY"
+#
+# Others work the same way with their own base_url:
+#   Google:    https://generativelanguage.googleapis.com/v1beta/openai
+#   Anthropic: https://api.anthropic.com/v1
+#   Mistral:   https://api.mistral.ai/v1

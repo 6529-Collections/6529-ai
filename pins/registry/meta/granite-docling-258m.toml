@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for granite-docling-258m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "granite-docling-258M"
+cid_profile = 2
+architecture = "llama"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/granite-docling-258M-GGUF"
+revision = "684c1800c5fbd614e29b4d1a82177e6c122af1f3"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "granite-docling-258M-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-granite-docling-258M-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "ibm-granite/granite-docling-258M"
+source_revision = "982fe3b40f2fa73c365bdb1bcacf6c81b7184bfe"
+git_sha1 = "9ca91f891770e0e507bee3f299c01a9d72ae1775"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

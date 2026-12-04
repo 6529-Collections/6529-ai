@@ -1,0 +1,555 @@
+# What pins/ipfs.tsv lacks for glm-5.3-flash-cybersecurity-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: dealignai/GLM-5.3-Flash-CYBERSECURITY-W4A16 is
+# zai-org/GLM-5.3-Flash changed so that it answers requests the original
+# refuses, in 4-bit weights. The GGUF file is that model converted by
+# SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF. The folder holds no license text.
+
+name = "GLM-5.3-Flash-CYBERSECURITY-W4A16"
+folder = "glm-5.3-flash-cybersecurity"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+quantization = "W4A16"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "dealignai/GLM-5.3-Flash-CYBERSECURITY-W4A16"
+revision = "4c2ee763ff75f3ba50652ee0f024b0b630cd54a0"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model-00001-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00005-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00006-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00007-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00008-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00009-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00010-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00011-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00012-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00013-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00014-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00015-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00016-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00017-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00018-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00019-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00020-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00021-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00022-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00023-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00024-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00025-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00026-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00027-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00028-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00029-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00030-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00031-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00032-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00033-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00034-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00035-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00036-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00037-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00038-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00039-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00040-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00041-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00042-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00043-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00044-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00045-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00046-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00047-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00048-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00049-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00050-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00051-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00052-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00053-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00054-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00055-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00056-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00057-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00058-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00059-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00060-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00061-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00062-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00063-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00064-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00065-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00066-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00067-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00068-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00069-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00070-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00071-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00072-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00073-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00074-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00075-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00076-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00077-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00078-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00079-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00080-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00081-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00082-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00083-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00084-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00085-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00086-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00087-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00088-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00089-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00090-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00091-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00092-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00093-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00094-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00095-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00096-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00097-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00098-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00099-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00100-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00101-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00102-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00103-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00104-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00105-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00106-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00107-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00108-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00109-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00110-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00111-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00112-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00113-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00114-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00115-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00116-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00117-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00118-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00119-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00120-of-00120.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "22259a71e0033d8190f92056b280262db1201cb0"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "f1d80f8163acd99f36b89a7aacc3a46efd830b98"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "3ec2a058b2cdec556eca0f621e8c5164eec213c2"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "e375fa0a4e16660ce0e2026e39374d35dad4c079"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "5d5e1052d6e1c2bfd0eba7445391ba5579880174"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "827d23b0aff92b52bd892190b356e21ec5484eca"
+
+[[file]]
+path = "dealign_logo.png"
+role = "extra"
+git_sha1 = "a5b3546b4171e1608fc27435e7c4a5118ac29844"
+
+[[file]]
+path = "dealign_mascot.png"
+role = "extra"
+git_sha1 = "da3bf39ad48aeac6a18d0a6928ab0bb8da4d90e9"

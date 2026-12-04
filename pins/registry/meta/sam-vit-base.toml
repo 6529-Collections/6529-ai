@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for sam-vit-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "sam-vit-base"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/sam-vit-base"
+revision = "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "5880e4f874dbeb2a1921c9cf3bb44da529e46bf4"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "732fbaf0c512b97d8d9161f51bc157bfb2873d12"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "ce6b77852107f0c9c1052822057ca8c587b2e724"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

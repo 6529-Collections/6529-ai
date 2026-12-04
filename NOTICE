@@ -1,0 +1,93 @@
+6529 AI
+Copyright 2026 The 6529 AI Authors
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+The license grants no right to use 6529's names, logos or other marks,
+among them the 6529 glyph in crates/ai-web/static/assets/glyph-6529.svg
+that the page carries.
+
+This product includes the following material from another project, the
+6529 validator (github.com/6529-Collections/6529validator). Each changed
+copy of its code says so in its first comment, and the copied.tsv file
+named below records each file's source, commit, SHA-256 and changes.
+
+scripts/scrub_check.py and scripts/check_writing.py
+  Copyright 2026 The 6529validator Authors. Licensed under the Apache
+  License, Version 2.0. Modified by this project: the content check's lists
+  of accepted and pending findings, and the writing check's pages and
+  patterns, are this repository's own.
+
+The page's stylesheet, icons and glyph (crates/ai-web/static/assets/:
+app.css, icons.js, glyph-6529.svg), compiled into 6529-ai
+  Copyright 2026 The 6529validator Authors. Licensed under the Apache
+  License, Version 2.0. The glyph is unmodified. The stylesheet and the
+  icons are modified by this project in their comments only: the
+  validator's comments cite its own design records, and are removed.
+  crates/ai-web/copied.tsv records each file's source commit and SHA-256.
+  docs/ui-words.md is adapted from the validator's docs/ui-words.md.
+
+The page's signing flow (crates/ai-web/static/grant.js) and its tests
+(crates/ai-web/js-tests/grant.test.js), compiled into 6529-ai
+  Copyright 2026 The 6529validator Authors. Licensed under the Apache
+  License, Version 2.0. Modified by this project: the authorization's
+  domain, sentence and types, and the page's own drawing functions.
+  crates/ai-web/copied.tsv records each source and every change.
+  docs/install/link-account.md follows the validator's
+  docs/install/grant.md.
+
+The account's authorization and its hashing (crates/ai-keys), the page's
+sign-in (crates/ai-api/src/session.rs and login.rs), and the command
+line's open (crates/ai-cli/src/open.rs), compiled into 6529-ai and
+6529-ai-cli
+  Copyright 2026 The 6529validator Authors. Licensed under the Apache
+  License, Version 2.0. Modified by this project; crates/ai-keys/copied.tsv
+  records each file's source, commit, SHA-256 and changes.
+
+The network's gossip topics and message IDs (crates/ai-net/src/topics.rs),
+compiled into 6529-ai and 6529-ai-cli
+  Copyright 2026 The 6529validator Authors. Licensed under the Apache
+  License, Version 2.0. Modified by this project; crates/ai-net/copied.tsv
+  records the source, commit, SHA-256 and changes.
+
+This product also includes these fonts, each under its own license:
+
+Montserrat (crates/ai-web/static/assets/fonts/Montserrat-Variable.woff2,
+compiled into 6529-ai)
+  Copyright 2011 The Montserrat Project Authors. Licensed under the SIL
+  Open Font License 1.1 (crates/ai-web/static/assets/fonts/OFL.txt).
+  Unmodified; the same file the 6529 validator's page carries.
+
+Source Code Pro (crates/ai-web/static/assets/fonts/SourceCodePro-Regular.woff2,
+compiled into 6529-ai)
+  Copyright 2010, 2012 Adobe Systems Incorporated, with Reserved Font Name
+  "Source". Licensed under the SIL Open Font License 1.1
+  (crates/ai-web/static/assets/fonts/SourceCodePro-OFL.txt). Unmodified.
+
+Rust crates from crates.io (compiled into 6529-ai, 6529-ai-cli and
+ai6529-init)
+  Each under its own license: Apache-2.0, MIT, BSD-3-Clause, BSL-1.0, ISC,
+  Unicode-3.0, Unlicense and Zlib (deny.toml lists every license allowed,
+  and cargo-deny checks Cargo.lock against it in CI). 6529 AI has no
+  release yet. A binary built from this repository and passed to others
+  must carry each crate's license text and any NOTICE file it has.
+
+The programs 6529 AI runs are separate works under their own licenses,
+built or installed from the releases pins/ records, and linked into
+nothing here:
+
+- llama.cpp, whisper.cpp and stable-diffusion.cpp (MIT), the engines;
+- Kubo (MIT and Apache-2.0), for the IPFS offer;
+- gVisor (Apache-2.0) and Firecracker (Apache-2.0), for the VM and
+  hosting offers;
+- the Linux guest that VM sessions boot, which deploy/guest/build.sh
+  builds from pins/guest.tsv: a Linux kernel (GPL-2.0-only) and Debian
+  packages, each under its own license, which docs/guest-notices.md
+  lists. Neither the repository nor any 6529 AI package carries it. 6529
+  publishes it as a download of its own, with its source in the same
+  folder, and 6529 AI downloads it the first time sessions are turned on.
+  Whoever passes the guest to others takes on those licenses' terms, the
+  GPL's offer of source among them.
+
+The model files 6529 AI loads are separate works too, each under the
+license pins/models.tsv, the catalogs under deploy/ and the registry's
+manifests under pins/registry/ record.

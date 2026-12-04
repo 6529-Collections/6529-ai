@@ -1,0 +1,60 @@
+# What pins/ipfs.tsv lacks for t5-small-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "t5-small"
+publisher = "Google"
+folder = "t5-small"
+cid_profile = 2
+architecture = "t5"
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google-t5/t5-small"
+revision = "df1b051c49625cf57a3d0d8d3863ed4d13564fe4"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py t5-small --outtype f16 --outfile t5-small-F16.gguf"
+inputs = [
+  "530e25060e3a8d5f7b0fcf53bfea9f3601165161f3b1914676e98d97cf07bcf1",
+  "f5a1c7e2be8092018d8835128987edf0111637dd98e90599cc80310fef75d95a",
+  "bd944e5f1b3ad9b70dd9d00010a517059e19265671076b8b0a4a58d9491842bc",
+  "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86",
+  "d2acde0d8d71dd30a711834b07781b9c89feaac33fd332f60507699282740066",
+  "d1e7146101aa96282057f374aa9c3b260fba2109e5990edb1775d6efc70ffa3c",
+  "6559de584e57caf42cd2c77a23bb31d5bd28c5aa9995ee1d967b510acd88d410",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__t5-small-F16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "ec7fe4d8539a6aa166b27598bd402329eedc4305"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

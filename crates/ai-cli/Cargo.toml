@@ -1,0 +1,56 @@
+[package]
+name = "ai-cli"
+description = "The 6529 AI command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "6529-ai-cli"
+path = "src/main.rs"
+
+[dependencies]
+ai-api = { path = "../ai-api" }
+# Keys and signing: `account link-test-wallet` with the test-wallet feature.
+ai-keys = { path = "../ai-keys" }
+# `mcp`, the stdio bridge to the service's /mcp.
+ai-mcp = { path = "../ai-mcp" }
+# `registry build` uses the code the service reads the registry with.
+ai-models = { path = "../ai-models" }
+ai-probe = { path = "../ai-probe" }
+# The release list and its check, the updater's records and words
+# (docs/updates.md).
+ai-releases = { path = "../ai-releases" }
+ai-store = { path = "../ai-store" }
+ai-types.workspace = true
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls-manual-roots"] }
+serde.workspace = true
+serde_json.workspace = true
+# The SHA-256 of the updater's copy of a package.
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["io-std", "io-util", "macros", "rt", "time"] }
+# The config's [update], which the updater reads.
+toml = "=1.2.1"
+
+# The updater opens what the service wrote without following a link, and
+# trades the Mac app for the new one in one step (renameatx_np).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process", "system"] }
+
+[features]
+# `account link-test-wallet`, which signs a throwaway test account's
+# authorization with a wallet secret kept in a file. The AWS test machines
+# build it; release packages never do, so no user is asked to put a real
+# wallet's secret in a file.
+test-wallet = []
+# Trusts the end to end tests' release-list key (ai-releases).
+test-feed = ["ai-releases/test-feed"]
+
+[dev-dependencies]
+# The account test runs the API with no engines.
+ai-engines = { path = "../ai-engines" }

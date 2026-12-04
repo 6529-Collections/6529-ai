@@ -1,0 +1,70 @@
+# What pins/ipfs.tsv lacks for ovisocr2-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "OvisOCR2"
+folder = "ovisocr2"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ATH-MaaS/OvisOCR2"
+revision = "cbdede82e048659b83310476ff807da825f8fe78"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "715f0448b9d38103211f0ad88bbb4d6e4f4be8c9"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "a494e019ca1502219fd0128658b979e5f05ae8e8"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "fae3ce993e07c092ad024dde45e592379fde91bb"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "0ef09f214eaa6d9bca297988afc1454b5827b2c7"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"

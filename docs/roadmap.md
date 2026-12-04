@@ -1,0 +1,105 @@
+# Roadmap
+
+After `0.1.0-rc.7`, the app's next work is in how it serves models, runs
+sessions and gives models tools, as planned on 29 November 2026. None of
+it is built unless its entry says so. The network and the chain have
+their own plans in [specification.md](specification.md), which wins
+where the two disagree.
+
+## Serving models
+
+- More of pytorch models. Built: a catalog's image models that make
+  images from a seed, run in a gVisor session on the CPU
+  ([install/pytorch-models.md](install/pytorch-models.md)). The plan:
+  - a GPU for their sessions, now that a gVisor session can have one;
+  - the model kept loaded between requests: each request starts Python
+    and PyTorch in the session again, and one to a model of 3 small
+    layers took 2.7 seconds on AWS;
+  - models that take a prompt, and other outputs than images;
+  - registry models on `pytorch`, which the service still refuses;
+  - an image with PyTorch for VM sessions on a Mac, on Windows and in
+    Firecracker.
+- MLX on Macs. The registry and the catalog name the engine `mlx`, and
+  the service refuses to start it: "its engine, MLX, is not built". The
+  plan is to build it from a pinned source for Apple silicon, have the
+  fit check count its memory, and measure it beside llama.cpp with the
+  benchmark. MLX's server is Python, so the Mac package would need a
+  Python runtime or a different server.
+- A draft model for each large one. llama-server can run a small model
+  that proposes tokens for a large one to check (`--model-draft`). The
+  service passes none today. The plan is a draft model per model in the
+  config, counted by the fit check, kept only where the benchmark shows
+  more tokens per second.
+- Prompt reuse. llama-server can reuse the work of a prompt prefix it has
+  seen (`--cache-reuse`). The service doesn't turn it on today.
+- A smaller working memory. The fit check already reads `--cache-type-k`
+  and `--cache-type-v` from a model's arguments. The plan is defaults per
+  model where an 8-bit cache keeps answers the same in the tests, and
+  the number of parallel slots (`-np`) sized from the room the fit check
+  finds.
+- Output in a given shape. The service passes a chat request's body to
+  llama-server unchanged, so llama-server's own `response_format` and
+  `json_schema` handling applies. No test checks it for each model. The
+  plan is those tests, and a line for each model in
+  [models.md](models.md).
+- Tool calls for each model. Which models in the catalog call tools
+  correctly through llama-server's chat templates is not tested. The plan
+  is a test per model and the result in [models.md](models.md).
+- `POST /v1/responses`, which the specification's endpoint table lists
+  as not built.
+- Images over the network. Chat sends images to a model with a vision
+  file on this computer. The plan is a test that a request with an image
+  reaches a provider's model on the network and back.
+- Speech from text. `pins/ipfs.tsv` holds a text-to-speech model's
+  files, and no route serves speech. The plan is `POST /v1/audio/speech`
+  with an engine that runs it.
+- Request rates per app key. An app key limits the models, days and web
+  origins it names, not how many requests it sends. The egress proxy
+  already limits requests per minute for its clients.
+
+## Sessions
+
+- Sleep and wake on a Mac, tested. `0.1.0-rc.7` shipped it untested, because the
+  test Mac's screen was locked. The test needs a logged-in session on a
+  Mac.
+- Firecracker on its own hardware. `0.1.0-rc.7` tested Firecracker only on an
+  instance with nested virtualization. The plan is the same tests on a
+  bare-metal instance.
+- Sleeping sessions that wake on another provider.
+  [sleeping-sessions.md](sleeping-sessions.md) describes it; `0.1.0-rc.7` built
+  only this computer's own sessions.
+- A session's image from a container image, named by its digest and
+  turned into gVisor's root folder or Firecracker's ext4 file, so agents
+  can start from images they already use.
+- Storage that outlives a hosting session, with a size limit and a price
+  in the hosting offer.
+- A GPU in a Firecracker session through VFIO. It takes a VFIO device in
+  Firecracker, which 1.18.0 lacks, an IOMMU, a whole GPU for each VM,
+  the NVIDIA driver in the guest, and KVM, which bare-metal GPU instances
+  have. gVisor sessions get GPUs through nvproxy.
+- Sessions for chats that run code, started before a chat asks.
+  Firecracker's warm pool keeps guests restored from a template paused,
+  but no session is made for a chat until it runs code.
+
+## Tools
+
+- A code interpreter. Run code already runs Python in a session for each
+  chat ([install/tools.md](install/tools.md)). The plan is files in and
+  out: a file the person attaches goes into `/workspace`, and files the
+  code writes come back as downloads, with images and tables shown in the
+  chat.
+- A browser tool: a headless browser inside a session, its traffic
+  through the tools' proxy and recorded there, so a model can read pages
+  that need scripts.
+- Agents that keep going: a work session that sleeps and wakes on a
+  schedule or an event, such as a new message, and keeps its checkpoints.
+- Rules for each app key's tools: which tools it can call, which need
+  approval on this computer each time, and a page listing each call from the
+  proxy's records.
+
+## Testing
+
+"Where `0.1.0-rc.7` ran" in
+[deploy/release/README.md](../deploy/release/README.md) says what `0.1.0-rc.7`'s
+tests ran on and what they didn't run. Each test that didn't run is a
+task for the next release.

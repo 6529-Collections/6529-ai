@@ -1,0 +1,61 @@
+# What pins/ipfs.tsv lacks for gte-reranker-modernbert-base-f16: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# 6529 made this entry's GGUF files from the safetensors files
+# beside them in the folder, with deploy/ipfs/convert/convert.py.
+# [conversion] names the inputs by SHA-256; each is a file of the folder.
+
+name = "gte-reranker-modernbert-base"
+publisher = "Alibaba"
+folder = "gte-reranker-modernbert-base"
+cid_profile = 2
+architecture = "modern-bert"
+inputs = ["text"]
+outputs = ["relevance-score"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Alibaba-NLP/gte-reranker-modernbert-base"
+revision = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
+
+[runtime]
+engine = "llama.cpp"
+
+[conversion]
+tool = "llama.cpp b12110 convert_hf_to_gguf.py"
+tool_commit = "cd959bae99ff4bed22bef2604f45241c09bbb8c8"
+command = "python convert_hf_to_gguf.py gte-reranker-modernbert-base --outtype f16 --outfile gte-reranker-modernbert-base-F16.gguf"
+inputs = [
+  "c9316ff715158502dad782f35454eee18de984160618dc30afe7508feb46b7ce",
+  "13c533d902d6a48fa97375c6856c3e60854f9228ea760e3fc18ebde057e0cf31",
+  "ea97ecdbcc73713039d8d64dbb05e3689495c96657fbd9a18f5bed381be81049",
+  "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd",
+  "626c86908d7c711f93b0feffd8657b782cc2727b391f9be190240e8cafb626d5",
+  "40539466fa1117be4693b8f1fdfdac81fac3c5db472ff57bc05d013d48eafa82",
+  "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+]
+
+[[file]]
+path = "gguf__gte-reranker-modernbert-base-F16.gguf"
+role = "weights"
+engine_role = "model"
+no_source = true
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "answerdotai/ModernBERT-base"
+source_revision = "8949b909ec900327062f0ebf497f51aef5e6f0c8"
+git_sha1 = "8b9d77d5a470f7ef31f7495da1593826849b6fd6"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

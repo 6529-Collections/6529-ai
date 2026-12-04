@@ -1,0 +1,85 @@
+# What pins/ipfs.tsv lacks for teleocr: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "TeleOCR"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "XingChen-AGI/TeleOCR"
+revision = "a32e21d4f766317a6f42f341be57d374362bf843"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "eed8528369335315ec11d8c9d18595397a1f92fd"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "5fdb82f3b3f12d83074ce7b45e330d8ee4efb7d7"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "7f3b746825e5eef53ed8ed57a91df9e86ee62c0a"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "61f537edd12465081e18147f52e1018b4b252dc7"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "482ced4679301bf287ebb310bdd1790eb4514232"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "40c4c3bf9593c5ca542bfff57a1b95f37f570e25"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "6c226632394ae7474b0d4b13e15793eac2e21ee9"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "f6d5c6bc54fbf5f19a1a79f628336876944380c6"

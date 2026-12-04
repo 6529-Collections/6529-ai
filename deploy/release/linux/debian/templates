@@ -1,0 +1,14 @@
+Template: 6529-ai/placement
+Type: select
+Choices: alone, validator
+Default: alone
+Description: Does a 6529 validator run on this computer too?
+ alone: no, 6529 AI runs alone on this computer.
+ .
+ validator: yes, 6529 AI runs beside a validator. 6529 AI then runs below
+ normal priority, so the validator's work goes first.
+ .
+ We recommend a separate computer for the validator. On one computer, a
+ flaw in an engine that an attacker exploits can reach the validator's
+ keys, and a busy model can slow the validator's votes. Others can also link
+ your validator to your 6529 AI by when the computer is on.

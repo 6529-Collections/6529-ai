@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for table-transformer-structure: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "table-transformer-structure-recognition"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["labels"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/table-transformer-structure-recognition"
+revision = "f4d4bdc85c3fe4b1fa49658882a5d38bbdd0f343"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "b784cf6d3759e23c6af6d5c52a9db9e34a7b5aaa"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "3cf68cfe0f9b5ef223c0e71613930b758ddaae4d"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "30ec75aed464edcc8d3ddfd4d1d2176302213452"

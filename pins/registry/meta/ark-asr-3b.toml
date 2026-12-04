@@ -1,0 +1,100 @@
+# What pins/ipfs.tsv lacks for ark-asr-3b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "ARK-ASR-3B"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Edge0/ARK-ASR-3B"
+revision = "1e28271b79edc97635783bea65abc89195a09ed3"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00002.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "12e2c1d11217a8f45f04d26d3bdae0c4c0800263"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "fb5c288436e6d869e62b31e47fd5f2d0c4133b90"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "35756d21442beba9a704e9836c0e033a2ac3dc53"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "10cae2ebf8b9ce46d9312105bf0a5d726f8ad9c4"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "03bace29ec85220b11e8924e0bebf798c0a488e1"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "264440c993c96e2b5a5ee378d8d712799b465fd6"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "d9e886cf6063030c56bdf1f022eab8c93e2e57ad"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "e3d1790c8aab2607a1e356457ae1aac9f22cff18"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "dd10683891c51ad8106ec44fc02b8427e9c96555"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "9c21b63a32e71247f35b950d1ab1b1dfa008d86d"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

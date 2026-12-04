@@ -1,0 +1,81 @@
+# What pins/ipfs.tsv lacks for lightonocr-3-4b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "LightOnOCR-3-4B"
+publisher = "LightOn"
+cid_profile = 2
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "lightonai/LightOnOCR-3-4B"
+revision = "b71010f095dc3735de7ee6b9969bff8f8f50b39a"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "1717ee7bae2615d301d79ab043bfdece2690f382"
+
+[[file]]
+path = "generation_config.json"
+role = "config"
+git_sha1 = "874bb40c8a36790d21635394ebcc2cfd06b12664"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+
+[[file]]
+path = "processor_config.json"
+role = "config"
+git_sha1 = "33818c7f9e991ad735fd240209f4fa73e6c28c50"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "a494e019ca1502219fd0128658b979e5f05ae8e8"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "a068e2468cff426a9b105006e74e044030a6faf4"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+
+[[file]]
+path = "chat_template.jinja"
+role = "chat-template"
+git_sha1 = "604313d96dfd6010febc856ca2322be030b6042a"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "2a63ebba5a67b40df72278190f2c4a465a1b3c93"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for devstral-small-2-24b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Devstral-Small-2-24B-Instruct-2512"
+cid_profile = 2
+architecture = "mistral3"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF"
+revision = "6e458b8add42681bfd023de5eab93637694aaf82"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "mistralai/Devstral-Small-2-24B-Instruct-2512"
+source_revision = "55c5b41e98c2dbd21b0c8afffc540dcfc9eb5128"
+git_sha1 = "f085320fc2a26603d401147ee2b5d35eea60d842"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

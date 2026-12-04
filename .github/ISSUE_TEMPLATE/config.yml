@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/6529-Collections/6529-ai/security/advisories/new
+    about: Report security issues privately, never in a public issue. GitHub's form opens on the public repository.
+  - name: Report a vulnerability by direct message
+    url: https://github.com/6529-Collections/6529-ai/blob/main/SECURITY.md#report-a-vulnerability
+    about: If the form does not open, send the report to the owner, @punk6529, by direct message on 6529.io. SECURITY.md explains what to include.
+  - name: Ask a question
+    url: https://github.com/6529-Collections/6529-ai/discussions
+    about: Questions about installing, running or building 6529 AI go to Discussions.

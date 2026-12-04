@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for hidream-o1-image: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "HiDream-O1-Image"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/HiDream-O1-Image"
+revision = "7b75f4cd7e757d55d9bd1d30fb40375fb446f38c"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "hidream_o1_image_bf16.safetensors"
+role = "weights"
+engine_role = "model"
+source_path = "checkpoints/hidream_o1_image_bf16.safetensors"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "HiDream-ai/HiDream-O1-Image"
+source_revision = "0b0901d99f200389e138c61946af1185f5f49a13"
+git_sha1 = "dcddf8f821c831c26846f380560acf20d35901f5"

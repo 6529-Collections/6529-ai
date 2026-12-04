@@ -1,0 +1,74 @@
+[package]
+name = "ai-net"
+description = "The 6529 AI network without the chain: a libp2p host, a list of providers whose documents and offers it fetches from each, inference streams, and the session, proof-of-holding and egress protocols between providers and requesters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Derives TypeScript declarations of the types the chat page reads. Only
+# ai-api's tests turn it on.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+# The account's authorization, the serving key, keccak256 and the tagged
+# hashes the network's signed objects use.
+ai-keys = { path = "../ai-keys" }
+# The proof of holding's challenge, answer and check, for /6529/ai/1/hold.
+ai-storage = { path = "../ai-storage" }
+cid = "=0.11.3"
+# The bytes of whole replies and uploads inside the JSON frames.
+base64 = "=0.22.1"
+futures = "=0.3.34"
+getrandom = "=0.4.3"
+# The version the 6529 validator's p2p crate pins: TCP with Noise and yamux,
+# QUIC, and the Tor transport in src/tor/ over Arti. No gossip, DNS, relay
+# or Kademlia.
+libp2p = { version = "=0.57.0", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
+# Tor: Arti 2.7.0, the version the 6529 validator's p2p crate pins, with its
+# features less bridges and pluggable transports. rustls, so no OpenSSL;
+# SQLite, Arti's directory cache, compiled in. The workspace patches
+# saturating-time under it for Windows (the workspace's Cargo.toml).
+arti-client = { version = "=0.47.0", default-features = false, features = ["tokio", "rustls", "static-sqlite", "compression", "onion-service-client", "onion-service-service", "vanguards"] }
+# Arti's TLS needs a process-level crypto provider, and can't pick one once
+# libp2p's QUIC turns on rustls' ring: src/tor/mod.rs installs aws-lc-rs,
+# Arti's recommendation, when none is set.
+rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
+safelog = "=0.10.0"
+# What arti-client doesn't re-export: the cells an onion service answers a
+# stream with, its incoming stream requests, its introduction rate limit and
+# status, the runtime, and the full vanguard mode.
+tor-cell = "=0.47.0"
+tor-config = "=0.47.0"
+tor-guardmgr = { version = "=0.47.0", default-features = false, features = ["vanguards"] }
+# An onion address's checksum, for the address in a provider document.
+tor-hscrypto = "=0.47.0"
+tor-hsservice = "=0.47.0"
+tor-proto = "=0.47.0"
+tor-rtcompat = { version = "=0.47.0", default-features = false, features = ["rustls", "tokio"] }
+# Raw streams for the quote, docs and inference protocols, whose frames
+# this crate reads and writes itself.
+libp2p-stream = "=0.5.0-alpha"
+log = "=0.4.35"
+serde.workspace = true
+serde_json.workspace = true
+# io-util and net: a session's port and the egress tunnel copy bytes between
+# a stream and a TCP connection.
+# A transcription's audio is named by its SHA-256 in the request. Tests also
+# check the copies' SHA-256 against copied.tsv with it.
+sha2 = "=0.10.9"
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+# tests/platform.rs checks that the workspace's patch of it is in effect.
+saturating-time = "=0.5.0"
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+# tests/tor.rs prints this crate's log and Arti's onion-service events, as
+# the validator's Tor tests do with the same version.
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std", "tracing-log"] }

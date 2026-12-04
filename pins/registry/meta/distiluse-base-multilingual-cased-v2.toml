@@ -1,0 +1,93 @@
+# What pins/ipfs.tsv lacks for distiluse-base-multilingual-cased-v2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "distiluse-base-multilingual-cased-v2"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/distiluse-base-multilingual-cased-v2"
+revision = "bfe45d0732ca50787611c0fe107ba278c7f3f889"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "2_Dense__model.safetensors"
+role = "weights"
+source_path = "2_Dense/model.safetensors"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "4e09f293dfe90bba49f87cfe7996271f07be2666"
+
+[[file]]
+path = "2_Dense__config.json"
+role = "config"
+source_path = "2_Dense/config.json"
+git_sha1 = "3ddff63d7ba894f11d15a4ab05ca87c3e19a4d87"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "b532e44581e774e49998eb27cdec9fdb3e0d4052"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "b974b349cb2d419ada11181750a733ff82f291ad"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "8885f9a958fdc9be2d592c125ff53438ec8b04d8"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "5fd10429389515d3e5cccdeda08cae5fea1ae82e"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "e7b0375001f109a6b8873d756ad4f7bbb15fbaa5"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "f930bdc88c40a163884a6264ebd3bd10688ae1af"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "8e1128bcfb0b481f177c46ad94ecf9ea081bdb3c"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "e837bab60a5d204e29622d127c2dafe508aa0731"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "9ce50b7914889d37780bd86af700aa7f4c0c8c91"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

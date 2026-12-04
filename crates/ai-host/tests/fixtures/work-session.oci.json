@@ -1,0 +1,185 @@
+{
+  "hostname": "work-1",
+  "linux": {
+    "cgroupsPath": "/ai6529/work-1",
+    "maskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/sys/firmware"
+    ],
+    "namespaces": [
+      {
+        "type": "pid"
+      },
+      {
+        "type": "ipc"
+      },
+      {
+        "type": "uts"
+      },
+      {
+        "type": "mount"
+      },
+      {
+        "path": "/run/netns/ai6529-3",
+        "type": "network"
+      }
+    ],
+    "readonlyPaths": [
+      "/proc/bus",
+      "/proc/fs",
+      "/proc/irq",
+      "/proc/sys",
+      "/proc/sysrq-trigger"
+    ],
+    "resources": {
+      "cpu": {
+        "period": 100000,
+        "quota": 150000
+      },
+      "memory": {
+        "limit": 4294967296,
+        "swap": 4294967296
+      },
+      "pids": {
+        "limit": 512
+      }
+    }
+  },
+  "mounts": [
+    {
+      "destination": "/proc",
+      "source": "proc",
+      "type": "proc"
+    },
+    {
+      "destination": "/dev",
+      "options": [
+        "nosuid",
+        "strictatime",
+        "mode=755",
+        "size=65536k"
+      ],
+      "source": "tmpfs",
+      "type": "tmpfs"
+    },
+    {
+      "destination": "/dev/pts",
+      "options": [
+        "nosuid",
+        "noexec",
+        "newinstance",
+        "ptmxmode=0666",
+        "mode=0620"
+      ],
+      "source": "devpts",
+      "type": "devpts"
+    },
+    {
+      "destination": "/dev/shm",
+      "options": [
+        "nosuid",
+        "noexec",
+        "nodev",
+        "mode=1777",
+        "size=65536k"
+      ],
+      "source": "shm",
+      "type": "tmpfs"
+    },
+    {
+      "destination": "/sys",
+      "options": [
+        "nosuid",
+        "noexec",
+        "nodev",
+        "ro"
+      ],
+      "source": "sysfs",
+      "type": "sysfs"
+    },
+    {
+      "destination": "/tmp",
+      "options": [
+        "nosuid",
+        "nodev",
+        "mode=1777"
+      ],
+      "source": "tmpfs",
+      "type": "tmpfs"
+    },
+    {
+      "destination": "/workspace",
+      "options": [
+        "rbind",
+        "rw",
+        "nosuid",
+        "nodev"
+      ],
+      "source": "/var/lib/6529-ai/host/sessions/work-1/workspace",
+      "type": "bind"
+    }
+  ],
+  "ociVersion": "1.0.2",
+  "process": {
+    "args": [
+      "codex",
+      "exec",
+      "--full-auto",
+      "fix the failing test"
+    ],
+    "capabilities": {
+      "ambient": [
+        "CAP_NET_BIND_SERVICE"
+      ],
+      "bounding": [
+        "CAP_NET_BIND_SERVICE"
+      ],
+      "effective": [
+        "CAP_NET_BIND_SERVICE"
+      ],
+      "inheritable": [
+        "CAP_NET_BIND_SERVICE"
+      ],
+      "permitted": [
+        "CAP_NET_BIND_SERVICE"
+      ]
+    },
+    "cwd": "/workspace",
+    "env": [
+      "HOME=/workspace",
+      "HTTPS_PROXY=http://10.65.255.254:3128",
+      "HTTP_PROXY=http://10.65.255.254:3128",
+      "NO_PROXY=localhost,127.0.0.1,::1",
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "RUST_LOG=info",
+      "http_proxy=http://10.65.255.254:3128",
+      "https_proxy=http://10.65.255.254:3128",
+      "no_proxy=localhost,127.0.0.1,::1"
+    ],
+    "noNewPrivileges": true,
+    "rlimits": [
+      {
+        "hard": 65536,
+        "soft": 65536,
+        "type": "RLIMIT_NOFILE"
+      }
+    ],
+    "terminal": false,
+    "user": {
+      "gid": 1000,
+      "uid": 1000
+    }
+  },
+  "root": {
+    "path": "/var/lib/6529-ai/host/images/4f1c2ddc/rootfs",
+    "readonly": false
+  }
+}

@@ -1,0 +1,45 @@
+# What pins/ipfs.tsv lacks for glm-5.3-flash: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "GLM-5.3-Flash"
+cid_profile = 2
+architecture = "glm5-next"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/GLM-5.3-Flash-GGUF"
+revision = "93ae818df1f051c6ae901ca798baf5e13be654b3"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "GLM-5.3-Flash-Q4_K-00001-of-00002.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "GLM-5.3-Flash-Q4_K-00002-of-00002.gguf"
+role = "weights"
+engine_role = "shard"
+
+[[file]]
+path = "mmproj-GLM-5.3-Flash-Q8_0.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "zai-org/GLM-5.3-Flash-BF16"
+source_revision = "f9fed3bbc82291073373d67452e9f25317ef7577"
+git_sha1 = "986b06fb2916b3518b82c7dcc0870723b91f2f92"

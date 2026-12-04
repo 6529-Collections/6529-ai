@@ -1,0 +1,68 @@
+# What pins/ipfs.tsv lacks for magenta-realtime-2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "magenta-realtime-2"
+publisher = "Google"
+cid_profile = 2
+inputs = ["text", "audio"]
+outputs = ["audio"]
+format = "safetensors"
+
+[license]
+spdx = "CC-BY-4.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "google/magenta-realtime-2"
+revision = "010aa0dcb0dfd27b24f0ad07b4dad63e8f9521cc"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "checkpoints__mrt2_base.safetensors"
+role = "weights"
+source_path = "checkpoints/mrt2_base.safetensors"
+
+[[file]]
+path = "checkpoints__mrt2_small.safetensors"
+role = "weights"
+source_path = "checkpoints/mrt2_small.safetensors"
+
+[[file]]
+path = "models__mrt2_base__mrt2_base_state.safetensors"
+role = "weights"
+source_path = "models/mrt2_base/mrt2_base_state.safetensors"
+
+[[file]]
+path = "models__mrt2_small__mrt2_small_state.safetensors"
+role = "weights"
+source_path = "models/mrt2_small/mrt2_small_state.safetensors"
+
+[[file]]
+path = "resources__spectrostream__decoder.safetensors"
+role = "weights"
+source_path = "resources/spectrostream/decoder.safetensors"
+
+[[file]]
+path = "resources__spectrostream__encoder.safetensors"
+role = "weights"
+source_path = "resources/spectrostream/encoder.safetensors"
+
+[[file]]
+path = "resources__spectrostream__quantizer.safetensors"
+role = "weights"
+source_path = "resources/spectrostream/quantizer.safetensors"
+
+[[file]]
+path = "resources__musiccoca__spm.model"
+role = "tokenizer"
+source_path = "resources/musiccoca/spm.model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "61986b916214a1de2bcd3ca9aae08d6cbdd1cc9f"

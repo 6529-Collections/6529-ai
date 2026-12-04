@@ -1,0 +1,758 @@
+//! The updater's rules, with a stand-in system: each refusal, the gap, the
+//! watch, the probation, going back, and what was installed by hand.
+
+use std::cell::{Cell, RefCell};
+
+use ai_releases::feed::{Release, ReleaseFile};
+use ai_releases::records::{GapKind, ModelState};
+use ai_releases::SigFile;
+
+use super::*;
+
+const SECRET: [u8; 32] = [0x65; 32];
+
+fn test_keys() -> &'static [[u8; 65]] {
+    static K: std::sync::OnceLock<[[u8; 65]; 1]> = std::sync::OnceLock::new();
+    K.get_or_init(|| [ai_keys::ecdsa::public_key_of_secret(&SECRET).unwrap()])
+}
+
+const T0: u64 = 1_795_000_000 - 1_795_000_000 % 86_400 + 12 * 3600;
+
+struct Fake {
+    dir: PathBuf,
+    data: PathBuf,
+    installed: RefCell<Installed>,
+    check_fails: RefCell<Option<String>>,
+    stopped: Cell<bool>,
+    outcome: RefCell<RunEnd>,
+    back_outcome: RefCell<RunEnd>,
+    /// Versions that answer when they run.
+    healthy: RefCell<Vec<String>>,
+    gap: Cell<GapKind>,
+    models: RefCell<Vec<ModelState>>,
+    now: Cell<u64>,
+    mono: Cell<u64>,
+    lines: RefCell<Vec<String>>,
+    installs: Cell<u32>,
+    config: RefCell<String>,
+    file_n: Cell<u32>,
+    /// status.json as the release asked last read it.
+    status_seen: RefCell<Option<UpdaterStatus>>,
+    /// A `.deb` install of this flavor; the Windows installer when unset.
+    deb: Cell<Option<DebPackage>>,
+    /// The relations of the package's Depends that the system lacks, and
+    /// a check that can't run.
+    lacks: RefCell<Vec<String>>,
+    deps_fail: RefCell<Option<String>>,
+    /// Calls of `unmet`, with what they asked.
+    unmet_asked: RefCell<Vec<String>>,
+}
+
+impl Fake {
+    fn new(name: &str) -> Fake {
+        let base = std::env::temp_dir().join(format!("ai-updater-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        std::fs::create_dir_all(data.join("update").join("download")).unwrap();
+        Fake {
+            dir: base.join("updater"),
+            data,
+            installed: RefCell::new(Installed { version: "0.1.0-rc.3".into(), file_id: "f0".into() }),
+            check_fails: RefCell::new(None),
+            stopped: Cell::new(false),
+            outcome: RefCell::new(RunEnd::Done),
+            back_outcome: RefCell::new(RunEnd::Done),
+            healthy: RefCell::new(vec!["0.1.0-rc.3".into(), "0.1.0-rc.3.1".into()]),
+            gap: Cell::new(GapKind::Safe),
+            models: RefCell::new(vec![]),
+            now: Cell::new(T0),
+            mono: Cell::new(0),
+            lines: RefCell::new(vec![]),
+            installs: Cell::new(0),
+            config: RefCell::new("before".into()),
+            file_n: Cell::new(1),
+            status_seen: RefCell::new(None),
+            deb: Cell::new(None),
+            lacks: RefCell::new(vec![]),
+            deps_fail: RefCell::new(None),
+            unmet_asked: RefCell::new(vec![]),
+        }
+    }
+
+    fn set_installed(&self, v: &str) {
+        let n = self.file_n.get() + 1;
+        self.file_n.set(n);
+        *self.installed.borrow_mut() = Installed { version: v.into(), file_id: format!("f{n}") };
+    }
+
+    /// The service's list, signed with `secret`, and its download.
+    fn offer(&self, seq: u64, version: &str, body: &[u8], secret: &[u8; 32]) -> Feed {
+        let f = feed(seq, version, body, &self.now.get());
+        let json = f.canonical();
+        let sig = ai_keys::ecdsa::sign_prehash(secret, &ai_releases::digest(&json)).unwrap();
+        let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(secret).unwrap().to_string(), &sig).to_bytes();
+        std::fs::write(self.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+        let name = format!("6529-ai-{version}-windows-x64-setup.exe");
+        std::fs::write(self.data.join("update/download").join(&name), body).unwrap();
+        let ready = Ready {
+            format: 1,
+            version: version.into(),
+            name,
+            size: body.len() as u64,
+            sha256: ai_releases::sha256_hex(body),
+            now: false,
+            now_at: 0,
+        };
+        std::fs::write(self.data.join("update/ready.json"), serde_json::to_vec(&ready).unwrap()).unwrap();
+        // The way back, as the service downloads it.
+        std::fs::create_dir_all(self.data.join("update/way-back")).unwrap();
+        std::fs::write(self.data.join("update/way-back/6529-ai-0.1.0-rc.3-windows-x64-setup.exe"), b"rc3").unwrap();
+        f
+    }
+
+    /// A list whose releases each carry the four `.deb` flavors' files,
+    /// signed with the test key, and the service's download of `ready`'s
+    /// file of `version`, as if the service had picked that one.
+    fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) {
+        let body = |p: DebPackage, v: &str| format!("{} {} {v}", p.package(), p.arch()).into_bytes();
+        let rel = |v: &str| Release {
+            version: v.into(),
+            channel: "test".into(),
+            severity: None,
+            reason: None,
+            date: "2026-11-22".into(),
+            commit: "a".repeat(40),
+            software_id: format!("0x{}", ai_releases::sha256_hex(v.as_bytes())),
+            notes: "Notes.".into(),
+            notes_url: None,
+            files: DebPackage::ALL
+                .iter()
+                .map(|&p| {
+                    let b = body(p, v);
+                    ReleaseFile {
+                        name: records::file_name(Install::Deb, Some(p), v).unwrap(),
+                        size: b.len() as u64,
+                        sha256: ai_releases::sha256_hex(&b),
+                    }
+                })
+                .collect(),
+        };
+        let f = Feed {
+            format: 1,
+            sequence: seq,
+            published: ai_releases::time::format_utc(self.now.get() - 3600),
+            download_page: None,
+            min_supported: None,
+            deadline: None,
+            deadline_reason: None,
+            unsafe_versions: vec![],
+            releases: vec![rel(version), rel("0.1.0-rc.3")],
+        };
+        let json = f.canonical();
+        let sig = ai_keys::ecdsa::sign_prehash(&SECRET, &ai_releases::digest(&json)).unwrap();
+        let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(&SECRET).unwrap().to_string(), &sig).to_bytes();
+        std::fs::write(self.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+        let name = records::file_name(Install::Deb, Some(ready), version).unwrap();
+        let b = body(ready, version);
+        std::fs::write(self.data.join("update/download").join(&name), &b).unwrap();
+        let r = Ready {
+            format: 1,
+            version: version.into(),
+            name,
+            size: b.len() as u64,
+            sha256: ai_releases::sha256_hex(&b),
+            now: false,
+            now_at: 0,
+        };
+        std::fs::write(self.data.join("update/ready.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+    }
+
+    fn update_now(&self) {
+        let p = self.data.join("update/ready.json");
+        let mut r: Ready = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        r.now = true;
+        r.now_at = self.now.get();
+        std::fs::write(&p, serde_json::to_vec(&r).unwrap()).unwrap();
+    }
+
+    fn result(&self) -> Option<UpdaterResult> {
+        serde_json::from_slice(&std::fs::read(self.dir.join("shown/result.json")).ok()?).ok()
+    }
+
+    fn state(&self) -> State {
+        serde_json::from_slice(&std::fs::read(self.dir.join("state.json")).unwrap()).unwrap()
+    }
+}
+
+fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
+    let rel = |v: &str, files: Vec<ReleaseFile>| Release {
+        version: v.into(),
+        channel: "test".into(),
+        severity: None,
+        reason: None,
+        date: "2026-11-17".into(),
+        commit: "a".repeat(40),
+        software_id: format!("0x{}", ai_releases::sha256_hex(v.as_bytes())),
+        notes: "Notes.".into(),
+        notes_url: None,
+        files,
+    };
+    let file = |v: &str, b: &[u8]| ReleaseFile {
+        name: format!("6529-ai-{v}-windows-x64-setup.exe"),
+        size: b.len() as u64,
+        sha256: ai_releases::sha256_hex(b),
+    };
+    let mut releases = vec![];
+    if newest != "0.1.0-rc.3" {
+        releases.push(rel(newest, vec![file(newest, body)]));
+    }
+    releases.push(rel("0.1.0-rc.3", vec![file("0.1.0-rc.3", b"rc3")]));
+    Feed {
+        format: 1,
+        sequence: seq,
+        published: ai_releases::time::format_utc(*now - 3600),
+        download_page: None,
+        min_supported: None,
+        deadline: None,
+        deadline_reason: None,
+        unsafe_versions: vec![],
+        releases,
+    }
+}
+
+impl Sys for Fake {
+    fn keys(&self) -> &'static [[u8; 65]] {
+        test_keys()
+    }
+    fn install(&self) -> (Install, Option<DebPackage>) {
+        match self.deb.get() {
+            Some(p) => (Install::Deb, Some(p)),
+            None => (Install::Windows, None),
+        }
+    }
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+    fn config_switches(&self) -> (bool, bool) {
+        (true, true)
+    }
+    fn config_channel(&self) -> Option<String> {
+        None
+    }
+    fn installed(&self) -> Result<Installed, String> {
+        Ok(self.installed.borrow().clone())
+    }
+    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        fsx::read(&self.data, rel, max)
+    }
+    fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
+        fsx::copy(&self.data, rel, to, max)
+    }
+    fn system_check(&self, _file: &Path, _version: &str) -> Result<(), String> {
+        match self.check_fails.borrow().clone() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+    fn depends(&self, _file: &Path) -> Result<String, String> {
+        Ok(match self.deb.get() {
+            Some(_) => "libc6 (>= 2.34), debconf (>= 0.5) | debconf-2.0, passwd, acl".into(),
+            None => String::new(),
+        })
+    }
+    fn unmet(&self, depends: &str) -> Result<Vec<String>, String> {
+        self.unmet_asked.borrow_mut().push(depends.to_string());
+        if let Some(e) = self.deps_fail.borrow().clone() {
+            return Err(e);
+        }
+        let lacks = self.lacks.borrow();
+        Ok(depends.split(',').map(str::trim).filter(|g| lacks.iter().any(|l| l == g)).map(str::to_string).collect())
+    }
+    fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+    fn install_package(&self, _file: &Path, version: &str, _keep_stopped: bool) -> RunEnd {
+        self.installs.set(self.installs.get() + 1);
+        let o = self.outcome.borrow().clone();
+        if o == RunEnd::Done {
+            self.set_installed(version);
+            *self.config.borrow_mut() = "after".into();
+        }
+        o
+    }
+    fn go_back(&self, kept: Option<&Path>, version: &str, _keep_stopped: bool) -> RunEnd {
+        assert!(kept.is_some_and(|k| std::fs::read(k).unwrap() == b"rc3"), "the way back is the checked package");
+        let o = self.back_outcome.borrow().clone();
+        if o == RunEnd::Done {
+            self.set_installed(version);
+        }
+        o
+    }
+    fn ask(&self) -> Option<Gap> {
+        let v = self.installed.borrow().version.clone();
+        *self.status_seen.borrow_mut() =
+            std::fs::read(self.dir.join("shown/status.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        if self.stopped.get() || !self.healthy.borrow().contains(&v) {
+            return None;
+        }
+        Some(Gap {
+            version: v,
+            pid: 7,
+            gap: self.gap.get(),
+            why: None,
+            models: self.models.borrow().clone(),
+            now_unix: self.now.get(),
+            started_unix: 0,
+        })
+    }
+    fn keep_config(&self, to: &Path) -> Result<bool, String> {
+        std::fs::write(to, self.config.borrow().as_bytes()).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+    fn restore_config(&self, from: &Path) -> Result<(), String> {
+        *self.config.borrow_mut() = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn now(&self) -> u64 {
+        self.now.get()
+    }
+    fn mono(&self) -> u64 {
+        self.mono.get()
+    }
+    fn sleep(&self, secs: u64) {
+        self.mono.set(self.mono.get() + secs);
+        self.now.set(self.now.get() + secs);
+    }
+    fn boot_id(&self) -> String {
+        "boot".into()
+    }
+    fn log(&self, line: &str) {
+        self.lines.borrow_mut().push(line.to_string());
+    }
+}
+
+#[test]
+fn a_good_release_installs_is_watched_and_kept() {
+    let f = Fake::new("good");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let ran = run(&f).unwrap();
+    assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3.1");
+    let st = f.state();
+    assert_eq!((st.phase, st.from.as_str(), st.to.as_str()), (Phase::Probation, "0.1.0-rc.3", "0.1.0-rc.3.1"));
+    let r = f.result().unwrap();
+    assert_eq!((r.outcome, r.from.as_str(), r.list_sequence), (Outcome::Updated, "0.1.0-rc.3", 10));
+    // The status names the release in place as the run ended.
+    let status: UpdaterStatus =
+        serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+    assert_eq!(status.installed.as_deref(), Some("0.1.0-rc.3.1"));
+    // The way back was kept, checked.
+    assert!(f.dir.join("kept/way-back/6529-ai-0.1.0-rc.3-windows-x64-setup.exe").is_file());
+    // The next run is on probation, and nothing installs again.
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    assert_eq!(f.installs.get(), 1);
+    // A day on, the probation ends.
+    f.now.set(f.now.get() + 25 * 3600);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert_eq!(f.state().phase, Phase::Idle);
+}
+
+/// Each pair of an installed `.deb` flavor and a downloaded one: an install
+/// takes its own flavor's file from a list that carries all four, and no
+/// other: not the CPU package for the CUDA one, nor another architecture's.
+#[test]
+fn a_deb_install_takes_its_own_flavor_alone() {
+    for mine in DebPackage::ALL {
+        for offered in DebPackage::ALL {
+            let f =
+                Fake::new(&format!("deb-{}-{}-{}-{}", mine.package(), mine.arch(), offered.package(), offered.arch()));
+            f.deb.set(Some(mine));
+            f.offer_debs(10, "0.1.0-rc.3.1", offered);
+            let ran = run(&f).unwrap();
+            if offered == mine {
+                assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()), "{mine:?}");
+                assert_eq!(f.installs.get(), 1, "{mine:?}");
+                let kept = f
+                    .dir
+                    .join("kept/installed")
+                    .join(records::file_name(Install::Deb, Some(mine), "0.1.0-rc.3.1").unwrap());
+                assert!(kept.is_file(), "{mine:?} keeps its own package for the next way back");
+            } else {
+                assert!(
+                    matches!(&ran, Ran::Waiting(w) if w.contains("isn't the file the list names")),
+                    "{mine:?} took {offered:?}: {ran:?}"
+                );
+                assert_eq!(f.installs.get(), 0, "{mine:?} installed {offered:?}");
+            }
+            let _ = std::fs::remove_dir_all(f.dir.parent().unwrap());
+        }
+    }
+}
+
+/// A `.deb` that needs a package the system lacks: nothing installs, the
+/// running release stays, and the result says what to install. It isn't
+/// refused: once the package is there, the next run installs it.
+#[test]
+fn a_deb_that_needs_a_missing_package_waits_for_it() {
+    let f = Fake::new("deb-lacks");
+    let mine = DebPackage::ALL[0];
+    f.deb.set(Some(mine));
+    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    *f.lacks.borrow_mut() = vec!["acl".into(), "debconf (>= 0.5) | debconf-2.0".into()];
+    let line =
+        "0.1.0-rc.3.1 needs the packages debconf and acl: run sudo apt install debconf acl, then Update now. 6529 AI \
+                still runs 0.1.0-rc.3 until then.";
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, line.into()));
+    assert_eq!(f.installs.get(), 0);
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3");
+    let st = f.state();
+    assert_eq!((st.phase, st.refused.len(), st.tries), (Phase::Idle, 0, 0));
+    let r = f.result().unwrap();
+    assert_eq!((r.outcome, r.line.as_str(), r.from.as_str()), (Outcome::Failed, line, "0.1.0-rc.3"));
+    let status: UpdaterStatus =
+        serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+    assert_eq!((status.needs.as_deref(), status.refused), (Some(line), None));
+    assert_eq!(std::fs::read_dir(f.dir.join("work")).unwrap().count(), 0, "the copy is removed");
+
+    // The next runs ask about what it lacked alone, keep the result as it
+    // was, and install nothing, Update now or not.
+    f.sleep(900);
+    f.unmet_asked.borrow_mut().clear();
+    let at = r.at_unix;
+    assert_eq!(run(&f).unwrap(), Ran::Blocked(line.into()));
+    assert_eq!(*f.unmet_asked.borrow(), ["debconf (>= 0.5) | debconf-2.0, acl"]);
+    assert_eq!(f.result().unwrap().at_unix, at, "a closed notice stays closed");
+    f.update_now();
+    assert_eq!(run(&f).unwrap(), Ran::Blocked(line.into()));
+    assert_eq!(f.installs.get(), 0);
+
+    // One of the two added: the result names the other.
+    f.sleep(900);
+    *f.lacks.borrow_mut() = vec!["acl".into()];
+    let one = "0.1.0-rc.3.1 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs \
+               0.1.0-rc.3 until then.";
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, one.into()));
+
+    // Added: Update now installs it.
+    f.sleep(900);
+    f.lacks.borrow_mut().clear();
+    f.update_now();
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(f.installs.get(), 1);
+    assert_eq!(f.state().lacking, None);
+}
+
+/// A dependency check that can't run installs nothing, and refuses nothing.
+#[test]
+fn a_deb_whose_needs_cant_be_checked_waits() {
+    let f = Fake::new("deb-deps-fail");
+    let mine = DebPackage::ALL[0];
+    f.deb.set(Some(mine));
+    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    *f.deps_fail.borrow_mut() = Some("dpkg-query failed: the database is locked".into());
+    let ran = run(&f).unwrap();
+    assert!(matches!(&ran, Ran::Waiting(w) if w.contains("couldn't check what 0.1.0-rc.3.1 needs")), "{ran:?}");
+    assert_eq!((f.installs.get(), f.state().refused.len()), (0, 0));
+    *f.deps_fail.borrow_mut() = None;
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+}
+
+#[test]
+fn a_release_that_doesnt_answer_goes_back_and_isnt_tried_again() {
+    let f = Fake::new("back");
+    f.offer(10, "0.1.0-rc.3.2", b"rc32", &SECRET);
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.2");
+    let ran = run(&f).unwrap();
+    assert_eq!(
+        ran,
+        Ran::Result(
+            Outcome::RolledBack,
+            "0.1.0-rc.3.2 didn't run properly, so 6529 AI went back to 0.1.0-rc.3. Settings changed since 0.1.0-rc.3.2 was installed are back as they were."
+                .into()
+        )
+    );
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3");
+    assert_eq!(*f.config.borrow(), "before", "the config is put back");
+    // While the release before was watched, the status already named the
+    // refusal, so its service didn't fetch 0.1.0-rc.3.2 again.
+    let seen = f.status_seen.borrow().clone().unwrap();
+    assert_eq!(seen.to.as_deref(), Some("0.1.0-rc.3"));
+    assert_eq!(seen.refused.map(|r| (r.version, r.outcome)), Some(("0.1.0-rc.3.2".into(), Outcome::RolledBack)));
+    // As the run ends, the status is idle again, with the refusal.
+    let end: UpdaterStatus = serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+    assert_eq!((end.phase.as_str(), end.to), ("idle", None));
+    assert_eq!(end.refused.map(|r| r.version), Some("0.1.0-rc.3.2".into()));
+    // Not tried again while the list offers the same file.
+    let ran = run(&f).unwrap();
+    assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("6529 AI went back from 0.1.0-rc.3.2")), "{ran:?}");
+    assert_eq!(f.installs.get(), 1);
+    // A new file of the same release is tried.
+    f.offer(11, "0.1.0-rc.3.2", b"rc32 fixed", &SECRET);
+    f.healthy.borrow_mut().push("0.1.0-rc.3.2".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn each_check_refuses_what_fails_it() {
+    // A list signed by another key: nothing installs.
+    let f = Fake::new("key");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &[0x77; 32]);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("no release list that verifies")));
+    assert_eq!(f.installs.get(), 0);
+
+    // A bad signature: the list's bytes changed after signing.
+    let f = Fake::new("sig");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let p = f.data.join("update/releases.envelope");
+    let mut env = std::fs::read(&p).unwrap();
+    let i = env.windows(4).position(|w| w == b"Note").unwrap();
+    env[i] = b'n';
+    std::fs::write(&p, env).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("its signature is not 6529's")));
+    assert_eq!(f.installs.get(), 0);
+
+    // A wrong SHA-256: the download isn't the file the list names.
+    let f = Fake::new("sha");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    std::fs::write(f.data.join("update/download/6529-ai-0.1.0-rc.3.1-windows-x64-setup.exe"), b"RC31").unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("doesn't match the list's SHA-256")));
+    assert_eq!(f.installs.get(), 0);
+
+    // A file signed by someone else, or unsigned: the system's check.
+    let f = Fake::new("signer");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    *f.check_fails.borrow_mut() = Some("its signer is not 6529 Collection LLC".into());
+    let ran = run(&f).unwrap();
+    assert!(
+        matches!(&ran, Ran::Result(Outcome::Failed, l) if l.contains("its signer is not 6529 Collection LLC")),
+        "{ran:?}"
+    );
+    assert_eq!(f.installs.get(), 0);
+
+    // A lower sequence than the floor: the list kept stands.
+    let f = Fake::new("floor");
+    f.offer(10, "0.1.0-rc.3", b"", &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert_eq!(f.state().floor, 10);
+    f.offer(9, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing, "the older list's release isn't seen");
+    assert!(f.lines.borrow().iter().any(|l| l.contains("below the floor 10")));
+    assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn a_list_more_than_30_days_old_installs_nothing() {
+    let f = Fake::new("old");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.now.set(f.now.get() + 31 * 86_400);
+    assert_eq!(run(&f).unwrap(), Ran::Blocked(words::LIST_TOO_OLD.into()));
+}
+
+#[test]
+fn the_gap_decides_and_update_now_goes_at_once() {
+    let f = Fake::new("gap");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.gap.set(GapKind::Busy);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w == "It installs once 6529 AI is idle."));
+    f.gap.set(GapKind::Idle);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)), "a normal release waits for a safe gap");
+    // After 24 hours, an idle moment will do.
+    f.now.set(f.now.get() + 24 * 3600 + 60);
+    let f2 = Fake::new("gap-now");
+    f2.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f2.gap.set(GapKind::Busy);
+    f2.update_now();
+    assert!(matches!(run(&f2).unwrap(), Ran::Result(Outcome::Updated, _)), "Update now installs at once");
+    // The vote window: nothing but Update now.
+    let f3 = Fake::new("gap-vote");
+    f3.now.set(T0 - T0 % 86_400 + 23 * 3600 + 600);
+    f3.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f3).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    assert_eq!(f3.installs.get(), 0);
+}
+
+#[test]
+fn turning_automatic_updates_off_stops_it() {
+    let f = Fake::new("off");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn silence_on_probation_sends_it_back() {
+    let f = Fake::new("silent");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.1");
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Probation, "one silent run");
+    f.sleep(900);
+    let ran = run(&f).unwrap();
+    assert!(
+        matches!(&ran, Ran::Result(Outcome::RolledBack, l) if l.starts_with("0.1.0-rc.3.1 stopped answering")),
+        "{ran:?}"
+    );
+    // A person's stop is never silence.
+    let g = Fake::new("stopped");
+    g.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&g).unwrap(), Ran::Result(Outcome::Updated, _)));
+    g.stopped.set(true);
+    for _ in 0..3 {
+        g.sleep(900);
+        assert_eq!(run(&g).unwrap(), Ran::Probation);
+    }
+}
+
+#[test]
+fn a_model_the_release_before_served_must_start() {
+    let f = Fake::new("model");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    *f.models.borrow_mut() = vec![ModelState { model: "qwen3-4b".into(), state: "ready".into() }];
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    *f.models.borrow_mut() = vec![ModelState { model: "qwen3-4b".into(), state: "starting".into() }];
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Probation, "it has 30 minutes");
+    f.sleep(31 * 60);
+    let ran = run(&f).unwrap();
+    assert_eq!(
+        ran,
+        Ran::Result(Outcome::RolledBack, "0.1.0-rc.3.1 couldn't start qwen3-4b, which 0.1.0-rc.3 served, so 6529 AI went back to 0.1.0-rc.3. Settings changed since 0.1.0-rc.3.1 was installed are back as they were.".into())
+    );
+}
+
+#[test]
+fn installs_by_hand_are_noticed() {
+    let f = Fake::new("byhand");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    // The person goes back to rc.3 by hand.
+    f.set_installed("0.1.0-rc.3");
+    let ran = run(&f).unwrap();
+    assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("You went back from 0.1.0-rc.3.1")), "{ran:?}");
+    assert_eq!(f.installs.get(), 1);
+    // Update now installs it.
+    f.update_now();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    // The same release installed again by hand: a newer one waits.
+    f.offer(12, "0.1.0-rc.4", b"rc4", &SECRET);
+    std::fs::write(f.data.join("update/way-back/6529-ai-0.1.0-rc.3.1-windows-x64-setup.exe"), b"rc31").unwrap();
+    f.set_installed("0.1.0-rc.3.1");
+    let st = f.state();
+    assert_eq!(st.phase, Phase::Probation);
+    let ran = run(&f).unwrap();
+    assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("6529 AI was installed again by hand here")), "{ran:?}");
+}
+
+#[test]
+fn a_failed_install_counts_and_a_busy_installer_doesnt() {
+    let f = Fake::new("tries");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    *f.outcome.borrow_mut() = RunEnd::Later("Setup couldn't prepare to install".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.state().tries, 0);
+    *f.outcome.borrow_mut() = RunEnd::Failed("Setup ended with code 4".into());
+    let before = f.installs.get();
+    // Three tries, as updates.md says, then the release is refused.
+    for n in 1..=2 {
+        let ran = run(&f).unwrap();
+        assert_eq!(
+            ran,
+            Ran::Result(Outcome::Failed, "0.1.0-rc.3.1 couldn't be installed: Setup ended with code 4. 6529 AI still runs 0.1.0-rc.3, and tries 0.1.0-rc.3.1 again within 15 minutes.".into()),
+            "try {n}"
+        );
+        assert_eq!((f.state().tries, f.state().refused.len()), (n, 0));
+    }
+    let ran = run(&f).unwrap();
+    assert_eq!(
+        ran,
+        Ran::Result(Outcome::Failed, "0.1.0-rc.3.1 couldn't be installed: Setup ended with code 4. 6529 AI still runs 0.1.0-rc.3, and installs the next release by itself.".into())
+    );
+    assert_eq!(f.installs.get() - before, 3);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("didn't install here")));
+    assert_eq!(f.installs.get() - before, 3);
+}
+
+#[test]
+fn going_back_needs_an_adjacent_release_and_a_checked_copy() {
+    let f = Fake::new("adjacent");
+    f.offer(10, "0.1.0-rc.3.2", b"rc32", &SECRET);
+    std::fs::remove_file(f.data.join("update/way-back/6529-ai-0.1.0-rc.3-windows-x64-setup.exe")).unwrap();
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.2");
+    let ran = run(&f).unwrap();
+    assert!(
+        matches!(&ran, Ran::Result(Outcome::Failed, l) if l.contains("going back to 0.1.0-rc.3 failed: no installer of 0.1.0-rc.3 is kept on this computer, and 6529 AI hasn't downloaded it")),
+        "{ran:?}"
+    );
+}
+
+#[test]
+fn installers_and_versions_read_right() {
+    assert_eq!(inno_outcome(Some(0)), RunEnd::Done);
+    assert_eq!(inno_outcome(Some(3010)), RunEnd::RestartNeeded);
+    assert!(matches!(inno_outcome(Some(7)), RunEnd::Later(_)));
+    assert!(matches!(inno_outcome(Some(5)), RunEnd::Failed(_)));
+    assert!(matches!(inno_outcome(Some(4)), RunEnd::Failed(_)));
+    assert!(matches!(
+        dpkg_outcome(Some(2), "dpkg: error: dpkg frontend lock was locked by another process"),
+        RunEnd::Later(_)
+    ));
+    assert!(matches!(dpkg_outcome(Some(1), "dpkg: error: No space left on device"), RunEnd::DiskFull(_)));
+    assert!(matches!(dpkg_outcome(Some(1), "dpkg: error processing archive x"), RunEnd::Failed(_)));
+    assert_eq!(version_of("6529-ai 0.1.0-rc.3.1\n").as_deref(), Some("0.1.0-rc.3.1"));
+    assert_eq!(version_of("6529-ai 0.1.0-rc.3\n6529 AI TEST-FEED build").as_deref(), Some("0.1.0-rc.3"));
+    assert_eq!(version_of("something else"), None);
+    assert_eq!(log_safe("open http://127.0.0.1:1/login?token=abc now"), "open [link removed] now");
+}
+
+#[test]
+fn gatekeeper_reads_right() {
+    // spctl's words for 0.1.0-rc.8's stapled disk image, on macOS 15.8.
+    let accepted = "/private/tmp/x/6529-ai-0.1.0-rc.8-macos-arm64.dmg: accepted\nsource=Notarized Developer ID\n";
+    assert_eq!(gatekeeper_outcome(Some(0), "", accepted), Ok(()));
+    let with_origin = format!("{accepted}origin=Developer ID Application: 6529 Collection LLC (TEAMID1234)\n");
+    assert_eq!(gatekeeper_outcome(Some(0), "", &with_origin), Ok(()));
+    let rejected = "/private/tmp/x/a.dmg: rejected\nsource=Unnotarized Developer ID\n";
+    let e = gatekeeper_outcome(Some(3), "", rejected).unwrap_err();
+    assert!(e.contains("refuses") && e.contains("Unnotarized Developer ID") && !e.contains("/private/tmp"), "{e}");
+    let e = gatekeeper_outcome(Some(0), "", "a.dmg: accepted\nsource=Developer ID\n").unwrap_err();
+    assert!(e.contains("not as notarized"), "{e}");
+    assert!(gatekeeper_outcome(Some(0), "", "a.dmg: accepted\n").is_err());
+    let e = gatekeeper_outcome(None, "", "couldn't run \"/usr/sbin/spctl\": not found").unwrap_err();
+    assert!(e.contains("spctl didn't run"), "{e}");
+}
+
+/// The Mac updater runs only programs that every Mac has. A program from
+/// Xcode's command line tools, such as `xcrun stapler`, is missing on most
+/// Macs, and its failure refused every release there from 0.1.0-rc.5 to
+/// 0.1.0-rc.8.
+#[test]
+fn the_mac_updater_needs_no_developer_tools() {
+    let base = [
+        "/usr/bin/codesign",
+        "/usr/libexec/PlistBuddy",
+        "/bin/launchctl",
+        "/usr/sbin/spctl",
+        "/usr/bin/hdiutil",
+        "/usr/bin/ditto",
+        "/usr/sbin/sysctl",
+    ];
+    let src = include_str!("macos.rs");
+    let mut programs = Vec::new();
+    for part in src.split("Command::new(").skip(1) {
+        if let Some(rest) = part.strip_prefix('"') {
+            programs.push(rest.split('"').next().unwrap_or_default());
+        }
+    }
+    assert!(programs.contains(&"/usr/sbin/spctl"), "{programs:?}");
+    for p in programs {
+        assert!(base.contains(&p), "the Mac updater runs {p}, which not every Mac has");
+    }
+    for word in ["xcrun", "stapler"] {
+        let called = src.lines().any(|l| !l.trim_start().starts_with("//") && l.contains(&format!("\"{word}\"")));
+        assert!(!called, "the Mac updater names {word} as a program or argument");
+    }
+}

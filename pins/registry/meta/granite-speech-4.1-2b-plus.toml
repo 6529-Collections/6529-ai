@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for granite-speech-4.1-2b-plus: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "granite-speech-4.1-2b-plus"
+publisher = "IBM"
+cid_profile = 2
+architecture = "granite"
+inputs = ["text", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ibm-granite/granite-speech-4.1-2b-plus-GGUF"
+revision = "39543e0c083ece25a45b8a88e24df627d63a199e"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "granite-speech-4.1-2b-plus-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-model-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "ibm-granite/granite-speech-4.1-2b-plus"
+source_revision = "e69efe37f97b6283c61f5a8dadda2b3eb67765d6"
+git_sha1 = "21b889cd5383bb846a719a4f0a84656d4a5b1360"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

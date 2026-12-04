@@ -1,0 +1,21 @@
+[package]
+name = "ai-receipts"
+description = "Receipts a serving key signs for each request, in the chain's AiReceipt typed data, the hourly tree and leaf over them, and the stores that keep both"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly.
+[dependencies]
+ai-keys = { path = "../ai-keys" }
+log = "=0.4.35"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "=3.27.0"

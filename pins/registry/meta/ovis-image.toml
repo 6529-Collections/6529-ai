@@ -1,0 +1,56 @@
+# What pins/ipfs.tsv lacks for ovis-image: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Ovis-Image-7B"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Ovis-Image"
+revision = "b7d0cb855e82448c28936c9907a143bf319c80a0"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "ovis_image_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/ovis_image_bf16.safetensors"
+
+[[file]]
+path = "ovis_2.5.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/ovis_2.5.safetensors"
+
+[[file]]
+path = "ae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/ae.safetensors"
+source_repo = "Comfy-Org/Z-Image"
+source_revision = "94d47a468ec820d29a5dc09d4642539d76d49542"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "ATH-MaaS/Ovis-Image-7B"
+source_revision = "41be1c5821a92c970d63d7eb595a2fd3fe32b22e"
+git_sha1 = "7fcaa30e3ebf90c97106d294769991062b67f660"
+
+[[file]]
+path = "NOTICE"
+role = "notice"
+source_repo = "ATH-MaaS/Ovis-Image-7B"
+source_revision = "41be1c5821a92c970d63d7eb595a2fd3fe32b22e"
+git_sha1 = "aee774d4f5982604fd333b34f7b7e10e630645ee"

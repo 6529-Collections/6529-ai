@@ -1,0 +1,67 @@
+# What pins/ipfs.tsv lacks for wav2vec2-base-960h: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "wav2vec2-base-960h"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/wav2vec2-base-960h"
+revision = "22aad52d435eb6dbaf354bdad9b0da84ce7d6156"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "8ca9cc7496e145e37d09cec17d0c3bf9b8523c8e"
+
+[[file]]
+path = "feature_extractor_config.json"
+role = "config"
+git_sha1 = "52fdd74dc06f40033506e402269fbde5e7adc21d"
+
+[[file]]
+path = "preprocessor_config.json"
+role = "config"
+git_sha1 = "3f24dc078fcba55ee1d417a413847ead40c093a3"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "25bc39604f72700b3b8e10bd69bb2f227157edd1"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "978a15a96dbb2d23e2afbc70137cae6c5ce38c8d"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "88181b954aa14df68be9b444b3c36585f3078c0a"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "c7fe2047d7ac9b9816848c657b2a492ee95b264b"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

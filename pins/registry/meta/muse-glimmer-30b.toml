@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for muse-glimmer-30b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Muse-Glimmer-30B"
+cid_profile = 2
+architecture = "muse-glimmer"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Muse-Glimmer-30B-GGUF"
+revision = "f7904564af4d624372d459825c1eaf23af73677c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Muse-Glimmer-30B-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Muse-Glimmer-30B-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "meta-models/Muse-Glimmer-30B"
+source_revision = "cec94fcfd6512f2cfe708138c32533b346ea4f69"
+git_sha1 = "d645695673349e3947e8e5ae42332d0ac3164cd7"

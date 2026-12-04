@@ -1,0 +1,137 @@
+# What pins/ipfs.tsv lacks for trellis.2-4b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "TRELLIS.2-4B"
+publisher = "Microsoft"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["3d-object"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "microsoft/TRELLIS.2-4B"
+revision = "af44b45f2e35a493886929c6d786e563ec68364d"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "ckpts__shape_dec_next_dc_f16c32_fp16.safetensors"
+role = "weights"
+source_path = "ckpts/shape_dec_next_dc_f16c32_fp16.safetensors"
+
+[[file]]
+path = "ckpts__shape_enc_next_dc_f16c32_fp16.safetensors"
+role = "weights"
+source_path = "ckpts/shape_enc_next_dc_f16c32_fp16.safetensors"
+
+[[file]]
+path = "ckpts__slat_flow_img2shape_dit_1_3B_1024_bf16.safetensors"
+role = "weights"
+source_path = "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.safetensors"
+
+[[file]]
+path = "ckpts__slat_flow_img2shape_dit_1_3B_512_bf16.safetensors"
+role = "weights"
+source_path = "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.safetensors"
+
+[[file]]
+path = "ckpts__slat_flow_imgshape2tex_dit_1_3B_1024_bf16.safetensors"
+role = "weights"
+source_path = "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.safetensors"
+
+[[file]]
+path = "ckpts__slat_flow_imgshape2tex_dit_1_3B_512_bf16.safetensors"
+role = "weights"
+source_path = "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.safetensors"
+
+[[file]]
+path = "ckpts__ss_flow_img_dit_1_3B_64_bf16.safetensors"
+role = "weights"
+source_path = "ckpts/ss_flow_img_dit_1_3B_64_bf16.safetensors"
+
+[[file]]
+path = "ckpts__tex_dec_next_dc_f16c32_fp16.safetensors"
+role = "weights"
+source_path = "ckpts/tex_dec_next_dc_f16c32_fp16.safetensors"
+
+[[file]]
+path = "ckpts__tex_enc_next_dc_f16c32_fp16.safetensors"
+role = "weights"
+source_path = "ckpts/tex_enc_next_dc_f16c32_fp16.safetensors"
+
+[[file]]
+path = "ckpts__shape_dec_next_dc_f16c32_fp16.json"
+role = "config"
+source_path = "ckpts/shape_dec_next_dc_f16c32_fp16.json"
+git_sha1 = "e46164e905de0e68328f5f4b1f128b8dac608d97"
+
+[[file]]
+path = "ckpts__shape_enc_next_dc_f16c32_fp16.json"
+role = "config"
+source_path = "ckpts/shape_enc_next_dc_f16c32_fp16.json"
+git_sha1 = "4f2aed3c7057a7c7155058c9ccdcbd5fb2445e64"
+
+[[file]]
+path = "ckpts__slat_flow_img2shape_dit_1_3B_1024_bf16.json"
+role = "config"
+source_path = "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.json"
+git_sha1 = "cfd8d761e89aad595e97ec0cfe4b8469c9053583"
+
+[[file]]
+path = "ckpts__slat_flow_img2shape_dit_1_3B_512_bf16.json"
+role = "config"
+source_path = "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.json"
+git_sha1 = "6e39aacbf7bd43d16d3dad35c95d43c0b17d6a4f"
+
+[[file]]
+path = "ckpts__slat_flow_imgshape2tex_dit_1_3B_1024_bf16.json"
+role = "config"
+source_path = "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.json"
+git_sha1 = "d949ce887c62645f6a927ee66bba2a0df56e383e"
+
+[[file]]
+path = "ckpts__slat_flow_imgshape2tex_dit_1_3B_512_bf16.json"
+role = "config"
+source_path = "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.json"
+git_sha1 = "b260bbc6cce80ccd7b61e32a40474225522b2043"
+
+[[file]]
+path = "ckpts__ss_flow_img_dit_1_3B_64_bf16.json"
+role = "config"
+source_path = "ckpts/ss_flow_img_dit_1_3B_64_bf16.json"
+git_sha1 = "f71c87cda44a9a940fa3a2d250a0944d606d2245"
+
+[[file]]
+path = "ckpts__tex_dec_next_dc_f16c32_fp16.json"
+role = "config"
+source_path = "ckpts/tex_dec_next_dc_f16c32_fp16.json"
+git_sha1 = "e17107bef522e2aded7b3bc22ef421b57e16e779"
+
+[[file]]
+path = "ckpts__tex_enc_next_dc_f16c32_fp16.json"
+role = "config"
+source_path = "ckpts/tex_enc_next_dc_f16c32_fp16.json"
+git_sha1 = "8d25691b034a51fc4bbbf8add93acbee46fbff93"
+
+[[file]]
+path = "pipeline.json"
+role = "config"
+git_sha1 = "f5ec14c7f71b3d7f2cb0221c5f568a6871dc5e90"
+
+[[file]]
+path = "texturing_pipeline.json"
+role = "config"
+git_sha1 = "f01be47debdfbb3183e8259e5c31e17d975abdd7"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "b1b0675bfca0ae82856ab3f7770b135d35be902c"

@@ -1,0 +1,34 @@
+# What pins/ipfs.tsv lacks for parakeet-tdt-0.6b-v3: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "parakeet-tdt-0.6b-v3"
+cid_profile = 2
+inputs = ["audio"]
+outputs = ["text"]
+format = "GGML"
+quantization = "Q8_0"
+
+[license]
+spdx = "CC-BY-4.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/parakeet-GGUF"
+revision = "35156454d1a39de06863303dd209fd2bed6ee079"
+
+[runtime]
+engine = "whisper.cpp"
+
+[[file]]
+path = "ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "nvidia/parakeet-tdt-0.6b-v3"
+source_revision = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b"
+git_sha1 = "50c4a1414566a843f671af136996f343309910dc"

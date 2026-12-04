@@ -1,0 +1,39 @@
+# What pins/ipfs.tsv lacks for lightonocr-2-1b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "LightOnOCR-2-1B"
+cid_profile = 2
+architecture = "qwen3"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/LightOnOCR-2-1B-GGUF"
+revision = "7d4daf70c2856a155b1413def00f4ae59843a9cf"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "LightOnOCR-2-1B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-LightOnOCR-2-1B-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

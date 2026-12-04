@@ -1,0 +1,28 @@
+# What pins/ipfs.tsv lacks for ministral-3-3b-gguf: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Ministral-3-3B-Instruct-2512"
+publisher = "Mistral AI"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "mistralai/Ministral-3-3B-Instruct-2512-GGUF"
+revision = "eb599d408350ea2bb60452cb86be7c7b2fc28227"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"

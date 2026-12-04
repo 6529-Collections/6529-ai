@@ -1,0 +1,43 @@
+# What pins/ipfs.tsv lacks for map-anything-apache: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "map-anything-apache"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["image"]
+outputs = ["3d-object"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/map-anything-apache"
+revision = "00f9c245bbcb60522d1ed7f9e9d88462c6e3f38a"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "750a549a1d733b14097cda7edb885a0559c0e08c"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "568b7d23ccd4345b425b08234e60812e98a7a27c"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

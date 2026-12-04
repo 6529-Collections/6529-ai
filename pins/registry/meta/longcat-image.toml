@@ -1,0 +1,51 @@
+# What pins/ipfs.tsv lacks for longcat-image: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "LongCat-Image"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/LongCat-Image"
+revision = "d49457a376940fa670ac73f4e21763c56638f19c"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "longcat_image_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/longcat_image_bf16.safetensors"
+
+[[file]]
+path = "qwen_2.5_vl_7b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_2.5_vl_7b.safetensors"
+source_repo = "Comfy-Org/Qwen-Image"
+source_revision = "1f12b17be14c89b026c51a91d67c32f84bb047bc"
+
+[[file]]
+path = "ae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/ae.safetensors"
+source_repo = "Comfy-Org/Z-Image"
+source_revision = "94d47a468ec820d29a5dc09d4642539d76d49542"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Qwen/Qwen-Image"
+source_revision = "75e0b4be04f60ec59a75f475837eced720f823b6"
+git_sha1 = "6634c8cc3133b3848ec74b9f275acaaa1ea618ab"

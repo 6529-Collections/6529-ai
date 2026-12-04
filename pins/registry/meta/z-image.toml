@@ -1,0 +1,53 @@
+# What pins/ipfs.tsv lacks for z-image: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Z-Image"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+quantization = "BF16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/Z-Image"
+revision = "94d47a468ec820d29a5dc09d4642539d76d49542"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "z_image_bf16.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "split_files/diffusion_models/z_image_bf16.safetensors"
+
+[[file]]
+path = "qwen_3_4b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "split_files/text_encoders/qwen_3_4b.safetensors"
+
+[[file]]
+path = "ae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "split_files/vae/ae.safetensors"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Tongyi-MAI/Z-Image"
+source_revision = "04cc4abb7c5069926f75c9bfde9ef43d49423021"
+git_sha1 = "91b1a9c82dda06434778e3471ec7d0c8e7f866ec"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

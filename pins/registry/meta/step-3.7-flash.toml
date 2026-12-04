@@ -1,0 +1,60 @@
+# What pins/ipfs.tsv lacks for step-3.7-flash: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Step-3.7-Flash"
+publisher = "StepFun"
+cid_profile = 2
+architecture = "step35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "IQ4_XS"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "stepfun-ai/Step-3.7-Flash-GGUF"
+revision = "0b69336d2fd2adfdef9c66e425f7778196c31482"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Step-3.7-flash-IQ4_XS-00001-of-00003.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "IQ4_XS/Step-3.7-flash-IQ4_XS-00001-of-00003.gguf"
+
+[[file]]
+path = "Step-3.7-flash-IQ4_XS-00002-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "IQ4_XS/Step-3.7-flash-IQ4_XS-00002-of-00003.gguf"
+
+[[file]]
+path = "Step-3.7-flash-IQ4_XS-00003-of-00003.gguf"
+role = "weights"
+engine_role = "shard"
+source_path = "IQ4_XS/Step-3.7-flash-IQ4_XS-00003-of-00003.gguf"
+
+[[file]]
+path = "mmproj-step3.7-flash-f16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "stepfun-ai/Step-3.7-Flash"
+source_revision = "5f6244077ac62e04eec3f320501ff8c2b293373a"
+git_sha1 = "40c27b28af4a9cbe0ebed8e6dceaaa67b7cf66f1"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

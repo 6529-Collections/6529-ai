@@ -1,0 +1,41 @@
+# What pins/ipfs.tsv lacks for vjepa2-vitl: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "vjepa2-vitl-fpc64-256"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["video"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/vjepa2-vitl-fpc64-256"
+revision = "b3c1679b7c34d3255ef3547f27c7b226aefab26f"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "668b8313f1fba53d2e40c8ef22782b8ca0f461ba"
+
+[[file]]
+path = "video_preprocessor_config.json"
+role = "config"
+git_sha1 = "c5dd15b27643a7fd207aa6f59373f255036b9a8b"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "299d801adb80d717fa69af169ba8bbe19e9d871c"

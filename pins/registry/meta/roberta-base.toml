@@ -1,0 +1,61 @@
+# What pins/ipfs.tsv lacks for roberta-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "roberta-base"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "FacebookAI/roberta-base"
+revision = "e2da8e2f811d1448a5b465c236feacd80ffbac7b"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "8db5e7ac5bfc9ec8b613b776009300fe3685d957"
+
+[[file]]
+path = "dict.txt"
+role = "tokenizer"
+git_sha1 = "9b4d2de40fa2cbeb2c6128cfd031b9872ef4d054"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "ad0bcbeb288f0d1373d88e0762e66357f55b8311"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "34ddbd64a4cd3f2d9d8a9120d3662d0bf91baead"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "5606f48548d99a9829d10a96cd364b816b02cd21"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "a57bd1a36742d07c767fcbc6187d539fcf1774e4"

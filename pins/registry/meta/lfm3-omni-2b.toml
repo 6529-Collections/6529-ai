@@ -1,0 +1,48 @@
+# What pins/ipfs.tsv lacks for lfm3-omni-2b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "LFM3-Omni-2B"
+publisher = "Liquid AI"
+cid_profile = 2
+architecture = "lfm3"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+name = "LFM Open License v1.0"
+class = "conditional"
+conditions = [0, 5]
+summary = "Every copy carries the license and its notices. Commercial use is licensed only to an entity with less than 10 million US dollars of annual revenue."
+
+[[license.limits]]
+kind = "revenue"
+amount = 10000000
+unit = "USD"
+period = "year"
+scope = "commercial use"
+consequence = "no rights"
+
+[source]
+host = "huggingface.co"
+repo = "LiquidAI/LFM3-Omni-2B-GGUF"
+revision = "d508b88f08a5b4286f2d2805a6a8d69a0ff44c72"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "LFM3-Omni-2B-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-LFM3-Omni-2B-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "25e731c697c4fe4c52ee654cedf7106a827748d2"

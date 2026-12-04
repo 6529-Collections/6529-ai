@@ -1,0 +1,86 @@
+# What pins/ipfs.tsv lacks for qwen3.8-27b-uncensored-aggressive-q4_k_p: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.8-27B so that
+# it answers requests the original refuses.
+
+name = "Qwen3.8-27B-Uncensored-HauhauCS-Aggressive"
+folder = "qwen3.8-27b-uncensored-aggressive"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_P"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF"
+revision = "993a5971fda8f30dd1b7eb2654792ba4415c7460"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-FastMTP-32K.gguf"
+role = "weights"
+
+[[file]]
+path = "mmproj-Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "bd8328e84e47a14abf05e5e7887db823c1f9cb7c"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true
+
+[[file]]
+path = "FastMTP-PROVENANCE.json"
+role = "extra"
+git_sha1 = "3945ae8ada9d004198e85d193778439ea37bed49"
+
+[[file]]
+path = "FastMTP-PROVENANCE.json.sig"
+role = "extra"
+git_sha1 = "0432acbeac6299582954d234d292b0426ad6d549"
+
+[[file]]
+path = "HauhauCS-FastMTP-Ed25519-PUBLIC.pem"
+role = "extra"
+git_sha1 = "cbf7c078a1cfb7a3e762ecbc432be6f11113b312"
+
+[[file]]
+path = "HauhauCS-FastMTP-llama.cpp.patch"
+role = "extra"
+git_sha1 = "7e761c48179ba70c50420c908069fd1562295419"
+
+[[file]]
+path = "HauhauCS-RELEASE-MANIFEST.json"
+role = "extra"
+git_sha1 = "d7da57755717b7c79f8e491f5f1f8952f3627f23"
+
+[[file]]
+path = "HauhauCS-RELEASE-MANIFEST.json.sig"
+role = "extra"
+git_sha1 = "e58dd6e7c46b49e00c0bd054803a907c14fc0838"
+
+[[file]]
+path = "SHA256SUMS"
+role = "extra"
+git_sha1 = "6b50064a4dece98ad7de117a819e7c15aa4a11f1"

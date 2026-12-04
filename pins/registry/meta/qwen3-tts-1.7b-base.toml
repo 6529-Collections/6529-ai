@@ -1,0 +1,38 @@
+# What pins/ipfs.tsv lacks for qwen3-tts-1.7b-base: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-TTS-12Hz-1.7B-Base"
+cid_profile = 2
+architecture = "qwen3tts"
+inputs = ["text", "audio"]
+outputs = ["speech"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF"
+revision = "ca27d74bc954b73dadab5b71ca265d87fc861a7c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf"
+role = "projector"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,159 @@
+# What pins/ipfs.tsv lacks for acestep-v1.5-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Ace-Step1.5"
+publisher = "ACE-Step"
+folder = "acestep-v1.5"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["audio"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ACE-Step/Ace-Step1.5"
+revision = "19671f406d603126926c1b7e2adc169acbcade22"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__model.safetensors"
+role = "weights"
+source_path = "acestep-5Hz-lm-1.7B/model.safetensors"
+
+[[file]]
+path = "acestep-v15-turbo__model.safetensors"
+role = "weights"
+source_path = "acestep-v15-turbo/model.safetensors"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__model.safetensors"
+role = "text-encoder"
+source_path = "Qwen3-Embedding-0.6B/model.safetensors"
+
+[[file]]
+path = "vae__diffusion_pytorch_model.safetensors"
+role = "vae"
+source_path = "vae/diffusion_pytorch_model.safetensors"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__config.json"
+role = "config"
+source_path = "Qwen3-Embedding-0.6B/config.json"
+git_sha1 = "21bd712c76114dc22587c6eeb84ab64186c9d245"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__config.json"
+role = "config"
+source_path = "acestep-5Hz-lm-1.7B/config.json"
+git_sha1 = "1325891e0f2cb06ea22906f9c89047d09d0dac1f"
+
+[[file]]
+path = "acestep-v15-turbo__config.json"
+role = "config"
+source_path = "acestep-v15-turbo/config.json"
+git_sha1 = "6a0b5c09a654614302947fd1d7041f7ed0764d8c"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "6a0b5c09a654614302947fd1d7041f7ed0764d8c"
+
+[[file]]
+path = "vae__config.json"
+role = "config"
+source_path = "vae/config.json"
+git_sha1 = "f49eb7b261dde15ed29c0fa1e790251dcecbd280"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__added_tokens.json"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/added_tokens.json"
+git_sha1 = "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__merges.txt"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/merges.txt"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__special_tokens_map.json"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/special_tokens_map.json"
+git_sha1 = "ac23c0aaa2434523c494330aeb79c58395378103"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__tokenizer.json"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/tokenizer.json"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__tokenizer_config.json"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/tokenizer_config.json"
+git_sha1 = "ddaf69808214a44fdd26d3785b66c1367c78277a"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__vocab.json"
+role = "tokenizer"
+source_path = "Qwen3-Embedding-0.6B/vocab.json"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__added_tokens.json"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/added_tokens.json"
+git_sha1 = "584075018edeacd6dcc031b3e2cbbf90836eba41"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__merges.txt"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/merges.txt"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__special_tokens_map.json"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/special_tokens_map.json"
+git_sha1 = "aa26266349a0f38be608e07138c9047356309551"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__tokenizer.json"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/tokenizer.json"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__tokenizer_config.json"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/tokenizer_config.json"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__vocab.json"
+role = "tokenizer"
+source_path = "acestep-5Hz-lm-1.7B/vocab.json"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "Qwen3-Embedding-0.6B__chat_template.jinja"
+role = "chat-template"
+source_path = "Qwen3-Embedding-0.6B/chat_template.jinja"
+git_sha1 = "699ff8df401fe4788525e9c1f9b86a99eadd6230"
+
+[[file]]
+path = "acestep-5Hz-lm-1.7B__chat_template.jinja"
+role = "chat-template"
+source_path = "acestep-5Hz-lm-1.7B/chat_template.jinja"
+git_sha1 = "01be9b307daa2d425f7c168c9fb145a286e0afb4"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "a3115cec283fbdc2d500aa50fdffac3c87e6689a"

@@ -1,0 +1,33 @@
+# What pins/ipfs.tsv lacks for sdxl-base-1.0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "stable-diffusion-xl-base-1.0"
+publisher = "Stability AI"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+name = "CreativeML Open RAIL++-M License"
+class = "conditional"
+conditions = [0, 1, 13]
+summary = "Every copy carries the license. Its use restrictions bind every user, and an agreement with a user must include them."
+
+[source]
+host = "huggingface.co"
+repo = "stabilityai/stable-diffusion-xl-base-1.0"
+revision = "462165984030d82259a11f4367a4eed129e94a7b"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "sd_xl_base_1.0.safetensors"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "LICENSE.md"
+role = "license"
+git_sha1 = "af7e355e31c0d976933aa0d06759611151ad8c39"

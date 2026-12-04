@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for minicpm-ocr-1.0: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "MiniCPM-OCR-1.0"
+publisher = "OpenBMB"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "openbmb/MiniCPM-OCR-1.0-gguf"
+revision = "0133ad8db635210441a55dcf421e25bfb9915142"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "MiniCPM-OCR-1_0-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-model-f16-4x.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "openbmb/MiniCPM-V-4.6"
+source_revision = "97328f3c2d70c4645b6a35594807eb6932068635"
+git_sha1 = "b3fead1578b6ee8b52dd770811333d9a9e2dd24e"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

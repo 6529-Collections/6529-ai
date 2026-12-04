@@ -1,0 +1,51 @@
+# What pins/ipfs.tsv lacks for esm2-t6-8m: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "esm2_t6_8M_UR50D"
+publisher = "Meta"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["text"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "facebook/esm2_t6_8M_UR50D"
+revision = "c731040fcd8d73dceaa04b0a8e6329b345b0f5df"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "c2c6e65a87d9d20d47699ae236d605b80c741dd3"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "ba0f9b53dbbf27934f7555e5d31e37bdea9317f1"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "3f0d47e841e1cb75257aeaf76d156802899a217e"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "6b946952cc35537226f07fd70957ee2f848880d2"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "78b8e54d14b2ccb65a6f3456cc72e603ddd8658d"

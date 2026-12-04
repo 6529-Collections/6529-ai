@@ -1,0 +1,100 @@
+# 6529-ai on a CPU-only instance, for a test of the whole path without a
+# GPU: the engines built without CUDA, and small models from
+# cpu-catalog.toml, which 6529-ai downloads itself. Beside inference it
+# makes the other four offers: IPFS through Kubo, VMs and hosting in gVisor,
+# and internet access through the recording proxy. bootstrap.sh installs
+# the pinned Kubo and runsc (pins/binaries.tsv) because this file turns
+# them on, and smoke-test.sh checks each offer through the API.
+#
+#   GPU=none CONFIG=deploy/aws/cpu-test.toml deploy/aws/bootstrap.sh
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+catalog = "cpu-catalog.toml"
+port = 8000
+disk_reserve_gb = 10
+parallel_downloads = 3
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[[serve]]
+model = "qwen3-4b"
+context = 16384
+parallel = 2
+
+[[serve]]
+model = "z-image-turbo-q4"
+
+[[serve]]
+model = "whisper-large-v3-turbo"
+
+[[serve]]
+model = "qwen3-4b-embeddings"
+context = 2048
+
+# IPFS: Kubo keeps its repository in /opt/6529-ai/ipfs and pins at most
+# 20 GB. Announcing stays off, so the instance's address isn't published
+# beside what it holds; its gateway and RPC API stay on 127.0.0.1.
+[offers.ipfs]
+enabled = true
+kubo = "/opt/6529-ai/bin/kubo/ipfs"
+storage_gb = 20
+
+# VMs: agents' work sessions in gVisor, which needs no hardware
+# virtualization. Images live in /opt/6529-ai/host/images; bootstrap.sh
+# puts a busybox root filesystem there for the smoke test. Sessions take
+# their addresses from a /16 the instance's own network leaves free,
+# chosen at startup and logged (10.65.0.0/16 first); session_network
+# here would name one instead.
+[offers.vm]
+enabled = true
+backend = "gvisor"
+runsc = "/opt/6529-ai/bin/gvisor/runsc"
+max_sessions = 2
+
+[offers.vm.session]
+cpu_millis = 1000
+memory_mb = 1024
+disk_mb = 512
+pids = 256
+
+# Hosting: agents' long-running apps, on the same sandbox and network.
+[offers.hosting]
+enabled = true
+backend = "gvisor"
+runsc = "/opt/6529-ai/bin/gvisor/runsc"
+max_sessions = 2
+
+[offers.hosting.session]
+cpu_millis = 1000
+memory_mb = 1024
+disk_mb = 512
+pids = 256
+
+# Internet access: the recording proxy, on port 3128 at the .255.254 of
+# the sessions' range, the one address sessions can reach. Its policy
+# keeps the defaults: SMTP refused, and no private or link-local address,
+# so no session reaches the instance's metadata service through it.
+[offers.internet_access]
+enabled = true
+
+[guard]
+low_priority = true
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It listens on TCP and UDP port 4529. launch.sh opens that port to the
+# range in NETWORK_CIDR, and bootstrap.sh adds the providers in PROVIDERS
+# and the addresses others reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]

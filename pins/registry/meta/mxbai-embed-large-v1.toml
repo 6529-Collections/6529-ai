@@ -1,0 +1,35 @@
+# What pins/ipfs.tsv lacks for mxbai-embed-large-v1: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "mxbai-embed-large-v1"
+publisher = "Mixedbread"
+cid_profile = 2
+architecture = "bert"
+inputs = ["text"]
+outputs = ["embedding"]
+format = "GGUF"
+quantization = "F16"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "mixedbread-ai/mxbai-embed-large-v1"
+revision = "b33106f585b9ce46904ad7443a3b52b7a63e231c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "mxbai-embed-large-v1-f16.gguf"
+role = "weights"
+engine_role = "model"
+source_path = "gguf/mxbai-embed-large-v1-f16.gguf"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+git_sha1 = "0836af1ebee586b8a261b4e768f6000c3b2c742c"

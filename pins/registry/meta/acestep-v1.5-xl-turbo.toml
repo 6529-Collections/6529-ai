@@ -1,0 +1,54 @@
+# What pins/ipfs.tsv lacks for acestep-v1.5-xl-turbo: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "acestep-v15-xl-turbo"
+publisher = "ACE-Step"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["audio"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ACE-Step/acestep-v15-xl-turbo"
+revision = "d4a0b288b83ebb7e25a8c0b32c573c22e134e8ee"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model-00001-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00002-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00003-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "model-00004-of-00004.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "0b360602d32112044b2c6f761b07ed8c06f2fba6"
+
+[[file]]
+path = "model.safetensors.index.json"
+role = "config"
+git_sha1 = "d383f21e424f222cf9af0677ca983d71ffac34b5"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "1a0e8752fe0703c9fecd900dbb9a49b82c57c998"

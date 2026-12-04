@@ -1,0 +1,40 @@
+# What pins/ipfs.tsv lacks for clef-flash: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Clef-Flash"
+cid_profile = 2
+architecture = "clef"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Clef-Flash-GGUF"
+revision = "c3d925454595d792d5333da8b35f3c09911f7568"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Clef-Flash-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Clef-Flash-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "Cloudflare/clef-flash"
+source_revision = "22b75507981345858dd152fbd9a6f8c0c4068b0a"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"

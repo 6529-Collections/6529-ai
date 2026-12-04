@@ -1,0 +1,47 @@
+# What pins/ipfs.tsv lacks for huihui-cyberstrike-offsec-35b-abliterated-q4_k: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed oyildirim/CyberStrike-OffSec-35B
+# so that it answers requests the original refuses.
+
+name = "Huihui-CyberStrike-OffSec-35B-abliterated"
+folder = "huihui-cyberstrike-offsec-35b-abliterated"
+cid_profile = 2
+architecture = "qwen35moe"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "huihui-ai/Huihui-CyberStrike-OffSec-35B-abliterated-GGUF"
+revision = "f028c0a21105244b4aa7a8e50675062ad747ac2c"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Huihui-CyberStrike-OffSec-35B-abliterated-Q4_K.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-model-bf16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "c2f04d4e4ace91c3a870c671bb5e9a94b90b1cf9"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

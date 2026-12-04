@@ -1,0 +1,50 @@
+# What pins/ipfs.tsv lacks for huihui-qwen3.8-27b-abliterated-ud-q8_k_xl: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+# A refusal-removed model: its publisher changed Qwen/Qwen3.8-27B so that
+# it answers requests the original refuses.
+
+name = "Huihui-Qwen3.8-27B-abliterated"
+folder = "huihui-qwen3.8-27b-abliterated"
+cid_profile = 2
+architecture = "qwen35"
+inputs = ["text", "image"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "UD-Q8_K_XL"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF"
+revision = "06b4baa33b310388002b3dd1c1ea701ff691c901"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Huihui-Qwen3.8-27B-abliterated-UD-Q8_K_XL.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-model-bf16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "1e3014f8603f9e4171f2dfe86889cf7b2c04635f"
+
+[[file]]
+path = "safetensors__LICENSE"
+role = "license"
+source_path = "LICENSE"
+source_repo = "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
+source_revision = "739e3c5b89849f6c238ce1e5b70008612ae42cdd"
+git_sha1 = "f938136e3adacfd92be087f6e113b5d6d97f678f"

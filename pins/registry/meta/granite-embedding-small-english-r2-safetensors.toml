@@ -1,0 +1,74 @@
+# What pins/ipfs.tsv lacks for granite-embedding-small-english-r2-safetensors: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "granite-embedding-small-english-r2"
+publisher = "IBM"
+folder = "granite-embedding-small-english-r2"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ibm-granite/granite-embedding-small-english-r2"
+revision = "2ab6fa8ea2d674564defd37171ae19079b864b33"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "7bee187588eb931bb73f2ccf257e06f09d52a8a4"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "8e739547c8ba5895d15a19e43b38e36dede8f1bf"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "2c787222b8b9fc64a5a5c6bcf7506e2c4906bec5"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "b3030f4edaca7791ed3d3bfd6dd41bb25b54718c"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "6bf65ea14185a88eef7e24b41c86a953a58dcbad"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "2f4d8583e507b7466d2490e2d6c045647a822698"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "d58c30c7a9f85b40896fd7973a11b24581ab60d7"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "cd0cf62b93717e48db1f9f2adb93059b7372d255"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

@@ -1,0 +1,87 @@
+# What pins/ipfs.tsv lacks for all-mpnet-base-v2: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "all-mpnet-base-v2"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["embedding"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "sentence-transformers/all-mpnet-base-v2"
+revision = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
+
+[runtime]
+engine = "pytorch"
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "1_Pooling__config.json"
+role = "config"
+source_path = "1_Pooling/config.json"
+git_sha1 = "4e09f293dfe90bba49f87cfe7996271f07be2666"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "b9fd4298819da011007a6a4ceb728c860914fc88"
+
+[[file]]
+path = "config_sentence_transformers.json"
+role = "config"
+git_sha1 = "fd1b291129c607e5d49799f87cb219b27f98acdf"
+
+[[file]]
+path = "data_config.json"
+role = "config"
+git_sha1 = "2e85f0eac205cf444bdf97ede4935603ca6a0416"
+
+[[file]]
+path = "modules.json"
+role = "config"
+git_sha1 = "952a9b81c0bfd99800fabf352f69c7ccd46c5e43"
+
+[[file]]
+path = "sentence_bert_config.json"
+role = "config"
+git_sha1 = "4eb670bb4e7f34e9031acec2b86d39e5c921198e"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "378d4fa393d5eaccf69c437a20f1cda6ac65c14d"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+git_sha1 = "7c8e194053bc80e27e19bb2125469e4f289ab2b3"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "20ae1276042f43d1c80f4f7b7f084a8704592c1d"
+
+[[file]]
+path = "vocab.txt"
+role = "tokenizer"
+git_sha1 = "1c51ab79a2298a340952d3e6012042a9c84bbe4d"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "1452a960a1189347d079efa950d3c87d5706c0d6"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

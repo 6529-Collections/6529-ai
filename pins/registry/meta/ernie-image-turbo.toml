@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for ernie-image-turbo: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "ERNIE-Image-Turbo"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["image"]
+format = "safetensors"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "Comfy-Org/ERNIE-Image"
+revision = "50509a88bc4fb9e89583a98605f4c81dc221eb8c"
+
+[runtime]
+engine = "stable-diffusion.cpp"
+
+[[file]]
+path = "ernie-image-turbo.safetensors"
+role = "weights"
+engine_role = "diffusion-model"
+source_path = "diffusion_models/ernie-image-turbo.safetensors"
+
+[[file]]
+path = "ministral-3-3b.safetensors"
+role = "text-encoder"
+engine_role = "llm"
+source_path = "text_encoders/ministral-3-3b.safetensors"
+
+[[file]]
+path = "flux2-vae.safetensors"
+role = "vae"
+engine_role = "vae"
+source_path = "vae/flux2-vae.safetensors"
+
+[[file]]
+path = "LICENSE"
+role = "license"
+source_repo = "baidu/ERNIE-Image"
+source_revision = "5346b31d68c9c23758ba56ef8be5e9dc174c7f99"
+git_sha1 = "c08297a559489b194914cf28d5f52e55bc6f0515"

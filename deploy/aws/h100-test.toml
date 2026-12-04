@@ -1,0 +1,57 @@
+# 6529-ai on one GPU of 80 GB (p5.4xlarge, H100), the smallest P instance:
+# a GPU test of chat, vision, code, images and speech that fits a small
+# quota. It serves the demo's models that fit, without DeepSeek and MiMo.
+#
+#   CONFIG=deploy/aws/h100-test.toml deploy/aws/bootstrap.sh
+#
+# The four engines share the GPU. Qwen3 Coder Next keeps its MoE experts in
+# the machine's 256 GB of RAM (--n-cpu-moe), so it takes only a few GB of
+# the GPU whichever engine starts first.
+
+mode = "local"
+data_dir = "/opt/6529-ai"
+catalog = "demo-catalog.toml"
+port = 8000
+disk_reserve_gb = 50
+parallel_downloads = 2
+
+[engines]
+llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
+whisper_server = "/opt/6529-ai/src/whisper.cpp/build/bin/whisper-server"
+sd_server = "/opt/6529-ai/src/stable-diffusion.cpp/build/bin/sd-server"
+
+[[serve]]
+model = "qwen3.8-27b"
+gpus = "0"
+context = 32768
+parallel = 2
+
+[[serve]]
+model = "qwen3-coder-next"
+gpus = "0"
+context = 65536
+parallel = 1
+args = ["--n-cpu-moe", "999"]
+
+[[serve]]
+model = "z-image-turbo"
+gpus = "0"
+
+[[serve]]
+model = "whisper-large-v3-turbo"
+gpus = "0"
+
+# The 6529 AI network: this computer offers every model it serves, and
+# sends a request for a model it doesn't serve to a computer that does.
+# It listens on TCP and UDP port 4529. launch.sh opens that port to the
+# range in NETWORK_CIDR, and bootstrap.sh adds the providers in PROVIDERS
+# and the addresses others reach it at (deploy/aws/README.md).
+[network]
+enabled = true
+name = "6529-ai-aws-test"
+# A data center's address is public already, and Tor would cost latency.
+transport = "direct"
+# The instances reach each other on the VPC's private addresses,
+# which their documents give, so this computer and its Kubo dial them.
+dial_private_addrs = true
+offer = ["*"]

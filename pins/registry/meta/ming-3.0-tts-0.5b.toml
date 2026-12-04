@@ -1,0 +1,71 @@
+# What pins/ipfs.tsv lacks for ming-3.0-tts-0.5b: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Ming-3.0-tts-0.5B"
+publisher = "inclusionAI"
+cid_profile = 2
+inputs = ["text"]
+outputs = ["speech"]
+format = "safetensors"
+
+[license]
+spdx = "MIT"
+class = "permissive"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "inclusionAI/Ming-3.0-tts-0.5B"
+revision = "7247f4c94a5b2e987404ed28a5cfec41b1a4ca61"
+
+[runtime]
+engine = "pytorch"
+requires_model_code = true
+
+[[file]]
+path = "model.safetensors"
+role = "weights"
+
+[[file]]
+path = "config.json"
+role = "config"
+git_sha1 = "3b33bfbb7b316f212e3baa4c36b9469666305aa5"
+
+[[file]]
+path = "configuration.json"
+role = "config"
+git_sha1 = "b120f7ddae024b7ce9634614656c5120a241fa20"
+
+[[file]]
+path = "added_tokens.json"
+role = "tokenizer"
+git_sha1 = "6ed12db23265d04f85fef76b45a75fe6e0a2c5d9"
+
+[[file]]
+path = "merges.txt"
+role = "tokenizer"
+git_sha1 = "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+
+[[file]]
+path = "special_tokens_map.json"
+role = "tokenizer"
+git_sha1 = "cfdd7ee20831ec9f4dc5db451063915b94381ce3"
+
+[[file]]
+path = "tokenizer.json"
+role = "tokenizer"
+
+[[file]]
+path = "tokenizer_config.json"
+role = "tokenizer"
+git_sha1 = "d26ca5cf2e50334e29ff075de13e7b3bed3c383b"
+
+[[file]]
+path = "vocab.json"
+role = "tokenizer"
+git_sha1 = "4783fe10ac3adce15ac8f358ef5462739852c569"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+git_sha1 = "152e01e34cf67c3ce5cc820135f0fba92eccbe0a"

@@ -1,0 +1,35 @@
+[package]
+name = "ai-tray"
+description = "The menu bar icon of 6529 AI on a Mac and its tray icon on Windows: the service's state, Open page, and Stop and Start"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The tray icon on Windows. On a Mac the app's own program,
+# Contents/MacOS/6529-ai-app (crates/ai-mac-app), shows the menu bar icon
+# with this crate's library.
+[[bin]]
+name = "6529-ai-tray"
+path = "src/main.rs"
+
+[dependencies]
+# The state 6529-ai-cli service --json prints.
+serde_json.workspace = true
+
+# The icon, its menu and the event loop they need: Tauri's libraries
+# (Apache-2.0 OR MIT), at the versions the 6529 validator's app uses for
+# its own tray and menu bar icon. On Windows they make the notification
+# area icon (Shell_NotifyIcon) and its menu, on a Mac the NSStatusItem;
+# both keep the system calls behind safe functions, as the workspace's
+# rule against unsafe code needs. Linux has no icon, so no Linux build
+# links them. Cargo.lock still resolves tao's Linux branch, GTK3: it holds
+# proc-macro-crate 2.0.0 there, since 2.0.2 pins toml_datetime 0.6.3, which
+# would take Arti's figment back from toml 0.8.23 to 0.8.2 in every build.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tao = { version = "=0.37.2", default-features = false }
+tray-icon = { version = "=0.26.1", default-features = false }

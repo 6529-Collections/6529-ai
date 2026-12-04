@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for qwen3-omni-30b-a3b-instruct: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Qwen3-Omni-30B-A3B-Instruct"
+cid_profile = 2
+architecture = "qwen3vlmoe"
+inputs = ["text", "image", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q4_K_M"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Qwen3-Omni-30B-A3B-Instruct-GGUF"
+revision = "6e35a28f4a19b18730f8949b0c579c6429649ab8"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Qwen3-Omni-30B-A3B-Instruct-bf16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "Qwen/Qwen3-Omni-30B-A3B-Instruct"
+source_revision = "26291f793822fb6be9555850f06dfe95f2d7e695"
+git_sha1 = "64fde95f19d9f979785606ece4e484d896cd7738"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true

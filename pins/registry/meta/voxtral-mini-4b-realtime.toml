@@ -1,0 +1,46 @@
+# What pins/ipfs.tsv lacks for voxtral-mini-4b-realtime: 6529-ai-cli registry build
+# joins the two into the model's manifest.
+
+name = "Voxtral-Mini-4B-Realtime-2602"
+cid_profile = 2
+architecture = "mistral3"
+inputs = ["text", "audio"]
+outputs = ["text"]
+format = "GGUF"
+quantization = "Q8_0"
+
+[license]
+spdx = "Apache-2.0"
+class = "permissive"
+url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+conditions = [0]
+
+[source]
+host = "huggingface.co"
+repo = "ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF"
+revision = "0b0f7ac97a2bc290053ec2339b70227c59ae6386"
+
+[runtime]
+engine = "llama.cpp"
+
+[[file]]
+path = "Voxtral-Mini-4B-Realtime-2602-Q8_0.gguf"
+role = "weights"
+engine_role = "model"
+
+[[file]]
+path = "mmproj-Voxtral-Mini-4B-Realtime-2602-BF16.gguf"
+role = "projector"
+engine_role = "vision"
+
+[[file]]
+path = "README.md"
+role = "model-card"
+source_repo = "mistralai/Voxtral-Mini-4B-Realtime-2602"
+source_revision = "2769294da9567371363522aac9bbcfdd19447add"
+git_sha1 = "4d9f2d31a2eb713f08912d0b208669fbeb3446d2"
+
+[[file]]
+path = "LICENSE-Apache-2.0.txt"
+role = "license"
+no_source = true
