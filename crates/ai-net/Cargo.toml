@@ -39,7 +39,7 @@ arti-client = { version = "=0.47.0", default-features = false, features = ["toki
 # libp2p's QUIC turns on rustls' ring: src/tor/mod.rs installs aws-lc-rs,
 # Arti's recommendation, when none is set.
 rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
-safelog = "=0.10.0"
+safelog = "=0.10.2"
 # What arti-client doesn't re-export: the cells an onion service answers a
 # stream with, its incoming stream requests, its introduction rate limit and
 # status, the runtime, and the full vanguard mode.
