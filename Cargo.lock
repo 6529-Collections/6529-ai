@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "ai-api"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-egress",
  "ai-engines",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "ai-cli"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-api",
  "ai-engines",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "ai-egress"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "base64 0.22.1",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "ai-engines"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-models",
  "ai-types",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "ai-guard"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "log",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "ai-guest"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-host",
  "rustix",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "ai-host"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-egress",
  "ai-guest",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "ai-keys"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ed25519-zebra",
  "getrandom 0.4.3",
@@ -236,14 +236,14 @@ dependencies = [
 
 [[package]]
 name = "ai-mac-app"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-tray",
 ]
 
 [[package]]
 name = "ai-mcp"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "log",
  "reqwest",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "ai-models"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "cid",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "ai-net"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-keys",
  "ai-storage",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "ai-pay"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-keys",
  "serde",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "ai-probe"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "serde_json",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "ai-receipts"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-keys",
  "log",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "ai-releases"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-keys",
  "serde",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "ai-service"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-api",
  "ai-egress",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "ai-storage"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "cid",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "ai-store"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "getrandom 0.4.3",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "ai-tray"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "serde_json",
  "tao",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "ai-types"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "ai-web"
-version = "0.1.0-rc.9"
+version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-types",
  "sha2 0.11.1",
