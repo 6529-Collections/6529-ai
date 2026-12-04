@@ -1,0 +1,66 @@
+# 6529bot, the review bot. It reads this file from the pull request's base
+# branch, so a change here takes effect after it merges.
+
+version: 1
+enabled: true
+
+reviewKinds:
+  # Kinds a maintainer can ask for with a /6529bot review comment.
+  allowed: [general, followup, security, media-external, release-deploy, auth-api, privacy-evidence, wcag, glm-swarm, language]
+  # On every new pull request: bugs and tests, security, untrusted input
+  # (archives, downloads, models, images), the GLM second opinion, and the
+  # writing review.
+  initial: [general, security, media-external, glm-swarm, language]
+  # After each new push.
+  followup: [followup, language]
+
+commands:
+  enabled: true
+
+# The model for code review. The bot's central lanes allow only
+# claude-opus-4-8 for code review today, and a lane they don't allow runs
+# nothing. Move this to claude-opus-5-5 once the bot allows it there.
+lanes:
+  - provider: anthropic
+    model: claude-opus-4-8
+
+limits:
+  maxJobsPerDelivery: 6
+
+# Automatic reviews for people with write access to this repository.
+# Others get a review when a maintainer asks for one.
+admission:
+  publicRepoMode: trusted
+  privateRepoMode: open
+  draftPrMode: skip
+  trustedPermission: write
+  trustedUsers: []
+  trustedTeams: []
+  trustedOrganizations: []
+  denyUsers: []
+
+budget:
+  mode: enforce
+  defaultEstimatedCostUsd: 2
+  caps:
+    repo:
+      dailyUsd: 150
+      monthlyUsd: 3000
+    pr:
+      dailyUsd: 40
+
+# The writing review: 6529 Writer's language judge, with the same release
+# and voices as .6529-writer.json and .github/workflows/writing.yml. Change
+# the three together.
+language:
+  writer: v0.10.0
+  voice: technical
+  voices:
+    "AGENTS.md": developer
+    "CONTRIBUTING.md": developer
+    ".github/**": developer
+    "crates/**": developer
+    "scripts/**": developer
+  include: ["**/*.md"]
+  exclude: [CHANGELOG.md, CLAUDE.md, ".claude/skills/**", "vendor/**"]
+  uncalibrated: warn
