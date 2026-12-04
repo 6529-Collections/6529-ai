@@ -24,7 +24,7 @@ Report bugs and proposed changes as
 - Do not post keys, tokens, seed phrases, private messages or other
   people's personal data.
 - Not on GitHub? Post in the
-  [6529 Tech Feedback wave](https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc)
+  [6529 Tech Feedback wave](https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc) <!-- scrub-check: allow(link-6529): the public 6529 Tech Feedback wave, the route for people without GitHub -->
   on 6529.io.
 
 ## Before you start
