@@ -61,7 +61,7 @@ serde_json.workspace = true
 # a stream and a TCP connection.
 # A transcription's audio is named by its SHA-256 in the request. Tests also
 # check the copies' SHA-256 against copied.tsv with it.
-sha2 = "=0.10.9"
+sha2 = "=0.11.1"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 ts-rs = { workspace = true, optional = true }
 

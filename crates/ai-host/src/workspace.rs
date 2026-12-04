@@ -34,6 +34,15 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The SHA-256 of all that `r` gives, in hex, and how many bytes it gave.
+/// sha2 0.11's hasher is no `io::Write`, so `io::copy` writes through a
+/// [`HashingWriter`] that keeps nothing.
+pub(crate) fn sha256_of(mut r: impl io::Read) -> io::Result<(String, u64)> {
+    let mut w = HashingWriter { inner: io::sink(), hasher: Sha256::new(), bytes: 0 };
+    io::copy(&mut r, &mut w)?;
+    Ok((hex(&w.hasher.finalize()), w.bytes))
+}
+
 struct HashingWriter<W> {
     inner: W,
     hasher: Sha256,
@@ -518,6 +527,16 @@ mod tests {
         let streamed = root.join("streamed");
         restore_reader(&data[..], &streamed, false).unwrap();
         assert_eq!(checkpoint(&streamed, &root.join("checkpoints")).unwrap().sha256, cp.sha256);
+    }
+
+    #[test]
+    fn a_checkpoint_s_hash_is_the_known_answer() {
+        for (input, want) in crate::fixtures::sha256_answers() {
+            let mut w = HashingWriter { inner: io::sink(), hasher: Sha256::new(), bytes: 0 };
+            io::copy(&mut &input[..], &mut w).unwrap();
+            assert_eq!((hex(&w.hasher.finalize()), w.bytes), (want.to_string(), input.len() as u64));
+            assert_eq!(sha256_of(&input[..]).unwrap(), (want.to_string(), input.len() as u64));
+        }
     }
 
     #[test]

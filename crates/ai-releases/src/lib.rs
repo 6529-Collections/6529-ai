@@ -249,6 +249,19 @@ impl Held {
 mod tests {
     use super::*;
 
+    /// What a list's signature covers, the site's pair header and a file's
+    /// SHA-256, each from Python's hashlib.
+    #[test]
+    fn digests_are_the_known_answers() {
+        assert_eq!(hex(&digest(b"{}")), "c2398d23d22bff48599942e40460546bbf227ac190b768f81b239a2ef6ac5c14");
+        assert_eq!(pair_id(br#"{"version":1}"#, b"signature"), "6db4b79053743b401c83625d67e813aa");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(&vec![b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
     /// The build every release ships trusts 6529's keys alone.
     #[cfg(not(feature = "test-feed"))]
     #[test]

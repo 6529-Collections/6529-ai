@@ -29,4 +29,4 @@ zeroize = "=1.9.1"
 
 [dev-dependencies]
 # The copies' SHA-256, checked against copied.tsv.
-sha2 = "=0.10.9"
+sha2 = "=0.11.1"

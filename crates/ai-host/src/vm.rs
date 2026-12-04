@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use sha2::{Digest, Sha256};
 use tokio::process::Child;
 use tokio::task::JoinHandle;
 
@@ -21,7 +20,7 @@ use crate::error::HostError;
 use crate::net::SessionNet;
 use crate::runner::{cut_note, MAX_OUTPUT};
 use crate::spec::SessionSpec;
-use crate::workspace::{self, hex, Checkpoint};
+use crate::workspace::{self, Checkpoint};
 use crate::BoxFuture;
 
 /// A VM's process on this computer, as the backends that share this
@@ -590,10 +589,7 @@ pub(crate) async fn write_checkpoint(
     }
     let hashed = tmp.clone();
     let (sha256, bytes) = tokio::task::spawn_blocking(move || -> std::io::Result<(String, u64)> {
-        let mut f = std::fs::File::open(&hashed)?;
-        let mut h = Sha256::new();
-        let n = std::io::copy(&mut f, &mut h)?;
-        Ok((hex(&h.finalize()), n))
+        workspace::sha256_of(std::fs::File::open(&hashed)?)
     })
     .await
     .map_err(|e| HostError::Io(std::io::Error::other(e)))??;

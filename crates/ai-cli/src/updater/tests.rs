@@ -756,3 +756,15 @@ fn the_mac_updater_needs_no_developer_tools() {
         assert!(!called, "the Mac updater names {word} as a program or argument");
     }
 }
+
+/// A package's SHA-256, read in pieces of 1 MiB, against Python's hashlib.
+#[test]
+fn a_package_s_sha256_is_the_known_answer() {
+    let dir = std::env::temp_dir().join(format!("ai-cli-sha256-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("package");
+    let bytes: Vec<u8> = (0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8).collect();
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(sha256_file(&file).unwrap(), "f578a61853ca2f4272dba551bd868420e22302fbb6d6dfc0cc80da1d2c7b779f");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
