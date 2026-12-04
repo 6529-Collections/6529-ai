@@ -9,7 +9,31 @@ identifying committed.
 Security problems go to [SECURITY.md](SECURITY.md), never to a public
 issue or pull request.
 
+## Reporting a bug
+
+Report bugs and proposed changes as
+[issues](https://github.com/6529-Collections/6529-ai/issues/new/choose).
+
+- Search the open and closed issues first. If the bug is already there,
+  add a thumbs-up, or a comment with details the issue lacks.
+- Report one bug per issue.
+- Report only bugs you have seen happen yourself. A report written with
+  an AI tool is welcome when you have reproduced the bug and checked
+  every step and detail in it. Do not file unverified findings from an
+  AI or automated audit of the code, alone or in bulk.
+- Do not post keys, tokens, seed phrases, private messages or other
+  people's personal data.
+- Not on GitHub? Post in the
+  [6529 Tech Feedback wave](https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc)
+  on 6529.io.
+
 ## Before you start
+
+For now, maintainers accept pull requests from outside the team only for
+issues labelled
+[`help wanted`](https://github.com/6529-Collections/6529-ai/labels/help%20wanted).
+Comment on the issue to claim it before you start, and check that nobody
+else has claimed it.
 
 1. Read the part of [docs/specification.md](docs/specification.md) you
    are changing. Each of its sections says whether that part is built.

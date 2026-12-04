@@ -9,3 +9,6 @@ contact_links:
   - name: Ask a question
     url: https://github.com/6529-Collections/6529-ai/discussions
     about: Questions about installing, running or building 6529 AI go to Discussions.
+  - name: Not on GitHub? Use the 6529 Tech Feedback wave
+    url: https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc
+    about: Post bugs and ideas in the 6529 Tech Feedback wave on 6529.io.
