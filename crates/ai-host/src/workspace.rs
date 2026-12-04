@@ -777,6 +777,81 @@ mod tests {
         b.finish().unwrap();
     }
 
+    /// Appends a GNU header of `kind` named `name`, then `data`, as given:
+    /// the builder adds no long name or pax header of its own.
+    fn append_raw<W: io::Write>(b: &mut tar::Builder<W>, kind: tar::EntryType, name: &str, data: &[u8]) {
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_entry_type(kind);
+        h.set_mode(0o644);
+        h.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+        h.set_cksum();
+        b.append(&h, data).unwrap();
+    }
+
+    /// One pax record, `LEN key=value\n`, where LEN counts the whole record
+    /// with its own digits.
+    fn pax_record(key: &str, value: &str) -> String {
+        let rest = key.len() + value.len() + 3;
+        let mut len = rest + 1;
+        while len != rest + len.to_string().len() {
+            len = rest + len.to_string().len();
+        }
+        format!("{len} {key}={value}\n")
+    }
+
+    #[test]
+    fn pax_headers_describe_the_file_after_them() {
+        let root = temp_dir("pax");
+        // A workspace can hold a tar of its own; it stays one file.
+        let inner = {
+            let mut b = tar::Builder::new(Vec::new());
+            append_raw(&mut b, tar::EntryType::Regular, "inner.txt", b"inside");
+            b.into_inner().unwrap()
+        };
+        let long = format!("{}.tar", "p".repeat(120));
+        // A pax header with the file's size, then a GNU long name, then the
+        // file: the pax keys belong to the file, after both headers. Then a
+        // pax header that names the file after it.
+        let tar = {
+            let mut b = tar::Builder::new(Vec::new());
+            let size = pax_record("size", &inner.len().to_string());
+            append_raw(&mut b, tar::EntryType::XHeader, "PaxHeader", size.as_bytes());
+            append_raw(&mut b, tar::EntryType::GNULongName, "././@LongLink", format!("{long}\0").as_bytes());
+            append_raw(&mut b, tar::EntryType::Regular, "placeholder", &inner);
+            let path = pax_record("path", "from-pax.txt");
+            append_raw(&mut b, tar::EntryType::XHeader, "PaxHeader", path.as_bytes());
+            append_raw(&mut b, tar::EntryType::Regular, "short", b"second");
+            append_raw(&mut b, tar::EntryType::Regular, "last.txt", b"last");
+            b.into_inner().unwrap()
+        };
+        let path = root.join("pax.tar");
+        fs::write(&path, &tar).unwrap();
+        check(&path).unwrap();
+
+        let mut want = vec![
+            (long.clone(), inner.clone()),
+            ("from-pax.txt".to_string(), b"second".to_vec()),
+            ("last.txt".to_string(), b"last".to_vec()),
+        ];
+        want.sort();
+        let files = root.join("from-file");
+        restore(&path, &files, false).unwrap();
+        let stream = root.join("from-stream");
+        restore_reader(&tar[..], &stream, false).unwrap();
+        for back in [files, stream] {
+            let mut got: Vec<(String, Vec<u8>)> = fs::read_dir(&back)
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    (e.file_name().into_string().unwrap(), fs::read(e.path()).unwrap())
+                })
+                .collect();
+            got.sort();
+            assert_eq!(got, want, "{}", back.display());
+        }
+    }
+
     #[test]
     fn entries_that_are_not_files_folders_or_symlinks_are_refused() {
         use tar::EntryType as E;
