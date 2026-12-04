@@ -24,14 +24,17 @@ lanes:
   - provider: anthropic
     model: claude-opus-4-8
 
+# A delivery that would queue more jobs than this is refused whole, so leave
+# room for a maintainer's /6529bot review of several kinds. The bot uses the
+# lower of this and its central limit.
 limits:
-  maxJobsPerDelivery: 6
+  maxJobsPerDelivery: 10
 
 # Automatic reviews for people with write access to this repository.
 # Others get a review when a maintainer asks for one.
 admission:
   publicRepoMode: trusted
-  privateRepoMode: open
+  privateRepoMode: trusted
   draftPrMode: skip
   trustedPermission: write
   trustedUsers: []
