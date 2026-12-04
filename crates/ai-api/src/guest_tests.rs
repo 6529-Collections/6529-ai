@@ -418,3 +418,54 @@ fn unpacking_takes_only_the_pinned_files_whole() {
     let e = unpack_fixture(&f, b"not zstd at all").unwrap_err();
     assert!(e.contains("is no zstd archive"), "{e}");
 }
+
+/// Appends a ustar header of `kind` named `name`, then `data`, as given:
+/// the builder adds no long name or pax header of its own.
+fn append_raw(b: &mut tar::Builder<Vec<u8>>, kind: tar::EntryType, name: &str, data: &[u8]) {
+    let mut h = tar::Header::new_ustar();
+    h.set_size(data.len() as u64);
+    h.set_entry_type(kind);
+    h.set_mode(0o644);
+    h.as_ustar_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+    h.set_cksum();
+    b.append(&h, data).unwrap();
+}
+
+/// One pax record, `LEN key=value\n`, where LEN counts the whole record
+/// with its own digits.
+fn pax_record(key: &str, value: &str) -> String {
+    let rest = key.len() + value.len() + 3;
+    let mut len = rest + 1;
+    while len != rest + len.to_string().len() {
+        len = rest + len.to_string().len();
+    }
+    format!("{len} {key}={value}\n")
+}
+
+#[test]
+fn pax_headers_describe_the_file_after_them() {
+    let f = fixture();
+    // A pax header with the kernel's size, then a GNU long name, then the
+    // kernel: the pax keys belong to the kernel, after both headers. Then a
+    // pax header that names the image after it.
+    let mut b = tar::Builder::new(Vec::new());
+    let size = pax_record("size", &f.kernel.len().to_string());
+    append_raw(&mut b, tar::EntryType::XHeader, "PaxHeader", size.as_bytes());
+    append_raw(&mut b, tar::EntryType::GNULongName, "././@LongLink", b"vmlinux\0");
+    append_raw(&mut b, tar::EntryType::Regular, "placeholder", &f.kernel);
+    let path = pax_record("path", "rootfs.ext4");
+    append_raw(&mut b, tar::EntryType::XHeader, "PaxHeader", path.as_bytes());
+    append_raw(&mut b, tar::EntryType::Regular, "image", &f.rootfs);
+    append_raw(&mut b, tar::EntryType::Regular, "manifest.txt", b"linux 6.18.63\n");
+    let tar = b.into_inner().unwrap();
+    let zst = ruzstd::encoding::compress_to_vec(&tar[..], ruzstd::encoding::CompressionLevel::Fastest);
+
+    let into = unpack_fixture(&f, &zst).unwrap();
+    let mut names: Vec<String> =
+        std::fs::read_dir(&into).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["manifest.txt", "rootfs.ext4", "vmlinux"]);
+    assert_eq!(std::fs::read(into.join("vmlinux")).unwrap(), f.kernel);
+    assert_eq!(std::fs::read(into.join("rootfs.ext4")).unwrap(), f.rootfs);
+    assert_eq!(std::fs::read_to_string(into.join("manifest.txt")).unwrap(), "linux 6.18.63\n");
+}

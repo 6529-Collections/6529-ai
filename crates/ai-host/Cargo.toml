@@ -26,7 +26,7 @@ serde_json.workspace = true
 sha2 = "=0.10.9"
 # Without the default xattr feature: checkpoints carry files, modes and
 # owners, not extended attributes.
-tar = { version = "=0.4.45", default-features = false }
+tar = { version = "=0.4.46", default-features = false }
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 ts-rs = { workspace = true, optional = true }
 
