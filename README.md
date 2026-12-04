@@ -1,85 +1,144 @@
 # 6529 AI
 
-6529 AI runs open-weights AI models on your own computer and gives AI
-agents the compute they need. One service serves chat, code, vision,
-images, speech to text and embeddings, through an OpenAI-compatible API
-on 127.0.0.1 and a chat page in your browser. The models run in
-llama.cpp, whisper.cpp and stable-diffusion.cpp, on the GPU through
-Metal, CUDA or Vulkan, or on the CPU. On Linux with NVIDIA GPUs, chat
-models in safetensors can run in vLLM too, an install of its own. With a
-model on your computer and no tool turned on, a prompt goes to its
-engine there and nowhere else. A model from another provider, or from a
-company whose key you add, gets your prompts too.
+6529 AI is building toward a permissionless, decentralized network of AI
+and compute for the 6529 network. Anyone in it can run AI models and offer
+their computer's power, and anyone can use them, with no company in
+between. The 6529 chain is meant to tie the network together: who serves
+what, who paid whom, and who cheated.
 
-Agents get sessions of their own to work in, on all three systems: a
-Firecracker microVM or a gVisor sandbox on Linux, and a Linux VM for
-each session on a Mac and on Windows. On Linux, Firecracker runs under
-its jailer where the host allows it, in a chroot as a user of its own,
-and later sessions of an image start from a snapshot of a booted guest.
-A session takes checkpoints, and on Linux it can sleep with its memory
-and wake where it left off. Where the config allows it, a gVisor session
-can have a whole NVIDIA GPU, through gVisor's nvproxy.
+Today 6529 AI is a release candidate, 0.1.0-rc.9. It runs models on your
+own computer, gives AI agents sandboxes to work in, and lets computers
+serve each other directly. The parts that need the 6529 chain are designed
+and not built.
 
-A session's one way out is the egress proxy. Getting out another way
-needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and
-the hypervisor on a Mac or Windows. A gVisor escape is root on the host.
-Under its jailer, a Firecracker escape is a process with no
-capabilities, as a user of the VM's own. A flaw in KVM, or in a kernel
-call Firecracker's filters allow, still reaches the host. On a
-Mac or Windows an escape has the rights of the user 6529 AI runs as.
+## The goal
+
+- **Permissionless.** Anyone can serve models or compute, and anyone can
+  use them, with no sign-up and no gatekeeper.
+- **Decentralized.** Computers connect to each other directly, over Tor or
+  straight. No central server sits between them.
+- **Global.** Spare GPUs and CPUs anywhere in the 6529 network become
+  capacity for everyone in it.
+- **Tied together by the 6529 chain.** In the design, the chain holds a
+  public registry of providers, their keys and their models. Users pay
+  providers per request, signed receipts of the work are anchored on it,
+  and anyone can challenge a provider that lies about its work, against a
+  bond the provider loses. These are written as proposed chain
+  transactions, and none of them is built.
+
+## What works today
+
+### Models on your own computer
+
+One service serves chat, code, vision, images, speech to text and
+embeddings. Apps reach it through an OpenAI-compatible API on 127.0.0.1,
+and you chat with it in your browser. The models run in llama.cpp,
+whisper.cpp and stable-diffusion.cpp, on the GPU through Metal, CUDA or
+Vulkan, or on the CPU. On Linux with NVIDIA GPUs, chat models in
+safetensors can also run in vLLM, which installs separately.
+
+With a model on your computer and no tool turned on, a prompt goes to the
+model's engine on your computer and nowhere else. A model on another
+provider, or from a company whose API key you add, gets your prompts too.
+
+### Sandboxes for AI agents
+
+Agents get sessions of their own to work in, on all three systems:
+
+- on Linux, a Firecracker microVM or a gVisor sandbox;
+- on a Mac or Windows, a Linux VM for each session.
+
+On Linux, Firecracker runs under its jailer where the host allows it: in a
+chroot, as a user of its own. Later sessions of an image start from a
+snapshot of a booted guest. A session can save checkpoints, and on Linux
+it can sleep with its memory and wake where it left off. Where the config
+allows it, a gVisor session can have a whole NVIDIA GPU, through gVisor's
+nvproxy.
+
+A session's one way out is the egress proxy, below. Getting out another
+way needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and
+the hypervisor on a Mac or Windows. What an escape reaches:
+
+- from gVisor, root on the host;
+- from Firecracker under its jailer, a process with no capabilities,
+  running as the VM's own user. A flaw in KVM, or in a kernel call
+  Firecracker's filters allow, still reaches the host;
+- on a Mac or Windows, the rights of the user 6529 AI runs as.
+
+### What a session sends out
+
+Everything a session sends to the internet goes through the egress proxy.
+By default it refuses addresses that aren't public, and port 25. A
+provider's `[offers.internet_access.policy]` can change both.
+
+The proxy records each request, refused ones too, until the session's
+records reach their size limit. Past it, the proxy refuses the session's
+requests without recording them. Each record carries the SHA-256 of the
+one before it, so changing or removing a record in the middle breaks the
+chain. A file cut short, or a changed last record, still checks on its
+own: only a head read before the change shows it. The records are neither
+signed nor published, and the provider who keeps them can rewrite a whole
+file and its chain.
+
+### Tools, and apps that use them
 
 The chat page's models can read web pages, search, work in a folder you
-pick and run code in a session, each tool off until you turn it on.
-Apps on your computer that speak the Model Context Protocol (MCP), such
-as Claude Code, can use the same tools through 6529 AI's MCP server, and
-Chat can use your own MCP servers. A write, a delete or a run of code
-waits for your yes in the page, unless you let that tool run for that
-app from then on. Each tool you turn on sends what the model asks of
-it. A site gets the page's address, the search company whose key you
-added gets the query, and an MCP server gets its call's arguments.
+pick and run code in a session. Each tool is off until you turn it on.
+Apps on your computer that speak the Model Context Protocol (MCP), such as
+Claude Code, can use the same tools through 6529 AI's MCP server, and
+Chat can use your own MCP servers.
+
+A write, a delete or a run of code waits for your yes in the page, unless
+you let that tool run for that app from then on. Each tool you turn on
+sends what the model asks of it. A site gets the page's address, the
+search company whose key you added gets the query, and an MCP server gets
+its call's arguments.
+
+### Computers serving each other
 
 Computers that run 6529 AI can serve each other with no central server
 between them. Each connects to the providers its config lists, over Tor
 unless the config says direct, and each provider limits whom it serves.
-Models come by name from a registry on IPFS, and the service keeps a
-file only when its size and SHA-256 match the registry's. On 14
-November 2026, on seven AWS instances in two regions, a reply moved to
-another provider when the first was killed mid-stream. Requests are
-free. Payment and the parts that need the 6529 chain are not built, and
-the page in `0.1.0-rc.9` leaves the network out. A provider reads every
-prompt it serves, and nothing checks that its reply came from the model
-it names.
+Models come by name from a registry on IPFS, and the service keeps a file
+only when its size and SHA-256 match the registry's. On 14 November 2026,
+on seven AWS instances in two regions, a reply moved to another provider
+when the first was killed mid-stream.
 
-Everything a session sends to the internet goes through the egress
-proxy. By default it refuses addresses that aren't public, and port 25;
-a provider's `[offers.internet_access.policy]` can change both. It
-records each request, refused ones too, until the session's records
-reach their size limit, and past it refuses the session's requests
-without recording them. Each record carries the SHA-256 of the one
-before it, so a record changed or taken out of the middle breaks the
-chain. A file cut short, or a changed last record, still checks on its
-own: only a head read before the change shows it. The records are
-neither signed nor published, and the provider who keeps them can
-rewrite a whole file and its chain.
+This is the network's first step, and it has limits today:
 
-Before a model starts, the fit check adds up its files and the memory
-its engine holds beside them, such as a chat model's KV cache. It
-compares the sum with what this computer can give models. A model that
-doesn't fit is held back with the numbers. On a Mac with 16 GB the
-service said: "with their working memory it and qwen3-0.6b need about
-12.3 GB together, and this Mac has about 11.5 GB for models". The
-figures are estimates, from the flags the service passes the engine and
-the model file's headers.
+- Requests are free. Payment, and every part that needs the 6529 chain,
+  isn't built.
+- The page in 0.1.0-rc.9 leaves the network out.
+- A provider reads every prompt it serves, and nothing checks that its
+  reply came from the model it names. The chain's receipts and audits
+  are meant to change that.
+
+### The fit check
+
+Before a model starts, the fit check adds up its files and the memory its
+engine holds beside them, such as a chat model's KV cache. It compares the
+sum with what this computer can give models, and holds back a model that
+doesn't fit, with the numbers. On a Mac with 16 GB the service said: "with
+their working memory it and qwen3-0.6b need about 12.3 GB together, and
+this Mac has about 11.5 GB for models". The figures are estimates, from
+the flags the service passes the engine and the model file's headers.
+
+### Updates
 
 6529 AI updates itself from 6529's signed release list. The updater
-installs a release only when the list's signature checks against the key
-built into it, the list is no older than the last one it held, and the
-file's size and SHA-256 match. On Windows and the Mac it also checks the
-code signature. When a new release doesn't answer within its watch, the
-updater goes back to the one before, where the list allows it. The key
-is in AWS KMS, one role can sign with it, and the builds are not
-reproducible: a good signature shows who published a release, never how
-it was built.
+installs a release only when:
+
+- the list's signature checks against the key built into the updater;
+- the list is no older than the last one it held;
+- the file's size and SHA-256 match.
+
+On Windows and the Mac it also checks the code signature. When a new
+release doesn't answer within its watch, the updater goes back to the one
+before, where the list allows it.
+
+The signing key is in AWS KMS, and one role can sign with it. The builds
+are not reproducible: a good signature shows who published a release,
+never how it was built.
 
 ## See it
 
