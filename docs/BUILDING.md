@@ -225,8 +225,8 @@ it ends with one line for each file it made, here with OUT as
 
 ```text
 37574689ffd5d456f5cf12b0d05ce469e683ef52b8fa7bb6f6a5b791834a9cf4  /root/guest/out/vmlinux  27788648 bytes  matches pins/guest.tsv
-9d820b758db3f031be4cb0e575caa217ba2178a472d7782a5725e5c135b9051d  /root/guest/out/rootfs.ext4  430964736 bytes  matches pins/guest.tsv
-c694efca6979435294d3f9ac8c76686e2ce92beead552827c23b3a85e33fa412  /root/guest/out/6529-ai-guest-x86_64.tar.zst  75263024 bytes  matches pins/guest.tsv
+4d4f673a8a0478883e4129f7b489800b41b5cce5a42bbbf4656c5b44f75b8160  /root/guest/out/rootfs.ext4  430964736 bytes  matches pins/guest.tsv
+5f0075f854b4d6eaeef6211912d2083f4b07538676b9f26e57b8ba1114f75d8d  /root/guest/out/6529-ai-guest-x86_64.tar.zst  75262390 bytes  matches pins/guest.tsv
 ```
 
 The third file is the archive 6529 publishes: the kernel, the image and
