@@ -761,6 +761,8 @@ async fn speech_route(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: &
         left = left.checked_sub(data.len()).ok_or_else(|| refused(too_long()))?;
         bytes.truncate(data.end);
         bytes.drain(..data.start);
+        // What the budget counts is all a piece keeps.
+        bytes.shrink_to_fit();
         audio.push((rate, bytes));
     }
     let (rate, samples) = speak::join(&audio).map_err(refused)?;

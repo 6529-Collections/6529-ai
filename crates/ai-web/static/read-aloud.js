@@ -34,9 +34,9 @@ export function spokenText(markdown) {
       .replace(/^\s*([-*_]\s*){3,}$/, "")
       .replace(/\s*\|\s*/g, ", ")
       .replace(/(\*\*|__|\*|~~|`)/g, "")
-      // Underscores that mark emphasis, at a word's edge: snake_case keeps its own.
-      .replace(/(^|\W)_(?=\S)/g, "$1")
-      .replace(/(\S)_(?=\W|$)/g, "$1")
+      // A pair of underscores around words marks emphasis; snake_case,
+      // _private and trailing_ keep theirs.
+      .replace(/(^|\W)_([^_\s](?:[^_]*[^_\s])?)_(?=\W|$)/g, "$1$2")
       .replace(/^[,\s]+|[,\s]+$/g, "")
       .replace(/\s{2,}/g, " "))
     .filter((line) => line)
