@@ -871,7 +871,8 @@ MCP is off until the person turns it on in Settings
   the files the provider's catalog lists, or a registry manifest. A
   provider can answer from another model, or with anything, and claim a
   registry model's ID without its files. Its signed receipts bind it to
-  the reply it sent, and no one but the requester keeps them.
+  the reply it sent. The requester keeps the typed ones and the provider
+  keeps its own in its hour book; nothing else collects them.
 - **A typed receipt shows what the provider signed, never what ran.** On
   `/6529/ai/2/infer` the provider's serving key signs the chain's
   `AiReceipt` after `final`. The requester checks that the key is the
@@ -894,8 +895,10 @@ MCP is off until the person turns it on in Settings
   it.** After each hour the provider's key signs a leaf over its
   receipts. From 10 minutes after the hour's end to 48 hours, the
   requester asks for each receipt's path to it on `/6529/ai/1/receipt`.
-  A receipt left out of its leaf (`missing`), or two leaves for one hour
-  (`conflict`), is recorded with both signed objects as evidence. No
+  `missing` records the provider's word that the receipt isn't under its
+  signed leaf: an answer of `unknown` carries the leaf and no proof of
+  what it leaves out. `conflict` records two leaves the key signed for
+  one hour and key place. Both keep the signed objects as evidence. No
   chain holds the leaf, so a provider that signs one leaf and shows it to
   every requester passes. Nothing reads the evidence, and no challenge
   runs.

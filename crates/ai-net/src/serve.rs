@@ -16,8 +16,8 @@ use tokio::sync::watch;
 
 use crate::book::{Verdict, DOC_INTERVAL_MS, OFFER_INTERVAL_MS};
 use crate::call::{
-    engine_request, file_of, read_data, reply_bytes, reply_commit, sha256_hex, whole_hashes, write_data, Call, Upload,
-    MAX_REPLY_BYTES,
+    engine_request, file_of, read_data, reply_commit, sha256_hex, typed_reply_bytes, whole_hashes, write_data, Call,
+    Upload, MAX_REPLY_BYTES,
 };
 use crate::doc::{DocModel, Offer, ProviderDoc, INFERENCE, LIFETIME_MS};
 use crate::frames::{
@@ -410,7 +410,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                         if v2 {
                             let output_hash = match whole_hash {
                                 Some(h) => h,
-                                None => ai_keys::keccak256(&reply_bytes(&text, &reasoning, &tools)),
+                                None => ai_keys::keccak256(&typed_reply_bytes(&text, &reasoning, &tools)),
                             };
                             let ms = |d: Duration| u32::try_from(d.as_millis()).unwrap_or(u32::MAX);
                             let work = Work {

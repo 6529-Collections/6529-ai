@@ -870,13 +870,16 @@ async fn typed_receipts_come_with_vouchers_chain_on_a_tab_and_reach_their_leaf()
     let r = start(Policy::default(), vec![addr_of(&p)], false).await;
     wait_for_providers(&r, 1).await;
     let mut kept = Vec::new();
-    for _ in 0..2 {
+    for i in 0..2u64 {
         let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
         let (events, text) = collect(rx).await;
         assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
         let typed = typed_of(&events);
         let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{events:?}") };
         kept.push(*t.clone());
+        // The provider takes the ack before the next request's opening
+        // voucher, whose seq would make the ack a stale one.
+        wait_receipts(&p, |x| x.acks == i + 1).await;
     }
     let (one, two) = (&kept[0].receipt, &kept[1].receipt);
     assert_ne!(one.channel_id, [0; 32], "on a tab");

@@ -45,7 +45,7 @@ use tokio::sync::mpsc;
 
 use crate::book::{Candidate, ModelGroup};
 use crate::call::{
-    read_data, reply_bytes, reply_commit, whole_hashes, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES,
+    read_data, reply_commit, typed_reply_bytes, whole_hashes, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES,
     MAX_STREAMED_BYTES, MAX_STREAMED_FRAMES, MAX_TOOL_DELTAS, MAX_UPLOAD_BYTES,
 };
 use crate::frames::{
@@ -786,7 +786,8 @@ async fn attempt(
                     n_in_bound,
                     opened_ms,
                 };
-                let bytes = reply_bytes(&reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
+                let bytes =
+                    typed_reply_bytes(&reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
                 let got = Got { output_hash: ai_keys::keccak256(&bytes), n_out: got, usage, finish: &finish };
                 let typed = if receipt.is_ok() || !v2 {
                     typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await
@@ -868,10 +869,7 @@ async fn typed_receipt(
         return Typed::Without(why);
     }
     match take_typed(inner, cand, rd, wr, asked, tab, got).await {
-        Ok(r) => {
-            inner.keep_receipt(&part_of(cand, asked, got.usage, ""), r.clone());
-            Typed::Kept(Box::new(r))
-        }
+        Ok(r) => Typed::Kept(Box::new(r)),
         Err((why, digest)) => {
             log::warn!("network: {}'s typed receipt: {why}", cand.peer);
             inner.note_no_receipt(&part_of(cand, asked, got.usage, &why), digest, false);
@@ -880,8 +878,9 @@ async fn typed_receipt(
     }
 }
 
-/// Reads the typed receipt, checks it and its money fields, and sends the
-/// `ack`. Why it doesn't check, with its digest once it parsed.
+/// Reads the typed receipt, checks it and its money fields, keeps it, and
+/// only then sends the `ack`. Why it doesn't check, or couldn't be kept,
+/// with its digest once it parsed.
 async fn take_typed(
     inner: &Inner,
     cand: &Candidate,
@@ -903,7 +902,7 @@ async fn take_typed(
         network_id: net,
         key: cand.key,
         account: cand.account,
-        key_index: cand.key_index,
+        key_index: key_place(inner, cand, r.receipt.key_index),
         request_id: asked.request_id,
         model_id: asked.model_id,
         class: &cand.offer.class,
@@ -919,18 +918,43 @@ async fn take_typed(
         now_ms: now_ms(),
     };
     check(&r, &expect).map_err(|w| (w, Some(digest)))?;
+    let keep = |r: &SignedReceipt| {
+        inner
+            .keep_receipt(&part_of(cand, asked, got.usage, ""), r.clone())
+            .map_err(|e| (format!("it checked and couldn't be kept: {e}"), Some(digest)))
+    };
     match tab {
         Some(mut u) => {
             let Some(t) = u.tab() else { return Err(("the request's tab is gone".into(), Some(digest))) };
             let ack = t.on_receipt(&money_of(&r, net), got.n_out, now_ms()).map_err(|w| (w, Some(digest)))?;
+            // Kept before it is acknowledged: a receipt this computer
+            // couldn't keep gets no ack, and its tab goes.
+            keep(&r)?;
             u.chained = true;
             if let Err(e) = write_frame(wr, &Frame::Ack { voucher: ack }, 4096).await {
                 log::info!("network: sending {}'s ack: {e}", cand.peer);
             }
         }
-        None => check_no_money(&r).map_err(|w| (w, Some(digest)))?,
+        None => {
+            check_no_money(&r).map_err(|w| (w, Some(digest)))?;
+            keep(&r)?;
+        }
     }
     Ok(r)
+}
+
+/// The key place a typed receipt may name: the one in the document the
+/// request was routed by, or, when the receipt names another, the one in
+/// the newest document of the key this computer holds now, as a provider
+/// whose authorization changed while the request ran signs it.
+fn key_place(inner: &Inner, cand: &Candidate, named: u16) -> u16 {
+    if named == cand.key_index {
+        return named;
+    }
+    match lock(&inner.book).key_place(&cand.key) {
+        Some((account, place)) if account == cand.account && place == named => named,
+        _ => cand.key_index,
+    }
 }
 
 /// What this computer sent, which the receipt commits to.

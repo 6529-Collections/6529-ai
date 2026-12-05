@@ -276,7 +276,10 @@ tested".
   They test the hour book's paths, from the tree file or rebuilt from the
   receipts, and every path of trees of 1 to 40 leaves. They also cover the held receipts' checks:
   included, missing, two leaves for one hour, a leaf from another key,
-  and no answer for 48 hours. A conflict keeps its second leaf, and the
+  and no answer for 48 hours. A key at two places of its account's
+  authorization signs a leaf at each for one hour without a conflict.
+  Receipts past the keep go while the store runs, and from its file. A
+  receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
 - `crates/ai-api/tests/offers.rs`: the offers' management routes against
   stand-ins: a Kubo RPC API served from a map of blocks, a sandbox backend
@@ -496,7 +499,9 @@ tested".
   signs the leaf of an hour signed before, and answers its receipt's
   path, with no receipt signed since. Hours past the provider's 37 days
   go from book folders no open book holds, and an open book's folder is
-  left to it.
+  left to it. With every tab held by a stream, a new tab is refused and
+  none goes. Numbers in the RFC 8785 form typed receipts commit to match
+  the RFC's examples and ECMAScript's switches to exponent form.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says

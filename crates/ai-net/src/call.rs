@@ -207,6 +207,22 @@ pub fn reply_bytes(text: &str, reasoning: &str, tools: &[Value]) -> Vec<u8> {
     b
 }
 
+/// A streamed reply's bytes as the typed receipt's output commitment hashes
+/// them: [`reply_bytes`], with the tool-call deltas in the RFC 8785 form
+/// that takes any number ([`crate::signed::canonical_any`]). The JSON
+/// receipt keeps [`reply_bytes`], as 0.1.0-rc.9.1 peers check it.
+pub fn typed_reply_bytes(text: &str, reasoning: &str, tools: &[Value]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(text.len() + reasoning.len() + 1);
+    b.extend_from_slice(text.as_bytes());
+    b.push(0);
+    b.extend_from_slice(reasoning.as_bytes());
+    if !tools.is_empty() {
+        b.push(0);
+        b.extend_from_slice(&crate::signed::canonical_any(&Value::Array(tools.to_vec())));
+    }
+    b
+}
+
 /// `keccak256(saltOut || 0xff || body)`: the commitment to a whole reply.
 /// No UTF-8 text starts with the byte 0xff, so it never equals a streamed
 /// reply's.

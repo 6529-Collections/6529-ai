@@ -138,7 +138,7 @@ fn a_path_answer_carries_part_bs_leaf_and_checks() {
         let PathAnswer::Path { path } = serde_json::from_str(&text).unwrap() else { panic!("{text}") };
         let path = Inclusion::from_wire(&path).unwrap();
         path.check(r, &key, &net).unwrap();
-        held.take(r.clone(), key, "peer", 0);
+        held.take(r.clone(), key, "peer", 0).unwrap();
         let end = (u64::from(r.receipt.hour) + 1) * 3_600_000;
         assert_eq!(held.answered(digest, Answer::Path(path.clone()), end + 600_000), Status::Included);
         // The same path for another index doesn't check.

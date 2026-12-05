@@ -324,9 +324,18 @@ impl ProviderTabs {
         let tab = Arc::new(Mutex::new(ProviderTab { meter, key }));
         let mut st = lock(&self.st);
         if !st.contains_key(&v.voucher.channel_id) && st.len() >= MAX_PROVIDER_TABS {
-            let oldest = st.iter().min_by_key(|(_, k)| k.used).map(|(id, _)| *id);
-            if let Some(id) = oldest {
-                st.remove(&id);
+            // The tab used longest ago that no stream holds now: one a
+            // stream holds would start again from nothing on its next open.
+            let oldest = st
+                .iter()
+                .filter(|(_, k)| Arc::strong_count(&k.tab) == 1)
+                .min_by_key(|(_, k)| k.used)
+                .map(|(id, _)| *id);
+            match oldest {
+                Some(id) => {
+                    st.remove(&id);
+                }
+                None => return Err(format!("all {MAX_PROVIDER_TABS} tabs kept here have a stream open")),
             }
         }
         // Another stream may have opened the same tab meanwhile: the first
@@ -437,8 +446,9 @@ mod tests {
         let tab2 = provider.open(&open2, PROVIDER, 1_002).unwrap();
         let money2 = lock(&tab2).meter.finish(10, 3);
         assert_eq!(money2.prev_receipt, digest);
+        let dropped = again.channel_id();
         payer.give_back(again, false);
-        assert!(payer.take([1; 32], PROVIDER).unwrap().channel_id() != digest);
+        assert_ne!(payer.take([1; 32], PROVIDER).unwrap().channel_id(), dropped, "a tab given back unchained goes");
     }
 
     #[test]
@@ -466,6 +476,13 @@ mod tests {
         }
         assert_eq!(provider.len(), MAX_PROVIDER_TABS);
         assert!(!lock(&provider.st).contains_key(&first.unwrap()), "the one used longest ago went");
+        // With every tab held by a stream, a new one is refused and none goes.
+        let held: Vec<Arc<Mutex<ProviderTab>>> = lock(&provider.st).values().map(|k| k.tab.clone()).collect();
+        let mut tab = PayerTab::new(random32().unwrap(), PROVIDER, u128::MAX, terms(), NET, signer.clone());
+        let w = to_wire(&tab.open(1, 99_999).unwrap(), &signer.pay_key());
+        assert!(provider.open(&w, PROVIDER, 99_999).err().unwrap().contains("stream open"));
+        assert_eq!(provider.len(), MAX_PROVIDER_TABS);
+        drop(held);
     }
 
     #[test]

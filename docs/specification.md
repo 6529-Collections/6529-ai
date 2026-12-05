@@ -1435,12 +1435,14 @@ computer's LoRAs, and no LoRA leaves it.
 `auto` means: this computer if the model is loaded, else your devices if
 one of them has it, else the network if the key allows it. Built without
 paired devices:
-- `auto` is this computer when an engine here serves the model, else the
-  network;
-- `local` is this computer only;
+- `auto` is this computer when an engine here serves the model, else a
+  closed model added in Settings by that name, else the network;
+- `local` is this computer, and the closed models added in Settings,
+  whose requests go to their companies (1.4);
 - `network` is the network only, even when an engine here serves the
-  model. It answers 404 `model_not_found` when no provider offers it. `class: any`
-means float, proved or TEE. The upstream class sends the prompt to a
+  model. It answers 404 `model_not_found` when no provider offers it.
+
+`class: any` means float, proved or TEE. The upstream class sends the prompt to a
 company outside the network, so a caller gets it only by asking for
 `upstream` by name (1.4).
 
@@ -4396,7 +4398,7 @@ frames for typed receipts and vouchers run too (below):
 | `cancel` | `reason` |
 | `voucher` | On `/6529/ai/2/infer`, from the requester: `voucher` |
 | `receipt` | On `/6529/ai/2/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex |
-| `ack` | On `/6529/ai/2/infer`, from the requester: `voucher`, whose `lastReceipt` is the typed receipt's digest |
+| `ack` | On `/6529/ai/2/infer`, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
 
 `route` is the OpenAI path under `/v1/`: `chat/completions`,
 `completions`, `embeddings`, `images/generations` or
@@ -4460,11 +4462,13 @@ after `final` and sends it in `receipt`. It fills in the fields so:
 - `decodeMode`, `temperatureMilli`, `seed` and `samplerHash`: from the
   request, as 5.2 says;
 - the commitments: 5.2's byte forms. `requestCommit` and `inputCommit`
-  hash the request's canonical JSON as the provider got it.
-  `outputCommit` hashes the reply's bytes as the JSON receipt's `output`
-  does, without the salt: `text || 0x00 || reasoning`, with
-  `|| 0x00 || JCS(tools)` when the reply holds tool calls, or
-  `0xff || body` for a whole reply;
+  hash the request's RFC 8785 canonical JSON as the provider got it,
+  each number written as ECMAScript writes it. `outputCommit` hashes the
+  reply's bytes: `text || 0x00 || reasoning`, with `|| 0x00 || JCS(tools)`
+  in the same form when the reply holds tool calls, or `0xff || body` for
+  a whole reply. The JSON receipt's own commitments refuse fractional
+  numbers in that form and fall back to plain JSON, as 0.1.0-rc.9.1
+  peers do; the typed receipt doesn't;
 - `nIn`: the engine's count of prompt tokens. `nOut`: the `count`s of
   the `tokens` frames added up, or the engine's count for a whole reply;
 - prices, `charge` and `cumulative`: 0, since offers carry no price;
@@ -4482,20 +4486,22 @@ each field it can against what it sent and got:
 - the times and hour against its own clock, 5 minutes either way;
 - the money fields against its tab, or that all are zero without one.
 
- It keeps a receipt that passes in
-`receipts/held.jsonl` in the data folder, up to 100,000 and for 30 days,
-and acknowledges it with `ack`. One that doesn't pass is logged and
-recorded as `unchecked`, and the reply reaches the caller as before. A
+It keeps a receipt that passes in `receipts/held.jsonl` in the data
+folder, up to 100,000 and for 30 days, and only then, on a tab,
+acknowledges it with `ack`. One that doesn't pass, or that the file
+can't take, is logged and recorded as `unchecked`, and the reply reaches
+the caller as before. A
 request a provider on `/6529/ai/1/infer` served is recorded as `without`
 a typed receipt, with the provider's identify agent, such as
-`6529-ai/0.1.0-rc.9.1`. The requester waits 10 s for `receipt`, and the
-provider 10 s for `ack`.
+`6529-ai/0.1.0-rc.9.1`. The requester waits 10 s for `receipt`, and a
+provider whose stream has a tab 10 s for `ack`.
 
 **Hourly leaves and paths.** Each serving key keeps an hour book in
 `receipts/hours/` in the data folder, which holds its signed receipts and
 no prompt or reply, for 37 days. Once an hour ends the provider signs
 3.6's AiHourLeaf over it, checking each minute, after a restart too. A
-book of a key it no longer signs with answers paths and signs nothing. From 10 minutes after a
+book opened from disk only to answer a path, of a key other than the one
+it serves with, signs nothing. From 10 minutes after a
 receipt's hour ends, the requester asks the provider for the receipt's
 path on `/6529/ai/1/receipt`, and again 15 minutes after a try that got
 no answer. It records what the answer shows:

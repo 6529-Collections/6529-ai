@@ -312,6 +312,9 @@ impl HourBook {
                 st.lost.insert(hour);
                 return Err(format!("hour {hour} has a record this book didn't open"));
             }
+            // The folder again, in case a prune of folders no book held took
+            // it as this book opened.
+            std::fs::create_dir_all(&self.dir).map_err(|e| format!("opening hour {hour}'s folder: {e}"))?;
             let file = append(&path).map_err(|e| format!("opening hour {hour}'s record: {e}"))?;
             st.open.insert(hour, OpenHour { count: 0, gross: 0, file });
         }

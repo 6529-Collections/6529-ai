@@ -53,7 +53,7 @@ use crate::call::Route;
 use crate::frames::Usage;
 use crate::host::{lock, now_ms, Inner, Waiting};
 use crate::network::RECEIPT_PROTOCOL;
-use crate::signed::{canonical, hex32, parse32};
+use crate::signed::{canonical_any, hex32, parse32};
 use crate::tabs::{PayerTabs, ProviderTab, ProviderTabs, PRICES};
 use crate::wire::{read_frame, write_frame};
 
@@ -108,7 +108,7 @@ pub fn sampler(request: &Value) -> (u8, u32, u64, B32) {
         }
     }
     let settings = Value::Object(settings);
-    let jcs = canonical(&settings).unwrap_or_else(|_| settings.to_string().into_bytes());
+    let jcs = canonical_any(&settings);
     let hash = ai_keys::abi::Abi::tagged("6529.AI.SamplerHash.v1").bytes32(&keccak256(&jcs)).hash();
     (u8::from(milli > 0), milli, seed, hash)
 }
@@ -126,7 +126,7 @@ pub fn engine_build(software: &str, model: &str) -> B32 {
 /// The request's canonical JSON, which `requestCommit` and `inputCommit`
 /// hash.
 fn request_bytes(request: &Value) -> Vec<u8> {
-    canonical(request).unwrap_or_else(|_| request.to_string().into_bytes())
+    canonical_any(request)
 }
 
 /// What a provider did for one request, for its receipt.
@@ -761,10 +761,14 @@ pub struct Part<'a> {
 
 impl Inner {
     /// Keeps a typed receipt that checked.
-    pub(crate) fn keep_receipt(&self, p: &Part<'_>, r: SignedReceipt) {
+    ///
+    /// # Errors
+    ///
+    /// The receipts file can't be written: then the receipt isn't kept.
+    pub(crate) fn keep_receipt(&self, p: &Part<'_>, r: SignedReceipt) -> Result<(), String> {
         let now = now_ms();
         let digest = r.receipt.digest(self.net.id());
-        self.receipts.held.take(r, p.key, &p.peer.to_string(), now);
+        self.receipts.held.take(r, p.key, &p.peer.to_string(), now)?;
         self.receipts.remember(Served {
             at: now,
             peer: p.peer,
@@ -776,6 +780,7 @@ impl Inner {
             kind: Kind::Kept,
             note: String::new(),
         });
+        Ok(())
     }
 
     /// Records a part served with no typed receipt (`digest` None) or with
@@ -951,10 +956,20 @@ pub(crate) async fn keep_leaves(inner: Arc<Inner>, mut stop: tokio::sync::watch:
 /// back this computer's own leaves.
 pub(crate) async fn keep_paths(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(TICK);
+    let mut last_prune: Option<Instant> = None;
     loop {
         tokio::select! {
             _ = stop.changed() => return,
             _ = tick.tick() => {}
+        }
+        // Once an hour, the receipts past their keep go, from the file too.
+        if last_prune.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)) {
+            last_prune = Some(Instant::now());
+            let i = inner.clone();
+            let pruned = tokio::task::spawn_blocking(move || i.receipts.held.prune(now_ms(), HELD_KEEP_MS)).await;
+            if let Ok(Err(e)) = pruned {
+                log::warn!("receipts: pruning the receipts kept: {e}");
+            }
         }
         paths(&inner, now_ms()).await;
     }
@@ -1074,7 +1089,7 @@ mod tests {
         let account = Address([0x42; 20]);
         let request =
             json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "temperature": 0.5, "seed": 9});
-        let output = crate::call::reply_bytes("hello", "", &[]);
+        let output = crate::call::typed_reply_bytes("hello", "", &[]);
         let now = now_ms();
         let w = Work {
             request_id: [1; 32],
