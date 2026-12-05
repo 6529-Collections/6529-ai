@@ -105,6 +105,8 @@ pub struct ChainDesk {
     api: Mutex<ChainApi>,
     snap: Mutex<Snapshot>,
     changed: watch::Sender<u64>,
+    /// The providers list as [`ChainDesk::changed`] last announced it.
+    announced: Mutex<Result<Vec<ProviderEntry>, String>>,
     drafts: Mutex<Vec<Pending>>,
 }
 
@@ -128,6 +130,7 @@ impl ChainDesk {
             api: Mutex::new(api),
             snap: Mutex::new(Snapshot::default()),
             changed: watch::channel(0).0,
+            announced: Mutex::new(Ok(Vec::new())),
             drafts: Mutex::new(Vec::new()),
         })
     }
@@ -137,7 +140,10 @@ impl ChainDesk {
     }
 
     /// Reads the chain once: the node's status, the operations it runs,
-    /// and the providers and models where the rule version has them.
+    /// and the providers and models where the rule version has them. It
+    /// then tells whoever follows the providers list when the list differs
+    /// from the one it last announced: after a read, a failed one, or a
+    /// last good read that grew too old.
     pub async fn read_once(&self) {
         match self.read().await {
             Ok(()) => lock(&self.snap).problem = None,
@@ -145,6 +151,16 @@ impl ChainDesk {
                 log::warn!("chain: {e}");
                 lock(&self.snap).problem = Some(e);
             }
+        }
+        self.announce(now_ms());
+    }
+
+    fn announce(&self, now: u64) {
+        let entries = self.provider_entries_at(now);
+        let mut last = lock(&self.announced);
+        if *last != entries {
+            *last = entries;
+            self.changed.send_modify(|n| *n = n.wrapping_add(1));
         }
     }
 
@@ -170,7 +186,6 @@ impl ChainDesk {
         } else {
             None
         };
-        let entries_before = self.entries_now();
         {
             let mut s = lock(&self.snap);
             s.node = Some(status.node);
@@ -182,9 +197,6 @@ impl ChainDesk {
             s.providers = providers;
             s.models = models;
             s.read_ms = now_ms();
-        }
-        if self.entries_now() != entries_before {
-            self.changed.send_modify(|n| *n = n.wrapping_add(1));
         }
         Ok(())
     }
@@ -209,10 +221,6 @@ impl ChainDesk {
     /// differently after a read.
     pub fn changed(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
-    }
-
-    fn entries_now(&self) -> Result<Vec<ProviderEntry>, String> {
-        self.provider_entries_at(now_ms())
     }
 
     /// The providers a requester here uses: each ACTIVE record with a key
@@ -779,6 +787,27 @@ mod tests {
         // A failed read keeps the last list, and says why.
         lock(&d.snap).problem = Some("the chain API didn't answer".into());
         assert_eq!(d.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+    }
+
+    /// The list is announced when it changes, and again once the last good
+    /// read grows too old, with no new read in between.
+    #[test]
+    fn a_read_that_grows_old_is_announced() {
+        let t = 100 * HOUR;
+        let d = desk_with(vec![provider(1, records::ACTIVE, tcp(1), t - HOUR)], t);
+        let mut rx = d.changed();
+        d.announce(t);
+        assert!(rx.has_changed().unwrap());
+        rx.mark_unchanged();
+        d.announce(t + 60_000);
+        assert!(!rx.has_changed().unwrap(), "the same list");
+        lock(&d.snap).problem = Some("the chain API didn't answer".into());
+        d.announce(t + 120_000);
+        assert!(rx.has_changed().unwrap(), "now an error");
+        rx.mark_unchanged();
+        d.announce(t + 2 * HOUR);
+        assert!(rx.has_changed().unwrap(), "too old: empty");
+        assert_eq!(*lock(&d.announced), Ok(Vec::new()));
     }
 
     #[test]
