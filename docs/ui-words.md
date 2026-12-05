@@ -161,26 +161,53 @@ the validator's promise box, with "What it means" behind a How?.
 ## The network on Provider
 
 Provider's Network section shows the 6529 AI network as this computer
-sees it, from `GET /ai/v1/network`. Its words are in
-`provider-network.js` and `servingText()` in `format.js`.
+sees it, from `GET /ai/v1/network`. It changes the transport, the
+models this computer offers, whom it serves, and the providers it uses.
+Its words are in `provider-network.js`, and `servingText()`,
+`transportText()`, `listedText()` and the functions after
+`sourceWords()` in `format.js`. The section reads the network every 10
+seconds, and not while a change is being made in it, so nothing typed is
+lost.
 
 | Place | Words |
 | --- | --- |
 | Network off | Start's network card, below. Where the page can't change the network: "The network is off on this computer.", then "To turn it on, add [network] with enabled = true to the config file, then start the service again." |
 | Serving row | "Serving", with "On" and "Offers qwen3-4b and VMs for 0x2222222222...2222.", "Waiting" and the service's reason, or "Off" |
-| Serving row, off | "To offer a model, list it under offer in [network]. To offer VMs, hosting, IPFS storage or internet access, list them under offers." |
-| Serving row, How? | "When it serves": "A model listed under offer is served once your account's authorization lists this computer's key, and while its engine is ready. An offer listed under offers is made on the network while it runs here." |
-| Transport row | "Transport", with "Tor" and "Peers see Tor, never this computer's IP address.", or "Direct" and "Peers see this computer's IP address." |
+| Serving row, off | "To offer models to others, choose Use them, and serve to others above." Where the page can't change the network: "To offer a model, list it under offer in [network]. To offer VMs, hosting, IPFS storage or internet access, list them under offers." |
+| Serving row, How? | "When it serves": "A model it offers is served once your account's authorization lists this computer's key, and while its engine is ready. VMs and the other offers are made while they run here." |
+| Transport row | "Transport", with "Tor" and "Peers see Tor, never this computer's IP address.", or "Direct" and "Peers see this computer's IP address." While the network is off: "Set it now; it holds when the network starts." |
 | Transport row, other states | "Tor and direct" and "Peers see its onion address and its IP address.", "Connecting" and "Tor is connecting: 40%.", or "Not connected" and Tor's reason |
 | Transport row, How? | "What peers see", in words for each transport, from `transportText()` in `format.js` |
+| Transport choice | "Through Tor" and "Peers see an onion address, never this computer's IP address.", "Directly" and "Peers see this computer's IP address. Replies start sooner.", "Tor and direct" and "Its document gives both, for a provider with a public address." |
+| Leaving Tor, asked first | "Before you connect directly" or "Before you add direct addresses", then "Every computer this one connects to sees its IP address, at home your home's address.", with "Its document gives that address beside its onion address." for both, and "The network starts again, so requests under way end." while it runs; "Connect directly" or "Add direct addresses", then "Keep Tor" |
 | Onion address | A row of data with Copy, while this computer runs an onion service |
+| What it serves | A card while this computer serves: "Models" and "Who it serves" |
+| Models row | "Every model served here: qwen3-4b and gemma.", "qwen3-4b.", or "No model, only the offers beside inference."; a check box "Every model served here" and one for each model served here; "Save the models" |
+| Offering more models, asked first | "Offer more models?", "Others' prompts run on qwen3-8b here, and you read them. The network starts again, so requests under way end.", "Offer them", "Keep it as it is" |
+| Who it serves row | "Anyone on the network, within the limits.", "Only requesters that prove their 6529 account.", or "Only 2 accounts: 0x1111111111...1111 and 0x2222222222...2222."; "Anyone", "Accounts that prove themselves", "Only these accounts" with "Wallet addresses" and "One a line. Each must prove it is that account."; "Save who it serves" |
+| Serving more requesters, asked first | "Serve more requesters?", then "Any peer can send requests, within the limits. One that proves no account is known only by its peer ID, which costs nothing to change.", "Any 6529 account that proves itself can send requests, within the limits.", or "1 more account can send requests, within the limits.", and the restart's sentence; "Serve them", "Keep it as it is" |
+| What it serves, How? | "Where the limits come from": "The limits on requests at once and a minute from each requester, and the deny lists, come from the config's [network]. A deny list always wins." |
 | Peers card | Each peer's address, or "through Tor, with no address" for one that reached this computer's onion service, and ", round trip 1210 ms" once libp2p's ping has measured one |
-| Providers card | One row for each provider `providers` lists, from `listedText()` in `format.js`: "Reached" and its models, "Connected" or "Not reached" and the service's reason, or "Here" for this computer. Its title is the account once known, else the first contact address |
-| Providers card, How? | "Where they come from": "Each entry under providers in [network] gives a provider's contact: its onion address, or the direct addresses it chose to give. Requests go to these providers only." |
-| Cards | "This computer", "Models on the network", "Requests since the service started", "Served for others beside inference" while it makes one of those offers, "Providers", "Peers" |
+| Providers card | One row for each provider on the list, from every source, from `listedText()`: "Reached" and its models, "Connected" or "Not reached" and the service's reason, or "Here" for this computer, then "Round trip 118 ms." once libp2p's ping has measured one. While the network is off: "Off" and "Dialed once the network is on." Its title is the account once known, else the first contact address. Each row has "Remove" |
+| A provider's How? | "Details": "Added on this page.", "From providers in the config's [network]." or "From the 6529 chain's provider records.", then its contact, peer, account, and when its document came |
+| Removing a provider, asked first | "Stop using 0x1111111111...1111?", then "Requests under way to it move to another provider, or end." and "It goes from this computer's list." for one the page added, or "The config keeps it; this computer leaves it out."; "Keep it" first, then "Remove" |
+| Add a provider | "Add a provider", "Contact address" with "Its onion address, or up to 3 direct addresses. Each can end in /p2p/ and its peer ID.", "Account" with "Optional: the wallet address its documents must carry.", "Add the provider" |
+| Adding a provider, asked first | "Before you use it", then on Tor "Requests to it go through Tor, so it sees a Tor relay's address, never this computer's.", on direct and both "It sees this computer's IP address, at home your home's address.", then "It reads every prompt you send it, and can keep them."; "Use this provider", "Keep it as it is" |
+| Removed providers | "Removed on this computer: 1", a fold with each one, where it came from, and "Use again", which asks as adding one does |
+| A source that can't be read | Its source's words, as in Details, then the service's reason |
+| Providers card, How? | "Where they come from": "Each comes from the config's [network], from this page, or later from the 6529 chain. Requests go to these providers only. Removing one here leaves the config as it is." |
+| Cards | "This computer", "What it serves" while it serves, "Models on the network", "Requests since the service started", "Served for others beside inference" while it makes one of those offers, "Providers", "Peers" |
 | Served card, How? | "Where to look": "The Sessions section shows each session started over the network with the account or peer it runs for, and the Internet access section reads a tunnel's records by its client ID." |
-| Empty cards | "No other provider offers a model yet.", "The config lists no provider to use.", "No peer is connected." |
-| Chat | A network model's name ends in "(network)", and a reply another provider finished says "Continued on another provider" |
+| Empty cards | "No other provider offers a model yet.", "No provider is listed yet.", "No peer is connected."; where the page can't change the network, "The config lists no provider to use." |
+| Chat's model list | A model another computer serves ends in "(on another computer)", and Models on the network says "Chat lists them with (on another computer) after the name." |
+| Chat, under the message box | While such a model is picked: "Another computer on the 6529 AI network serves this model. Its provider reads every prompt you send it, and nothing checks its reply." |
+| Chat, a reply | A reply another provider finished says "Continued on another provider" |
+
+A change that shows this computer to more of the network asks first, in
+place: leaving Tor, offering more models, serving more requesters,
+adding a provider and putting one back. A change that ends something
+asks first too, with keeping it as the first button: removing a
+provider, and stopping serving on Start.
 
 ## Start on Provider
 
@@ -208,7 +235,7 @@ answer block in place of the offers' one.
 | Network ways | "Only this computer", "Use models from other providers", "Use them, and serve to others", each with one sentence |
 | Before joining | "Before you join", the warning, which starts "Connections go through Tor" on `tor` and "Connections are direct" on `direct` and `both`, then Join the network or Serve to others, and Keep it as it is |
 | Stopping serving | "Stop serving?", "Others' requests and sessions on this computer end.", Keep serving first |
-| Network row | Off, Starting, Waiting, On, Serving or Failed, with one sentence, such as "The config lists no provider, so requests have nowhere to go." |
+| Network row | Off, Starting, Waiting, On, Serving or Failed, with one sentence, such as "No provider is listed yet; add one under Network." |
 | Account card, not linked | "Serving to others needs it.", three steps, the wallet's sentence in the promise box, and Link this computer. Above them, for an authorization signed for another network, the Keys screen's sentence that says to sign it again |
 
 The warning before joining is what the person needs before they act, so
@@ -231,12 +258,12 @@ the probe finds one missing, since no engine starts then. Two answers
 come before its own: a model already ready, and models from other
 providers while the person uses them. That one says "Chat uses models
 from other providers.", then "Pick one in Chat: its name ends in
-(network)."
+(on another computer)."
 
 ## The page without the network
 
-The release's configs set `show_in_page = false` in `[network]`, and
-`GET /ai/v1/session` then answers `"network": false`. The page leaves
+A config with `show_in_page = false` in `[network]` makes
+`GET /ai/v1/session` answer `"network": false`. The page leaves
 out the network's choice and row on Start, the Network and Other
 providers sections, and the account cards on Start and Keys. The words
 that remain speak of this computer alone:

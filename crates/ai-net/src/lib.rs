@@ -486,8 +486,8 @@ impl Net {
     /// already listed keeps its connection and its document. A provider that
     /// left the list loses its document and offers, so no new request goes
     /// to it, and this computer closes its connections to it: a request to
-    /// it under way moves to another provider, as when a provider stops. New
-    /// entries are dialed at once.
+    /// it under way moves to another provider, or ends, as when a provider
+    /// stops. New entries are dialed at once.
     ///
     /// # Errors
     ///

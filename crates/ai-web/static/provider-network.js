@@ -406,7 +406,7 @@ function providerRow(p, l, on, ctx) {
   const q = draft.confirm && draft.confirm.kind === "remove" && draft.confirm.key === p.key ? draft.confirm : null;
   const confirm = q
     ? ask(`Stop using ${q.title}?`,
-      q.source === "page" ? "Requests under way to it move to another provider. It goes from this computer's list." : "Requests under way to it move to another provider. The config keeps it; this computer leaves it out.",
+      q.source === "page" ? "Requests under way to it move to another provider, or end. It goes from this computer's list." : "Requests under way to it move to another provider, or end. The config keeps it; this computer leaves it out.",
       "Remove", "Keep it",
       () => change("providers", () => callJson("/ai/v1/network/providers/remove", "POST", { key: q.key }), ctx), ctx, true)
     : null;
