@@ -106,16 +106,14 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
 /// is trimmed, shows the network, as this release's own configs do; the
 /// network stays off. A section the owner changed hides it, as a
 /// `show_in_page = false` the owner wrote does.
-pub const SHIPPED_HIDDEN_NETWORK: [&str; 1] = [
-    "# The 6529 AI network: off, and left out of the page, so everything
+pub const SHIPPED_HIDDEN_NETWORK: [&str; 1] = ["# The 6529 AI network: off, and left out of the page, so everything
 # runs on this computer. show_in_page = true puts it in the page, where
 # you can turn it on. This computer then uses models that the providers
 # listed here offer, and with no transport named it connects to them
 # through Tor.
 [network]
 enabled = false
-show_in_page = false",
-];
+show_in_page = false"];
 
 /// `[network]` in `text` with the comment right above it, each line
 /// trimmed, blank lines dropped, up to the next table. The comment above
@@ -731,14 +729,23 @@ parallel = 4
         // An earlier release's config, kept by an update, shows it, and the
         // network stays off; a section its owner changed stays hidden.
         for (i, shipped) in SHIPPED_HIDDEN_NETWORK.iter().enumerate() {
-            let kept = format!("{LOCAL}\n# Sessions.\n[guard]\n\n  {}\n\n# The next table's comment.\n", shipped.replace('\n', "\n  "));
+            let kept = format!(
+                "{LOCAL}\n# Sessions.\n[guard]\n\n  {}\n\n# The next table's comment.\n",
+                shipped.replace('\n', "\n  ")
+            );
             let c = Config::parse(&kept).unwrap();
-            assert!(c.network.show_in_page && !c.network.enabled, "shipped form {i}, indented and with blank lines around it");
+            assert!(
+                c.network.show_in_page && !c.network.enabled,
+                "shipped form {i}, indented and with blank lines around it"
+            );
             for (changed, why) in [
                 (shipped.replace("through Tor.", "through Tor, or not."), "a comment changed"),
                 (shipped.replace("# through Tor.\n", ""), "a comment line removed"),
                 (format!("{shipped}\nname = \"my-net\""), "a value added"),
-                (format!("{shipped}\n\nproviders = [\"/ip4/198.51.100.7/tcp/4529\"]"), "a value added after a blank line"),
+                (
+                    format!("{shipped}\n\nproviders = [\"/ip4/198.51.100.7/tcp/4529\"]"),
+                    "a value added after a blank line",
+                ),
                 (shipped.replace("[network]", "# Mine.\n[network]"), "a comment added"),
             ] {
                 let c = Config::parse(&format!("{LOCAL}\n{changed}\n")).unwrap();
