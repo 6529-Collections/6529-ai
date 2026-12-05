@@ -150,6 +150,7 @@ stops. Known limits, below, gives each limit in full.
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
+| The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain's test network) |
 
 ## Known limits
 
@@ -926,6 +927,79 @@ MCP is off until the person turns it on in Settings
   can't sign its documents without the serving key.
 - **Gateway mode serves network models too.** A gateway's API keys reach
   the network through the gateway's computer.
+
+### The 6529 chain's test network
+
+`[chain]` is off unless the config turns it on. With it on, the service
+reads a validator's chain API every `refresh_seconds`, 300 unless set,
+and the page and the CLI can draft transactions there.
+
+- **The chain API is trusted for every record it serves.** The service
+  reads provider records, serving keys and model entries through
+  `/v1/state` and decodes their bytes itself, but it doesn't check
+  their proofs (`/v1/proof`) against a block root it trusts. An API
+  that lies, or anyone between this computer and an API on plain HTTP,
+  can show any record: a provider at any address, any serving key, or
+  a model entry that was never registered. What still holds: a
+  requester takes a provider document only when one of the record's
+  active keys signed it and the account's authorization recovers to the
+  record's account, so a forged record without that key's secret gets
+  connection attempts and no document. The config takes the API's URL
+  only as HTTPS, or as plain HTTP to this computer's loopback.
+- **Every answer must name one network.** The service takes the
+  NETWORK_ID that `network_id` gives, or else the one the API's first
+  answer names, and refuses any later answer that names another. A
+  service started against the wrong API keeps that API's network until
+  it restarts.
+- **An old block shows retired keys.** The service refuses a finalized
+  block more than `max_lag_minutes` behind this computer's clock, 60
+  unless set, and lists no provider from the chain while its last good
+  read is older than that. A key retired by a grant stops at the next
+  hour boundary, so a requester can count a stolen key for up to that
+  lag plus an hour after the retiring grant's block. The check rests on
+  this computer's clock.
+- **The chain's providers aren't filtered.** A provider record costs
+  only its fee and can name any address. The service doesn't filter
+  providers by TDH, NIC or REP before it dials them, as the
+  specification's design asks. It dials each address once in a read,
+  for the oldest record that names it, and reads at most the newest 256
+  records.
+- **The wallet signs every transaction, and the service holds no wallet
+  key.** `POST /ai/v1/chain/draft` asks the node for a draft, encodes
+  the same transaction itself, and refuses the draft unless the node's
+  bytes and txId are its own. It also refuses a draft signed by any key
+  but the account's wallet, with a sponsor or a tip, with a validity
+  window over a day, or with a `maxFee` over `max_fee`, 0.1 unless set.
+  The wallet then signs typed data whose digest is the txId. A wallet
+  that shows typed data shows each field. It can't tell that the
+  service picked the right contact addresses or key, so the person who
+  signs trusts this computer's service for those.
+- **Nothing is drafted unless the chain's currency is $fake6529.** The
+  service reads the currency from the node's `/v1/ops`, and the
+  draft route refuses every action while it is anything else. That
+  check trusts the API too: an API that lies about the currency, and a
+  wallet that signs anyway, could spend whatever the account holds on a
+  chain that takes the signature. A transaction names its network in
+  the txId, so a signature counts on one chain only.
+- **The test wallet keeps a secret in a file.** `6529-ai-cli chain
+  register FILE` signs with the secp256k1 secret in FILE, for test
+  machines. It exists only in builds with the `test-wallet` feature,
+  which release packages leave out. Whoever reads the file can sign for
+  that account on every network, so it must be a throwaway account that
+  holds nothing.
+- **A provider record is public for good.** PROVIDER_REGISTER puts the
+  account, its offers, and its contact addresses in chain state, and no
+  rule of the chain deletes them. The service drafts the onion address
+  and the addresses this computer's provider document gives: on `tor`
+  the onion address alone, on `direct` or `both` its IP addresses too.
+  A grant puts each serving key there, and a model entry names its
+  registrant's address.
+- **Each serving key is seated by a proof of possession** for the
+  account on the chain's NETWORK_ID, as the account's authorization's
+  are. A grant keeps every key the record lists and adds this
+  computer's, so one computer can't retire another's key by accident.
+  The service doesn't retire keys: a stolen key is retired with a grant
+  that leaves it out, which the service doesn't draft yet.
 
 ### IPFS
 
