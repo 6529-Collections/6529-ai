@@ -1292,7 +1292,13 @@ because every other path touches prompts or money.
   caller. `network` is false when the config's `[network]
   show_in_page` is false: the page then leaves out the network's
   choice, its sections and the account's linking, and the network's
-  routes answer as before. `POST /ai/v1/session/logout` ends the
+  routes answer as before. The release's configs set it to true.
+  `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote one `[network]` section with
+  `show_in_page = false` under a comment of their own, which
+  `SHIPPED_HIDDEN_NETWORK` in `crates/ai-service/src/config.rs` lists. A
+  config whose section matches it line for line, each line trimmed,
+  reads as true, so an install updated from one of those releases shows
+  the network, still off. A section its owner changed stays hidden. `POST /ai/v1/session/logout` ends the
   session. At most 64 sessions are kept, with at most 16 unused links.
   The sessions outlast a restart. The service keeps them in
   `ui/sessions.json` in the data folder, mode 0600 on Linux and macOS.
@@ -1795,6 +1801,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/vm/sessions`, `POST /ai/v1/vm/sessions` | List sessions, sleeping ones included; start one, with its internet access off unless its policy's `allow` lists hosts, the credential routes this computer's owner gives it, a time limit in `timeLimitSecs`, and its sleep policy in `sleep` (13.7) |
 | `POST /ai/v1/vm/sessions/{id}/sleep`, `POST /ai/v1/vm/sessions/{id}/wake` `{generation}` | Put a session to sleep, its memory, VM state and workspace kept on this computer's disk; wake it, once for each sleep (13.7) |
 | `GET /ai/v1/vm/images` | The images sessions can boot, each with its digest (13.7) |
+| `POST /ai/v1/vm/images` `{oci}` | Pull a container image by digest, and make the image each running session offer boots from it; answer with those images once they are made (13.7) |
 | `POST /ai/v1/vm/sessions/{id}/internet` `{allow, deny, routes}` | Change a running session's lists, and with the owner token its credential routes. A session that started without the proxy's access gets it (13.7) |
 | `GET /ai/v1/vm/sessions/{id}`, and `POST` to `.../exec`, `.../checkpoint`, `.../suspend` and `.../stop` | Read a session, run a command in it, checkpoint its workspace, suspend it to a checkpoint, or stop it. An exec, a checkpoint or a suspend wakes a sleeping session first, unless its policy says otherwise (13.7) |
 | `GET /ai/v1/vm/suspended`, `DELETE /ai/v1/vm/suspended/{id}` | List suspended sessions; forget one, keeping its checkpoint (13.7) |
@@ -1802,7 +1809,10 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/egress/routes`, `POST /ai/v1/egress/routes`, `DELETE /ai/v1/egress/routes/{name}` | List credential routes without their secrets; add one `{name, base, inject, secret}`; remove one and take it from every session (13.7) |
 | `GET /ai/v1/egress/sessions/{id}`, `DELETE /ai/v1/egress/sessions/{id}` | The records' head and the last 50 records; end the credentials and return the final head (13.7) |
 | `GET /ai/v1/session`, `POST /ai/v1/session/logout`, `POST /ai/v1/session/login-url` | The page's sign-in (2.1) |
-| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, its peers and its request counts (4.6). `{"enabled": false}` while `[network]` is off |
+| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, each listed provider with its source, key, state and ping round trip, each source's count and problem, its peers and its request counts (4.6). `status` is null while the network is off. `choice` gives what the page set: use and serve, the transport, the models offered (null for every model), whom it serves, the models served here, and the providers list from every source with the ones the page removed |
+| `POST /ai/v1/network` `{use, serve}` | Use the network, and serve on it, or neither: kept in `network.json`, and the network starts again as chosen. Serving uses it too. When what `network.json` holds doesn't start at the next start, the network stays off, and `choice.failed` says why |
+| `POST /ai/v1/network/settings` `{transport, offer, whom}` | Each field given replaces the one in force: `tor`, `direct` or `both`; the models to offer while serving, by name, or `["*"]` for every model served here; `{requireAccount, allowAccounts}`, at most 64 accounts. Kept in `network.json`, and the network starts again with them while it runs. A transport that can't reach a provider the page added is refused |
+| `POST /ai/v1/network/providers` `{contact, account}`, `POST /ai/v1/network/providers/remove` `{key}` | Add a provider to use, 1 to 3 contact addresses its transport dials, or put back one the page removed; remove one by the `key` that `GET /ai/v1/network` lists. A provider the page added goes; one from another source is left out on this computer. Each changes the list at once, with no restart, and is kept in `network.json` (4.6) |
 | `GET /ai/v1/account` | This computer's serving key, made the first time, the network drafts name, and the authorization signed last here |
 | `POST /ai/v1/account/draft` | Draft an authorization for this computer's network `{account, keys, revoke}`: each key a public key or a join code |
 | `POST /ai/v1/account/authorization`, `GET /ai/v1/account/authorization` | Keep the wallet's signature `{account, authVersion, signature}` when it recovers to the account; return the authorization signed last for this network, whole |
@@ -4282,11 +4292,11 @@ Partly built, without the chain: the third column says what runs.
 
 ### 4.6 The network without the chain
 
-Built. `ai-net` runs it, and `[network]` in the config turns it on. It
-stands in for the chain where 4.1 to 4.5 read chain state, so providers
-serve and requesters route before the chain exists. Nothing here is paid
-or audited: vouchers authorize 0, and receipts are checked and kept by
-the requester alone.
+Built. `ai-net` runs it, and `[network]` in the config or the page's
+Network section turns it on. It stands in for the chain where 4.1 to
+4.5 read chain state, so providers serve and requesters route before
+the chain exists. Nothing here is paid or audited: vouchers authorize 0,
+and receipts are checked and kept by the requester alone.
 
 **The network's name.** Without a genesis, NETWORK_ID comes from a name
 of 1 to 64 lowercase letters, digits, `-` and `.`. It is derived as the
@@ -4393,15 +4403,34 @@ A document with a newer authorization drops the documents held from keys
 it no longer lists, with their offers. No status, bond or posted
 SERVING_GRANT is checked. A computer holds at most 4,096 documents.
 
-**The providers list.** `providers` in `[network]` stands in for the
-chain's provider records (3.3). Each entry is one contact address, or a
-table with `contact`, 1 to 3 multiaddrs of at most 64 bytes each, and
-`account`, the wallet address its documents must carry. A contact
-address that ends in `/p2p/<peer ID>` names the only peer taken.
-Without one, whichever peer answers at the address is the provider: an
-onion address proves its service's key, and libp2p's handshake gives
-the peer ID. A direct address proves nothing of who answers there. A
-computer that only serves needs no list.
+**The providers list.** The list stands in for the chain's provider
+records (3.3). Its entries come from sources, each an
+`ai_net::ProviderSource`: `providers` in `[network]`, the providers the
+page adds, and the chain's records once a source reads them, which is
+not built. Each entry is a contact of 1 to 3 multiaddrs of at most 64
+bytes each, and, when known, `account`: the wallet address its
+documents must carry. In the config an entry is one contact address, or
+a table with `contact` and `account`. A contact address that ends in
+`/p2p/<peer ID>` names the only peer taken. Without one, whichever peer
+answers at the address is the provider: an onion address proves its
+service's key, and libp2p's handshake gives the peer ID. A direct
+address proves nothing of who answers there. A computer that only serves
+needs no list.
+
+The list puts the sources' entries together in turn, the config's
+first, each identical entry once, at most 256 in all. The page removes
+an entry on this computer by its key: the peer ID its contact names, or
+else its contact addresses joined by spaces. A source that can't be read
+keeps its last entries on the list, and its problem shows on the page.
+A source's entry whose contact fails the checks above is left out, and
+the source's problem says how many. The list changes while the network
+runs. An entry that stays keeps its connection and its document. A
+provider that leaves loses its document and offers, so no new request
+goes to it, and a request to it under way goes on to its end. Its
+connections stay, since it can use them to reach this computer. An
+entry that comes back takes the peer it had, and its document is asked
+for at once. A new entry is dialed at once. A dial to a listed provider
+takes a new local port.
 
 **Dialing a provider.** A computer dials a listed provider at its
 contact addresses, whatever they are, when it has no connection to it.
@@ -5823,7 +5852,8 @@ each when the config or the page turns it on:
 - **VMs:** sessions in gVisor, or in Firecracker microVMs where the
   machine has KVM, on Linux, and in a Linux VM per session on Windows,
   through OpenVMM (13.7). They take commands, checkpoints, suspends,
-  restores from a checkpoint and time limits. The Linux packages carry
+  restores from a checkpoint and time limits. On Linux they boot images
+  made from container images named by digest. The Linux packages carry
   gVisor's runsc and run it through the sandbox helper, and the page
   makes sessions and runs commands in them. They carry no Firecracker.
   The Windows installer carries OpenVMM. The Linux guest a Mac's and
@@ -5851,9 +5881,11 @@ chat, and run code in a session of the chat's own (9.1). The same tools
 reach apps on this computer over MCP, with an app key made for it, and
 Chat also uses the tools of the person's own MCP servers (2.7).
 
-With `[network]` on, it also runs the network without the chain (4.6):
-providers offer chat models on a named network, and requesters route chat
-requests to them over direct QUIC and TCP, with failover. Providers also
+With the network on, it also runs the network without the chain (4.6).
+Providers offer chat models on a named network, and requesters route
+chat requests to them over Tor or direct QUIC and TCP, with failover. The page's Network section sets the
+transport, the models offered and whom a provider serves, and adds and
+removes the providers this computer uses while the network runs. Providers also
 make the VM, hosting, IPFS and internet access offers there: requesters
 start and use sessions on them, check their pins, and send sessions'
 connections out through their proxies.
@@ -5924,7 +5956,17 @@ the interim registry built from them.
     suspends it, and an app key reaches only its own sessions. The
     sandbox helper's requests, each refused past its own config, and a
     session run from start to end through its socket. In `ai-host` alone,
-    services' health checks, restarts and published ports.
+    services' health checks, restarts and published ports. Images from
+    container images: a reference with a tag is refused, and indexes and
+    manifests are read and checked. On Linux, hostile layers fail with
+    nothing written outside the root: a path out of the root, an absolute
+    path, a device, a pipe, an entry or a hard link through a symlink, and
+    a layer that decompresses past its limit. Whiteouts apply, setuid bits
+    go, and gzip and zstd layers unpack. A pull runs from a stand-in
+    registry on loopback, with its token challenge. Bytes that differ from
+    their digest fail it, and the pulls' proxy refuses the registry under
+    its default rules. A session names the image the pull made by the
+    container image alone.
   - **The rest:** the machine's profile and the offers suggested for it,
     the config's checks, and the guard's back-off under the validator's
     pressure signal. The discovery file is readable only by its owner on
@@ -7414,15 +7456,78 @@ chooses any user for its own sessions.
   outside that folder. The request names the image by its path and by its
   digest, `sha256:` and 64 hex digits. The service writes the digest into
   the session record without hashing the image, so until images are
-  registry entries the digest is the requester's word. `GET
+  registry entries the digest is the requester's word, except for an
+  image from a container image (below). `GET
   /ai/v1/vm/images` lists the images with a digest of each: the SHA-256 of
   its files as a checkpoint's tar lays them out, or of an ext4 file's
-  bytes. The gVisor backend also makes `this-computer`, an image of the
+  bytes. For an image from a container image it is the digest the image
+  was named by, and `oci` holds the reference. The gVisor backend also makes `this-computer`, an image of the
   computer's own programs, on a computer whose `/bin` and the other
   program folders link into `/usr`. It is a small root with its own
   `/etc`, which takes the computer's `/usr`, `/etc/ssl/certs` and a few
   files of `/etc` that hold no secret, read-only. Its digest is the SHA-256 of
   `/etc/os-release` and the package list, `/var/lib/dpkg/status`.
+- **Images from container images.** Built on Linux. A request names a
+  container image by its digest, `[registry/]repository@sha256:<64 hex>`,
+  in `image.oci` in place of a path, or pulls it first with `POST
+  /ai/v1/vm/images` `{oci}`. A name with a tag is refused, with or without
+  a digest. A first part with a dot, a colon or `localhost` names the
+  registry; otherwise the image is on Docker Hub, and a one-part name is
+  under `library/`, as `docker pull` reads it. The service fetches what
+  the digest names, an OCI or Docker image index or manifest, and from an
+  index the manifest for Linux on this computer's processor, `amd64` or
+  `arm64`. Every request of a pull goes through an `ai_egress` proxy of
+  its own on 127.0.0.1, which refuses addresses that aren't public, at
+  each redirect too, and records each request in `host/oci/egress/` in
+  the data folder. A pull is HTTPS and anonymous: a registry's `Bearer`
+  challenge gets a token asked for without credentials. Its limits:
+  - an index, a manifest or a token answer of at most 4 MiB;
+  - at most 128 layers, whose compressed bytes, and the bytes of the files
+    they write, each come to at most the offer's `session.disk_mb`;
+  - decompressed tars of at most twice that and 64 MiB, the limit a
+    checkpoint of that workspace has;
+  - 10 seconds to connect, 60 seconds of silence on a read, and one hour
+    for the pull, and one pull at a time;
+  - a blob whose size or SHA-256 differs from its descriptor fails the
+    pull;
+  - an import that would leave the images folder's disk with less than
+    twice `session.disk_mb` and 1 GiB free is refused;
+  - so is a pull whose layers would leave less than 1 GiB free where they
+    land, in the blob cache or the sandbox helper's own folder.
+
+  Blobs are kept in `host/oci/blobs/sha256/` by their SHA-256, at most 16
+  GiB of them, or the last pull's if that is more; past that the blobs
+  used longest ago go. A cached blob is hashed again before a pull uses
+  it. The layers unpack
+  in order into one root folder, under a checkpoint restore's rules, with
+  hard links allowed. A device, a pipe, a sparse file, an absolute path, a
+  path with `..`, or an entry under a symlink fails the image, and so does
+  a hard link to anything but a file in the root. Whiteouts,
+  `.wh.<name>` and `.wh..wh..opq`, delete from the layers below. Setuid
+  and setgid bits are dropped and no extended attribute is kept, so no
+  file carries file capabilities. The unpacking runs as root, in the
+  sandbox helper or in a service that runs as root, so files keep their
+  owners. A service that runs as another user makes no image: every file
+  would be that user's, who can be the session's own. gVisor boots the
+  folder, `oci-<64 hex>` in the images
+  folder, with an empty `/workspace` added. Firecracker boots
+  `oci-<64 hex>.ext4`, made from that folder with `mkfs.ext4 -d`. The
+  folder first gets `/dev`, `/proc`, `/sys`, `/run`, `/tmp` and
+  `/workspace` where they are missing, and `ai6529-init` at
+  `/sbin/ai6529-init`, followed inside the image. That file comes out of
+  the Linux guest's image in the same images folder:
+  `debian-13-x86_64.ext4` or `debian-13-arm64.ext4`, or else the first
+  other ext4 image there, by name, that holds `/usr/sbin/ai6529-init`. The sandbox helper
+  makes its own offers' images from what the service sends it, checks
+  every digest itself, and boots such an image by the digest its record
+  names. The image's config is not read: its entrypoint, environment, user
+  and working folder don't apply, and the request's process does. The
+  session record keeps the digest the image was named by, which the pull
+  checked. A session from the network can start from an image already on
+  the provider, never a pull. A Mac and Windows don't make these images,
+  since they have no `mkfs.ext4`. Not built: credentials for registries
+  that refuse anonymous pulls, deleting an image through the API, and
+  images in the registry (below).
 - **Workspace and checkpoints.** A session's workspace is an ext4 volume
   the size of its disk limit, mounted at `/workspace`. A checkpoint is a
   tar of the volume's files in sorted order, named by its SHA-256. The

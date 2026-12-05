@@ -55,7 +55,11 @@ Agents get sessions of their own to work in, on all three systems:
 
 On Linux, Firecracker runs under its jailer where the host allows it: in
 a chroot, as a user of its own. Later sessions of an image start from a
-snapshot of a booted guest. A session can save checkpoints. It can also
+snapshot of a booted guest. A session there can start from a container
+image named by its digest, such as one of Docker Hub's. 6529 AI pulls it
+through a proxy that refuses addresses that aren't public, checks every
+layer against the digest, and makes gVisor's root folder or
+Firecracker's image of it. A session can save checkpoints. It can also
 sleep with its memory and wake where it left off: on Linux, and on a Mac
 with macOS 14 or later while its screen is unlocked, which no test has
 run yet. Where the config allows it, a gVisor session can have a whole
@@ -99,19 +103,31 @@ MCP server gets its call's arguments.
 ### Computers serving each other
 
 Computers that run 6529 AI can serve each other with no central server
-between them. Each connects to the providers its config lists, over Tor
-unless the config says direct, and each provider limits whom it serves.
-Models come by name from a registry on IPFS, and the service keeps a file
-only when its size and SHA-256 match the registry's. On 14 November 2026,
-on seven AWS instances in two regions, a reply moved to another provider
-when the first was killed mid-stream.
+between them. The page's Network section, under Provider, sets how this
+computer takes part:
+
+- whether it uses other providers' models, and whether it serves its
+  own;
+- whether it connects through Tor or directly;
+- which of its models it offers, and whom it serves: anyone, accounts
+  that prove themselves, or a list of accounts;
+- the providers it uses, each with its state and round trip. You add
+  one by its contact address, and remove one, with no restart.
+
+Each change that shows this computer to more of the network asks first,
+and says what the other side sees. Chat marks a model that another
+computer serves "(on another computer)". The config's `[network]` holds
+the same settings, and the page's choices win over it. Models come by
+name from a registry on IPFS, and the service keeps a file only when its
+size and SHA-256 match the registry's. On 5 December 2026, on three AWS
+instances in two regions, set up through the page's routes, a reply went
+on from the second provider when the first was killed mid-stream.
 
 The network has these limits today:
 
 - Requests are free. Payment, and every part that needs the 6529 chain,
-  isn't built.
-- In `0.1.0-rc.9.1` the network is set up in the config alone: the 6529
-  AI page shows none of it.
+  isn't built. The providers list comes from the config and the page;
+  the chain's provider records aren't read yet.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.

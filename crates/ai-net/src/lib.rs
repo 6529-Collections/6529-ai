@@ -30,6 +30,7 @@
 //! | [`doc`] | Provider documents, standing offers, model IDs |
 //! | [`book`] | The documents and offers a computer holds, and the rules for taking new ones |
 //! | `listed` | The providers list, dialing it, and fetching each provider's document |
+//! | [`sources`] | Where the list comes from: the config, the page and later the chain, put together and followed while the host runs |
 //! | [`frames`] | The inference stream's frames, quotes, receipts and account proofs |
 //! | [`receipts`] | Typed receipts: signed by a provider, checked and kept by a requester, and their paths on `/6529/ai/1/receipt` |
 //! | [`tabs`] | Vouchers for 0 on tabs in place of the chain's channels |
@@ -50,8 +51,9 @@
 //!
 //! On Tor, a provider publishes an onion service and gives its address in
 //! its document, and a requester dials it through Tor, in an isolation
-//! group for each provider. Not built: reading the providers from chain
-//! records, payment, and the first-contact proofs that need balances.
+//! group for each provider. Not built: payment, and the first-contact
+//! proofs that need balances. The chain's provider records plug in as a
+//! [`ProviderSource`], which the chain's reader implements.
 
 pub mod book;
 pub mod call;
@@ -73,6 +75,7 @@ pub mod services;
 pub mod session;
 pub mod session_secrets;
 pub mod signed;
+pub mod sources;
 pub mod status;
 pub mod tabs;
 pub mod tor;
@@ -106,6 +109,7 @@ pub use policy::Policy;
 pub use route::{ChatEvent, ChatOptions, RouteError, Typed};
 pub use services::{BoxIo, Compat, Io, IpfsPeer, NetServices, RemoteError, Requester};
 pub use session::{SessionCall, SessionError, SessionHost};
+pub use sources::{ProviderSource, Providers, Source};
 pub use status::NetStatus;
 pub use transport::{Dialing, Transport};
 
@@ -173,7 +177,7 @@ impl Net {
     /// A listen address it can't use, or a provider whose contact
     /// [`ProviderEntry::check`] refuses.
     pub async fn start(cfg: NetConfig) -> Result<Net, String> {
-        let listed = listed::ProviderList::new(cfg.providers.clone())?;
+        let listed = listed::ProviderList::new(cfg.providers.iter().map(|e| (e.clone(), Source::Config)).collect())?;
         let secrets = session_secrets::Secrets::open(cfg.data_dir.as_deref())?;
         let tor = match (cfg.dialing.transport.uses_tor(), &cfg.data_dir) {
             (false, _) => None,
@@ -222,6 +226,7 @@ impl Net {
             ttfts: Mutex::default(),
             rates: Mutex::default(),
             listed,
+            sources: Mutex::default(),
             ext: services::ServiceState::default(),
             secrets,
             dialing: cfg.dialing,
@@ -521,6 +526,52 @@ impl Net {
             Ok(a)
         };
         tokio::time::timeout(Duration::from_secs(10), work).await.map_err(|_| "no answer in 10 s".to_string())?
+    }
+
+    /// Puts `entries` in the providers list's place while the host runs,
+    /// with `sources`, what the page shows of where they came from. An entry
+    /// already listed keeps its connection and its document. A provider that
+    /// left the list loses its document and offers, so no new request goes
+    /// to it; a request to it under way goes on to its end. Its connections
+    /// stay, since it can use them to reach this computer. New entries are
+    /// dialed at once, and one that comes back fetches its document at once.
+    ///
+    /// # Errors
+    ///
+    /// An entry whose contact [`ProviderEntry::check`] refuses. The list
+    /// stays as it was.
+    pub fn set_providers(
+        &self,
+        entries: Vec<(ProviderEntry, Source)>,
+        sources: Vec<sources::SourceView>,
+    ) -> Result<(), String> {
+        let changed = self.inner.listed.replace(entries)?;
+        *lock(&self.inner.sources) = sources;
+        let gone: Vec<PeerId> = changed.gone.into_iter().filter(|p| *p != self.inner.local_peer).collect();
+        let mut book = lock(&self.inner.book);
+        for p in &gone {
+            book.drop_peer(p);
+        }
+        drop(book);
+        // A provider back on the list is asked for its document at once,
+        // on the connection it may still have.
+        let mut peers = lock(&self.inner.peers);
+        for p in &changed.back {
+            if let Some(s) = peers.get_mut(p) {
+                s.synced = None;
+            }
+        }
+        drop(peers);
+        self.inner.listed.wake.notify_one();
+        for p in gone {
+            log::info!("network: {p} left the providers list; its document is dropped");
+        }
+        Ok(())
+    }
+
+    /// Changes to true when the host stops.
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
     }
 
     /// What the page shows.

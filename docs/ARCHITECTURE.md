@@ -1725,7 +1725,7 @@ config.
 | --- | --- | --- |
 | `6529-ai.toml` | The config, when `--config` is not given | You write it |
 | `offers.json` | Each offer switched on or off in the page, such as `{"ipfs": true}` | A switch in the page, or `POST /ai/v1/offers/{offer}` |
-| `network.json` | How this computer takes part in the network, chosen on the page, such as `{"use": true, "serve": false}`. It wins over `enabled`, `offer` and `offers` in `[network]` | A choice on Provider, Start or Network, or `POST /ai/v1/network` |
+| `network.json` | How this computer takes part in the network, chosen on the page, such as `{"use": true, "serve": false}`, and what the page set beside it: `transport`, `offer`, `whom` (`requireAccount`, `allowAccounts`), the `providers` it added, and the keys of providers from the config `removed` on this computer. It wins over `enabled`, `transport`, `offer`, `offers`, `require_account` and `allow_accounts` in `[network]` | A choice on Provider, Start or Network, `POST /ai/v1/network`, `POST /ai/v1/network/settings`, or a provider added or removed with `POST /ai/v1/network/providers` and `.../providers/remove` |
 | `territory.json` | The countries this computer runs in, set on the page, such as `["DE"]`. It wins over `territory` in the config | Save beside the territory under Provider, Machine, or `POST /ai/v1/territory` |
 | `run/api.json` | The API's URL, the owner token, the process ID and the API version. On Unix `run/` is mode 0700 and the file 0600. Removed on a clean stop | Every start; the owner token is new each time |
 | `run/login-url` | A one-time sign-in link, 0600 on Unix. A stop leaves it, and its token dies with the process | Every start |
@@ -1765,6 +1765,9 @@ config.
 | `keys/upstream-<id>.key` | That company's API key, in plain text. On Unix 0600, like the serving key; on Windows the data folder's ACL, which the service sets again first | The company is added; deleted when it is removed |
 | `host/ai6529.nft` | The sessions' firewall | The VM or hosting offer starts |
 | `host/images/` | Images sessions can boot. `images_dir` names another folder | You put them there |
+| `host/images/oci-<hex>`, `oci-<hex>.ext4` and `.oci-<hex>*.oci.json` | An image made from a container image, for gVisor and for Firecracker, and the record of its reference, digests and layers | A pull of a container image, with no sandbox helper |
+| `host/oci/blobs/sha256/<hex>` | A container image's layers, by SHA-256, at most 16 GiB | A pull |
+| `host/oci/egress/` | The pulls' proxy's records of each request | A pull |
 | `host/sessions/<id>/` | A session's workspace image and staging folder. For gVisor also its mount point, OCI bundle and `runsc.pid`, and under TLS recording `trust/`. For Firecracker `console.log`, and without the jailer its sockets. `workspaces_dir` names another folder | A session runs |
 | `host/sessions/.templates/<key>/` | A Firecracker template: `template.vmstate`, `template.memory`, `key.json` and the template's `console.log` | The first session of a key starts with `firecracker_snapshots` on |
 | `host/sessions/.jail/` | The jailer's chroots, one per running VM, and in `files/` copies of images and kernels from another file system | A VM runs under the jailer |
@@ -1837,8 +1840,12 @@ The examples are in [deploy/aws/](../deploy/aws/):
 
 `providers` in `[network]` lists the providers to use, each a contact
 address, or a table with `contact`, 1 to 3 addresses, and `account`.
-`show_in_page = false` in `[network]`, as the release's configs set it,
-hides the network from the page; its routes answer as before.
+`show_in_page = false` in `[network]` hides the network from the page;
+its routes answer as before. The release's configs set it to `true`. A
+`[network]` section that matches, line for line, the one release.py
+wrote from `0.1.0-rc.1` to `0.1.0-rc.9.1` reads as `true`, so an update
+that keeps such a config shows the network too, still off. A section
+its owner changed keeps its `false`.
 `transport` in `[network]` is `tor` unless set in local mode, `direct`
 unless set in gateway mode, or `both`. `allow_direct` lets a computer on
 `tor` dial a provider whose contact gives no onion address.

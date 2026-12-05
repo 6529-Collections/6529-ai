@@ -188,6 +188,9 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::GET, "/ai/v1/network") => network::status(ctx),
         (&Method::POST, "/ai/v1/network") => setup::set_network(req, ctx).await,
         (&Method::POST, "/ai/v1/territory") => setup::set_territory(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/settings") => setup::set_network_settings(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers") => setup::add_provider(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers/remove") => setup::remove_provider(req, ctx).await,
         (_, p) if p.starts_with("/ai/v1/network/") => {
             let rest = p["/ai/v1/network/".len()..].to_string();
             network_offers::route(req, ctx, &rest).await
@@ -247,6 +250,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             offer_routes::forget_suspended(m, ctx, &p["/ai/v1/vm/suspended/".len()..], &caller)
         }
         (&Method::GET, "/ai/v1/vm/images") => offer_routes::images(ctx).await,
+        (&Method::POST, "/ai/v1/vm/images") => offer_routes::pull_image(req, ctx).await,
         (&Method::POST, "/ai/v1/egress/sessions") => offer_routes::issue(req, ctx).await,
         (&Method::GET | &Method::POST, "/ai/v1/egress/routes") => offer_routes::egress_routes(req, ctx).await,
         (&Method::DELETE, p) if p.starts_with("/ai/v1/egress/routes/") => {

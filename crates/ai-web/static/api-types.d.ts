@@ -1213,7 +1213,13 @@ bytes: number,
 /**
  * Whether it is this computer's own programs, read-only.
  */
-host: boolean, };
+host: boolean, 
+/**
+ * For an image made from a container image, the reference it was
+ * made from, with its digest. `digest` is then that digest, and
+ * `bytes` the bytes of the files its layers wrote.
+ */
+oci?: string, };
 
 /**
  * An image model this computer serves, with its family when known.
@@ -1227,9 +1233,19 @@ export type ImageModelView = { id: string, family: string | null, };
  */
 export type ImageSpec = { 
 /**
- * For example "sha256:4f1c...".
+ * For example "sha256:4f1c...". Left out with `oci`, which names it.
  */
-digest: string, path: string, };
+digest?: string, 
+/**
+ * Left out with `oci`: the service finds the image it made from it.
+ */
+path?: string, 
+/**
+ * A container image by its digest, `[registry/]repository@sha256:<64
+ * hex>`, in place of `path`. The service pulls it first when this
+ * computer has no image made from it.
+ */
+oci?: string, };
 
 /**
  * Where the proxy puts the secret.
@@ -1434,9 +1450,17 @@ export type List<T> = { object: "list", data: Array<T>, };
 export type ListedState = "this" | "reached" | "connected" | "unreached";
 
 /**
- * A provider the config's `providers` lists.
+ * A provider on the providers list.
  */
 export type ListedView = { 
+/**
+ * What the page names it by to remove it: [`crate::sources::entry_key`].
+ */
+key: string, 
+/**
+ * Where it came from.
+ */
+source: Source, 
 /**
  * Its contact addresses: the only ones this computer dials it at.
  */
@@ -1458,6 +1482,11 @@ problem: string | null,
  * Unix milliseconds when its document last came.
  */
 fetched: number | null, 
+/**
+ * The last round trip to it that libp2p's ping measured, in
+ * milliseconds, while a connection is up: through Tor, the circuit's.
+ */
+rttMs: number | null, 
 /**
  * The models and offers its document names, while one is held.
  */
@@ -1710,10 +1739,16 @@ peerId: string,
  */
 listening: Array<string>, announce: Array<string>, peers: Array<PeerView>, 
 /**
- * The providers the config's `providers` lists, in its order, and
- * what this computer got from each.
+ * The providers this computer uses, from every source in turn, and
+ * what it got from each.
  */
 listed: Array<ListedView>, 
+/**
+ * Where the list comes from: the config, the page and the chain, each
+ * with its count and any problem. Empty while nothing follows the
+ * sources, and the config's list is the whole list.
+ */
+sources: Array<SourceView>, 
 /**
  * The provider documents this computer holds: its own, and those of
  * the listed providers.
@@ -1765,10 +1800,41 @@ name: string,
  */
 providers: number, 
 /**
- * How the network connects: `tor`, `direct` or `both`, as `transport`
- * in `[network]` sets it or the mode's default.
+ * How many providers the page added.
  */
-transport: string, 
+added: number, 
+/**
+ * How the network connects: `tor`, `direct` or `both`, as the page,
+ * else `transport` in `[network]`, sets it, or the mode's default.
+ */
+transport: string, transportFromPage: boolean, 
+/**
+ * On `tor`: whether it dials a provider's direct addresses when the
+ * provider gives no onion address, `allow_direct` in `[network]`.
+ */
+allowDirect: boolean, 
+/**
+ * The models it offers while serving, by name; null offers every
+ * model served here.
+ */
+offer: Array<string> | null, offerFromPage: boolean, 
+/**
+ * The models served here now, which it can offer.
+ */
+models: Array<string>, 
+/**
+ * Whom it serves while serving.
+ */
+whom: Whom, whomFromPage: boolean, 
+/**
+ * The providers list, from every source, while the network runs or
+ * not: GET /ai/v1/network's `status.listed` adds each one's state.
+ */
+list: Array<SourcedProvider>, 
+/**
+ * The providers from the config or the chain that the page removed.
+ */
+removed: Array<SourcedProvider>, 
 /**
  * Why the network last failed to start from the page, until it
  * starts again.
@@ -1785,6 +1851,21 @@ export type NetworkReply = { enabled: boolean, status: NetStatus | null,
  * page can't change the network.
  */
 choice: NetworkChoiceView | null, };
+
+/**
+ * `POST /ai/v1/network/settings`: each field given replaces the one in
+ * force, and a field left out keeps it.
+ */
+export type NetworkSettings = { 
+/**
+ * `tor`, `direct` or `both`.
+ */
+transport?: string | null, 
+/**
+ * The models to offer while serving, each by its name here; `["*"]`
+ * offers every model served here.
+ */
+offer?: Array<string> | null, whom?: Whom | null, };
 
 /**
  * The five things a provider can offer. What a provider offers is its own
@@ -1994,6 +2075,20 @@ etaUnix: number | null, };
  * One block of an answer.
  */
 export type ProvenBlock = { cid: string, data: string, };
+
+/**
+ * A provider to use, as the page adds one: `POST /ai/v1/network/providers`.
+ */
+export type ProviderBody = { 
+/**
+ * 1 to 3 multiaddrs: an onion address, or direct ones, each of which
+ * may end in `/p2p/<peer ID>`.
+ */
+contact: Array<string>, 
+/**
+ * The wallet address its documents must carry, when known.
+ */
+account?: string | null, };
 
 /**
  * A provider document this computer holds.
@@ -2327,6 +2422,15 @@ error?: string, };
  * provider asked.
  */
 export type RemoteSessionsReply = { object: "list", data: Array<RemoteSessionsAt>, };
+
+/**
+ * `POST /ai/v1/network/providers/remove`.
+ */
+export type RemoveProviderBody = { 
+/**
+ * The provider's `key`, as `GET /ai/v1/network` lists it.
+ */
+key: string, };
 
 /**
  * The checkpoint a new session's workspace starts from. The tar must
@@ -2783,6 +2887,37 @@ wakeAtMs?: number,
  * out, or past this computer's most, the most.
  */
 keepDays?: number, };
+
+/**
+ * Where an entry on the providers list came from.
+ */
+export type Source = "config" | "page" | "chain";
+
+/**
+ * What the page shows of one source.
+ */
+export type SourceView = { source: Source, 
+/**
+ * The entries it gives that are on the list.
+ */
+entries: number, 
+/**
+ * The entries it gives that the page removed on this computer.
+ */
+removed: number, 
+/**
+ * Why it can't be read now, or why some of its entries are left out.
+ */
+problem: string | null, };
+
+/**
+ * A provider from one of the sources, as the page lists it.
+ */
+export type SourcedProvider = { 
+/**
+ * What the page names it by to remove it, or to put it back.
+ */
+key: string, source: Source, contact: Array<string>, account: string | null, };
 
 /**
  * `GET /ai/v1/status`.
@@ -3333,3 +3468,17 @@ full: boolean,
  * Its notes on 6529.io.
  */
 url: string, };
+
+/**
+ * Whom this computer serves on the network.
+ */
+export type Whom = { 
+/**
+ * Serve only requesters that prove their account.
+ */
+requireAccount: boolean, 
+/**
+ * Serve only these accounts, wallet addresses. A list sets
+ * `requireAccount` too.
+ */
+allowAccounts: Array<string>, };
