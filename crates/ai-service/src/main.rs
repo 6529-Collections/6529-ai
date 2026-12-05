@@ -424,7 +424,8 @@ async fn run(cfg: Config) -> Result<(), String> {
         &cfg.serve,
         cfg.registry.is_some(),
         state.clone(),
-        vec![],
+        // The chain's provider records, while [chain] is on.
+        state.chain().map(|c| c as Arc<dyn ai_net::ProviderSource>).into_iter().collect(),
     )
     .await
     {

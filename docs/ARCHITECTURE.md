@@ -602,17 +602,21 @@ computer serves for that route goes to the 6529 AI network: chat,
 completions, embeddings, images or speech to text. The specification's
 section 4.6 has the protocol; this is the path through the code.
 
-The providers come from `providers` in `[network]`, the one source of
-the list (`provider_entries()` in `crates/ai-service/src/network.rs`).
+The providers come from three sources: `providers` in `[network]`, the
+providers the page adds, and with `[chain]` on the chain's provider
+records (`ChainDesk` in `crates/ai-api/src/chain.rs`). `ai-net`'s
+`sources` module puts them together and follows them while the host
+runs.
 Each entry has the shape of the chain's provider record: a contact of 1
 to 3 addresses, `/p2p/<peer ID>` optional, and the account when known.
+An entry from the chain also lists the record's keys active at the
+finalized block's time in `keys`, and a document signed by another key
+is refused.
 `ai-net`'s `listed` module dials each entry at its contact every 10
 seconds while no connection is up. It asks the provider on
 `/6529/ai/1/docs` for its own document and offers on each new
 connection and every 5 minutes, and keeps them when the document names
-the peer that answered and the entry's account. When the chain carries provider records, its reader
-fills the same `ProviderEntry` type, with the record's active keys in
-`keys`.
+the peer that answered and the entry's account.
 
 1. The request passes the same Host, key, Origin and size checks as any
    request on its route. `crates/ai-api/src/network.rs` finds the model

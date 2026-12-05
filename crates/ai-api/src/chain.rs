@@ -276,6 +276,23 @@ impl ChainDesk {
     }
 }
 
+/// The chain's provider records as a source of the network's providers
+/// list, beside the config's and the page's. [`ChainDesk::provider_entries`]
+/// reads only what the last read left, never the network.
+impl ai_net::ProviderSource for ChainDesk {
+    fn source(&self) -> ai_net::Source {
+        ai_net::Source::Chain
+    }
+
+    fn entries(&self) -> Result<Vec<ProviderEntry>, String> {
+        self.provider_entries()
+    }
+
+    fn changed(&self) -> watch::Receiver<u64> {
+        ChainDesk::changed(self)
+    }
+}
+
 /// A provider record as a providers list takes it.
 ///
 /// # Errors
