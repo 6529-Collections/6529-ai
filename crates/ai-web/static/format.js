@@ -1107,6 +1107,97 @@ export function latencyWords(rttMs) {
   return rttMs === null || rttMs === undefined ? "" : `Round trip ${rttMs} ms.`;
 }
 
+/** What the Receipts card's How? says: what a receipt shows, and its limit. */
+export const RECEIPT_HOW =
+  "Each provider signs a receipt for each request: the model it names, tokens in and out, and times. It doesn't prove the reply came from that model. Nothing is redeemed.";
+
+/** The line the Receipts card always shows. */
+export const VOUCHERS_LINE = "Vouchers are signed for 0: no money moves.";
+
+/**
+ * A receipt's status in the Network section's list: what checking its
+ * path to its provider's hourly leaf found, or why there is none.
+ * @param {string} status
+ */
+export function receiptStatusWords(status) {
+  switch (status) {
+    case "held": return "waiting for its hour's leaf";
+    case "included": return "under its provider's leaf";
+    case "missing": return "left out of its leaf, the provider says";
+    case "conflict": return "two leaves for one hour";
+    case "refused": return "a path that didn't check";
+    case "expired": return "no path within 48 hours";
+    case "without": return "no signed receipt";
+    case "unchecked": return "didn't check";
+    default: return status;
+  }
+}
+
+/**
+ * The Receipts card's rows of data: the receipts kept here, by what
+ * checking each one found, the requests served with none, and what this
+ * computer signed and took as a provider. A count of 0 is left out, but
+ * for the receipts kept.
+ * @param {import("./api-types").ReceiptsView} r
+ * @returns {[string, string][]}
+ */
+export function receiptRows(r) {
+  const kept = r.held + r.included + r.missing + r.conflict + r.refused + r.expired;
+  /** @type {[string, number][]} */
+  const counts = [
+    ["Under their provider's leaf", r.included],
+    ["Waiting for their hour's leaf", r.held],
+    ["Left out of a leaf, the provider says", r.missing],
+    ["Two leaves for one hour", r.conflict],
+    ["A path that didn't check", r.refused],
+    ["No path within 48 hours", r.expired],
+    ["Served with no signed receipt", r.without],
+    ["Receipts that didn't check", r.unchecked],
+  ];
+  /** @type {[string, string][]} */
+  const rows = [["Kept here", String(kept)], ...counts.filter(([, n]) => n > 0).map(([label, n]) => /** @type {[string, string]} */ ([label, String(n)]))];
+  if (r.signed > 0) rows.push(["Signed for others", `${r.signed}, ${r.acks} acknowledged`]);
+  if (r.vouchersTaken > 0 || r.vouchersRefused > 0) {
+    rows.push(["Vouchers taken", `${r.vouchersTaken}, each for 0${r.vouchersRefused ? `; ${r.vouchersRefused} refused` : ""}`]);
+  }
+  rows.push(["Pay key", shortHash(r.payKey)]);
+  return rows;
+}
+
+/**
+ * The newest receipts as rows of data: when each came, then the model, the
+ * provider, the tokens and what checking found.
+ * @param {import("./api-types").ReceiptView[]} list
+ * @returns {[string, string][]}
+ */
+export function receiptListRows(list) {
+  return list.map((v) => [
+    formatUtc(v.at),
+    `${v.model || shortHash(v.modelId)} from ${shortHash(v.peer)}: ${v.tokensIn} in, ${v.tokensOut} out, ${receiptStatusWords(v.status)}`,
+  ]);
+}
+
+/**
+ * What Chat shows under a reply from another computer, from the `x6529`
+ * object the network adds to its last chunk: the provider's signed receipt
+ * was checked and kept, it didn't check, or none came, with why on hover.
+ * Null for any other chunk, and for a reply from this computer.
+ * @param {unknown} x6529
+ * @returns {{ text: string, title: string } | null}
+ */
+export function receiptWords(x6529) {
+  if (!x6529 || typeof x6529 !== "object") return null;
+  const x = /** @type {Record<string, unknown>} */ (x6529);
+  if (x.tier !== "network") return null;
+  if (typeof x.unverified === "string") return { text: "Receipt doesn't check", title: x.unverified };
+  const r = x.receipt && typeof x.receipt === "object" ? /** @type {Record<string, unknown>} */ (x.receipt) : null;
+  if (r && typeof r.digest === "string") {
+    return { text: "Signed receipt kept", title: `Receipt ${shortHash(r.digest)}. It doesn't prove the reply came from the model it names.` };
+  }
+  if (typeof x.noReceipt === "string") return { text: "No signed receipt", title: x.noReceipt };
+  return null;
+}
+
 /**
  * The models this computer offers while it serves.
  * @param {string[] | null} offer Null offers every model served here.

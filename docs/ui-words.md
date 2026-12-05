@@ -196,12 +196,17 @@ lost.
 | Removed providers | "Removed on this computer: 1", a fold with each one, where it came from, and "Use again", which asks as adding one does |
 | A source that can't be read | Its source's words, as in Details, then the service's reason |
 | Providers card, How? | "Where they come from": "Each comes from the config's [network], from this page, or later from the 6529 chain. Requests go to these providers only. Removing one here leaves the config as it is." |
-| Cards | "This computer", "What it serves" while it serves, "Models on the network", "Requests since the service started", "Served for others beside inference" while it makes one of those offers, "Providers", "Peers" |
+| Cards | "This computer", "What it serves" while it serves, "Models on the network", "Requests since the service started", "Receipts", "Served for others beside inference" while it makes one of those offers, "Providers", "Peers" |
+| Receipts card, counts | Rows of data from `receiptRows()`: "Kept here", then each count above 0, such as "Under their provider's leaf", "Served with no signed receipt" or "Vouchers taken" ("4, each for 0"), then "Pay key" |
+| Receipts card, newest | Under "Newest", the 10 newest receipts, each "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, under its provider's leaf"; with none, "No receipt yet." |
+| Receipts card, vouchers | Always "Vouchers are signed for 0: no money moves." |
+| Receipts card, How? | "What a receipt shows": "Each provider signs a receipt for each request: the model it names, tokens in and out, and times. It doesn't prove the reply came from that model. Nothing is redeemed." |
 | Served card, How? | "Where to look": "The Sessions section shows each session started over the network with the account or peer it runs for, and the Internet access section reads a tunnel's records by its client ID." |
 | Empty cards | "No other provider offers a model yet.", "No provider is listed yet.", "No peer is connected."; where the page can't change the network, "The config lists no provider to use." |
 | Chat's model list | A model another computer serves ends in "(on another computer)", and Models on the network says "Chat lists them with (on another computer) after the name." |
 | Chat, under the message box | While such a model is picked: "Another computer on the 6529 AI network serves this model. Its provider reads every prompt you send it, and nothing checks its reply." |
 | Chat, a reply | A reply another provider finished says "Continued on another provider" |
+| Chat, a reply's receipt | "Signed receipt kept", with its digest and "It doesn't prove the reply came from the model it names." on hover; "No signed receipt", with the reason, such as a provider on 0.1.0-rc.9.1; or "Receipt doesn't check", with why |
 
 A change that shows this computer to more of the network asks first, in
 place: leaving Tor, offering more models, serving more requesters,

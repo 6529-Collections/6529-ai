@@ -4,6 +4,7 @@
 
 import { ApiError, api, callJson, errorText, isAbort } from "./api.js";
 import { noChatModelWords } from "./first-run.js";
+import { receiptWords } from "./format.js";
 import { fillSelect, findModel, modelsOf, openKeyDialog } from "./key.js";
 import { splitThinking, splitToolCalls, toolCallNote } from "./markdown.js";
 import { openSection } from "./provider.js";
@@ -30,11 +31,12 @@ const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
  *   id: string, role: "user" | "assistant", content: string,
  *   images?: string[], imagesDropped?: number,
  *   reasoning?: string, model?: string, error?: string, stopped?: boolean, speed?: number,
- *   continued?: boolean, toolCalls?: import("./tools.js").ToolCall[],
+ *   continued?: boolean, receipt?: { text: string, title: string }, toolCalls?: import("./tools.js").ToolCall[],
  *   tools?: boolean, runs?: import("./tools.js").ToolRun[], toolNote?: string, cut?: number,
  * }} Message
  * `tools` marks a reply asked for with tools; `runs` holds what became of
- * each of its calls.
+ * each of its calls. `receipt` says what came of a network provider's
+ * signed receipt.
  * @typedef {{
  *   id: string, title: string, system: string, model: string, messages: Message[], updated: number,
  *   toolsOff?: boolean, folder?: { id: string, path: string } | null,
@@ -402,6 +404,7 @@ function updateReplyView(chat, node, msg) {
   if (msg.speed) meta.append(el("span", { textContent: `${msg.speed.toFixed(1)} tokens/s` }));
   if (msg.stopped) meta.append(el("span", { textContent: "Stopped" }));
   if (msg.continued) meta.append(el("span", { textContent: "Continued on another provider" }));
+  if (msg.receipt) meta.append(el("span", { textContent: msg.receipt.text, title: msg.receipt.title }));
   if (answer) {
     const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
     copy.addEventListener("click", () => copyText(answer, copy));
@@ -680,7 +683,7 @@ function sendMessage(event) {
  */
 function retryReply(chat, reply) {
   if (chats.streaming) return;
-  Object.assign(reply, { content: "", reasoning: "", toolCalls: undefined, runs: undefined, toolNote: undefined, cut: undefined, error: undefined, stopped: false, speed: undefined, continued: false });
+  Object.assign(reply, { content: "", reasoning: "", toolCalls: undefined, runs: undefined, toolNote: undefined, cut: undefined, error: undefined, stopped: false, speed: undefined, continued: false, receipt: undefined });
   reply.model = chatModelId(chat) || reply.model;
   answerWith(chat, reply);
 }
@@ -826,6 +829,10 @@ async function streamReply(chat, reply, signal, definitions) {
       if (typeof event.model === "string" && event.model) reply.model = event.model;
       // A provider on the network stopped, and another went on from there.
       if (asObject(event.x6529).continued === true) reply.continued = true;
+      // The last chunk of a reply from the network says what came of the
+      // provider's signed receipt.
+      const receipt = receiptWords(event.x6529);
+      if (receipt) reply.receipt = receipt;
       const choice = asObject(Array.isArray(event.choices) ? event.choices[0] : null);
       if (typeof choice.finish_reason === "string") finish = choice.finish_reason;
       const delta = asObject(choice.delta || choice.message);
