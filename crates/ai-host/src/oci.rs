@@ -521,10 +521,41 @@ pub fn import(
     limits: &ImportLimits,
 ) -> io::Result<String> {
     let owners = keeps_owners();
+    room_for(images, limits)?;
     match kind {
         "ext4" => import_ext4(images, record, layers, owners, limits, &images.join(GUEST_IMAGE)),
         _ => import_folder(images, record, layers, owners, limits),
     }
+}
+
+/// The free space an import needs on the images folder's disk before it
+/// starts: twice the most one image may write, for its files and an ext4
+/// file of them, and 1 GiB.
+#[cfg(unix)]
+pub fn room_needed(limits: &ImportLimits) -> u64 {
+    limits.max_bytes.saturating_mul(2).saturating_add(1 << 30)
+}
+
+/// Refuses an import when the images folder's disk has less free space
+/// than [`room_needed`], so pulls can't fill the disk the sandbox helper's
+/// images are on.
+#[cfg(unix)]
+fn room_for(images: &Path, limits: &ImportLimits) -> io::Result<()> {
+    fs::create_dir_all(images)?;
+    let st = rustix::fs::statvfs(images)?;
+    let free = st.f_bavail.saturating_mul(st.f_frsize);
+    let need = room_needed(limits);
+    if free < need {
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "the disk of {} has {free} bytes free, and an import needs {need}: twice the most an image may \
+                 take, and 1 GiB",
+                images.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// What the service keeps beside an image it imported, as
