@@ -7578,9 +7578,9 @@ chooses any user for its own sessions.
   A Mac's sessions sleep and wake on their own Mac, while its person's
   screen is unlocked. Apple's framework saves a VM with a key it keeps
   for the signed-in user, and the backend refuses a sleep or a wake
-  unless that user is at the screen with it unlocked. Not built: sleeping sessions from the network, sleeping
-  under TLS recording, copies on IPFS, a wake on another provider, and
-  Windows' sessions.
+  unless that user is at the screen with it unlocked. Not built:
+  sleeping sessions from the network, sleeping under TLS recording,
+  copies on IPFS, a wake on another provider, and Windows' sessions.
 - **The session record.** Each session keeps its kind, its backend and
   that backend's `isolation` number (3.4), its image digest, limits, and
   start and end times. It also keeps its running time

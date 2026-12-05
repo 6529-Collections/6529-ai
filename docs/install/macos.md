@@ -225,8 +225,9 @@ your Mac.
   only while you are logged in at an unlocked screen, and only on this
   Mac. Unless you are at the screen with it unlocked, or when it can't
   tell, the service refuses a sleep or a wake, and the session stays as
-  it was; a sleep at a session's time limit becomes a suspend. A Mac that logs you in by itself can lock the screen at that
-  moment (`autoLoginUserScreenLocked` in
+  it was; a sleep at a session's time limit becomes a suspend. A Mac
+  that logs you in by itself can lock the screen at that moment
+  (`autoLoginUserScreenLocked` in
   `/Library/Preferences/com.apple.loginwindow`): unlock it before a
   session sleeps or wakes.
 
