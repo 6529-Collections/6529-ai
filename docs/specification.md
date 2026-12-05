@@ -7215,8 +7215,9 @@ chooses any user for its own sessions.
   folder first gets `/dev`, `/proc`, `/sys`, `/run`, `/tmp` and
   `/workspace` where they are missing, and `ai6529-init` at
   `/sbin/ai6529-init`, followed inside the image. That file comes out of
-  the Linux guest's image, `debian-13-x86_64.ext4` or
-  `debian-13-arm64.ext4`, in the same images folder. The sandbox helper
+  the Linux guest's image in the same images folder:
+  `debian-13-x86_64.ext4` or `debian-13-arm64.ext4`, or else the first
+  other ext4 image there, by name, that holds `/usr/sbin/ai6529-init`. The sandbox helper
   makes its own offers' images from what the service sends it, checks
   every digest itself, and boots such an image by the digest its record
   names. The image's config is not read: its entrypoint, environment, user

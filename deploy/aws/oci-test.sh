@@ -157,6 +157,7 @@ for ref in $IMAGES; do
     backend=$(jq -r .record.backend <<<"$made")
     if [ "$(jq -r .record.image_digest <<<"$made")" != "$digest" ]; then
       bad "$id: its record's digest isn't $digest: $made"
+      api POST "/ai/v1/vm/sessions/$id/stop" >/dev/null
       continue
     fi
     ok "$id ($backend) starts from $ref in $(($(ms) - t0)) ms, its record naming $digest"
@@ -168,6 +169,9 @@ for ref in $IMAGES; do
     [ "$wrote" = from-the-image ] && ok "$id writes its workspace" || bad "$id's workspace: $wrote"
     suid=$(run "$id" sh -c 'find / -xdev -type f \( -perm -4000 -o -perm -2000 \) 2>/dev/null | head -5')
     [ -z "$suid" ] && ok "$id has no setuid or setgid file" || bad "$id has setuid files: $suid"
+    # Each image's sessions end before the next image's start, within the
+    # offers' session counts.
+    api POST "/ai/v1/vm/sessions/$id/stop" >/dev/null
   done
 done
 

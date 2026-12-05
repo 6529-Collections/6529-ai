@@ -374,6 +374,19 @@ fn parents(root: &Path, rel: &Path, make: bool) -> io::Result<bool> {
     Ok(true)
 }
 
+/// Whether `rel` and every folder above it are real folders under `root`,
+/// looked at without following a link.
+fn real_folders(root: &Path, rel: &Path) -> io::Result<bool> {
+    let mut at = root.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        if !matches!(look(&at)?, Found::Dir) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn remove_any(path: &Path) -> io::Result<()> {
     match look(path)? {
         Found::Missing => Ok(()),
@@ -469,7 +482,7 @@ fn write_entries<R: Read>(
             return Err(refuse(format!("the layer entry {:?} leaves the image's root", rel.display())));
         }
         if kind == tar::EntryType::Directory {
-            folders.push((at, entry.header().mtime()?));
+            folders.push((rel, entry.header().mtime()?));
         }
     }
     Ok(())
@@ -506,12 +519,14 @@ pub fn unpack(layers: &[LayerFile], root: &Path, owners: bool, limits: &ImportLi
             .map_err(|e| io::Error::new(e.kind(), format!("layer {}: {e}", i + 1)))?;
     }
     // A folder's time last, since each file made in it changes it again.
-    // A folder a later layer deleted is gone, and skipped.
+    // A folder a later layer deleted or replaced, or one under something
+    // that is no longer a real folder, is skipped: setting it would follow
+    // a link, or fail.
     let mut seen = BTreeSet::new();
-    for (folder, mtime) in folders.into_iter().rev() {
-        if seen.insert(folder.clone()) && matches!(look(&folder)?, Found::Dir) {
+    for (rel, mtime) in folders.into_iter().rev() {
+        if seen.insert(rel.clone()) && real_folders(root, &rel)? {
             let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
-            crate::workspace::set_folder_mtime(&folder, when)?;
+            crate::workspace::set_folder_mtime(&root.join(&rel), when)?;
         }
     }
     Ok(done)

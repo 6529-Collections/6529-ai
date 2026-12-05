@@ -544,9 +544,33 @@ pub fn import(
     }
     room_for(images, room_needed(limits))?;
     match kind {
-        "ext4" => import_ext4(images, record, layers, as_root, limits, &images.join(GUEST_IMAGE)),
+        "ext4" => import_ext4(images, record, layers, as_root, limits, &guests(images)),
         _ => import_folder(images, record, layers, as_root, limits),
     }
+}
+
+/// The images `ai6529-init` may come from, in the order they are tried:
+/// [`GUEST_IMAGE`], then the folder's other ext4 images by name, such as
+/// the guest under the name a config gave it. Images made from container
+/// images are left out.
+#[cfg(unix)]
+pub fn guests(images: &Path) -> Vec<PathBuf> {
+    let mut others: Vec<PathBuf> = fs::read_dir(images)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    n.ends_with(".ext4") && !n.starts_with('.') && !n.starts_with("oci-") && n != GUEST_IMAGE
+                })
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    others.sort();
+    let mut all = vec![images.join(GUEST_IMAGE)];
+    all.extend(others);
+    all
 }
 
 /// The free space an import needs on the images folder's disk before it
@@ -658,28 +682,54 @@ pub fn import_folder(
             to.display()
         )));
     }
-    let staging = images.join(format!(".{name}.part-{}", std::process::id()));
+    let staging = images.join(format!(".{name}.part-{}", attempt()));
     let result = (|| {
-        remove_any(&staging)?;
         let done = layers::unpack(layers, &staging, owners, limits)?;
         record.bytes = done.bytes;
         record.entries = done.entries;
         // gVisor mounts the workspace here.
         ensure_dir(&staging, Path::new(crate::WORKSPACE.trim_start_matches('/')), 0o755)?;
-        write_record(images, &name, record)?;
-        fs::rename(&staging, &to)
+        publish(images, &name, &digest, "folder", &staging, record)
     })();
-    if result.is_err() {
-        let _ = remove_any(&staging);
-        let _ = fs::remove_file(record_path(images, &name));
-    }
+    let _ = remove_any(&staging);
     result.map(|()| name)
+}
+
+/// A name of its own for each attempt at an import, so two attempts at the
+/// same digest, such as a retry while the first still runs, never share a
+/// staging file.
+#[cfg(unix)]
+fn attempt() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Puts a finished image, `made`, in place as `name`, with its record: the
+/// record first, then the image, never over another. If another attempt put
+/// the same digest's image there first, that one stays and this one is
+/// done. A record is never deleted: one without its image is passed over.
+#[cfg(unix)]
+fn publish(images: &Path, name: &str, digest: &Digest, kind: &str, made: &Path, record: &OciRecord) -> io::Result<()> {
+    write_record(images, name, record)?;
+    let to = images.join(name);
+    // A folder renames only onto nothing or an empty folder; a file links
+    // only where nothing is.
+    let placed = if kind == "folder" {
+        fs::rename(made, &to)
+    } else {
+        fs::hard_link(made, &to).and_then(|()| fs::remove_file(made))
+    };
+    match placed {
+        Ok(()) => Ok(()),
+        Err(_) if find(images, digest, kind).is_some() => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Unpacks `layers` and makes `images/oci-<hex>.ext4` of them, the root
 /// image a VM boots: the layers' files, the folders `ai6529-init` mounts
-/// on, and `ai6529-init` itself, copied out of `guest` (the Linux guest's
-/// ext4 image) with `debugfs`. `mkfs.ext4` makes the file at its files'
+/// on, and `ai6529-init` itself, copied with `debugfs` out of the first of
+/// `guests` (the Linux guest's ext4 image, [`guests`]) that holds it. `mkfs.ext4` makes the file at its files'
 /// size and a quarter more, with no journal, since every VM mounts it
 /// read-only under an overlay, as deploy/guest/build.sh makes the
 /// guest's.
@@ -690,22 +740,12 @@ pub fn import_ext4(
     layers: &[LayerFile],
     owners: bool,
     limits: &ImportLimits,
-    guest: &Path,
+    guests: &[PathBuf],
 ) -> io::Result<String> {
     let digest = Digest::parse(&record.digest).map_err(refuse)?;
     let name = image_name(&digest, "ext4");
     if find(images, &digest, "ext4").is_some() {
         return Ok(name);
-    }
-    if !guest.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!(
-                "an ext4 image from a container image takes ai6529-init from the Linux guest's image, and {} isn't \
-                 there",
-                guest.display()
-            ),
-        ));
     }
     fs::create_dir_all(images)?;
     let to = images.join(&name);
@@ -715,37 +755,46 @@ pub fn import_ext4(
             to.display()
         )));
     }
-    let pid = std::process::id();
-    let staging = images.join(format!(".{name}.staging-{pid}"));
-    let part = images.join(format!(".{name}.part-{pid}"));
-    let init = images.join(format!(".{name}.init-{pid}"));
+    let sfx = attempt();
+    let staging = images.join(format!(".{name}.staging-{sfx}"));
+    let part = images.join(format!(".{name}.part-{sfx}"));
+    let init = images.join(format!(".{name}.init-{sfx}"));
     let result = (|| {
-        remove_any(&staging)?;
-        remove_any(&part)?;
-        remove_any(&init)?;
+        let mut tried = Vec::new();
+        for guest in guests {
+            match extract_init(guest, &init) {
+                Ok(()) => break,
+                Err(e) => tried.push(format!("{}: {e}", guest.display())),
+            }
+        }
+        if tried.len() == guests.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "an ext4 image from a container image takes ai6529-init from the Linux guest's image, put in \
+                     the images folder as {GUEST_IMAGE}; none held it ({})",
+                    tried.join("; ")
+                ),
+            ));
+        }
         let done = layers::unpack(layers, &staging, owners, limits)?;
         record.bytes = done.bytes;
         record.entries = done.entries;
-        extract_init(guest, &init)?;
         add_vm_files(&staging, &init, owners)?;
         let size = Footprint::of(&staging)?;
         make_ext4(&staging, &part, &size)?;
-        write_record(images, &name, record)?;
-        fs::rename(&part, &to)
+        publish(images, &name, &digest, "ext4", &part, record)
     })();
     let _ = remove_any(&staging);
     let _ = fs::remove_file(&init);
-    if result.is_err() {
-        let _ = fs::remove_file(&part);
-        let _ = fs::remove_file(record_path(images, &name));
-    }
+    let _ = fs::remove_file(&part);
     result.map(|()| name)
 }
 
 #[cfg(unix)]
 fn write_record(images: &Path, name: &str, record: &OciRecord) -> io::Result<()> {
     let path = record_path(images, name);
-    let tmp = images.join(format!(".{name}.oci.json.part"));
+    let tmp = images.join(format!(".{name}.oci.json.part-{}", attempt()));
     fs::write(&tmp, serde_json::to_vec_pretty(record).map_err(io::Error::other)?)?;
     fs::rename(tmp, path)
 }
@@ -782,6 +831,10 @@ fn ensure_dir(root: &Path, rel: &Path, mode: u32) -> io::Result<()> {
 /// fails, so the file itself is the answer.
 #[cfg(unix)]
 fn extract_init(guest: &Path, out: &Path) -> io::Result<()> {
+    if !guest.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no such image"));
+    }
+    let _ = fs::remove_file(out);
     let request = format!("dump {GUEST_INIT} {}", out.display());
     let run = std::process::Command::new("debugfs")
         .arg("-R")

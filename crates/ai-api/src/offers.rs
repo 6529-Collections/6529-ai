@@ -878,13 +878,30 @@ impl HostOffer {
         if let Some((_, b)) = missing.iter().find(|(_, b)| b.helper.is_none()) {
             return Err(HostFail::Unavailable(made_on_linux(b)));
         }
+        // This process makes an image only as root, so it refuses before
+        // fetching anything.
+        #[cfg(target_os = "linux")]
+        if self.pulls.owners() == oci::Owners::Required
+            && !oci::keeps_owners()
+            && missing.iter().any(|(_, b)| b.helper.is_none())
+        {
+            return Err(HostFail::Unavailable(
+                "an image from a container image is made as root, so its files keep their owners and none belongs \
+                 to the session's user: run the sessions through the sandbox helper, or the service as root"
+                    .into(),
+            ));
+        }
         if !missing.is_empty() {
             let most = missing.iter().map(|(_, b)| b.max.disk_bytes).max().unwrap_or(0);
-            let fetched = self
-                .pulls
-                .fetch(reference, &oci::ImportLimits::from_disk(most))
-                .await
-                .map_err(|e| HostFail::Pull(format!("the pull of {reference} failed: {e}")))?;
+            let fetched = match self.pulls.fetch(reference, &oci::ImportLimits::from_disk(most)).await {
+                Ok(f) => f,
+                Err(e) => {
+                    // The layers that came before the failure are kept, so
+                    // the cache's bound holds after a failed pull too.
+                    self.pulls.prune(&[]);
+                    return Err(HostFail::Pull(format!("the pull of {reference} failed: {e}")));
+                }
+            };
             let mut failed = None;
             for (offer, b) in missing {
                 match self.import(offer, &b, reference, &fetched).await {

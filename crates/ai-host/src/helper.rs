@@ -1352,7 +1352,10 @@ impl HelperClient {
             if let Err(e) = tokio::io::copy(src, &mut stream).await {
                 // The helper may refuse before it has read every byte, and
                 // close; its answer says why, where the send says only that
-                // it was cut off.
+                // it was cut off. A send that failed here, at its source,
+                // closes its half, so the helper sees the bytes end early
+                // and answers.
+                let _ = stream.shutdown().await;
                 let mut r = BufReader::new(stream);
                 if let Ok(line) = read_line(&mut r).await {
                     if let Ok(Reply::Error(w)) = serde_json::from_slice::<Reply>(&line) {
