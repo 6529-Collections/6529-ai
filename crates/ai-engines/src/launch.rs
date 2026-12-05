@@ -162,8 +162,10 @@ pub const CHAT_CONTEXT: u32 = 16384;
 /// macOS and a browser fills an 8 GB Mac and freezes it in swap, as a
 /// tester's did. Unknown memory counts as large.
 fn default_context(modality: Modality, mac: bool, opts: &ServeOptions) -> Option<u32> {
-    if modality == Modality::Embeddings {
-        return None;
+    match modality {
+        Modality::Embeddings => return None,
+        Modality::TextToSpeech => return Some(SPEECH_CONTEXT),
+        _ => {}
     }
     let memory =
         if mac || opts.nvidia_gpus.is_empty() { opts.memory_bytes } else { Some(visible_gpus(opts).iter().sum()) };
@@ -178,6 +180,16 @@ pub const SMALL_MEMORY_BYTES: u64 = 12 << 30;
 /// The context a chat model gets in small memory when the config sets
 /// none.
 pub const SMALL_MEMORY_CONTEXT: u32 = 4096;
+
+/// The context a text-to-speech model gets when the config sets none. The
+/// service sends it one piece of text at a time (`ai_api::speak`): at most
+/// 250 characters and 1,000 audio frames, with the model's voice prompt, in
+/// fewer tokens than this. Chatterbox Turbo was trained on 8,196.
+pub const SPEECH_CONTEXT: u32 = 4096;
+
+/// The slots a text-to-speech model gets when the config sets none: one,
+/// so each request has the whole context, and a second waits for the first.
+pub const SPEECH_PARALLEL: u32 = 1;
 
 /// The part of the GPU's memory, in percent, a model's files may take,
 /// from the rule the service's fit check and the page's estimate use
@@ -272,6 +284,16 @@ pub const IMAGE_WORKING_BYTES: u64 = 2 << 30;
 /// its largest model's caches and buffers. Nobody has measured it here.
 pub const SPEECH_WORKING_BYTES: u64 = 1 << 30;
 
+/// What llama-server holds for a text-to-speech model's speech file while
+/// it speaks, beside the KV cache and compute the model's own header gives:
+/// the voice encoder's, the code predictor's and the vocoder's buffers. On
+/// a c7i.4xlarge with 16 vCPUs, Chatterbox Turbo, 989 MiB of files, served
+/// with `-c 4096 -np 1`, held 2,599 MiB resident once it had spoken 14.8
+/// seconds. Its 24 layers 1,024 wide and 56,839 tokens give 539 MiB of KV
+/// cache and compute at 4,096 tokens, which leaves 1,071 MiB. On Windows
+/// its peak working set was 2,212 MiB.
+pub const SPEECH_FILE_WORKING_BYTES: u64 = 1 << 30;
+
 /// The memory a pytorch model's session may use when the VM offer's
 /// limit isn't known: 2,048 MiB, the offer's default for one session.
 pub const PYTORCH_SESSION_BYTES: u64 = 2048 << 20;
@@ -331,7 +353,8 @@ fn llama_context(entry: &CatalogEntry, opts: &ServeOptions, mac: bool) -> Option
 /// what `-ub` names) times the vocabulary times 4 bytes: Qwen3-0.6B's took
 /// 1.4 times that on an M1 (393 MiB on the GPU and 24 MiB on the CPU, with
 /// -c 16384), and the check counts 1.4 times for every model. A vision
-/// projector's work isn't counted. stable-diffusion.cpp: `IMAGE_WORKING_BYTES`. whisper.cpp:
+/// projector's work isn't counted; a text-to-speech model's speech file
+/// adds [`SPEECH_FILE_WORKING_BYTES`]. stable-diffusion.cpp: `IMAGE_WORKING_BYTES`. whisper.cpp:
 /// `SPEECH_WORKING_BYTES`. vLLM: [`vllm_working`]. PyTorch: its session's
 /// memory limit, the VM offer's most for one session (`session_bytes`,
 /// else [`PYTORCH_SESSION_BYTES`]), beyond its files. An upstream holds
@@ -364,7 +387,9 @@ pub fn working_on(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&Shap
                 None => (tokens * per_token((KV_PER_TOKEN_ESTIMATE / 4, KV_PER_TOKEN_ESTIMATE / 4)), VOCAB_ESTIMATE),
             };
             let compute = batch * vocab * 4 * 14 / 10;
-            Working { bytes: kv + compute, context: Some(ctx) }
+            let speech =
+                if entry.file(ai_models::catalog::SPEECH_ROLE).is_some() { SPEECH_FILE_WORKING_BYTES } else { 0 };
+            Working { bytes: kv + compute + speech, context: Some(ctx) }
         }
         Engine::StableDiffusionCpp => Working { bytes: IMAGE_WORKING_BYTES, context: None },
         Engine::WhisperCpp => Working { bytes: SPEECH_WORKING_BYTES, context: None },
@@ -620,8 +645,8 @@ pub fn launch_for(
             let model = file("model").ok_or_else(|| format!("model {id} has no \"model\" file"))?;
             let mut args: Vec<String> = vec!["--host".into(), "127.0.0.1".into(), "--port".into(), port_arg];
             args.extend(["--alias".into(), id.clone(), "-m".into(), model]);
-            if let Some(vision) = file("vision") {
-                args.extend(["--mmproj".into(), vision]);
+            if let Some(projector) = file("vision").or_else(|| file(ai_models::catalog::SPEECH_ROLE)) {
+                args.extend(["--mmproj".into(), projector]);
             }
             args.extend(["--flash-attn".into(), "auto".into()]);
             match entry.model.modality {
@@ -633,7 +658,8 @@ pub fn launch_for(
             {
                 args.extend(["-c".into(), c.to_string()]);
             }
-            if let Some(n) = opts.parallel {
+            let speech = (entry.model.modality == Modality::TextToSpeech).then_some(SPEECH_PARALLEL);
+            if let Some(n) = opts.parallel.or(speech) {
                 args.extend(["-np".into(), n.to_string()]);
             }
             (need_bin(&bins.llama_server, "llama-server")?, args)
@@ -731,6 +757,9 @@ mod tests {
             file("e.gguf", "model"),
             model("whisper", "whisper-cpp", "speech-to-text"),
             file("w.bin", "model"),
+            model("voice", "llama-cpp", "text-to-speech"),
+            file("t.gguf", "model"),
+            file("mmproj-t.gguf", "speech"),
             model("zimage", "stable-diffusion-cpp", "image"),
             "args = [\"--steps\", \"9\"]\n".into(),
             file("z.safetensors", "diffusion-model"),
@@ -830,6 +859,55 @@ mod tests {
         let l = launch_for(c.get("qwen").unwrap(), Path::new("/m"), &set, &bins(), 1).unwrap();
         assert_eq!(l.args.iter().filter(|a| *a == "-c").count(), 1);
         assert!(l.args.windows(2).any(|w| w[0] == "-c" && w[1] == "65536"), "the config's context wins");
+    }
+
+    #[test]
+    fn a_text_to_speech_model_loads_its_speech_file_with_one_slot_and_4k_tokens() {
+        let c = catalog();
+        let v = c.get("voice").unwrap();
+        let l = launch_for(v, Path::new("/m"), &ServeOptions::default(), &bins(), 9).unwrap();
+        let want = [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "9",
+            "--alias",
+            "voice",
+            "-m",
+            &p("/m", "t.gguf"),
+            "--mmproj",
+            &p("/m", "mmproj-t.gguf"),
+            "--flash-attn",
+            "auto",
+            "--jinja",
+            "-c",
+            "4096",
+            "-np",
+            "1",
+        ];
+        assert_eq!(l.args, want);
+        // The config's context and slots win.
+        let set = ServeOptions { context: Some(8192), parallel: Some(2), ..ServeOptions::default() };
+        let l = launch_for(v, Path::new("/m"), &set, &bins(), 9).unwrap();
+        assert!(l.args.windows(4).any(|w| w == ["-c", "8192", "-np", "2"]), "{:?}", l.args);
+        // A small Mac gives it the same 4K tokens as a large one.
+        let small = ServeOptions { memory_bytes: Some(8 << 30), ..ServeOptions::default() };
+        assert_eq!(default_context(Modality::TextToSpeech, true, &small), Some(SPEECH_CONTEXT));
+
+        // The fit check counts the speech file's buffers beside the
+        // model's own KV cache and compute.
+        let shape = Shape::Gguf(ai_models::gguf::ModelShape {
+            full: (24 * 1024, 24 * 1024),
+            windowed: (0, 0),
+            window: None,
+            vocab: 50_000,
+        });
+        let w = working_on(v, &ServeOptions::default(), Some(&shape), false);
+        let kv = 4096 * (24 * 1024 * 2) * 2;
+        let compute = 512 * 50_000 * 4 * 14 / 10;
+        assert_eq!(w, Working { bytes: kv + compute + SPEECH_FILE_WORKING_BYTES, context: Some(4096) });
+        let chat = working_on(c.get("qwen").unwrap(), &ServeOptions::default(), Some(&shape), false);
+        assert_eq!(chat.bytes, 16384 * (24 * 1024 * 2) * 2 + compute, "a vision file adds nothing");
     }
 
     #[test]

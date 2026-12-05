@@ -465,6 +465,15 @@ welcome.
 - **Nothing limits how fast a key sends requests, or how many it runs at
   once.** A key with no model list can use the upstream models and spend
   the provider's account with the upstream.
+- **One speech request can hold the speech model for minutes.**
+  `/v1/audio/speech` takes up to 4,096 characters. The service speaks
+  them in pieces of at most 250, one after another, each stopped at
+  1,000 audio frames. llama-server serves a text-to-speech model with
+  one slot unless the config says, so a second request waits for the
+  first. On a c7i.4xlarge, 250 characters took 8.9 seconds. By that one
+  piece, a full request of 17 pieces takes about 2.5 minutes there, and
+  longer on a smaller computer. A reply holds at most 64 MiB of audio.
+  Any key whose model list allows the model can keep it busy.
 - **The owner token turns offers on and off, with no restart.** Whoever
   holds it can start Kubo, which listens on port 4001 on every address,
   or end every session and stop the engines. The route answers on
