@@ -490,7 +490,9 @@ tested".
   full table as it was. A requester runs at most 16 tabs with one
   serving key. A provider that starts again with the same data folder
   signs the leaf of an hour signed before, and answers its receipt's
-  path, with no receipt signed since.
+  path, with no receipt signed since. Hours past the provider's 37 days
+  go from book folders no open book holds, and an open book's folder is
+  left to it.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says
