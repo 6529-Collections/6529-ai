@@ -41,7 +41,7 @@ use ai_net::doc::{model_id, registry_model_id, ModelManifest};
 use ai_net::services::SERVICE_OFFERS;
 use ai_net::{
     Dialing, EgressHost, HoldBlocks, Keypair, Multiaddr, Net, NetConfig, NetServices, NetworkId, OfferedModel, PeerId,
-    Policy, ProviderEntry, ProviderSetup, SessionHost, Timing, Transport,
+    Policy, ProviderEntry, ProviderSetup, Providers, SessionHost, Timing, Transport,
 };
 use ai_types::{Engine, Offer, OfferState};
 use serde::{Deserialize, Serialize};
@@ -243,7 +243,7 @@ impl<'de> Deserialize<'de> for ProviderSpec {
 
 impl ProviderSpec {
     /// The entry ai-net takes.
-    fn entry(&self) -> Result<ProviderEntry, String> {
+    pub(crate) fn entry(&self) -> Result<ProviderEntry, String> {
         let contact = self
             .contact
             .iter()
@@ -418,6 +418,8 @@ impl NetworkConfig {
 pub struct NetworkRuntime {
     net: Arc<Net>,
     refresh: JoinHandle<()>,
+    /// Keeps the host's providers list in step with its sources.
+    follow: JoinHandle<()>,
     state: Arc<ApiState>,
 }
 
@@ -562,6 +564,8 @@ impl Offering {
 
 impl NetworkRuntime {
     /// Starts the network when the config turns it on.
+    /// `providers` gives the providers list, from every source, and the
+    /// host follows it while it runs.
     pub async fn start(
         cfg: &NetworkConfig,
         data: &Path,
@@ -569,6 +573,7 @@ impl NetworkRuntime {
         catalog: &Catalog,
         serve: &[Serve],
         state: Arc<ApiState>,
+        providers: Arc<Providers>,
     ) -> Result<Option<NetworkRuntime>, String> {
         if !cfg.enabled {
             return Ok(None);
@@ -588,7 +593,8 @@ impl NetworkRuntime {
             network: NetworkId::new(&cfg.name)?,
             listen: cfg.listen_addrs()?,
             announce: addrs("announce", &cfg.announce)?,
-            providers: cfg.provider_entries()?,
+            // The sources fill the list once the host runs, below.
+            providers: vec![],
             peer_key,
             policy: cfg.policy()?,
             prove_account: cfg.prove_account,
@@ -601,6 +607,9 @@ impl NetworkRuntime {
         })
         .await?;
         let net = Arc::new(net);
+        let c = providers.current();
+        net.set_providers(c.entries, c.sources)?;
+        let follow = tokio::spawn(providers.follow(net.clone()));
         state.set_network(Some(net.clone()));
         let engine: Arc<dyn ai_net::Engine> = Arc::new(LocalEngines::new(engines.clone())?);
         let offering = Offering::new(cfg, catalog, serve);
@@ -615,13 +624,15 @@ impl NetworkRuntime {
         };
         let refresh =
             tokio::spawn(refresh(net.clone(), data.to_path_buf(), engines, offering, state.clone(), engine, others));
-        Ok(Some(NetworkRuntime { net, refresh, state }))
+        Ok(Some(NetworkRuntime { net, refresh, follow, state }))
     }
 
     /// Stops the host, and takes the network from the API.
     pub async fn stop(self) {
         self.refresh.abort();
         let _ = self.refresh.await;
+        self.follow.abort();
+        let _ = self.follow.await;
         self.state.set_network(None);
         self.net.stop().await;
     }

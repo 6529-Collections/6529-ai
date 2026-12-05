@@ -635,3 +635,145 @@ async fn without_a_data_folder_the_account_routes_say_so() {
     let r = env.client.get(format!("{}/ai/v1/account", env.base)).bearer_auth("6529ai_nope").send().await.unwrap();
     assert_eq!(r.status(), 401);
 }
+
+/// A stand-in for the service's network switch: it keeps what the routes
+/// hand it.
+#[derive(Default)]
+struct FakeSwitch {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl ai_api::setup::NetworkSwitch for FakeSwitch {
+    fn choice(&self) -> ai_api::setup::NetworkChoiceView {
+        ai_api::setup::NetworkChoiceView {
+            use_network: true,
+            serve: false,
+            from_page: true,
+            name: "6529-ai-test-1".into(),
+            providers: 0,
+            added: self.calls.lock().unwrap().iter().filter(|c| c.starts_with("add")).count(),
+            transport: "tor".into(),
+            transport_from_page: false,
+            allow_direct: false,
+            offer: None,
+            offer_from_page: false,
+            models: vec![],
+            whom: ai_api::setup::Whom::default(),
+            whom_from_page: false,
+            removed: vec![],
+            failed: None,
+        }
+    }
+    fn set(&self, choice: ai_api::setup::NetworkChoice) -> ai_api::offers::SwitchFuture<'_> {
+        self.calls.lock().unwrap().push(format!("set {} {}", choice.use_network, choice.serve));
+        Box::pin(async { Ok(()) })
+    }
+    fn settings(&self, s: ai_api::setup::NetworkSettings) -> ai_api::offers::SwitchFuture<'_> {
+        self.calls.lock().unwrap().push(format!("settings {:?} {:?}", s.transport, s.offer));
+        Box::pin(async move {
+            match s.transport.as_deref() {
+                Some("pigeon") => Err("\"pigeon\" is not a transport".to_string()),
+                _ => Ok(()),
+            }
+        })
+    }
+    fn add_provider(&self, p: ai_api::setup::ProviderBody) -> Result<(), String> {
+        if p.contact.is_empty() {
+            return Err("contact gives 0 addresses, and takes 1 to 3".into());
+        }
+        self.calls.lock().unwrap().push(format!("add {}", p.contact.join(" ")));
+        Ok(())
+    }
+    fn remove_provider(&self, key: &str) -> Result<(), String> {
+        if key == "nobody" {
+            return Err("no provider on the list has the key nobody".into());
+        }
+        self.calls.lock().unwrap().push(format!("remove {key}"));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_networks_page_routes_need_the_owner_and_reach_the_switch() {
+    let env = setup("network-page", true).await;
+    let (session, csrf) = env.sign_in().await;
+    let add = json!({"contact": ["/ip4/198.51.100.7/tcp/4529"]});
+    // Before the service gives the page a switch.
+    let (status, e) = env.post_as(&session, &csrf, "/ai/v1/network/providers", add.clone()).await;
+    assert_eq!((status, e["error"]["code"].clone()), (503, json!("offer_unavailable")), "{e}");
+    let fake = Arc::new(FakeSwitch::default());
+    env.state.set_network_switch(Some(fake.clone()));
+
+    // An app key, even one that may use sessions, may not change the network.
+    let made: Value = env
+        .client
+        .post(format!("{}/ai/v1/keys", env.base))
+        .bearer_auth(OWNER)
+        .json(&json!({"name": "an app", "sessions": true}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let app = made["key"].as_str().expect("the new key").to_string();
+    for path in
+        ["/ai/v1/network", "/ai/v1/network/settings", "/ai/v1/network/providers", "/ai/v1/network/providers/remove"]
+    {
+        let r = env.client.post(format!("{}{path}", env.base)).bearer_auth(&app).json(&json!({})).send().await.unwrap();
+        assert_eq!(r.status(), 403, "{path}");
+        // The page's session needs its CSRF token for a change.
+        let r = env
+            .client
+            .post(format!("{}{path}", env.base))
+            .header(AUTHORIZATION, session_header(&session))
+            .header(ORIGIN, env.origin())
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403, "{path} without the CSRF token");
+    }
+    assert!(fake.calls.lock().unwrap().is_empty(), "nothing reached the switch");
+
+    let (status, n) = env.post_as(&session, &csrf, "/ai/v1/network/providers", add).await;
+    assert_eq!((status, n["choice"]["added"].clone()), (200, json!(1)), "{n}");
+    let (status, e) = env.post_as(&session, &csrf, "/ai/v1/network/providers", json!({"contact": []})).await;
+    assert_eq!((status, e["error"]["code"].clone()), (400, json!("invalid_request")), "{e}");
+    let (status, _) = env.post_as(&session, &csrf, "/ai/v1/network/providers", json!({"contact": [], "x": 1})).await;
+    assert_eq!(status, 400, "an unknown field");
+    let (status, _) = env
+        .post_as(&session, &csrf, "/ai/v1/network/providers/remove", json!({"key": "/ip4/198.51.100.7/tcp/4529"}))
+        .await;
+    assert_eq!(status, 200);
+    let (status, e) = env.post_as(&session, &csrf, "/ai/v1/network/providers/remove", json!({"key": "nobody"})).await;
+    assert_eq!((status, e["error"]["code"].clone()), (404, json!("not_found")), "{e}");
+    let (status, _) = env
+        .post_as(&session, &csrf, "/ai/v1/network/settings", json!({"transport": "direct", "offer": ["qwen3-4b"]}))
+        .await;
+    assert_eq!(status, 200);
+    let (status, e) = env.post_as(&session, &csrf, "/ai/v1/network/settings", json!({"transport": "pigeon"})).await;
+    assert_eq!((status, e["error"]["code"].clone()), (409, json!("network_failed")), "{e}");
+    let many: Vec<String> = (0..65).map(|i| format!("0x{i:040x}")).collect();
+    let (status, _) = env
+        .post_as(
+            &session,
+            &csrf,
+            "/ai/v1/network/settings",
+            json!({"whom": {"requireAccount": true, "allowAccounts": many}}),
+        )
+        .await;
+    assert_eq!(status, 400, "at most 64 accounts");
+    let (status, _) = env.post_as(&session, &csrf, "/ai/v1/network", json!({"use": true, "serve": false})).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        *fake.calls.lock().unwrap(),
+        [
+            "add /ip4/198.51.100.7/tcp/4529",
+            "remove /ip4/198.51.100.7/tcp/4529",
+            "settings Some(\"direct\") Some([\"qwen3-4b\"])",
+            "settings Some(\"pigeon\") None",
+            "set true false",
+        ]
+    );
+}

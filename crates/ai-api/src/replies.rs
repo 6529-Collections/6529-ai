@@ -603,6 +603,9 @@ mod tests {
         c.visit::<ForwardBody>();
         c.visit::<HoldBody>();
         c.visit::<crate::setup::NetworkChoice>();
+        c.visit::<crate::setup::NetworkSettings>();
+        c.visit::<crate::setup::ProviderBody>();
+        c.visit::<crate::setup::RemoveProviderBody>();
         c.visit::<crate::setup::TerritoryBody>();
         c.visit::<crate::update::UpdateView>();
         c.visit::<crate::update::UpdateSettingsBody>();

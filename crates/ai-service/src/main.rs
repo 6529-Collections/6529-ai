@@ -419,6 +419,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         &cfg.serve,
         cfg.registry.is_some(),
         state.clone(),
+        vec![],
     )
     .await
     {

@@ -1,27 +1,41 @@
 //! The network as the page starts, stops and changes it: `[network]` in the
 //! config gives the name, the providers to use, the addresses and the
-//! limits, and the page's choice in `network.json`, when there is one, says
-//! whether this computer uses the network and whether it serves on it.
+//! limits, and the page's file, `network.json`, when there is one, says
+//! whether this computer uses the network and whether it serves on it, and
+//! may change the transport, the models it offers and whom it serves.
 //!
 //! Using the network turns `[network]` on with nothing offered: this
 //! computer dials out and listens on nothing. Serving offers every model
-//! served here, unless `offer` names some, and each offer beside inference
-//! while it runs here, unless `offers` names some. A change stops the
-//! network and starts it again, so connections and requests under way end.
+//! served here, unless the page or `offer` names some, and each offer beside
+//! inference while it runs here, unless `offers` names some. A change of
+//! those stops the network and starts it again, so connections and requests
+//! under way end.
+//!
+//! The providers list comes from sources ([`ai_net::sources`]): the
+//! config's `providers`, the ones the page added, and any other source the
+//! service starts with, such as the chain's provider records. The page adds
+//! and removes providers with no restart, and the file keeps the providers
+//! it added and the keys of those it removed from other sources.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ai_api::setup::{self, NetworkChoice, NetworkChoiceView, NetworkSwitch};
+use ai_api::setup::{
+    self, NetworkChoice, NetworkChoiceView, NetworkFile, NetworkSettings, NetworkSwitch, ProviderBody, RemovedView,
+    Whom, MAX_PAGE_PROVIDERS,
+};
 use ai_api::{offers::SwitchFuture, ApiState};
 use ai_engines::Engines;
 use ai_models::Catalog;
 use ai_net::services::SERVICE_OFFERS;
+use ai_net::sources::{entry_key, ListSource, ProviderSource, Providers, Source};
+use ai_net::{Dialing, ProviderEntry, Transport};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::config::Serve;
-use crate::network::{NetworkConfig, NetworkRuntime, EVERY_MODEL};
+use crate::network::{NetworkConfig, NetworkRuntime, ProviderSpec, EVERY_MODEL};
 
 /// What `NetworkRuntime::start` needs beside the config.
 struct Parts {
@@ -31,14 +45,18 @@ struct Parts {
     serve: Vec<Serve>,
     registry: bool,
     state: Arc<ApiState>,
+    providers: Arc<Providers>,
 }
 
 pub struct Switch {
     base: NetworkConfig,
     parts: Parts,
     running: AsyncMutex<Option<NetworkRuntime>>,
-    /// The choice in force, and whether the page made it.
-    choice: Mutex<(NetworkChoice, bool)>,
+    /// What the page set, and whether the page set it: else the config
+    /// decides, and `file` is what the config makes of it.
+    file: Mutex<(NetworkFile, bool)>,
+    /// The providers the page added.
+    page: Arc<ListSource>,
     /// Why the network last failed to start, until it starts again.
     failed: Mutex<Option<String>>,
 }
@@ -48,20 +66,34 @@ pub struct Switch {
 const RELISTEN_WAIT: Duration = Duration::from_millis(300);
 const RELISTEN_TRIES: u32 = 20;
 
-/// The choice the config makes when the page has made none.
-fn from_config(base: &NetworkConfig) -> NetworkChoice {
+/// The file the config makes when the page has made none.
+fn from_config(base: &NetworkConfig) -> NetworkFile {
     let serves = !base.offer.is_empty() || !base.offers.is_empty();
-    NetworkChoice { use_network: base.enabled, serve: base.enabled && serves }
+    NetworkFile { use_network: base.enabled, serve: base.enabled && serves, ..NetworkFile::default() }
 }
 
-/// `[network]` as `choice` runs it.
-fn effective(base: &NetworkConfig, choice: NetworkChoice) -> NetworkConfig {
-    let choice = choice.normalized();
+fn transport_of(name: &str) -> Result<Transport, String> {
+    serde_json::from_value(serde_json::Value::String(name.to_string()))
+        .map_err(|_| format!("{name:?} is not a transport; the transports are tor, direct and both"))
+}
+
+/// `[network]` as the page's file runs it.
+fn effective(base: &NetworkConfig, file: &NetworkFile) -> Result<NetworkConfig, String> {
+    let choice = file.choice();
     let mut cfg = base.clone();
     cfg.enabled = choice.use_network;
+    if let Some(t) = &file.transport {
+        cfg.transport = Some(transport_of(t)?);
+    }
+    if let Some(w) = &file.whom {
+        cfg.require_account = w.require_account || !w.allow_accounts.is_empty();
+        cfg.allow_accounts = w.allow_accounts.clone();
+    }
     if choice.serve {
-        if cfg.offer.is_empty() {
-            cfg.offer = vec![EVERY_MODEL.to_string()];
+        match &file.offer {
+            Some(names) => cfg.offer = names.clone(),
+            None if cfg.offer.is_empty() => cfg.offer = vec![EVERY_MODEL.to_string()],
+            None => {}
         }
         if cfg.offers.is_empty() {
             cfg.offers = SERVICE_OFFERS.iter().map(|o| o.to_string()).collect();
@@ -70,12 +102,34 @@ fn effective(base: &NetworkConfig, choice: NetworkChoice) -> NetworkConfig {
         cfg.offer.clear();
         cfg.offers.clear();
     }
-    cfg
+    Ok(cfg)
+}
+
+/// A provider the page adds, as ai-net takes it.
+fn page_entry(p: &ProviderBody) -> Result<ProviderEntry, String> {
+    ProviderSpec { contact: p.contact.iter().map(|a| a.trim().to_string()).collect(), account: p.account.clone() }
+        .entry()
+}
+
+/// Why `entry` can't be dialed on `cfg`'s transport, if it can't.
+fn unreachable(cfg: &NetworkConfig, entry: &ProviderEntry) -> Option<String> {
+    let dialing = Dialing { transport: cfg.transport(), allow_direct: cfg.allow_direct };
+    if !dialing.dial_addrs(&entry.contact).is_empty() {
+        return None;
+    }
+    Some(match dialing.transport {
+        Transport::Direct => {
+            "this computer connects directly, and the contact gives only an onion address: give the provider's direct address, or set the transport to Tor".into()
+        }
+        _ => "this computer connects through Tor, and the contact gives no onion address: give the provider's onion address, or set the transport to direct".into(),
+    })
 }
 
 impl Switch {
     /// Starts the network as network.json, else the config, says, and
-    /// gives the page the switch.
+    /// gives the page the switch. `sources` are the providers' sources
+    /// beside the config's and the page's, such as the chain's records.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         base: &NetworkConfig,
         data: PathBuf,
@@ -84,25 +138,68 @@ impl Switch {
         serve: &[Serve],
         registry: bool,
         state: Arc<ApiState>,
+        sources: Vec<Arc<dyn ProviderSource>>,
     ) -> Result<Arc<Switch>, String> {
-        let page = setup::load_network(&data).unwrap_or_else(|e| {
+        let loaded = setup::load_network(&data).unwrap_or_else(|e| {
             log::error!("{e}; the config's [network] decides until the page chooses again");
             None
         });
-        let choice = page.unwrap_or_else(|| from_config(base));
-        let parts = Parts { data, engines, catalog: catalog.clone(), serve: serve.to_vec(), registry, state };
-        let cfg = effective(base, choice);
-        cfg.check(&parts.serve, parts.registry)?;
-        let running = parts.start(&cfg).await?;
-        if page.is_some() {
-            log::info!("the network: {}, as the owner chose; kept in {}", words(choice), setup::NETWORK_FILE);
+        let from_page = loaded.is_some();
+        let file = loaded.unwrap_or_else(|| from_config(base));
+        let mut page_entries = Vec::new();
+        for p in &file.providers {
+            match page_entry(p) {
+                Ok(e) => page_entries.push(e),
+                Err(e) => log::error!("{}: a provider the page added is left out: {e}", setup::NETWORK_FILE),
+            }
         }
+        let config = ListSource::new(Source::Config, base.provider_entries()?);
+        let page = ListSource::new(Source::Page, page_entries);
+        let mut all: Vec<Arc<dyn ProviderSource>> = vec![config, page.clone()];
+        all.extend(sources);
+        let providers = Providers::new(all, file.removed.iter().cloned().collect());
+        let parts =
+            Parts { data, engines, catalog: catalog.clone(), serve: serve.to_vec(), registry, state, providers };
+        let (running, failed) = match parts.checked(base, &file) {
+            Ok(cfg) => match parts.start(&cfg).await {
+                Ok(r) => (r, None),
+                Err(e) if from_page => (None, Some(e)),
+                Err(e) => return Err(e),
+            },
+            Err(e) if from_page => (None, Some(e)),
+            Err(e) => return Err(e),
+        };
+        let failed = match failed {
+            // What the page set doesn't run now: the config decides until
+            // the page chooses again, and the page says why.
+            Some(e) => {
+                log::error!("the network: what the page set in {} doesn't start: {e}", setup::NETWORK_FILE);
+                let cfg = effective(base, &from_config(base))?;
+                cfg.check(&parts.serve, parts.registry)?;
+                Some((parts.start(&cfg).await?, format!("the network didn't start as the page set it: {e}")))
+            }
+            None => None,
+        };
+        let (running, failed) = match failed {
+            Some((r, why)) => (r, Some(why)),
+            None => {
+                if from_page {
+                    log::info!(
+                        "the network: {}, as the owner chose; kept in {}",
+                        words(file.choice()),
+                        setup::NETWORK_FILE
+                    );
+                }
+                (running, None)
+            }
+        };
         let switch = Arc::new(Switch {
             base: base.clone(),
             parts,
             running: AsyncMutex::new(running),
-            choice: Mutex::new((choice, page.is_some())),
-            failed: Mutex::new(None),
+            file: Mutex::new((file, from_page)),
+            page,
+            failed: Mutex::new(failed),
         });
         switch.parts.state.set_network_switch(Some(switch.clone()));
         Ok(switch)
@@ -116,17 +213,34 @@ impl Switch {
         }
     }
 
-    fn current(&self) -> (NetworkChoice, bool) {
-        *self.choice.lock().unwrap_or_else(|e| e.into_inner())
+    fn current(&self) -> (NetworkFile, bool) {
+        self.file.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    async fn change(&self, choice: NetworkChoice) -> Result<(), String> {
-        let choice = choice.normalized();
+    /// Changes the file as `f` does, keeps it, and returns it; the page set
+    /// it from now on. Nothing changes when it can't be kept.
+    fn update(&self, f: impl FnOnce(&mut NetworkFile)) -> Result<NetworkFile, String> {
+        let mut held = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = held.0.clone();
+        f(&mut file);
+        setup::save_network(&self.parts.data, &file)?;
+        *held = (file.clone(), true);
+        Ok(file)
+    }
+
+    /// Runs `change` on the file, keeps it, and starts the network as it
+    /// says. When the network can't start so, the fields `change` touched go
+    /// back as they were, and so does the network.
+    async fn change(&self, change: impl Fn(&mut NetworkFile)) -> Result<(), String> {
         let mut running = self.running.lock().await;
         let (before, from_page) = self.current();
-        let cfg = effective(&self.base, choice);
-        cfg.check(&self.parts.serve, self.parts.registry)?;
-        setup::save_network(&self.parts.data, choice)?;
+        let mut next = before.clone();
+        change(&mut next);
+        let cfg = self.parts.checked(&self.base, &next)?;
+        if let Some(why) = self.unreachable_page_providers(&cfg) {
+            return Err(why);
+        }
+        self.update(|f| change(f))?;
         // The new host binds the same ports, so the old one stops first.
         if let Some(n) = running.take() {
             n.stop().await;
@@ -135,21 +249,35 @@ impl Switch {
             Ok(n) => {
                 *running = n;
                 *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                *self.choice.lock().unwrap_or_else(|e| e.into_inner()) = (choice, true);
-                log::info!("the network: {}, as the owner chose; kept in {}", words(choice), setup::NETWORK_FILE);
+                log::info!(
+                    "the network: {}, as the owner chose; kept in {}",
+                    words(next.choice()),
+                    setup::NETWORK_FILE
+                );
                 Ok(())
             }
             Err(e) => {
-                // Back as it was: the old choice's file, and its network.
+                // Back as it was: the old choice and settings, and its
+                // network. A provider added meanwhile stays.
                 let restored = if from_page {
-                    setup::save_network(&self.parts.data, before)
+                    self.update(|f| {
+                        f.use_network = before.use_network;
+                        f.serve = before.serve;
+                        f.transport.clone_from(&before.transport);
+                        f.offer.clone_from(&before.offer);
+                        f.whom.clone_from(&before.whom);
+                    })
+                    .map(|_| ())
                 } else {
-                    std::fs::remove_file(self.parts.data.join(setup::NETWORK_FILE)).map_err(|e| e.to_string())
+                    let removed = std::fs::remove_file(self.parts.data.join(setup::NETWORK_FILE));
+                    *self.file.lock().unwrap_or_else(|e| e.into_inner()) = (before.clone(), false);
+                    removed.map_err(|e| e.to_string())
                 };
                 if let Err(r) = restored {
                     log::warn!("the network: cannot put the earlier choice back in {}: {r}", setup::NETWORK_FILE);
                 }
-                let why = match self.parts.start_again(&effective(&self.base, before)).await {
+                let back = effective(&self.base, &before)?;
+                let why = match self.parts.start_again(&back).await {
                     Ok(n) => {
                         *running = n;
                         format!("the network didn't start: {e}; it stays as it was")
@@ -169,12 +297,55 @@ impl Switch {
             }
         }
     }
+
+    /// Why a provider the page added can't be dialed on `cfg`'s transport.
+    fn unreachable_page_providers(&self, cfg: &NetworkConfig) -> Option<String> {
+        if !cfg.enabled {
+            return None;
+        }
+        self.page.get().iter().find_map(|e| {
+            unreachable(cfg, e).map(|why| {
+                format!("the provider {} that the page added can't be reached: {why}; remove it first", entry_key(e))
+            })
+        })
+    }
+
+    /// The providers from every source, as the page lists them.
+    fn removed_views(&self) -> Vec<RemovedView> {
+        self.parts
+            .providers
+            .current()
+            .removed
+            .into_iter()
+            .map(|(e, source)| RemovedView {
+                key: entry_key(&e),
+                source,
+                contact: e.contact.iter().map(ToString::to_string).collect(),
+                account: e.account.map(|a| a.to_string()),
+            })
+            .collect()
+    }
 }
 
 impl Parts {
+    /// `[network]` as `file` runs it, checked.
+    fn checked(&self, base: &NetworkConfig, file: &NetworkFile) -> Result<NetworkConfig, String> {
+        let cfg = effective(base, file)?;
+        cfg.check(&self.serve, self.registry)?;
+        Ok(cfg)
+    }
+
     async fn start(&self, cfg: &NetworkConfig) -> Result<Option<NetworkRuntime>, String> {
-        NetworkRuntime::start(cfg, &self.data, self.engines.clone(), &self.catalog, &self.serve, self.state.clone())
-            .await
+        NetworkRuntime::start(
+            cfg,
+            &self.data,
+            self.engines.clone(),
+            &self.catalog,
+            &self.serve,
+            self.state.clone(),
+            self.providers.clone(),
+        )
+        .await
     }
 
     /// A start right after a stop: an address still held by the old host
@@ -204,26 +375,143 @@ fn words(choice: NetworkChoice) -> &'static str {
 
 impl NetworkSwitch for Switch {
     fn choice(&self) -> NetworkChoiceView {
-        let (choice, from_page) = self.current();
+        let (file, from_page) = self.current();
+        let choice = file.choice();
+        // The config's values, with what the page set over them.
+        let cfg = effective(&self.base, &file.with_choice(NetworkChoice { use_network: true, serve: true }))
+            .unwrap_or_else(|_| self.base.clone());
+        let mut models: Vec<String> = self.parts.engines.handles().into_iter().map(|h| h.model_id).collect();
+        models.sort();
+        models.dedup();
+        let offer = (!cfg.offer.iter().any(|m| m == EVERY_MODEL)).then(|| cfg.offer.clone());
         NetworkChoiceView {
             use_network: choice.use_network,
             serve: choice.serve,
             from_page,
             name: self.base.name.clone(),
             providers: self.base.providers.len(),
-            transport: self.base.transport().to_string(),
+            added: self.page.get().len(),
+            transport: cfg.transport().to_string(),
+            transport_from_page: file.transport.is_some(),
+            allow_direct: cfg.allow_direct,
+            offer,
+            offer_from_page: file.offer.is_some(),
+            models,
+            whom: Whom {
+                require_account: cfg.require_account || !cfg.allow_accounts.is_empty(),
+                allow_accounts: cfg.allow_accounts.clone(),
+            },
+            whom_from_page: file.whom.is_some(),
+            removed: self.removed_views(),
             failed: self.failed.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
     }
 
     fn set(&self, choice: NetworkChoice) -> SwitchFuture<'_> {
-        Box::pin(self.change(choice))
+        Box::pin(self.change(move |f| {
+            let c = choice.normalized();
+            f.use_network = c.use_network;
+            f.serve = c.serve;
+        }))
+    }
+
+    fn settings(&self, s: NetworkSettings) -> SwitchFuture<'_> {
+        Box::pin(async move {
+            if let Some(t) = &s.transport {
+                transport_of(t)?;
+            }
+            if let Some(o) = &s.offer {
+                if o.iter().any(|m| m == EVERY_MODEL) && o.len() > 1 {
+                    return Err("\"*\" offers every model served here; list no other model with it".into());
+                }
+            }
+            let whom = s.whom.map(|w| {
+                let mut accounts: Vec<String> =
+                    w.allow_accounts.iter().map(|a| a.trim().to_ascii_lowercase()).collect();
+                accounts.sort();
+                accounts.dedup();
+                Whom { require_account: w.require_account || !accounts.is_empty(), allow_accounts: accounts }
+            });
+            self.change(|f| {
+                if let Some(t) = &s.transport {
+                    f.transport = Some(t.clone());
+                }
+                if let Some(o) = &s.offer {
+                    f.offer = Some(o.clone());
+                }
+                if let Some(w) = &whom {
+                    f.whom = Some(w.clone());
+                }
+            })
+            .await
+        })
+    }
+
+    fn add_provider(&self, p: ProviderBody) -> Result<(), String> {
+        let entry = page_entry(&p)?;
+        let key = entry_key(&entry);
+        let (file, _) = self.current();
+        if file.removed.contains(&key) {
+            // One from the config or the chain, put back.
+            self.update(|f| f.removed.retain(|k| k != &key))?;
+            self.parts.providers.set_removed(self.current().0.removed.iter().cloned().collect());
+            log::info!("the network: provider {key} is used again, as the owner chose");
+            return Ok(());
+        }
+        let c = self.parts.providers.current();
+        if c.entries.iter().any(|(e, _)| entry_key(e) == key) {
+            return Err(format!("{key} is on the providers list already"));
+        }
+        let cfg = effective(&self.base, &file.with_choice(NetworkChoice { use_network: true, serve: file.serve }))?;
+        if let Some(why) = unreachable(&cfg, &entry) {
+            return Err(why);
+        }
+        if self.page.get().len() >= MAX_PAGE_PROVIDERS {
+            return Err(format!("the page adds at most {MAX_PAGE_PROVIDERS} providers; remove one first"));
+        }
+        let body =
+            ProviderBody { contact: entry.contact.iter().map(ToString::to_string).collect(), account: p.account };
+        self.update(|f| f.providers.push(body))?;
+        let mut entries = self.page.get();
+        entries.push(entry);
+        self.page.set(entries);
+        log::info!("the network: provider {key} is added, as the owner chose; kept in {}", setup::NETWORK_FILE);
+        Ok(())
+    }
+
+    fn remove_provider(&self, key: &str) -> Result<(), String> {
+        let page = self.page.get();
+        if page.iter().any(|e| entry_key(e) == key) {
+            self.update(|f| {
+                f.providers.retain(|p| page_entry(p).map(|e| entry_key(&e) != key).unwrap_or(false));
+            })?;
+            self.page.set(page.into_iter().filter(|e| entry_key(e) != key).collect());
+        } else if self.parts.providers.current().entries.iter().any(|(e, _)| entry_key(e) == key) {
+            let removed: BTreeSet<String> = self
+                .update(|f| {
+                    if !f.removed.iter().any(|k| k == key) {
+                        f.removed.push(key.to_string());
+                    }
+                })?
+                .removed
+                .into_iter()
+                .collect();
+            self.parts.providers.set_removed(removed);
+        } else {
+            return Err(format!("no provider on the list has the key {key}"));
+        }
+        log::info!("the network: provider {key} is removed, as the owner chose; kept in {}", setup::NETWORK_FILE);
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file(use_network: bool, serve: bool) -> NetworkFile {
+        NetworkFile { use_network, serve, ..NetworkFile::default() }
+    }
 
     #[test]
     fn the_choice_turns_the_config_on_and_off_and_chooses_what_it_offers() {
@@ -235,37 +523,99 @@ mod tests {
             transport: Some(ai_net::Transport::Direct),
             ..NetworkConfig::default()
         };
-        assert_eq!(from_config(&base), NetworkChoice { use_network: false, serve: false });
-        let off = effective(&base, NetworkChoice::default());
+        assert_eq!(from_config(&base), file(false, false));
+        let off = effective(&base, &file(false, false)).unwrap();
         assert!(!off.enabled);
-        let using = effective(&base, NetworkChoice { use_network: true, serve: false });
+        let using = effective(&base, &file(true, false)).unwrap();
         assert!(using.enabled && using.offer.is_empty() && using.offers.is_empty());
         assert_eq!(using.providers, base.providers, "the config's providers stay");
-        let serving = effective(&base, NetworkChoice { use_network: false, serve: true });
+        let serving = effective(&base, &file(false, true)).unwrap();
         assert!(serving.enabled, "serving uses the network");
         assert_eq!(serving.offer, [EVERY_MODEL]);
         assert_eq!(serving.offers, ["vm", "hosting", "ipfs", "internet-access"]);
         serving.check(&[], false).unwrap();
         // What the config names stays, and using alone offers nothing.
         let named = NetworkConfig { enabled: true, offer: vec!["qwen".into()], offers: vec!["ipfs".into()], ..base };
-        assert_eq!(from_config(&named), NetworkChoice { use_network: true, serve: true });
-        let kept = effective(&named, NetworkChoice { use_network: true, serve: true });
+        assert_eq!(from_config(&named), file(true, true));
+        let kept = effective(&named, &file(true, true)).unwrap();
         assert_eq!((kept.offer, kept.offers), (vec!["qwen".to_string()], vec!["ipfs".to_string()]));
-        let using = effective(&named, NetworkChoice { use_network: true, serve: false });
+        let using = effective(&named, &file(true, false)).unwrap();
         assert!(using.offer.is_empty() && using.offers.is_empty());
+    }
+
+    /// What the page set wins over the config: the transport, the models
+    /// offered while serving, and whom it serves; an allowlist means only
+    /// accounts that prove themselves.
+    #[test]
+    fn the_pages_settings_win_over_the_config() {
+        let base = NetworkConfig { offer: vec!["qwen".into()], require_account: true, ..NetworkConfig::default() };
+        let set = NetworkFile {
+            use_network: true,
+            serve: true,
+            transport: Some("direct".into()),
+            offer: Some(vec!["gemma".into(), "llama".into()]),
+            whom: Some(Whom { require_account: false, allow_accounts: vec![] }),
+            ..NetworkFile::default()
+        };
+        let cfg = effective(&base, &set).unwrap();
+        assert_eq!(cfg.transport(), Transport::Direct);
+        assert_eq!(cfg.offer, ["gemma", "llama"]);
+        assert!(!cfg.require_account, "the page serves anyone its lists allow");
+        let listed = NetworkFile {
+            whom: Some(Whom {
+                require_account: false,
+                allow_accounts: vec!["0x00000000000000000000000000000000000000aa".into()],
+            }),
+            ..set.clone()
+        };
+        let cfg = effective(&base, &listed).unwrap();
+        assert!(cfg.require_account && cfg.allow_accounts.len() == 1);
+        // Using without serving offers nothing, whatever the page set.
+        let using = effective(&base, &NetworkFile { serve: false, ..set.clone() }).unwrap();
+        assert!(using.offer.is_empty());
+        let e = effective(&base, &NetworkFile { transport: Some("carrier pigeon".into()), ..set }).unwrap_err();
+        assert!(e.contains("is not a transport"), "{e}");
+    }
+
+    #[test]
+    fn a_provider_that_the_transport_cant_reach_is_named() {
+        let onion = "/onion3/2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid:4529";
+        let direct = "/ip4/198.51.100.7/tcp/4529";
+        let entry = |a: &str| page_entry(&ProviderBody { contact: vec![a.into()], account: None }).unwrap();
+        let tor = NetworkConfig::default();
+        assert!(unreachable(&tor, &entry(onion)).is_none());
+        assert!(unreachable(&tor, &entry(direct)).unwrap().contains("no onion address"));
+        let allowed = NetworkConfig { allow_direct: true, ..NetworkConfig::default() };
+        assert!(unreachable(&allowed, &entry(direct)).is_none());
+        let d = NetworkConfig { transport: Some(Transport::Direct), ..NetworkConfig::default() };
+        assert!(unreachable(&d, &entry(onion)).unwrap().contains("only an onion address"));
+        let e = page_entry(&ProviderBody { contact: vec!["not an address".into()], account: None }).unwrap_err();
+        assert!(e.contains("is not a multiaddr"), "{e}");
+        let e = page_entry(&ProviderBody { contact: vec![direct.into()], account: Some("0x12".into()) }).unwrap_err();
+        assert!(e.contains("is not a wallet address"), "{e}");
+    }
+
+    fn engines_and_state() -> (Engines, Arc<ApiState>) {
+        let engines = Engines::new(ai_engines::SupervisorOptions::default()).unwrap();
+        let store = Arc::new(ai_store::Store::open_in_memory().unwrap());
+        let state = ApiState::new(engines.clone(), store, "t".into(), ai_api::Mode::Local).unwrap();
+        (engines, state)
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let data = std::env::temp_dir().join(format!("ai-service-network-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        data
     }
 
     #[tokio::test]
     async fn the_page_turns_the_network_on_and_off_and_the_choice_outlasts_a_restart() {
-        let data = std::env::temp_dir().join(format!("ai-service-network-switch-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        std::fs::create_dir_all(&data).unwrap();
-        let engines = Engines::new(ai_engines::SupervisorOptions::default()).unwrap();
-        let store = Arc::new(ai_store::Store::open_in_memory().unwrap());
-        let state = ApiState::new(engines.clone(), store, "t".into(), ai_api::Mode::Local).unwrap();
+        let data = temp("switch");
+        let (engines, state) = engines_and_state();
         let catalog = Catalog { models: Vec::new() };
         let base = NetworkConfig { name: "6529-ai-switch-test".into(), ..NetworkConfig::default() };
-        let start = || Switch::start(&base, data.clone(), engines.clone(), &catalog, &[], false, state.clone());
+        let start = || Switch::start(&base, data.clone(), engines.clone(), &catalog, &[], false, state.clone(), vec![]);
 
         let s = start().await.unwrap();
         assert!(state.network().is_none(), "off, as the config says");
@@ -288,14 +638,97 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    /// The page adds and removes providers with no restart, while the
+    /// network runs and while it is off; a provider from the config is
+    /// left out and put back; settings change the transport and outlast a
+    /// restart; and what the page set that no longer starts falls back to
+    /// the config, with the reason.
+    #[tokio::test]
+    async fn the_page_changes_the_providers_and_settings() {
+        let data = temp("providers");
+        let (engines, state) = engines_and_state();
+        let catalog = Catalog { models: Vec::new() };
+        let from_config = "/ip4/198.51.100.7/tcp/4529";
+        let base = NetworkConfig {
+            name: "6529-ai-providers-test".into(),
+            providers: vec![ProviderSpec { contact: vec![from_config.into()], account: None }],
+            transport: Some(Transport::Direct),
+            ..NetworkConfig::default()
+        };
+        let start = || Switch::start(&base, data.clone(), engines.clone(), &catalog, &[], false, state.clone(), vec![]);
+        let s = start().await.unwrap();
+        let added = "/ip4/198.51.100.8/tcp/4529";
+        s.add_provider(ProviderBody { contact: vec![added.into()], account: None }).unwrap();
+        let e = s.add_provider(ProviderBody { contact: vec![added.into()], account: None }).unwrap_err();
+        assert!(e.contains("already"), "{e}");
+        let onion = "/onion3/2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid:4529";
+        let e = s.add_provider(ProviderBody { contact: vec![onion.into()], account: None }).unwrap_err();
+        assert!(e.contains("only an onion address"), "{e}");
+        assert_eq!(s.choice().added, 1);
+
+        s.set(NetworkChoice { use_network: true, serve: false }).await.unwrap();
+        let listed = || state.network().unwrap().status().listed;
+        let keys = |l: Vec<ai_net::status::ListedView>| l.into_iter().map(|l| (l.key, l.source)).collect::<Vec<_>>();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while listed().len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "{:?}", listed());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(keys(listed()), [(from_config.to_string(), Source::Config), (added.to_string(), Source::Page)]);
+
+        s.remove_provider(from_config).unwrap();
+        s.remove_provider(added).unwrap();
+        assert!(s.remove_provider(added).unwrap_err().contains("no provider"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !listed().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "{:?}", listed());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let v = s.choice();
+        assert_eq!((v.added, v.removed.len()), (0, 1));
+        assert_eq!((v.removed[0].key.as_str(), v.removed[0].source), (from_config, Source::Config));
+        // Adding the removed one's contact puts it back.
+        s.add_provider(ProviderBody { contact: vec![from_config.into()], account: None }).unwrap();
+        assert!(s.choice().removed.is_empty());
+        s.remove_provider(from_config).unwrap();
+
+        // Settings: the page's transport wins, and it restarts the network.
+        s.settings(NetworkSettings { transport: Some("tor".into()), ..NetworkSettings::default() }).await.unwrap_err();
+        assert_eq!(s.choice().transport, "direct", "a refused change leaves it as it was");
+        s.settings(NetworkSettings {
+            whom: Some(Whom { require_account: true, allow_accounts: vec![] }),
+            offer: Some(vec![]),
+            ..NetworkSettings::default()
+        })
+        .await
+        .unwrap();
+        let v = s.choice();
+        assert!(v.whom.require_account && v.whom_from_page && v.offer == Some(vec![]));
+        s.stop().await;
+
+        // All of it outlasts a restart.
+        let again = start().await.unwrap();
+        let v = again.choice();
+        assert!(v.use_network && v.whom.require_account && v.removed.len() == 1 && v.added == 0, "{v:?}");
+        let text = std::fs::read_to_string(data.join(setup::NETWORK_FILE)).unwrap();
+        assert!(text.contains(from_config), "{text}");
+        again.stop().await;
+
+        // A file whose settings no longer start falls back to the config.
+        std::fs::write(data.join(setup::NETWORK_FILE), "{\"use\": true, \"serve\": false, \"transport\": \"pigeon\"}")
+            .unwrap();
+        let fallback = start().await.unwrap();
+        let v = fallback.choice();
+        assert!(v.failed.as_deref().unwrap_or_default().contains("is not a transport"), "{v:?}");
+        assert!(state.network().is_none(), "the config leaves the network off");
+        fallback.stop().await;
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[tokio::test]
     async fn a_change_listens_again_on_the_addresses_the_old_host_held() {
-        let data = std::env::temp_dir().join(format!("ai-service-network-relisten-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        std::fs::create_dir_all(&data).unwrap();
-        let engines = Engines::new(ai_engines::SupervisorOptions::default()).unwrap();
-        let store = Arc::new(ai_store::Store::open_in_memory().unwrap());
-        let state = ApiState::new(engines.clone(), store, "t".into(), ai_api::Mode::Local).unwrap();
+        let data = temp("relisten");
+        let (engines, state) = engines_and_state();
         // A port of its own, so tests that run at once don't collide.
         let port = 46000 + (std::process::id() % 2000) as u16;
         // A peer on QUIC, connected when the host stops.
@@ -332,9 +765,18 @@ mod tests {
             transport: Some(ai_net::Transport::Direct),
             ..NetworkConfig::default()
         };
-        let s = Switch::start(&base, data.clone(), engines, &Catalog { models: Vec::new() }, &[], false, state.clone())
-            .await
-            .unwrap();
+        let s = Switch::start(
+            &base,
+            data.clone(),
+            engines,
+            &Catalog { models: Vec::new() },
+            &[],
+            false,
+            state.clone(),
+            vec![],
+        )
+        .await
+        .unwrap();
         s.set(NetworkChoice { use_network: true, serve: false }).await.unwrap();
         for _ in 0..100 {
             if !state.network().unwrap().status().peers.is_empty() {
