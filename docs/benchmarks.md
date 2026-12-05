@@ -231,6 +231,27 @@ The numbers mean:
   served the model: started, or held back as too big for the memory this
   computer gives models.
 
+Two more parts run only when asked, each with every chat model:
+
+| Part | Option | What it sends | What it reports |
+| --- | --- | --- | --- |
+| Turns | `--turns N`, up to 6 | One conversation of N turns about planning a walk, after a system message of about 250 tokens. Each turn sends the whole conversation again, as the chat page does. Temperature 0, at most 256 tokens a reply | Each turn's time to first token, and the prompt tokens llama-server computed and took from its cache |
+| Answers | `--answers` | 50 questions with one right answer each, one at a time: 30 short ones, and 20 about one line of a register of about 3,000 tokens. Temperature 0, at most 48 tokens a reply | Each reply's text, and whether it holds the expected answer as a word of its own |
+
+Both parts turn thinking off where the chat template takes
+`enable_thinking`. The turns part sends each earlier reply back without
+its reasoning, as the chat page does, and reads llama-server's
+`timings` for the prompt's tokens. The register lists 120 invented
+parcels, each with a place, a weight and a shelf, and each of the 20
+questions asks for one parcel's weight or shelf. The answers aren't
+streamed.
+
+`--label NAME` gives the run a name for the service's settings, such as
+`q8_0 cache`, which the tables put beside the computer. `bench table`
+compares each answers part with the first run in its list on the same
+computer with the same model: how many replies have the same text, and
+how many are right or wrong alike.
+
 The minute of audio is `samples/jfk.wav` from the whisper.cpp source
 archive that [pins/engines.tsv](../pins/engines.tsv) pins: 11 seconds of
 speech, 16 kHz mono, repeated from its start and cut to exactly 60

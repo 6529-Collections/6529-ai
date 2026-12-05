@@ -1,12 +1,12 @@
 # The GPU plan of speed-test.sh: label, model, [[serve]] lines joined by " ; ".
 f16	qwen3-4b-gguf	
-draft	qwen3-4b-gguf	args = ["-md", "@qwen3-0.6b", "--spec-type", "draft-simple"]
-draft8	qwen3-4b-gguf	args = ["-md", "@qwen3-0.6b", "--spec-type", "draft-simple", "--spec-draft-n-max", "8"]
+draft	qwen3-4b-gguf	args = ["-md", "{gguf:qwen3-0.6b}", "--spec-type", "draft-simple"]
+draft8	qwen3-4b-gguf	args = ["-md", "{gguf:qwen3-0.6b}", "--spec-type", "draft-simple", "--spec-draft-n-max", "8"]
 q8_0	qwen3-4b-gguf	args = ["-ctk", "q8_0", "-ctv", "q8_0"]
 reuse	qwen3-4b-gguf	args = ["--cache-reuse", "64"]
 slots16	qwen3-4b-gguf	parallel = 16 ; context = 65536 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
 f16	qwen3-vl-8b	
-draft	qwen3-vl-8b	args = ["-md", "@qwen3-0.6b", "--spec-type", "draft-simple"]
+draft	qwen3-vl-8b	args = ["-md", "{gguf:qwen3-0.6b}", "--spec-type", "draft-simple"]
 q8_0	qwen3-vl-8b	args = ["-ctk", "q8_0", "-ctv", "q8_0"]
 f16	qwen3-0.6b	
 q8_0	qwen3-0.6b	args = ["-ctk", "q8_0", "-ctv", "q8_0"]

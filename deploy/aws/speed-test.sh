@@ -12,9 +12,9 @@
 # Environment:
 #   PLAN       the plan: one line a run, its fields separated by tabs: the
 #              run's label, the model, and the [[serve]] entry's other
-#              lines, joined by " ; ". In those lines @NAME stands for the
-#              path of registry model NAME's first GGUF file. Lines that
-#              start with # are notes.
+#              lines, joined by " ; ". In those lines {gguf:NAME} stands
+#              for the path of registry model NAME's first GGUF file.
+#              Lines that start with # are notes.
 #   VERSION    the release to install; 0.1.0-rc.9.1 unless set
 #   SRC        this repository's source; the folder above this script
 #   REPEATS    how many times the plan runs; 3 unless set
@@ -104,11 +104,11 @@ upload() {
     log "could not upload $1"
 }
 
-# Every model the plan names, the @NAME drafts included, downloaded once
+# Every model the plan names, the {gguf:NAME} drafts included, downloaded once
 # through the registry, so each run's start reads files already here.
 wait_api
 models=$(grep -v '^#' "$PLAN" | cut -f2 | sort -u)
-drafts=$(grep -v '^#' "$PLAN" | grep -o '@[a-z0-9.-]*' | tr -d @ | sort -u || true)
+drafts=$(grep -v '^#' "$PLAN" | grep -o '{gguf:[a-z0-9.-]*}' | sed 's/^{gguf://; s/}$//' | sort -u || true)
 for m in $models $drafts; do
   log "fetching $m"
   serve "$m" true
@@ -129,7 +129,7 @@ for round in $(seq 1 "$REPEATS"); do
     n=$((n + 1))
     lines=${fields//; /$'\n'}
     for d in $drafts; do
-      lines=${lines//@$d/$(gguf_of "$d")}
+      lines=${lines//"{gguf:$d}"/$(gguf_of "$d")}
     done
     { cat "$WORK/package.toml"; printf '\n[[serve]]\nmodel = "%s"\n%s\n' "$model" "$lines"; } >"$CONF"
     log "round $round, run $n: $label, $model"
