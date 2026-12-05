@@ -628,8 +628,10 @@ and while it is off, with no restart, and the running host has the
 change when the call returns. A provider from the config is left out and
 put back. A contact the transport can't dial, a transport change that
 would leave a provider the page added unreachable, and a provider listed
-twice are refused. Sixteen providers added, then removed, from four
-threads at once all land in `network.json` and the list. Everything
+twice are refused. A provider the page added that the config lists
+after a restart is left out of both when the page removes it. Sixteen
+providers added, then removed, from four threads at once all land in
+`network.json` and the list. Everything
 outlasts a restart, and a `network.json` whose settings no longer start
 leaves the network off, where the config would run it, with the
 reason. `ai_net::sources` puts the sources together, each identical
