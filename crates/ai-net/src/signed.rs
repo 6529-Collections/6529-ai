@@ -269,6 +269,9 @@ mod tests {
     /// RFC 8785's number examples, from its rules for numbers and appendix B,
     /// and ECMAScript's switches between plain and exponent form.
     #[test]
+    // RFC 8785's own example has more digits than a double holds: reading
+    // it rounds, which is what it tests.
+    #[allow(clippy::excessive_precision)]
     fn numbers_are_written_as_rfc_8785_writes_them() {
         for (x, want) in [
             (0.0, "0"),
