@@ -289,6 +289,46 @@ On AWS it made a 213 MB image on x86_64 and a 238 MB one on arm64, each
 in under a minute. The page lists it as `ubuntu` the next time the
 Sessions section opens.
 
+### An image from a container image
+
+A session can start from a container image, such as one of Docker
+Hub's, named by its digest. The service pulls it, checks every layer
+against the digest, and the helper makes the image of it in its own
+images folder. The page has no button for it: pull it with an app key
+made with **Sessions** ticked (below), and the port your page uses:
+
+```bash
+curl -s http://127.0.0.1:47213/ai/v1/vm/images -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{"oci": "docker.io/library/debian@sha256:<64 hex digits>"}'
+```
+
+A tag, such as `debian:bookworm-slim`, is refused, since it can name
+other bytes tomorrow. `docker buildx imagetools inspect
+debian:bookworm-slim` prints the digest it names today. The answer
+lists the image as `oci-` and the digest's hex digits, and the Sessions
+section then lists it. A session's request can also name the container
+image in place of a digest and a path, as `"image": {"oci":
+"docker.io/library/debian@sha256:..."}`, and the service pulls it first
+when it isn't here.
+
+On an AWS c7i.metal-24xl on 5 December 2026, Alpine 3.21 took 3.0 to 6.9
+seconds to pull and make, and Debian 12's slim image 5.6 to 6.3 seconds,
+for gVisor and Firecracker at once. What else holds:
+- The session runs the process its request names, as its user, 1000
+  unless the request says otherwise. The image's entrypoint, environment,
+  user and working folder don't apply.
+- Setuid and setgid bits are dropped, so `sudo` and `su` in an image
+  don't make anyone root.
+- The pull is anonymous, so only public images come. It goes through a
+  proxy of its own that refuses addresses that aren't public, and records
+  each request in `host/oci/egress/` in the data folder.
+- An image takes at most as many bytes as a session's disk, 4,096 MiB
+  unless the config says otherwise. Layers are kept in `host/oci/blobs/`, at most
+  16 GiB of them, or one pull's if that is more. Nothing deletes an
+  image: remove from the helper's images folder `oci-<digest>` and
+  `.oci-<digest>.oci.json`, and for Firecracker `oci-<digest>.ext4` and
+  `.oci-<digest>.ext4.oci.json`.
+
 ### Make a session and run commands
 
 Under Provider, Sessions, **Make a session** takes the image, the

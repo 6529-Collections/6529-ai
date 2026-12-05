@@ -244,6 +244,7 @@ pub(crate) fn host_code(e: &HostFail) -> &'static str {
         HostFail::OverLimit(_) => "over_storage_limit",
         HostFail::Asleep(_) => "asleep",
         HostFail::Woken(_) => "woken",
+        HostFail::Pull(_) => "pull_failed",
         HostFail::Host(HostError::UnknownSession(_)) => "not_found",
         HostFail::Host(HostError::WrongState { .. }) => "wrong_state",
         HostFail::Host(HostError::NotSupported(_)) => "not_supported",
@@ -284,7 +285,9 @@ pub(crate) fn key_path(method: &Method, path: &str) -> bool {
                 || path.starts_with("/ai/v1/vm/sessions/")
                 || path.starts_with("/ai/v1/egress/sessions/")
         }
-        Method::POST => path == "/ai/v1/vm/sessions" || path.starts_with("/ai/v1/vm/sessions/"),
+        Method::POST => {
+            path == "/ai/v1/vm/sessions" || path == "/ai/v1/vm/images" || path.starts_with("/ai/v1/vm/sessions/")
+        }
         Method::DELETE => path.starts_with("/ai/v1/vm/suspended/"),
         _ => false,
     }
@@ -334,6 +337,24 @@ pub(crate) async fn sessions(ctx: &Ctx, caller: &Caller) -> Reply {
 pub(crate) async fn images(ctx: &Ctx) -> Reply {
     let host = host(ctx)?;
     Ok(json(StatusCode::OK, &List::new(host.images().await.map_err(host_error)?)))
+}
+
+/// A pull of a container image.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PullImage {
+    /// `[registry/]repository@sha256:<64 hex>`.
+    oci: String,
+}
+
+/// `POST /ai/v1/vm/images`: pulls the container image `oci` names and makes
+/// the image each running session offer boots from it. It answers once
+/// the images are made, with them.
+pub(crate) async fn pull_image(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let host = host(ctx)?;
+    let ask: PullImage = body(req, "image pull").await?;
+    let made = host.pull(&ask.oci).await.map_err(host_error)?;
+    Ok(json(StatusCode::OK, &List::new(made)))
 }
 
 /// `GET /ai/v1/vm/suspended`.

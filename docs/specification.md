@@ -1756,6 +1756,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/vm/sessions`, `POST /ai/v1/vm/sessions` | List sessions, sleeping ones included; start one, with its internet access off unless its policy's `allow` lists hosts, the credential routes this computer's owner gives it, a time limit in `timeLimitSecs`, and its sleep policy in `sleep` (13.7) |
 | `POST /ai/v1/vm/sessions/{id}/sleep`, `POST /ai/v1/vm/sessions/{id}/wake` `{generation}` | Put a session to sleep, its memory, VM state and workspace kept on this computer's disk; wake it, once for each sleep (13.7) |
 | `GET /ai/v1/vm/images` | The images sessions can boot, each with its digest (13.7) |
+| `POST /ai/v1/vm/images` `{oci}` | Pull a container image by digest, and make the image each running session offer boots from it; answer with those images once they are made (13.7) |
 | `POST /ai/v1/vm/sessions/{id}/internet` `{allow, deny, routes}` | Change a running session's lists, and with the owner token its credential routes. A session that started without the proxy's access gets it (13.7) |
 | `GET /ai/v1/vm/sessions/{id}`, and `POST` to `.../exec`, `.../checkpoint`, `.../suspend` and `.../stop` | Read a session, run a command in it, checkpoint its workspace, suspend it to a checkpoint, or stop it. An exec, a checkpoint or a suspend wakes a sleeping session first, unless its policy says otherwise (13.7) |
 | `GET /ai/v1/vm/suspended`, `DELETE /ai/v1/vm/suspended/{id}` | List suspended sessions; forget one, keeping its checkpoint (13.7) |
@@ -5806,7 +5807,8 @@ each when the config or the page turns it on:
 - **VMs:** sessions in gVisor, or in Firecracker microVMs where the
   machine has KVM, on Linux, and in a Linux VM per session on Windows,
   through OpenVMM (13.7). They take commands, checkpoints, suspends,
-  restores from a checkpoint and time limits. The Linux packages carry
+  restores from a checkpoint and time limits. On Linux they boot images
+  made from container images named by digest. The Linux packages carry
   gVisor's runsc and run it through the sandbox helper, and the page
   makes sessions and runs commands in them. They carry no Firecracker.
   The Windows installer carries OpenVMM. The Linux guest a Mac's and
@@ -5909,7 +5911,17 @@ the interim registry built from them.
     suspends it, and an app key reaches only its own sessions. The
     sandbox helper's requests, each refused past its own config, and a
     session run from start to end through its socket. In `ai-host` alone,
-    services' health checks, restarts and published ports.
+    services' health checks, restarts and published ports. Images from
+    container images: a reference with a tag is refused, and indexes and
+    manifests are read and checked. On Linux, hostile layers fail with
+    nothing written outside the root: a path out of the root, an absolute
+    path, a device, a pipe, an entry or a hard link through a symlink, and
+    a layer that decompresses past its limit. Whiteouts apply, setuid bits
+    go, and gzip and zstd layers unpack. A pull runs from a stand-in
+    registry on loopback, with its token challenge. Bytes that differ from
+    their digest fail it, and the pulls' proxy refuses the registry under
+    its default rules. A session names the image the pull made by the
+    container image alone.
   - **The rest:** the machine's profile and the offers suggested for it,
     the config's checks, and the guard's back-off under the validator's
     pressure signal. The discovery file is readable only by its owner on
@@ -7399,15 +7411,78 @@ chooses any user for its own sessions.
   outside that folder. The request names the image by its path and by its
   digest, `sha256:` and 64 hex digits. The service writes the digest into
   the session record without hashing the image, so until images are
-  registry entries the digest is the requester's word. `GET
+  registry entries the digest is the requester's word, except for an
+  image from a container image (below). `GET
   /ai/v1/vm/images` lists the images with a digest of each: the SHA-256 of
   its files as a checkpoint's tar lays them out, or of an ext4 file's
-  bytes. The gVisor backend also makes `this-computer`, an image of the
+  bytes. For an image from a container image it is the digest the image
+  was named by, and `oci` holds the reference. The gVisor backend also makes `this-computer`, an image of the
   computer's own programs, on a computer whose `/bin` and the other
   program folders link into `/usr`. It is a small root with its own
   `/etc`, which takes the computer's `/usr`, `/etc/ssl/certs` and a few
   files of `/etc` that hold no secret, read-only. Its digest is the SHA-256 of
   `/etc/os-release` and the package list, `/var/lib/dpkg/status`.
+- **Images from container images.** Built on Linux. A request names a
+  container image by its digest, `[registry/]repository@sha256:<64 hex>`,
+  in `image.oci` in place of a path, or pulls it first with `POST
+  /ai/v1/vm/images` `{oci}`. A name with a tag is refused, with or without
+  a digest. A first part with a dot, a colon or `localhost` names the
+  registry; otherwise the image is on Docker Hub, and a one-part name is
+  under `library/`, as `docker pull` reads it. The service fetches what
+  the digest names, an OCI or Docker image index or manifest, and from an
+  index the manifest for Linux on this computer's processor, `amd64` or
+  `arm64`. Every request of a pull goes through an `ai_egress` proxy of
+  its own on 127.0.0.1, which refuses addresses that aren't public, at
+  each redirect too, and records each request in `host/oci/egress/` in
+  the data folder. A pull is HTTPS and anonymous: a registry's `Bearer`
+  challenge gets a token asked for without credentials. Its limits:
+  - an index, a manifest or a token answer of at most 4 MiB;
+  - at most 128 layers, whose compressed bytes, and the bytes of the files
+    they write, each come to at most the offer's `session.disk_mb`;
+  - decompressed tars of at most twice that and 64 MiB, the limit a
+    checkpoint of that workspace has;
+  - 10 seconds to connect, 60 seconds of silence on a read, and one hour
+    for the pull, and one pull at a time;
+  - a blob whose size or SHA-256 differs from its descriptor fails the
+    pull;
+  - an import that would leave the images folder's disk with less than
+    twice `session.disk_mb` and 1 GiB free is refused;
+  - so is a pull whose layers would leave less than 1 GiB free where they
+    land, in the blob cache or the sandbox helper's own folder.
+
+  Blobs are kept in `host/oci/blobs/sha256/` by their SHA-256, at most 16
+  GiB of them, or the last pull's if that is more; past that the blobs
+  used longest ago go. A cached blob is hashed again before a pull uses
+  it. The layers unpack
+  in order into one root folder, under a checkpoint restore's rules, with
+  hard links allowed. A device, a pipe, a sparse file, an absolute path, a
+  path with `..`, or an entry under a symlink fails the image, and so does
+  a hard link to anything but a file in the root. Whiteouts,
+  `.wh.<name>` and `.wh..wh..opq`, delete from the layers below. Setuid
+  and setgid bits are dropped and no extended attribute is kept, so no
+  file carries file capabilities. The unpacking runs as root, in the
+  sandbox helper or in a service that runs as root, so files keep their
+  owners. A service that runs as another user makes no image: every file
+  would be that user's, who can be the session's own. gVisor boots the
+  folder, `oci-<64 hex>` in the images
+  folder, with an empty `/workspace` added. Firecracker boots
+  `oci-<64 hex>.ext4`, made from that folder with `mkfs.ext4 -d`. The
+  folder first gets `/dev`, `/proc`, `/sys`, `/run`, `/tmp` and
+  `/workspace` where they are missing, and `ai6529-init` at
+  `/sbin/ai6529-init`, followed inside the image. That file comes out of
+  the Linux guest's image in the same images folder:
+  `debian-13-x86_64.ext4` or `debian-13-arm64.ext4`, or else the first
+  other ext4 image there, by name, that holds `/usr/sbin/ai6529-init`. The sandbox helper
+  makes its own offers' images from what the service sends it, checks
+  every digest itself, and boots such an image by the digest its record
+  names. The image's config is not read: its entrypoint, environment, user
+  and working folder don't apply, and the request's process does. The
+  session record keeps the digest the image was named by, which the pull
+  checked. A session from the network can start from an image already on
+  the provider, never a pull. A Mac and Windows don't make these images,
+  since they have no `mkfs.ext4`. Not built: credentials for registries
+  that refuse anonymous pulls, deleting an image through the API, and
+  images in the registry (below).
 - **Workspace and checkpoints.** A session's workspace is an ext4 volume
   the size of its disk limit, mounted at `/workspace`. A checkpoint is a
   tar of the volume's files in sorted order, named by its SHA-256. The
