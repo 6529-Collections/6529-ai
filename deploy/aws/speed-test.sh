@@ -151,7 +151,7 @@ for round in $(seq 1 "$REPEATS"); do
     journalctl -u 6529-ai --no-pager -n 400 | grep -E 'llama-server|n_slots|draft|cache_reuse|KV' >"$out.log" || true
     # shellcheck disable=SC2086 # BENCH holds options
     "$CLI" --data "$DATA" bench --no-serve --chat "$model" --skip image,speech,sessions \
-      --turns 6 --answers --label "$label" --out "$out" $BENCH || log "$label: the bench failed"
+      --turns 6 --answers --label "$label" --build-info /opt/6529-ai/build-info.json --out "$out" $BENCH || log "$label: the bench failed"
     upload "$out"
     upload "$out.log"
   done <"$PLAN"

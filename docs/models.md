@@ -233,6 +233,44 @@ not checked, since the config placed it, so the GPU configs above start
 as they did. An entry with `start_anyway = true` starts whether it fits
 or not.
 
+## Speed settings for each model
+
+On Linux the service gives a llama.cpp chat model the settings the
+benchmark of 5 December 2026 kept ([benchmarks.md](benchmarks.md)):
+
+| Model | With CUDA | On the CPU |
+| --- | --- | --- |
+| `qwen3-vl-8b` | Slots sized from the room, and `qwen3-0.6b` as its draft | Prompt reuse |
+| Every other llama.cpp chat model | Slots sized from the room | Prompt reuse |
+
+A model gets the draft by its `model` file's SHA-256, so another entry
+with the same file gets it too. The draft comes from the catalog, else
+from the registry, and the service fetches its 0.6 GB the first time.
+Where neither has it, the model starts without one, and the log says
+why. `draft = false`, `kv_cache`, `cache_reuse` and
+`parallel` in a `[[serve]]` entry change one model's settings, and
+`[speed]` turns each off for every model (specification, 1.3). A Mac
+and Windows get none of them.
+
+No model gets an 8-bit cache by default. The answers part of the
+benchmark, 50 questions at temperature 0, compared it with the 16-bit
+cache, model by model:
+
+| Model | Computer | Same text, of 50 | Right or wrong alike, of 50 | Right, 16-bit and 8-bit |
+| --- | --- | --- | --- | --- |
+| `qwen3-0.6b` | c8i.2xlarge | 35 | 50 | 39, 39 |
+| `qwen3-0.6b` | c7g.2xlarge | 38 | 47 | 38, 37 |
+| `qwen3-0.6b` | g6.xlarge, an L4 | 39 | 48 | 38, 38 |
+| `qwen3-4b-gguf` | c8i.2xlarge | 47 | 49 | 42, 41 |
+| `qwen3-4b-gguf` | c7g.2xlarge | 45 | 47 | 41, 40 |
+| `qwen3-4b-gguf` | g6.xlarge, an L4 | 49 | 49 | 40, 41 |
+| `qwen3-vl-8b` | g6.xlarge, an L4 | 50 | 50 | 50, 50 |
+
+`qwen3-vl-8b` kept its answers, and on the L4 the 8-bit cache made it
+answer at 29.1 tokens a second, where the 16-bit cache gave 29.7. The
+8-bit cache changed every model's longer replies, those of the
+benchmark's conversation, as the draft and prompt reuse did.
+
 ## Copies on 6529's IPFS origin
 
 [pins/ipfs.tsv](../pins/ipfs.tsv) lists the CID of each model file that
