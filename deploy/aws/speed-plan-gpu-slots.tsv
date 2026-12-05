@@ -1,8 +1,0 @@
-# A GPU plan of speed-test.sh: sized slots with and without a draft, and 32 slots with an 8-bit cache.
-slots8	qwen3-vl-8b	parallel = 8 ; context = 32768 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
-slots8-draft	qwen3-vl-8b	parallel = 8 ; context = 32768 ; args = ["-kvu", "--kv-unified-per-slot", "16384", "-md", "{gguf:qwen3-0.6b}", "--spec-type", "draft-simple"]
-slots16	qwen3-vl-8b	parallel = 16 ; context = 65536 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
-slots16-draft	qwen3-vl-8b	parallel = 16 ; context = 65536 ; args = ["-kvu", "--kv-unified-per-slot", "16384", "-md", "{gguf:qwen3-0.6b}", "--spec-type", "draft-simple"]
-slots16	qwen3-4b-gguf	parallel = 16 ; context = 65536 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
-slots32	qwen3-4b-gguf	parallel = 32 ; context = 131072 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
-slots32-q8_0	qwen3-4b-gguf	parallel = 32 ; context = 131072 ; args = ["-kvu", "--kv-unified-per-slot", "16384", "-ctk", "q8_0", "-ctv", "q8_0"]

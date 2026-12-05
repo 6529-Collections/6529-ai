@@ -61,7 +61,21 @@ pub struct Kept {
 
 /// The models the benchmark measured. Each value comes from the runs in
 /// docs/benchmarks.md.
-pub const TESTED: &[Tested] = &[];
+pub const TESTED: &[Tested] = &[
+    // With CUDA on an L4, qwen3-0.6b as a draft made qwen3-vl-8b's Q8_0
+    // weights answer at 38.6 tokens a second where they gave 29.7, and the
+    // answers part gave the same 50 replies. On the CPU, the same draft
+    // made qwen3-4b-gguf a third slower, so it has no CPU default.
+    Tested {
+        name: "qwen3-vl-8b",
+        sha256: "0d264b3941185d00a74f75c4245521dae088ff1efc90ab8d1754e83f5844adb0",
+        cpu: Kept { draft: None, kv_cache: None },
+        cuda: Kept {
+            draft: Some(("qwen3-0.6b", "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031")),
+            kv_cache: None,
+        },
+    },
+];
 
 /// The smallest run of tokens llama-server moves within its cache to
 /// reuse it (`--cache-reuse`): 64 tokens, shorter than most replies the
@@ -76,10 +90,17 @@ pub struct EngineDefaults {
     pub size_slots: bool,
 }
 
-/// What the benchmark kept for every llama.cpp chat model on `device`.
+/// What the benchmark kept for every llama.cpp chat model on `device`:
+/// prompt reuse on the CPU, where it took the later turns' time to first
+/// token from 2.66 s to 0.67 s on a c7g.2xlarge, and on an L4 saved 0.01
+/// s; slots sized from the room with CUDA, where 16 slots took an L4's
+/// tokens a second at 32 streams from 254 to 598, and on the CPU 8 slots
+/// added 6% there and made the first token at 8 streams wait longer.
 pub fn engine_defaults(device: Device) -> EngineDefaults {
     match device {
-        Device::Cpu | Device::Cuda | Device::Other => EngineDefaults::default(),
+        Device::Cpu => EngineDefaults { cache_reuse: true, size_slots: false },
+        Device::Cuda => EngineDefaults { cache_reuse: false, size_slots: true },
+        Device::Other => EngineDefaults::default(),
     }
 }
 
@@ -207,6 +228,20 @@ mod tests {
         assert_eq!(got.cache_reuse, e.cache_reuse.then_some(CACHE_REUSE_TOKENS));
         assert_eq!(got.size_slots, e.size_slots);
         assert_eq!(resolve(None, Device::Other, &Switches::default()), Speed::default());
+    }
+
+    #[test]
+    fn qwen3_vl_8b_drafts_with_qwen3_0_6b_with_cuda_alone_and_the_engines_defaults_follow_the_device() {
+        let vl = "0d264b3941185d00a74f75c4245521dae088ff1efc90ab8d1754e83f5844adb0";
+        let cuda = resolve(Some(vl), Device::Cuda, &Switches::default());
+        assert_eq!(cuda.draft.as_deref(), Some("qwen3-0.6b"));
+        assert_eq!(cuda.draft_sha256.as_deref(), Some(tested(vl).unwrap().cuda.draft.unwrap().1));
+        assert_eq!((cuda.kv_cache, cuda.cache_reuse, cuda.size_slots), (None, None, true));
+        let cpu = resolve(Some(&vl.to_uppercase()), Device::Cpu, &Switches::default());
+        assert_eq!((cpu.draft, cpu.cache_reuse, cpu.size_slots), (None, Some(CACHE_REUSE_TOKENS), false));
+        assert_eq!(resolve(Some(vl), Device::Other, &Switches::default()), Speed::default());
+        let off = Switches { draft: Choice::Off, ..Switches::default() };
+        assert_eq!(resolve(Some(vl), Device::Cuda, &off).draft, None);
     }
 
     #[test]

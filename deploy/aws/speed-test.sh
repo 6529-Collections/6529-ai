@@ -46,6 +46,10 @@ die() { log "$*"; exit 1; }
 [ -f "$PLAN" ] || die "no plan at $PLAN"
 mkdir -p "$WORK"
 
+# A fresh image runs unattended upgrades at boot, which hold dpkg's lock;
+# apt waits for it instead of failing.
+echo 'DPkg::Lock::Timeout "900";' >/etc/apt/apt.conf.d/99-6529-ai-lock-timeout
+
 log "installing $VERSION and building the command line"
 SESSIONS=0 VERSION="$VERSION" SRC="$SRC" WORK="$WORK" OUT="$WORK/install.json" \
   BENCH="--skip chat,image,speech" bash "$SRC/deploy/aws/bench.sh"
