@@ -436,6 +436,12 @@ async fn a_provider_hands_out_only_its_own_document() {
     let first = start(Policy::default(), vec![contact_of(&second)], false).await;
     serve(&first, &pa, &Fake::new("a"));
     wait_for_providers(&first, 1).await;
+    // The model list can show the second provider before the status does.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while first.status().providers.len() < 2 {
+        assert!(Instant::now() < deadline, "its own and the second's: {:#?}", first.status().providers);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(first.status().providers.len(), 2, "its own and the second's");
     let r = start(Policy::default(), vec![contact_of(&first)], false).await;
     wait_for_providers(&r, 1).await;
