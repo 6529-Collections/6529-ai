@@ -7193,7 +7193,9 @@ chooses any user for its own sessions.
   - a blob whose size or SHA-256 differs from its descriptor fails the
     pull;
   - an import that would leave the images folder's disk with less than
-    twice `session.disk_mb` and 1 GiB free is refused.
+    twice `session.disk_mb` and 1 GiB free is refused;
+  - so is a pull whose layers would leave less than 1 GiB free where they
+    land, in the blob cache or the sandbox helper's own folder.
 
   Blobs are kept in `host/oci/blobs/sha256/` by their SHA-256, at most 16
   GiB of them; past that the blobs used longest ago go. The layers unpack
@@ -7203,9 +7205,11 @@ chooses any user for its own sessions.
   a hard link to anything but a file in the root. Whiteouts,
   `.wh.<name>` and `.wh..wh..opq`, delete from the layers below. Setuid
   and setgid bits are dropped and no extended attribute is kept, so no
-  file carries file capabilities. Files keep their owners when the
-  unpacking runs as root: in the sandbox helper, or in a service that
-  runs as root. gVisor boots the folder, `oci-<64 hex>` in the images
+  file carries file capabilities. The unpacking runs as root, in the
+  sandbox helper or in a service that runs as root, so files keep their
+  owners. A service that runs as another user makes no image: every file
+  would be that user's, who can be the session's own. gVisor boots the
+  folder, `oci-<64 hex>` in the images
   folder, with an empty `/workspace` added. Firecracker boots
   `oci-<64 hex>.ext4`, made from that folder with `mkfs.ext4 -d`. The
   folder first gets `/dev`, `/proc`, `/sys`, `/run`, `/tmp` and

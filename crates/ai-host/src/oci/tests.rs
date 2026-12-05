@@ -335,9 +335,9 @@ mod unpack {
             fs::metadata(r.join("etc")).unwrap().modified().unwrap(),
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)
         );
-        // 14 in the first layer and 5 in the second: the root, the
-        // whiteout and the opaque marker write nothing.
-        assert_eq!(done.entries, 19);
+        // 15 in the first layer and 7 in the second, the root, the whiteout
+        // and the opaque marker among them.
+        assert_eq!(done.entries, 22);
         untouched(&d);
     }
 
@@ -465,6 +465,50 @@ mod unpack {
     }
 
     #[test]
+    fn whiteouts_count_against_the_entries_limit() {
+        // 65,537 whiteouts, one past the least limit, in a few hundred KiB.
+        let d = dirs("many-whiteouts");
+        let path = d.base.join("whiteouts.tar.gz");
+        let gz = flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
+        let mut b = tar::Builder::new(gz);
+        for i in 0..65_537u32 {
+            let mut h = tar::Header::new_ustar();
+            h.set_entry_type(tar::EntryType::Regular);
+            h.set_mode(0o644);
+            h.set_size(0);
+            b.append_data(&mut h, format!(".wh.f{i}"), std::io::empty()).unwrap();
+        }
+        b.into_inner().unwrap().finish().unwrap();
+        let small = ImportLimits { max_bytes: 256 << 10 };
+        assert_eq!(small.max_entries(), 65_536);
+        let layer = LayerFile { path, compression: Compression::Gzip };
+        let err = layers::unpack(&[layer], &d.root, false, &small).unwrap_err().to_string();
+        assert!(err.contains("more than 65536 entries"), "{err}");
+    }
+
+    #[test]
+    fn an_import_without_root_is_refused() {
+        if keeps_owners() {
+            return;
+        }
+        let d = dirs("no-root");
+        let mut record = OciRecord {
+            reference: format!("docker.io/library/x@sha256:{}", "3".repeat(64)),
+            digest: format!("sha256:{}", "3".repeat(64)),
+            manifest: format!("sha256:{}", "3".repeat(64)),
+            platform: "linux/amd64".into(),
+            layers: vec![],
+            bytes: 0,
+            entries: 0,
+        };
+        let images = d.base.join("images");
+        let layer = layer(&d, 1, &[E::File("etc", "x")]);
+        let err = import(&images, "folder", &mut record, &[layer], &limits(), Owners::Required).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert!(!images.join(format!("oci-{}", "3".repeat(64))).exists());
+    }
+
+    #[test]
     fn gzip_and_zstd_layers_unpack() {
         let d = dirs("compressed");
         let one = gzip(&d, 1, &tar_of(&[E::Dir("etc/"), E::File("etc/a", "gzip")]));
@@ -509,7 +553,7 @@ mod unpack {
         std::os::unix::fs::symlink("/bin/sh", r.join("sbin/ai6529-init")).unwrap();
         assert_eq!(resolve_in_root(r, VM_INIT).unwrap(), PathBuf::from("sbin/ai6529-init"));
         fs::write(d.base.join("init"), b"\x7fELF").unwrap();
-        add_vm_files(r, &d.base.join("init")).unwrap();
+        add_vm_files(r, &d.base.join("init"), false).unwrap();
         assert_eq!(fs::read(r.join("sbin/ai6529-init")).unwrap(), b"\x7fELF");
         assert_eq!(fs::read_to_string(r.join("bin/sh")).unwrap(), "the image's shell");
         assert!(r.join("proc").is_dir() && r.join("workspace").is_dir());

@@ -1193,7 +1193,9 @@ MCP is off until the person turns it on in Settings
   process runs.
 - **The layers are unpacked as root.** With the sandbox helper on, the
   helper unpacks each layer into its images folder as root, and so does
-  a service that runs as root. Before a layer writes anything, every
+  a service that runs as root. A service that runs as another user
+  refuses to make an image, since every file in it would belong to that
+  user, who can be the session's own, user 1000. Before a layer writes anything, every
   header is read. A device, a pipe, a sparse file, an absolute path, a
   path with `..`, an entry under a symlink, or a hard link to anything
   but a file in the root fails the whole image. tar 0.4.46 checks each
@@ -1201,8 +1203,10 @@ MCP is off until the person turns it on in Settings
   gzip or zstd decoders, would let a crafted image write outside the
   images folder with root's rights. The service, and so every program
   that runs as `ai6529`, can ask the helper for such imports. Each stays
-  within the offer's disk limit, and runs only while the disk keeps twice
-  that limit and 1 GiB free.
+  within the offer's disk limit and its entries limit, whiteouts
+  included. It runs only while the images folder's disk keeps twice that
+  limit and 1 GiB free, and the helper's own folder the layers' bytes and
+  1 GiB.
 - **What a session reaches doesn't change.** A session from a container
   image runs in the same sandbox, with the same network, limits and
   workspace as any other. Its files are the image's: setuid and setgid

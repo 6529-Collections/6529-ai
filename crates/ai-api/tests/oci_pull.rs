@@ -266,7 +266,10 @@ async fn setup(tag: &str, loopback: bool) -> Env {
         HostOffer::new(BTreeMap::from([(Offer::Vm, vm)]), dir.join("checkpoints"), SessionRange::DEFAULT, proxy);
     if loopback {
         let provider = ProviderPolicy { refuse_non_public: false, ..ProviderPolicy::default() };
-        host = host.with_pulls(PullSetup { proxy: ProxySetup { provider, tls_roots: None }, scheme: "http" });
+        // CI runs the tests without root, so the images' files may belong
+        // to the user who runs them.
+        let owners = oci::Owners::AsWhoeverRuns;
+        host = host.with_pulls(PullSetup { proxy: ProxySetup { provider, tls_roots: None }, scheme: "http", owners });
     }
     let offers = Offers::new();
     offers.set_state(Offer::Vm, OfferState::Running { detail: None });

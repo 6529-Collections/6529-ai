@@ -679,7 +679,10 @@ destroy. The helper refuses each of these:
 
 A network up ends what a run before left. A checkpoint's tar crosses
 whole and keeps its SHA-256, and one whose bytes
-don't hash to what the helper named is refused. Unknown requests and
+don't hash to what the helper named is refused. A container image
+crosses whole, and the helper refuses a manifest past 4 MiB, one that
+doesn't hash to its reference's digest, and a layer whose bytes changed,
+with its reason reaching the service and nothing it received left over. Unknown requests and
 fields are refused, errors keep their kind, and only root and the
 socket's group are let in. On Linux, the image of this computer's
 programs is a skeleton of links and a few files, readable under any
@@ -702,14 +705,17 @@ layers, and checks that nothing lands outside the root:
 - a device or a pipe fails before the layer writes anything;
 - 80 MiB of zeros, under 1 MiB as gzip, stop at 64.5 MiB, the limit of
   a 256 KiB workspace's checkpoint;
+- 65,537 whiteouts in one gzip layer stop at the entries limit, 65,536;
 - whiteouts and opaque folders delete from the layers below and keep
   what their own layer wrote, a setuid bit is dropped, and gzip and
   multi-frame zstd layers unpack.
 
 `ai6529-init`'s path is followed inside the root through a relative and
 an absolute link, a link that climbs out stops at the root, and a loop
-of links fails. A failed import leaves nothing in the images folder, and
-a second import of the same digest keeps the first.
+of links fails. An image's own link where `ai6529-init` goes is
+replaced, and its target kept. A failed import leaves nothing in the
+images folder, a second import of the same digest keeps the first, and
+an import that doesn't run as root is refused.
 
 `crates/ai-guest/src/serve.rs` runs the guest agent's side of the
 protocol on any system, over loopback TCP in place of vsock, against the

@@ -843,8 +843,23 @@ impl HostOffer {
     /// sends it, and checks every digest again. Returns the images.
     pub async fn pull(&self, reference: &str) -> Result<Vec<ai_host::helper::ImageInfo>, HostFail> {
         let reference = oci::Reference::parse(reference).map_err(HostFail::Invalid)?;
-        let backends: Vec<(Offer, HostBackend)> =
-            self.backends.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(o, b)| (*o, b.clone())).collect();
+        self.pull_for(&reference, None).await
+    }
+
+    /// [`HostOffer::pull`] for `only` that offer, or for every running one.
+    async fn pull_for(
+        &self,
+        reference: &oci::Reference,
+        only: Option<Offer>,
+    ) -> Result<Vec<ai_host::helper::ImageInfo>, HostFail> {
+        let backends: Vec<(Offer, HostBackend)> = self
+            .backends
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(o, _)| only.is_none_or(|w| w == **o))
+            .map(|(o, b)| (*o, b.clone()))
+            .collect();
         if backends.is_empty() {
             return Err(HostFail::Unavailable(
                 "images are made for the VM and hosting offers, and neither is running".into(),
@@ -867,14 +882,23 @@ impl HostOffer {
             let most = missing.iter().map(|(_, b)| b.max.disk_bytes).max().unwrap_or(0);
             let fetched = self
                 .pulls
-                .fetch(&reference, &oci::ImportLimits::from_disk(most))
+                .fetch(reference, &oci::ImportLimits::from_disk(most))
                 .await
                 .map_err(|e| HostFail::Pull(format!("the pull of {reference} failed: {e}")))?;
+            let mut failed = None;
             for (offer, b) in missing {
-                let name = self.import(offer, &b, &reference, &fetched).await?;
-                made.push((offer, b, name));
+                match self.import(offer, &b, reference, &fetched).await {
+                    Ok(name) => made.push((offer, b, name)),
+                    Err(e) => {
+                        failed = Some(e);
+                        break;
+                    }
+                }
             }
             self.pulls.prune(&fetched.layers);
+            if let Some(e) = failed {
+                return Err(e);
+            }
         }
         let mut out: Vec<ai_host::helper::ImageInfo> = Vec::new();
         for (_, b, name) in made {
@@ -924,10 +948,12 @@ impl HostOffer {
         let kind = ai_host::helper::image_kind(backend.backend.name());
         #[cfg(target_os = "linux")]
         {
-            let name = tokio::task::spawn_blocking(move || oci::import(&images, kind, &mut record, &files, &limits))
-                .await
-                .map_err(|e| fail(e.to_string()))?
-                .map_err(|e| fail(e.to_string()))?;
+            let owners = self.pulls.owners();
+            let name =
+                tokio::task::spawn_blocking(move || oci::import(&images, kind, &mut record, &files, &limits, owners))
+                    .await
+                    .map_err(|e| fail(e.to_string()))?
+                    .map_err(|e| fail(e.to_string()))?;
             log::info!("made the image {name} from {reference}");
             Ok(name)
         }
@@ -1455,11 +1481,14 @@ impl HostOffer {
                 Some(name) => name,
                 None if remote.is_some() => {
                     return Err(HostFail::Invalid(format!(
-                        "this computer has no image from {reference}, and a session from the network can't start                          a pull; its owner can pull it with POST /ai/v1/vm/images"
+                        "this computer has no image from {reference}, and a session from the network can't start a \
+                         pull; its owner can pull it with POST /ai/v1/vm/images"
                     )))
                 }
                 None => {
-                    self.pull(&text).await?;
+                    // Only this session's offer: another offer's import that
+                    // fails doesn't stop this start.
+                    self.pull_for(&reference, Some(offer)).await?;
                     self.oci_image(offer, &backend, &reference.digest).await?.ok_or_else(|| {
                         HostFail::Pull(format!("the pull of {reference} made no image for this offer"))
                     })?

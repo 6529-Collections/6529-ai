@@ -509,6 +509,19 @@ pub fn keeps_owners() -> bool {
     rustix::process::geteuid().is_root()
 }
 
+/// Whether an import may make an image whose files belong to whoever runs
+/// it, because it doesn't run as root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owners {
+    /// Refuse to import without root. Without it, every file, `/etc` and
+    /// `/bin` included, would belong to the user the import runs as, who
+    /// can be the session's own user, 1000, and could then change the
+    /// programs root runs in the session.
+    Required,
+    /// Tests alone: files belong to whoever runs the import.
+    AsWhoeverRuns,
+}
+
 /// Imports for a backend that boots images of `kind`, "folder" or "ext4":
 /// [`import_folder`] or [`import_ext4`], with `ai6529-init` from
 /// [`GUEST_IMAGE`] in the same images folder.
@@ -519,12 +532,20 @@ pub fn import(
     record: &mut OciRecord,
     layers: &[LayerFile],
     limits: &ImportLimits,
+    owners: Owners,
 ) -> io::Result<String> {
-    let owners = keeps_owners();
-    room_for(images, limits)?;
+    let as_root = keeps_owners();
+    if !as_root && owners == Owners::Required {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "an image from a container image is made as root, so its files keep their owners and none belongs to \
+             the session's user: run the sessions through the sandbox helper, or the service as root",
+        ));
+    }
+    room_for(images, room_needed(limits))?;
     match kind {
-        "ext4" => import_ext4(images, record, layers, owners, limits, &images.join(GUEST_IMAGE)),
-        _ => import_folder(images, record, layers, owners, limits),
+        "ext4" => import_ext4(images, record, layers, as_root, limits, &images.join(GUEST_IMAGE)),
+        _ => import_folder(images, record, layers, as_root, limits),
     }
 }
 
@@ -536,23 +557,19 @@ pub fn room_needed(limits: &ImportLimits) -> u64 {
     limits.max_bytes.saturating_mul(2).saturating_add(1 << 30)
 }
 
-/// Refuses an import when the images folder's disk has less free space
-/// than [`room_needed`], so pulls can't fill the disk the sandbox helper's
-/// images are on.
+/// Refuses when the disk of `dir` has less than `need` bytes free: an
+/// import's images folder, [`room_needed`], and the folders a pull's layers
+/// land in, their bytes and 1 GiB. So pulls can't fill the disk the
+/// sandbox helper's images and work are on.
 #[cfg(unix)]
-fn room_for(images: &Path, limits: &ImportLimits) -> io::Result<()> {
-    fs::create_dir_all(images)?;
-    let st = rustix::fs::statvfs(images)?;
+pub fn room_for(dir: &Path, need: u64) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let st = rustix::fs::statvfs(dir)?;
     let free = st.f_bavail.saturating_mul(st.f_frsize);
-    let need = room_needed(limits);
     if free < need {
         return Err(io::Error::new(
             io::ErrorKind::StorageFull,
-            format!(
-                "the disk of {} has {free} bytes free, and an import needs {need}: twice the most an image may \
-                 take, and 1 GiB",
-                images.display()
-            ),
+            format!("the disk of {} has {free} bytes free, and the image needs {need}", dir.display()),
         ));
     }
     Ok(())
@@ -573,7 +590,8 @@ pub struct OciRecord {
     pub platform: String,
     /// The layers' digests, bottom first.
     pub layers: Vec<String>,
-    /// What the layers wrote: regular files' bytes, and entries.
+    /// What the layers held: their regular files' bytes, and their entries,
+    /// whiteouts included.
     pub bytes: u64,
     pub entries: u64,
 }
@@ -709,7 +727,7 @@ pub fn import_ext4(
         record.bytes = done.bytes;
         record.entries = done.entries;
         extract_init(guest, &init)?;
-        add_vm_files(&staging, &init)?;
+        add_vm_files(&staging, &init, owners)?;
         let size = Footprint::of(&staging)?;
         make_ext4(&staging, &part, &size)?;
         write_record(images, &name, record)?;
@@ -787,7 +805,7 @@ fn extract_init(guest: &Path, out: &Path) -> io::Result<()> {
 /// `ai6529-init` at [`VM_INIT`], where the kernel looks for it. `/sbin`
 /// may be a link into `/usr`, so the path is followed inside the root.
 #[cfg(unix)]
-fn add_vm_files(root: &Path, init: &Path) -> io::Result<()> {
+fn add_vm_files(root: &Path, init: &Path, owners: bool) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     for (dir, mode) in [("dev", 0o755), ("proc", 0o555), ("sys", 0o555), ("run", 0o755), ("tmp", 0o1777)] {
         ensure_dir(root, Path::new(dir), mode)?;
@@ -798,8 +816,10 @@ fn add_vm_files(root: &Path, init: &Path) -> io::Result<()> {
     remove_any(&path)?;
     fs::copy(init, &path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-    // Owned by root wherever this runs as root; mkfs.ext4 copies owners.
-    let _ = std::os::unix::fs::chown(&path, Some(0), Some(0));
+    // Root's, as every system file is; mkfs.ext4 copies owners.
+    if owners {
+        std::os::unix::fs::chown(&path, Some(0), Some(0))?;
+    }
     Ok(())
 }
 

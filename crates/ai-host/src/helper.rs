@@ -594,6 +594,12 @@ impl Helper {
         let dir = self.cfg.work.join("oci").join(reference.digest.hex());
         let _ = tokio::fs::remove_dir_all(&dir).await;
         tokio::fs::create_dir_all(&dir).await?;
+        // The layers land in the helper's own folder first.
+        #[cfg(unix)]
+        {
+            let layers: u64 = verified.manifest.layers.iter().map(|l| l.size).sum();
+            oci::room_for(&dir, layers.saturating_add(1 << 30))?;
+        }
         let result = async {
             let mut files = Vec::new();
             for (i, (layer, compression)) in verified.manifest.layers.iter().zip(&verified.compressions).enumerate() {
@@ -866,9 +872,11 @@ async fn import_now(
     let (images, kind) = (o.images.clone(), image_kind(o.backend.name()));
     #[cfg(unix)]
     {
-        let made = tokio::task::spawn_blocking(move || crate::oci::import(&images, kind, &mut record, &files, &limits))
-            .await
-            .map_err(|e| HostError::Io(io::Error::other(e)))??;
+        let made = tokio::task::spawn_blocking(move || {
+            crate::oci::import(&images, kind, &mut record, &files, &limits, crate::oci::Owners::Required)
+        })
+        .await
+        .map_err(|e| HostError::Io(io::Error::other(e)))??;
         log::info!("made the image {made} from {reference}");
         Ok(made)
     }
@@ -1341,7 +1349,18 @@ impl HelperClient {
         let mut stream = self.connector.connect().await?;
         write_line(&mut stream, req).await?;
         if let Some(src) = send {
-            tokio::io::copy(src, &mut stream).await?;
+            if let Err(e) = tokio::io::copy(src, &mut stream).await {
+                // The helper may refuse before it has read every byte, and
+                // close; its answer says why, where the send says only that
+                // it was cut off.
+                let mut r = BufReader::new(stream);
+                if let Ok(line) = read_line(&mut r).await {
+                    if let Ok(Reply::Error(w)) = serde_json::from_slice::<Reply>(&line) {
+                        return Err(w.into());
+                    }
+                }
+                return Err(e.into());
+            }
         }
         stream.flush().await?;
         let mut r = BufReader::new(stream);
@@ -1867,6 +1886,83 @@ mod tests {
         assert_eq!(got, body["sha256"].as_str().unwrap());
         send.await.unwrap();
         assert!(!s.dir.join("cp.tar").exists(), "the helper deletes its copy once sent");
+    }
+
+    /// A container image crosses to the helper whole, and the helper checks
+    /// each digest itself: the named document's, then each layer's, before
+    /// it makes anything.
+    #[tokio::test]
+    async fn container_images_cross_whole_and_every_digest_is_checked_again() {
+        use crate::oci;
+        let s = setup("oci");
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::Regular);
+        h.set_mode(0o644);
+        h.set_size(5);
+        b.append_data(&mut h, "etc/hostname", &b"test\n"[..]).unwrap();
+        let layer = b.into_inner().unwrap();
+        let manifest = json!({
+            "schemaVersion": 2,
+            "mediaType": oci::OCI_MANIFEST,
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                       "digest": format!("sha256:{}", "c".repeat(64)), "size": 2},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar",
+                        "digest": oci::sha256(&layer).to_string(), "size": layer.len()}],
+        })
+        .to_string()
+        .into_bytes();
+        let reference = oci::Reference::parse(&format!("example.com/x@{}", oci::sha256(&manifest))).unwrap();
+        let good = s.dir.join("layer.tar");
+        std::fs::write(&good, &layer).unwrap();
+        let mut flipped = layer.clone();
+        flipped[600] ^= 1;
+        let bad = s.dir.join("flipped.tar");
+        std::fs::write(&bad, &flipped).unwrap();
+        let work = s.dir.join("work/oci").join(reference.digest.hex());
+        assert_eq!(s.client.oci_image(Offer::Vm, &reference.digest).await.unwrap(), None);
+
+        // A document past 4 MiB is refused before it is read.
+        let (mut raw, server) = tokio::io::duplex(1 << 12);
+        let helper = s.helper.clone();
+        tokio::spawn(async move { helper.handle(server).await });
+        let line =
+            json!({"op": "import_oci", "offer": "vm", "reference": reference.to_string(), "named_bytes": 5 << 20});
+        raw.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        let reply: Reply = serde_json::from_slice(&read_line(&mut BufReader::new(raw)).await.unwrap()).unwrap();
+        let Reply::Error(w) = reply else { panic!("a 5 MiB manifest was taken") };
+        assert!(w.message.contains("an image manifest of"), "{w:?}");
+
+        // The named document must hash to the reference's digest.
+        let other = reference.with_digest(oci::Digest::from_hex(&"d".repeat(64)).unwrap());
+        let e = s
+            .client
+            .import_oci(Offer::Vm, &other, manifest.clone(), None, std::slice::from_ref(&good))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("another SHA-256"), "{e}");
+
+        // A layer whose bytes changed, at the same size, is refused.
+        let e = s.client.import_oci(Offer::Vm, &reference, manifest.clone(), None, &[bad]).await.unwrap_err();
+        assert!(e.to_string().contains("layer 1 came with another SHA-256"), "{e}");
+        assert!(!work.exists(), "the helper deletes what it received");
+
+        // Whole and matching, it reaches the import: as root it makes the
+        // image; otherwise the import refuses, since it can't set owners.
+        let made = s.client.import_oci(Offer::Vm, &reference, manifest, None, &[good]).await;
+        #[cfg(unix)]
+        if oci::keeps_owners() {
+            let name = made.unwrap();
+            assert_eq!(name, format!("oci-{}", reference.digest.hex()));
+            assert_eq!(std::fs::read(s.dir.join("images").join(&name).join("etc/hostname")).unwrap(), b"test\n");
+            assert_eq!(s.client.oci_image(Offer::Vm, &reference.digest).await.unwrap(), Some(name));
+        } else {
+            let e = made.unwrap_err().to_string();
+            assert!(e.contains("is made as root"), "{e}");
+        }
+        #[cfg(not(unix))]
+        assert!(made.unwrap_err().to_string().contains("needs Linux"));
+        assert!(!work.exists(), "the helper deletes what it received");
     }
 
     #[tokio::test]

@@ -50,11 +50,14 @@ pub struct PullSetup {
     pub proxy: ProxySetup,
     /// "https", or "http" for tests.
     pub scheme: &'static str,
+    /// Whether an image's files must keep their owners, which needs root.
+    /// Only tests turn it off.
+    pub owners: oci::Owners,
 }
 
 impl Default for PullSetup {
     fn default() -> Self {
-        PullSetup { proxy: ProxySetup::default(), scheme: "https" }
+        PullSetup { proxy: ProxySetup::default(), scheme: "https", owners: oci::Owners::Required }
     }
 }
 
@@ -84,6 +87,11 @@ impl Puller {
 
     pub fn blobs(&self) -> PathBuf {
         self.dir.join("blobs").join("sha256")
+    }
+
+    /// Whether an image made here must keep its files' owners.
+    pub fn owners(&self) -> oci::Owners {
+        self.setup.owners
     }
 
     /// Holds the pull lock while the guard lives.
@@ -150,6 +158,17 @@ impl Puller {
         let verified = oci::verify(reference, &named, manifest.as_deref(), limits)?;
         let blobs = self.blobs();
         tokio::fs::create_dir_all(&blobs).await.map_err(|e| format!("{}: {e}", blobs.display()))?;
+        #[cfg(unix)]
+        {
+            let mut need: u64 = 1 << 30;
+            for layer in &verified.manifest.layers {
+                let hex = Digest::parse(&layer.digest)?.hex().to_string();
+                if tokio::fs::metadata(blobs.join(hex)).await.ok().map(|m| m.len()) != Some(layer.size) {
+                    need = need.saturating_add(layer.size);
+                }
+            }
+            oci::room_for(&blobs, need).map_err(|e| e.to_string())?;
+        }
         let mut layers = Vec::new();
         for (i, layer) in verified.manifest.layers.iter().enumerate() {
             let digest = Digest::parse(&layer.digest)?;

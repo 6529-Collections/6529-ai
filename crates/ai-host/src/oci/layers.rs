@@ -69,7 +69,8 @@ pub struct LayerFile {
     pub compression: Compression,
 }
 
-/// What the layers wrote: entries, and the bytes of the regular files.
+/// What the layers held: their entries, whiteouts included, and the bytes
+/// of their regular files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unpacked {
     pub entries: u64,
@@ -263,8 +264,20 @@ struct Survey {
     bytes: u64,
 }
 
-fn survey(layer: &LayerFile, left: u64, most: u64) -> io::Result<(Survey, u64)> {
-    let mut reader = open(layer, left, most)?;
+/// What the layers below left of the limits, for the next layer's survey.
+struct Left {
+    /// Decompressed bytes.
+    tar: u64,
+    entries: u64,
+    /// Regular files' bytes.
+    bytes: u64,
+}
+
+/// The first pass. Every entry counts against the entries left, whiteouts
+/// and opaque markers too, since the survey keeps each of those in memory,
+/// and the limit holds at each header, not at the layer's end.
+fn survey(layer: &LayerFile, left: &Left, limits: &ImportLimits) -> io::Result<(Survey, u64)> {
+    let mut reader = open(layer, left.tar, limits.max_tar_bytes())?;
     let mut s = Survey::default();
     {
         let mut archive = tar::Archive::new(&mut reader);
@@ -272,11 +285,19 @@ fn survey(layer: &LayerFile, left: u64, most: u64) -> io::Result<(Survey, u64)> 
             let entry = entry?;
             let kind = entry.header().entry_type();
             let path = entry.path()?.into_owned();
-            match act(kind, &path).map_err(refuse)? {
-                None | Some(Act::Root) => {}
-                Some(Act::Whiteout(p)) => s.whiteouts.push(p),
-                Some(Act::Opaque(p)) => s.opaque.push(p),
-                Some(Act::Write(_)) => {
+            let Some(what) = act(kind, &path).map_err(refuse)? else { continue };
+            s.entries += 1;
+            if s.entries > left.entries {
+                return Err(refuse(format!(
+                    "the image's layers hold more than {} entries, the most this offer takes",
+                    limits.max_entries()
+                )));
+            }
+            match what {
+                Act::Root => {}
+                Act::Whiteout(p) => s.whiteouts.push(p),
+                Act::Opaque(p) => s.opaque.push(p),
+                Act::Write(_) => {
                     if kind == tar::EntryType::Link {
                         let target = entry
                             .link_name()?
@@ -285,9 +306,15 @@ fn survey(layer: &LayerFile, left: u64, most: u64) -> io::Result<(Survey, u64)> 
                             return Err(refuse(format!("the hard link {:?} names the image's root", path.display())));
                         }
                     }
-                    s.entries += 1;
                     if kind == tar::EntryType::Regular {
                         s.bytes += entry.size();
+                        if s.bytes > left.bytes {
+                            return Err(refuse(format!(
+                                "the image's layers write more than {} bytes of files, this offer's most (its \
+                                 session.disk_mb)",
+                                limits.max_bytes
+                            )));
+                        }
                     }
                 }
             }
@@ -462,30 +489,21 @@ pub fn unpack(layers: &[LayerFile], root: &Path, owners: bool, limits: &ImportLi
     let most = limits.max_tar_bytes();
     let mut done = Unpacked::default();
     let mut folders = Vec::new();
-    // Each pass gets the budget left after the passes of the layers below.
-    let mut left = most;
     for (i, layer) in layers.iter().enumerate() {
+        // Each layer gets what the layers below left of each limit.
+        let left = Left {
+            tar: most.saturating_sub(done.tar_bytes),
+            entries: limits.max_entries().saturating_sub(done.entries),
+            bytes: limits.max_bytes.saturating_sub(done.bytes),
+        };
         let (s, used) =
-            survey(layer, left, most).map_err(|e| io::Error::new(e.kind(), format!("layer {}: {e}", i + 1)))?;
+            survey(layer, &left, limits).map_err(|e| io::Error::new(e.kind(), format!("layer {}: {e}", i + 1)))?;
         done.entries += s.entries;
         done.bytes += s.bytes;
         done.tar_bytes += used;
-        if done.entries > limits.max_entries() {
-            return Err(refuse(format!(
-                "the image's layers hold more than {} entries, the most this offer takes",
-                limits.max_entries()
-            )));
-        }
-        if done.bytes > limits.max_bytes {
-            return Err(refuse(format!(
-                "the image's layers write more than {} bytes of files, this offer's most (its session.disk_mb)",
-                limits.max_bytes
-            )));
-        }
         delete(root, &s).map_err(|e| io::Error::new(e.kind(), format!("layer {}: {e}", i + 1)))?;
-        write(layer, root, owners, left, most, &mut folders)
+        write(layer, root, owners, left.tar, most, &mut folders)
             .map_err(|e| io::Error::new(e.kind(), format!("layer {}: {e}", i + 1)))?;
-        left = left.saturating_sub(used);
     }
     // A folder's time last, since each file made in it changes it again.
     // A folder a later layer deleted is gone, and skipped.
