@@ -453,6 +453,47 @@ No model gets an 8-bit cache by default: it was slower on every model
 on the L4, and changed answers on two of the three. A Mac and Windows
 get none of these defaults, since neither ran the benchmark.
 
+### The defaults, on the service built from this repository
+
+The service built from this repository's source ran its defaults
+against everything off: `draft = false`, `cache_reuse = false` and
+`[speed] slots = false`. Each setting ran three times, with the plans
+[speed-plan-cpu-defaults.tsv](../deploy/aws/speed-plan-cpu-defaults.tsv)
+and
+[speed-plan-gpu-defaults.tsv](../deploy/aws/speed-plan-gpu-defaults.tsv)
+on new instances of the same three types. The values are the medians
+of the three runs, which were within 7% of each other. The slots are
+those the service chose, as its log says.
+
+| Computer | Model | Settings | Slots | Tokens/s, 1 stream | Total tokens/s, 8 streams | Total tokens/s, 32 streams | Later turns' first token, s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| c8i.2xlarge | qwen3-4b-gguf | Everything off | 4 | 15.0 | 26.9 | 27.9 | 2.71 |
+| c8i.2xlarge | qwen3-4b-gguf | The defaults: prompt reuse | 4 | 15.0 | 26.9 | 27.9 | 1.13 |
+| c7g.2xlarge | qwen3-4b-gguf | Everything off | 4 | 29.2 | 42.0 | 43.6 | 2.66 |
+| c7g.2xlarge | qwen3-4b-gguf | The defaults: prompt reuse | 4 | 29.5 | 42.7 | 43.6 | 0.67 |
+| g6.xlarge | qwen3-4b-gguf | Everything off | 4 | 82.8 | 253.3 | 247.7 | 0.04 |
+| g6.xlarge | qwen3-4b-gguf | The defaults: slots sized | 16 | 82.9 | 357.4 | 596.1 | 0.04 |
+| g6.xlarge | qwen3-4b-gguf | 32 slots, set in the config | 32 | 83.3 | 355.9 | 843.8 | 0.04 |
+| g6.xlarge | qwen3-4b-gguf | 32 slots and an 8-bit cache, set in the config | 32 | 79.1 | 340.3 | 788.8 | 0.05 |
+| g6.xlarge | qwen3-vl-8b | Everything off | 4 | 29.7 | 106.7 | 105.7 | 0.05 |
+| g6.xlarge | qwen3-vl-8b | The defaults: the draft, slots sized | 4 | 38.6 | 112.4 | 109.1 | 0.05 |
+| g6.xlarge | qwen3-vl-8b | The defaults with `draft = false` | 8 | 29.6 | 177.4 | 174.2 | 0.05 |
+| g6.xlarge | qwen3-vl-8b | 16 slots, set in the config | 16 | 29.6 | 183.6 | 305.5 | 0.05 |
+
+On the L4, qwen3-vl-8b's draft and its cache leave too little room for
+more slots, so the service keeps llama-server's 4. The model then
+answers one stream 30% sooner than with everything off, and 8 or 32
+streams at about the same rate. With `draft = false` it gets 8 slots,
+and 8 streams get 66% more tokens a second in all. A computer that serves several
+people at once gains more from `draft = false`. With 16 slots set in
+the config, the draft didn't fit, and the service started the model
+without it: "with its working memory it needs about 28.6 GB, and this
+computer has about 24.2 GB for models".
+
+The defaults changed no answer of the answers part. Where a draft or
+prompt reuse ran, the conversation's later replies changed their
+wording, as in the runs above. Slots alone changed no reply.
+
 ## What the suite measures
 
 `6529-ai-cli bench` runs on the computer that runs the service, and talks

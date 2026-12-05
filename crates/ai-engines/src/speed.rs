@@ -64,7 +64,9 @@ pub struct Kept {
 pub const TESTED: &[Tested] = &[
     // With CUDA on an L4, qwen3-0.6b as a draft made qwen3-vl-8b's Q8_0
     // weights answer at 38.6 tokens a second where they gave 29.7, and the
-    // answers part gave the same 50 replies. On the CPU, the same draft
+    // answers part gave the same 50 replies. The draft's cache leaves an
+    // L4 room for 4 slots alone, where without it the model gets 8 and
+    // 66% more tokens a second at 8 streams. On the CPU, the same draft
     // made qwen3-4b-gguf a third slower, so it has no CPU default.
     Tested {
         name: "qwen3-vl-8b",

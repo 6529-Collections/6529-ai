@@ -287,11 +287,15 @@ benchmark of 5 December 2026 kept ([benchmarks.md](benchmarks.md)):
 
 | Model | With CUDA | On the CPU |
 | --- | --- | --- |
-| `qwen3-vl-8b` | Slots sized from the room, and `qwen3-0.6b` as its draft | Prompt reuse |
+| `qwen3-vl-8b` | `qwen3-0.6b` as its draft, and slots sized from the room that the draft leaves | Prompt reuse |
 | Every other llama.cpp chat model | Slots sized from the room | Prompt reuse |
 
-A model gets the draft by its `model` file's SHA-256, so another entry
-with the same file gets it too. The draft comes from the catalog, else
+On one L4 the draft leaves room for llama-server's 4 slots alone:
+qwen3-vl-8b answers one stream 30% sooner, and several streams at the
+rate of 4 slots. With `draft = false` in its `[[serve]]` entry it gets
+8 slots, and 66% more tokens a second at 8 streams, which serves
+several people at once better. A model gets the draft by its `model`
+file's SHA-256, so another entry with the same file gets it too. The draft comes from the catalog, else
 from the registry, and the service fetches its 0.6 GB the first time.
 Where neither has it, the model starts without one, and the log says
 why. `draft = false`, `kv_cache`, `cache_reuse` and
