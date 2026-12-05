@@ -6,10 +6,8 @@ and internet access. Each offer uses your computer in its own way, and
 you limit each one. Requests are free: payment for an offer is not
 built.
 
-In `0.1.0-rc.9.1`, a fix of the ninth release candidate, the page leaves the
-network out: its configs set `show_in_page = false` under `[network]`,
-and everything runs on your own computer. These steps need a config
-that sets it to `true`.
+A config with `show_in_page = false` under `[network]` leaves the
+network out of the page.
 
 ## Before you start
 
@@ -30,10 +28,11 @@ that sets it to `true`.
 peer that asks reads this computer's provider document, which lists the
 addresses it listens on, at home your home's address. This computer reads every
 request it serves. Anyone on the network can send requests: up to 8 at
-once in all, and 2 at once and 30 a minute from each requester. The
-config's `[network]` can set other limits, or list whom to serve. A
-requester that proves no account is named only by its peer ID, which
-costs nothing to change. [privacy.md](privacy.md) has every limit.
+once in all, and 2 at once and 30 a minute from each requester. Under **What it serves**, on
+the page, you can serve only accounts that prove themselves, or a list
+of accounts; the config's `[network]` sets the limits and the deny
+lists. A requester that proves no account is named only by its peer ID,
+which costs nothing to change. [privacy.md](privacy.md) has every limit.
 
 ## Serve on the network
 
@@ -53,9 +52,10 @@ service and listens on no port; the first time, the onion address can
 take several minutes to reach Tor's directory. On `direct` or `both`,
 unless `listen` in `[network]` names addresses, it listens on TCP and
 UDP port 4529 on every IPv4 address.
-It offers every model served here, unless `offer` in `[network]` names
-some, and each offer beside inference while that offer runs here, unless
-`offers` names some.
+It offers every model served here, unless you pick some under **What it
+serves**, or `offer` in `[network]` names some. It makes each offer
+beside inference while that offer runs here, unless `offers` names
+some.
 
 Until your account is linked, the row **Now** says **Waiting**, and
 that this computer serves nobody. Link it with
@@ -123,6 +123,14 @@ with a warning on its row under **Models**. The check covers IPFS and the
 network only: this computer's own chat still uses the model.
 
 ## What was tested
+
+On 5 December 2026, on AWS instances in two regions, two providers set
+up through the routes the page uses served `qwen3-4b`. Serving only
+accounts that prove themselves refused a requester with no account and
+served one that proved its test account. Offering no model, then every
+model, reached the requester's model list within 16 seconds of each
+change. [deploy/aws/README.md](../../deploy/aws/README.md#the-network-set-up-from-the-page)
+has the numbers.
 
 On Windows Server 2025, on a test network over loopback, a fresh
 service chose **Use them, and serve to others** on Start and showed

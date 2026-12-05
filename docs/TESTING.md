@@ -240,7 +240,13 @@ tested".
   one is signed for it. A file from before authorizations named a
   network shows the same way. `GET /ai/v1/session` says whether the page
   shows the network, and the network's and the account's routes answer
-  either way.
+  either way. The network's settings and providers routes, against a
+  stand-in for the service's switch, answer 503 before the service gives
+  the page one. An app key, even one that may use sessions, gets 403 on
+  each, and so does the page's session without its CSRF token, and
+  nothing reaches the switch. With the token, a provider is added and
+  removed, the settings change, a bad body gets 400, an unknown key 404,
+  a transport the switch refuses 409, and 65 accounts 400.
 - `crates/ai-keys/tests/vectors.rs`: one account's authorization of two
   serving keys on each of two networks, from fixed test keys, with its
   hashes, proofs and signature, in
@@ -421,7 +427,11 @@ tested".
   refuses a denied account and an account it can't see, and serves
   another. A provider on another network is dropped, and the list says
   so. A slow provider with nobody to fail over to gets the longer time
-  limits and finishes. Two requests on `/6529/ai/2/infer` each get a
+  limits and finishes. The providers list follows its sources while
+  the host runs: a provider the page adds is dialed and used with no
+  restart, and its round trip shows. A provider the page removes loses
+  its document and gets no new request, and is used again once back on
+  the list, on the connection it still has. Two requests on `/6529/ai/2/infer` each get a
   typed receipt, which the requester checks, keeps and acknowledges, the
   second chained to the first on the same tab, after an opening voucher
   for 0 each. Run as if two hours later, the provider signs the hour's
@@ -431,7 +441,7 @@ tested".
   request as served without a typed one. A typed receipt over another
   output reaches the requester with the reply, which it records as
   unchecked, and its next request starts a new tab. A requester the
-  provider refuses, past its requests a minute, adds no tab. The sixteen
+  provider refuses, past its requests a minute, adds no tab. The seventeen
   tests take about 12 seconds on Windows Server 2025. A requester that
   connects before a provider has signed its document asks again after
   the tests' 2-second refresh, and most of the time goes to that wait.
@@ -679,6 +689,29 @@ in the short list where both builds of Qwen3-4B serve.
 `crates/ai-cli/src/account.rs` runs `account link-test-wallet` against
 the API with a data folder: the serving key is linked to the test
 account, and a second run makes authorization 2.
+`crates/ai-service/src/network_switch.rs` turns the network on and off
+from the page, and the choice outlasts a restart. What the page sets
+wins over the config: the transport, the models offered while serving,
+and whom it serves, an allowlist meaning accounts that prove
+themselves. The page adds and removes providers while the network runs
+and while it is off, with no restart, and the running host has the
+change when the call returns. A provider from the config is left out and
+put back. A contact the transport can't dial, a transport change that
+would leave a provider the page added unreachable, and a provider listed
+twice are refused. A provider the page added that the config lists
+after a restart is left out of both when the page removes it. Sixteen
+providers added, then removed, from four threads at once all land in
+`network.json` and the list. Everything
+outlasts a restart, and a `network.json` whose settings no longer start
+leaves the network off, where the config would run it, with the
+reason. `ai_net::sources` puts the sources together, each identical
+entry once, keeps a failing source's last entries, leaves out and counts
+an entry whose contact fails its checks, cuts a long problem, and lists
+at most 256. The config tests read the `[network]` section that every
+release from `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote as showing the
+network, with the network off, indented and between blank lines. A
+section with a comment changed, a comment line removed, a comment added
+or a value added stays hidden.
 `crates/ai-service/src/network.rs` offers `qwen3-4b-gguf` from
 `pins/registry/index.json` under its manifest's SHA-256, beside a catalog
 model, and leaves out an engine that takes no requests yet. With the
@@ -1404,9 +1437,14 @@ a wallet or the service never reaches a newer flow.
 `read-aloud.test.js` covers the words Read aloud says, without a
 reply's code blocks, link addresses and markdown marks, and the pieces
 it asks the server for, cut where the server's speech route cuts.
-`network.test.js` covers the Network section's serving row, how the
-chat's model list marks network models, a provider's other offers, and
-the words for another provider's proof of holding. `first-run.test.js`
+`network.test.js` covers the Network section's serving row, a
+provider's other offers, and the words for another provider's proof of
+holding. It covers how the chat's model list marks a model another
+computer serves, and the note under the message box. It covers the add
+form's checks, each provider's source and round trip, and the words for
+what a provider offers and whom it serves. It checks when a change asks
+first: leaving Tor, adding a provider, offering more models, and
+serving more requesters, each in the words it says. `first-run.test.js`
 covers Start, and the page both ways round `[network] show_in_page`:
 with it false, Start's and Chat's words name no network, provider or
 account, and the Provider screen leaves out the Network and Other

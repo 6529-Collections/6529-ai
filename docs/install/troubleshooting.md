@@ -322,7 +322,7 @@ address the last one held, and stayed off until 6529 AI started again.
 Restart 6529 AI. If it fails at start too, another program holds the
 port: close it, or name another port in `listen` in `[network]`.
 
-### A model "(network)" fails in chat
+### A model "(on another computer)" fails in chat
 
 The provider refused, stopped or dropped off, and no other provider of
 the model took the request. Pick another model, or try again later.

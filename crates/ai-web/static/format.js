@@ -1000,16 +1000,18 @@ export function listedText(l) {
  * The Network section's row for this computer as a provider: its mark,
  * and one sentence.
  * @param {import("./api-types").ServingView} s
+ * @param {boolean} [chooses] Whether the page can make it serve; else the config does.
  * @returns {{ tone: "ok" | "wait" | "off", word: string, words: string }}
  */
-export function servingText(s) {
+export function servingText(s, chooses = true) {
   if (s.state === "on") {
     const who = s.account ? ` for ${shortHash(s.account)}` : "";
     const what = [...s.models, ...s.offers.map((o) => NETWORK_OFFER_NOUNS[o] || o)];
     return { tone: "ok", word: "On", words: `Offers ${andList(what)}${who}.` };
   }
   if (s.state === "waiting") return { tone: "wait", word: "Waiting", words: sentence(s.detail || "It can't serve yet") };
-  return { tone: "off", word: "Off", words: "To offer a model, list it under offer in [network]. To offer VMs, hosting, IPFS storage or internet access, list them under offers." };
+  if (!chooses) return { tone: "off", word: "Off", words: "To offer a model, list it under offer in [network]. To offer VMs, hosting, IPFS storage or internet access, list them under offers." };
+  return { tone: "off", word: "Off", words: "To offer models to others, choose Use them, and serve to others above." };
 }
 
 /**
@@ -1081,4 +1083,179 @@ export function holdText(r) {
   }
   if (r.verdict === "unchecked") return { tone: "wait", word: "Not checked", words: sentence(r.detail || "This computer couldn't check the answer") };
   return { tone: "bad", word: "Failed", words: sentence(r.detail || "The answer failed the check") };
+}
+
+/** A wallet address: 0x and 40 hex digits. */
+const WALLET = /^0x[0-9a-fA-F]{40}$/;
+
+/**
+ * Where a provider on the list came from, for its row's How?.
+ * @param {import("./api-types").Source} source
+ */
+export function sourceWords(source) {
+  if (source === "page") return "Added on this page.";
+  if (source === "chain") return "From the 6529 chain's provider records.";
+  return "From providers in the config's [network].";
+}
+
+/**
+ * A provider's last round trip, as libp2p's ping measured it, or nothing
+ * before one is measured.
+ * @param {number | null | undefined} rttMs
+ */
+export function latencyWords(rttMs) {
+  return rttMs === null || rttMs === undefined ? "" : `Round trip ${rttMs} ms.`;
+}
+
+/**
+ * The models this computer offers while it serves.
+ * @param {string[] | null} offer Null offers every model served here.
+ * @param {string[]} models The models served here now.
+ */
+export function offerWords(offer, models) {
+  if (offer === null) return models.length ? `Every model served here: ${andList(models)}.` : "Every model served here, once one runs.";
+  if (!offer.length) return "No model, only the offers beside inference.";
+  return `${andList(offer)}.`;
+}
+
+/**
+ * Whom this computer serves while it serves.
+ * @param {import("./api-types").Whom} whom
+ */
+export function whomWords(whom) {
+  const n = whom.allowAccounts.length;
+  if (n) return `Only ${count(n, "account", "accounts")}: ${andList(whom.allowAccounts.map(shortHash))}.`;
+  return whom.requireAccount ? "Only requesters that prove their 6529 account." : "Anyone on the network, within the limits.";
+}
+
+/**
+ * The body of POST /ai/v1/network/providers, from the add form: contact
+ * addresses separated by spaces or commas, and an optional account.
+ * Throws an Error that says what to fix.
+ * @param {string} contact
+ * @param {string} account
+ * @returns {import("./api-types").ProviderBody}
+ */
+export function providerBody(contact, account) {
+  const addrs = contact.split(/[\s,]+/).filter(Boolean);
+  if (!addrs.length) throw new Error("Give the provider's contact address.");
+  if (addrs.length > 3) throw new Error("A provider's contact takes at most 3 addresses.");
+  const bad = addrs.find((a) => !a.startsWith("/"));
+  if (bad) throw new Error(`${bad} isn't a multiaddr. One starts with /, such as /ip4/203.0.113.7/tcp/4529.`);
+  const a = account.trim();
+  if (a && !WALLET.test(a)) throw new Error("The account is a wallet address: 0x and 40 hex digits.");
+  return a ? { contact: addrs, account: a } : { contact: addrs };
+}
+
+/**
+ * The accounts an allowlist names, from its box: wallet addresses
+ * separated by spaces, commas or lines, each once, in lowercase. Throws an
+ * Error that says what to fix.
+ * @param {string} text
+ */
+export function accountList(text) {
+  const list = text.split(/[\s,]+/).filter(Boolean);
+  const bad = list.find((a) => !WALLET.test(a));
+  if (bad) throw new Error(`${bad} isn't a wallet address: 0x and 40 hex digits.`);
+  const out = [...new Set(list.map((a) => a.toLowerCase()))];
+  if (out.length > 64) throw new Error("List at most 64 accounts.");
+  return out;
+}
+
+/** The sentence every change that starts the network again ends with. */
+export const RESTART = "The network starts again, so requests under way end.";
+
+/**
+ * What a provider sees once this computer uses it, said before it is
+ * added.
+ * @param {string} transport The network's transport: tor, direct or both.
+ * @param {boolean} allowDirect
+ * @param {string[]} contact The provider's contact addresses.
+ */
+export function addWarning(transport, allowDirect, contact) {
+  const reads = "It reads every prompt you send it, and can keep them.";
+  if (transport === "tor") {
+    const onion = contact.some((a) => a.startsWith("/onion3/"));
+    if (!onion && allowDirect) return `It gives no onion address, so this computer dials it directly and it sees this computer's IP address. ${reads}`;
+    return `Requests to it go through Tor, so it sees a Tor relay's address, never this computer's. ${reads}`;
+  }
+  return `It sees this computer's IP address, at home your home's address. ${reads}`;
+}
+
+/**
+ * What a change of transport shows that the transport in force doesn't,
+ * said before it happens; null when it shows nothing more.
+ * @param {string} now
+ * @param {string} next
+ */
+export function transportWarning(now, next) {
+  if (now !== "tor" || next === "tor") return null;
+  const both = next === "both" ? " Its document gives that address beside its onion address." : "";
+  return `Every computer this one connects to sees its IP address, at home your home's address.${both}`;
+}
+
+/**
+ * Whether `after` serves requesters that `before` doesn't.
+ * @param {import("./api-types").Whom} before
+ * @param {import("./api-types").Whom} after
+ */
+export function widens(before, after) {
+  /** @param {import("./api-types").Whom} w */
+  const rank = (w) => (w.allowAccounts.length ? 0 : w.requireAccount ? 1 : 2);
+  if (rank(after) !== rank(before)) return rank(after) > rank(before);
+  return after.allowAccounts.some((a) => !before.allowAccounts.includes(a));
+}
+
+/**
+ * Who more can send requests after a change of whom it serves, said
+ * before it happens.
+ * @param {import("./api-types").Whom} before
+ * @param {import("./api-types").Whom} after
+ */
+export function widenWarning(before, after) {
+  if (after.allowAccounts.length) {
+    const more = after.allowAccounts.filter((a) => !before.allowAccounts.includes(a)).length;
+    return `${count(more, "more account", "more accounts")} can send requests, within the limits.`;
+  }
+  if (after.requireAccount) return "Any 6529 account that proves itself can send requests, within the limits.";
+  return "Any peer can send requests, within the limits. One that proves no account is known only by its peer ID, which costs nothing to change.";
+}
+
+/**
+ * The models picked after one check box changes: from the picks so far,
+ * or every model while none were picked one by one.
+ * @param {Set<string> | null | undefined} draft The picks so far; null for every model; undefined while untouched.
+ * @param {string[] | null} offer What is offered now; null for every model.
+ * @param {string[]} models The models served here.
+ * @param {string} name The model whose box changed.
+ * @param {boolean} on Whether its box is checked now.
+ */
+export function toggleOffer(draft, offer, models, name, on) {
+  const set = new Set(draft instanceof Set ? draft : draft === null || offer === null ? models : offer);
+  if (on) set.add(name);
+  else set.delete(name);
+  return set;
+}
+
+/**
+ * Where a provider stays when the page removes it, said before it does.
+ * @param {import("./api-types").Source} source
+ */
+export function removeWords(source) {
+  const rest = "No new request goes to it; one under way finishes.";
+  if (source === "page") return `${rest} It goes from this computer's list.`;
+  if (source === "chain") return `${rest} The 6529 chain keeps it; this computer leaves it out.`;
+  return `${rest} The config keeps it; this computer leaves it out.`;
+}
+
+/**
+ * The models a change of what it offers adds, by name.
+ * @param {string[] | null} before Null offers every model served here.
+ * @param {string[] | null} after
+ * @param {string[]} models The models served here now.
+ */
+export function newlyOffered(before, after, models) {
+  const was = before === null ? models : before;
+  const will = after === null ? models : after;
+  return will.filter((m) => !was.includes(m));
 }

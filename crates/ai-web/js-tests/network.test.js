@@ -8,8 +8,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { count, holdBody, holdText, listedText, networkOffers, servingText, transportText } from "../static/format.js";
-import { modelLabel, onNetwork } from "../static/models.js";
+import {
+  RESTART, accountList, addWarning, count, holdBody, holdText, latencyWords, listedText, networkOffers, newlyOffered, offerWords,
+  providerBody, removeWords, servingText, sourceWords, toggleOffer, transportText, transportWarning, whomWords, widenWarning, widens,
+} from "../static/format.js";
+import { NETWORK_NOTE, modelLabel, onNetwork } from "../static/models.js";
 
 /**
  * @typedef {import("../static/api-types").ServingView} ServingView
@@ -42,7 +45,7 @@ const ONION = "/onion3/2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid:
  * @returns {ListedView}
  */
 function listed(l) {
-  return { contact: [ONION], peerId: null, account: null, state: "unreached", problem: null, fetched: null, models: [], offers: [], ...l };
+  return { key: ONION, source: "config", contact: [ONION], peerId: null, account: null, state: "unreached", problem: null, fetched: null, rttMs: null, models: [], offers: [], ...l };
 }
 
 test("a listed provider's row says whether it was reached, and what it offers or why not", () => {
@@ -100,7 +103,8 @@ test("the serving row says what this computer offers, or why it waits", () => {
   const waiting = servingText(serving({ state: "waiting", detail: "no signed authorization lists this computer's serving key" }));
   assert.equal(waiting.tone, "wait");
   assert.equal(waiting.words, "No signed authorization lists this computer's serving key.");
-  assert.equal(servingText(serving({})).words, "To offer a model, list it under offer in [network]. To offer VMs, hosting, IPFS storage or internet access, list them under offers.");
+  assert.equal(servingText(serving({})).words, "To offer models to others, choose Use them, and serve to others above.");
+  assert.match(servingText(serving({}), false).words, /^To offer a model, list it under offer in \[network\]/, "where the config decides");
   const sessions = servingText(serving({ state: "on", offers: ["vm", "ipfs"], account: "0x2222222222222222222222222222222222222222" }));
   assert.equal(sessions.words, "Offers VMs and IPFS storage for 0x2222222222...2222.");
   const both = servingText(serving({ state: "on", models: ["qwen3-4b"], offers: ["internet-access"] }));
@@ -113,8 +117,8 @@ test("network models are marked in the chat's list", () => {
   assert.ok(onNetwork({ id: "qwen@1a2b3c4d", owned_by: "network" }));
   assert.ok(onNetwork({ id: "qwen@1a2b3c4d", x6529: { tier: "network" } }));
   assert.ok(!onNetwork({ id: "qwen", owned_by: "local" }));
-  assert.equal(modelLabel({ id: "qwen@1a2b3c4d", kind: "chat", vision: false, network: true, upstream: "" }), "qwen (network)");
-  assert.equal(modelLabel({ id: "qwen3.8-27b", kind: "chat", vision: true, network: true, upstream: "" }), "qwen3.8-27b (reads images, network)");
+  assert.equal(modelLabel({ id: "qwen@1a2b3c4d", kind: "chat", vision: false, network: true, upstream: "" }), "qwen (on another computer)");
+  assert.equal(modelLabel({ id: "qwen3.8-27b", kind: "chat", vision: true, network: true, upstream: "" }), "qwen3.8-27b (reads images, on another computer)");
   assert.equal(modelLabel({ id: "llama", kind: "chat", vision: false, network: false, upstream: "" }), "llama");
 });
 
@@ -139,4 +143,97 @@ test("a proof of holding says what it found", () => {
   assert.deepEqual(holdBody(" 12D3KooW ", " bafy "), { provider: "12D3KooW", cid: "bafy" });
   assert.throws(() => holdBody("", "bafy"), /Choose a provider/);
   assert.throws(() => holdBody("p", "baf y"), /no spaces/);
+});
+
+test("a provider on the list says where it came from and its round trip", () => {
+  assert.equal(sourceWords("config"), "From providers in the config's [network].");
+  assert.equal(sourceWords("page"), "Added on this page.");
+  assert.equal(sourceWords("chain"), "From the 6529 chain's provider records.");
+  assert.equal(latencyWords(118), "Round trip 118 ms.");
+  assert.equal(latencyWords(null), "");
+  assert.equal(latencyWords(undefined), "");
+});
+
+test("the add form gives the provider's contact and account, or says what to fix", () => {
+  assert.deepEqual(providerBody(` ${ONION} `, ""), { contact: [ONION] });
+  assert.deepEqual(
+    providerBody("/ip4/203.0.113.7/tcp/4529, /ip4/203.0.113.7/udp/4529/quic-v1", "0x00000000000000000000000000000000000000AA"),
+    { contact: ["/ip4/203.0.113.7/tcp/4529", "/ip4/203.0.113.7/udp/4529/quic-v1"], account: "0x00000000000000000000000000000000000000AA" },
+  );
+  assert.throws(() => providerBody("  ", ""), /contact address/);
+  assert.throws(() => providerBody("/a /b /c /d", ""), /at most 3/);
+  assert.throws(() => providerBody("203.0.113.7:4529", ""), /isn't a multiaddr/);
+  assert.throws(() => providerBody(ONION, "0x12"), /wallet address/);
+  const a = "0x00000000000000000000000000000000000000Aa";
+  assert.deepEqual(accountList(`${a}
+${a.toLowerCase()}, `), [a.toLowerCase()], "each once, in lowercase");
+  assert.throws(() => accountList("0xnope"), /isn't a wallet address/);
+  const many = Array.from({ length: 65 }, (_, i) => `0x${i.toString(16).padStart(40, "0")}`).join(" ");
+  assert.throws(() => accountList(many), /at most 64/);
+});
+
+test("what it offers and whom it serves are said in a sentence", () => {
+  assert.equal(offerWords(null, ["qwen3-4b", "gemma"]), "Every model served here: qwen3-4b and gemma.");
+  assert.equal(offerWords(null, []), "Every model served here, once one runs.");
+  assert.equal(offerWords([], ["qwen3-4b"]), "No model, only the offers beside inference.");
+  assert.equal(offerWords(["qwen3-4b"], ["qwen3-4b", "gemma"]), "qwen3-4b.");
+  assert.equal(whomWords({ requireAccount: false, allowAccounts: [] }), "Anyone on the network, within the limits.");
+  assert.equal(whomWords({ requireAccount: true, allowAccounts: [] }), "Only requesters that prove their 6529 account.");
+  const one = "0x1111111111111111111111111111111111111111";
+  assert.equal(whomWords({ requireAccount: true, allowAccounts: [one] }), "Only 1 account: 0x1111111111...1111.");
+});
+
+test("a change that shows this computer to more of the network is said before it happens", () => {
+  // The transport: only leaving Tor shows the IP address.
+  assert.equal(transportWarning("tor", "tor"), null);
+  assert.equal(transportWarning("direct", "tor"), null);
+  assert.equal(transportWarning("both", "direct"), null);
+  assert.equal(transportWarning("direct", "both"), null);
+  assert.match(transportWarning("tor", "direct") || "", /sees its IP address/);
+  assert.match(transportWarning("tor", "both") || "", /beside its onion address/);
+  // A provider added: what it sees and reads.
+  assert.match(addWarning("tor", false, [ONION]), /^Requests to it go through Tor.*reads every prompt/);
+  assert.match(addWarning("tor", true, ["/ip4/203.0.113.7/tcp/4529"]), /dials it directly and it sees this computer's IP address/);
+  assert.match(addWarning("direct", false, ["/ip4/203.0.113.7/tcp/4529"]), /^It sees this computer's IP address/);
+  // Whom it serves: anyone > accounts that prove themselves > a list.
+  const anyone = { requireAccount: false, allowAccounts: [] };
+  const proving = { requireAccount: true, allowAccounts: [] };
+  const a = "0x1111111111111111111111111111111111111111";
+  const b = "0x2222222222222222222222222222222222222222";
+  const listed = { requireAccount: true, allowAccounts: [a] };
+  assert.ok(widens(proving, anyone) && widens(listed, proving) && widens(listed, anyone));
+  assert.ok(!widens(anyone, proving) && !widens(proving, listed) && !widens(anyone, anyone));
+  assert.ok(widens(listed, { requireAccount: true, allowAccounts: [a, b] }), "another account");
+  assert.ok(!widens({ requireAccount: true, allowAccounts: [a, b] }, listed), "one account fewer");
+  assert.match(widenWarning(proving, anyone), /^Any peer can send requests.*peer ID/);
+  assert.match(widenWarning(listed, proving), /^Any 6529 account that proves itself/);
+  assert.equal(widenWarning(listed, { requireAccount: true, allowAccounts: [a, b] }), "1 more account can send requests, within the limits.");
+  // The models it offers: the ones a change adds.
+  assert.deepEqual(newlyOffered(["a"], null, ["a", "b"]), ["b"]);
+  assert.deepEqual(newlyOffered(null, ["a"], ["a", "b"]), []);
+  assert.deepEqual(newlyOffered([], ["a", "b"], ["a", "b"]), ["a", "b"]);
+  assert.match(RESTART, /requests under way end/);
+});
+
+test("unchecking two models in a row keeps both changes", () => {
+  const models = ["a", "b", "c"];
+  let picks = toggleOffer(undefined, null, models, "a", false);
+  picks = toggleOffer(picks, null, models, "b", false);
+  assert.deepEqual([...picks], ["c"]);
+  picks = toggleOffer(picks, null, models, "a", true);
+  assert.deepEqual([...picks].sort(), ["a", "c"]);
+  // From what is offered now, while nothing was touched.
+  assert.deepEqual([...toggleOffer(undefined, ["b"], models, "c", true)].sort(), ["b", "c"]);
+  assert.deepEqual(newlyOffered(["b"], [...toggleOffer(undefined, ["b"], models, "c", true)], models), ["c"]);
+});
+
+test("the question before a removal says where the provider stays", () => {
+  assert.match(removeWords("page"), /finishes\. It goes from this computer's list\.$/);
+  assert.match(removeWords("config"), /The config keeps it/);
+  assert.match(removeWords("chain"), /The 6529 chain keeps it/);
+});
+
+test("Chat marks a model another computer serves, and says what its provider reads", () => {
+  assert.equal(modelLabel({ id: "qwen@1a2b3c4d", kind: "chat", vision: true, network: true, upstream: "" }), "qwen (reads images, on another computer)");
+  assert.match(NETWORK_NOTE, /reads every prompt you send it/);
 });
