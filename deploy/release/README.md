@@ -1971,6 +1971,34 @@ entry, and kept the data folder, as it does on purpose. Its `/LOG` said
 "Uninstallation process succeeded" each time, while PowerShell's
 `Start-Process -Wait` reported exit code -1 for `unins000.exe`.
 
+### A Mac session's sleep, 5 December 2026
+
+On the EC2 Mac (Apple M1, macOS 15.8.3), `0.1.0-rc.9.1`'s disk image,
+SHA-256 `ed3a8775...51b85f`, copied to Applications and opened as its
+user, with the screen unlocked. Gatekeeper accepted the app as
+"Notarized Developer ID", and its VM runner carries
+`com.apple.security.virtualization`. The service fetched the arm64
+guest, 0.1 GB, and checked it in 3.3 seconds.
+[test-macos-sleep.sh](test-macos-sleep.sh) passed all 12 checks:
+- a session with one core, 512 MiB and a sleep policy started in 4.9
+  seconds, and its process counted in memory;
+- it slept in 0.46 seconds through the API, the save taking 381 ms, into
+  a state file of 15.5 MB;
+- after `launchctl kickstart -k` restarted the service, it still slept,
+  and it woke in 10.2 seconds;
+- the same process, pid 112, counted on from 30, its count at the sleep,
+  and the guest's clock was 29 ms from the Mac's;
+- a second wake of generation 1 got `woken`;
+- it slept again as generation 2 in 0.41 seconds, and woke in 0.30;
+- a session started without a sleep policy got `not_supported` for a
+  sleep.
+
+The system log showed the framework's key made each time, and no
+`errKCInteractionNotAllowed`. `0.1.0-rc.7`'s test had failed because
+macOS logged the user in at boot and locked the screen at once, as
+`autoLoginUserScreenLocked` in `/Library/Preferences/com.apple.loginwindow`
+asked. The test turned that off for its run and on again after it.
+
 ### The network over Tor between installed packages
 
 This test, on the 15 November release candidates, linked a provider
@@ -2086,11 +2114,12 @@ build above:
   the LaunchAgent started the service at that login.
 - No package has run on a GPU on Windows, on a Mac older than macOS 15.8,
   or on a Linux other than Ubuntu.
-- No Mac session has slept. The release test of `0.1.0-rc.7` tried a
-  sleep from the unsigned app and from the signed, notarized disk image
-  on the EC2 Mac. Its user's screen was locked, and Apple's framework
-  refused the key it saves a VM with (`errKCInteractionNotAllowed`). A
-  sleep with the person at an unlocked screen hasn't been tried.
+- A Mac session's sleep at a locked screen. The release test of
+  `0.1.0-rc.7` tried one, and Apple's framework refused the key it saves
+  a VM with (`errKCInteractionNotAllowed`). At an unlocked screen a
+  session slept and woke ("A Mac session's sleep, 5 December 2026",
+  below), and the refusal at a locked screen that came after it hasn't
+  run on a Mac.
 - The release tests of `0.1.0-rc.7`, `0.1.0-rc.9` and `0.1.0-rc.9.1`
   ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
   there with the release's package, and on a `c7i.metal-24xl` with

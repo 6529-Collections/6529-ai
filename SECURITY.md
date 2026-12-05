@@ -1194,6 +1194,12 @@ MCP is off until the person turns it on in Settings
   Anyone who reads the service's sessions folder, or the sandbox helper's,
   root included, reads it. It stays until the session wakes and sleeps
   again, or ends.
+- **A Mac's saved VM opens only for its user.**
+  Apple's framework encrypts a VM's saved state with a key it keeps for
+  the signed-in user, and Apple says no other Mac or user can restore
+  it. The key is used only while that user's screen is unlocked, so the
+  service refuses a sleep or a wake at a locked screen. Anyone who can
+  run code as that user at an unlocked screen can restore it.
 - **One wake per sleep holds on this host alone.** The backend marks a
   generation woken in the session's folder before the guest runs, and
   refuses to wake it again. Anyone who can write that folder can clear

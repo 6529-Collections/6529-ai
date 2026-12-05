@@ -57,8 +57,7 @@ On Linux, Firecracker runs under its jailer where the host allows it: in
 a chroot, as a user of its own. Later sessions of an image start from a
 snapshot of a booted guest. A session can save checkpoints. It can also
 sleep with its memory and wake where it left off: on Linux, and on a Mac
-with macOS 14 or later while its screen is unlocked, which no test has
-run yet. Where the config allows it, a gVisor session can have a whole
+with macOS 14 or later while its screen is unlocked. Where the config allows it, a gVisor session can have a whole
 NVIDIA GPU, through gVisor's nvproxy.
 
 A session's one way out is the egress proxy. Getting out another way
