@@ -310,9 +310,10 @@ pub fn run(cfg: Config) -> ! {
     }
     let proxy = event_loop.create_proxy();
     let p = proxy.clone();
-    MenuEvent::set_event_handler(Some(move |e| {
+    // muda 0.22 takes the handler as an Arc.
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e| {
         let _ = p.send_event(UserEvent::Menu(e));
-    }));
+    })));
     let (poke, poked) = mpsc::channel();
     let cli = cfg.cli.clone();
     let p = proxy.clone();

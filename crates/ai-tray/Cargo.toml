@@ -22,14 +22,12 @@ path = "src/main.rs"
 serde_json.workspace = true
 
 # The icon, its menu and the event loop they need: Tauri's libraries
-# (Apache-2.0 OR MIT), at the versions the 6529 validator's app uses for
-# its own tray and menu bar icon. On Windows they make the notification
-# area icon (Shell_NotifyIcon) and its menu, on a Mac the NSStatusItem;
-# both keep the system calls behind safe functions, as the workspace's
-# rule against unsafe code needs. Linux has no icon, so no Linux build
-# links them. Cargo.lock still resolves tao's Linux branch, GTK3: it holds
-# proc-macro-crate 2.0.0 there, since 2.0.2 pins toml_datetime 0.6.3, which
-# would take Arti's figment back from toml 0.8.23 to 0.8.2 in every build.
+# (Apache-2.0 OR MIT). On Windows they make the notification area icon
+# (Shell_NotifyIcon) and its menu, on a Mac the NSStatusItem; both keep
+# the system calls behind safe functions, as the workspace's rule against
+# unsafe code needs. Linux has no icon, so no Linux build links them.
+# Cargo.lock still resolves their Linux branch: gtk 0.19 with glib 0.22,
+# past the glib 0.18 advisory RUSTSEC-2024-0429 (GHSA-wrw7-89jp-8q8g).
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tao = { version = "=0.37.2", default-features = false }
-tray-icon = { version = "=0.26.1", default-features = false }
+tao = { version = "=0.38.0", default-features = false }
+tray-icon = { version = "=0.28.0", default-features = false }
