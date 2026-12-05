@@ -505,9 +505,19 @@ mod tests {
         assert_eq!(files_root(&[a]), root(1, &leaf(&a)));
         assert_eq!(files_root(&[a, b, c]), root(3, &node(&node(&leaf(&a), &leaf(&b)), &leaf(&c))));
         assert_eq!(files_root(&[]), root(0, &[0; 32]));
+        // The values part A's page gives for its definition.
         assert_eq!(
             ai_keys::hex32(&files_root(&[a])),
             "0x9070e0420dfa32379305358d28e60b940ce2df900270cf477194268914700a7b"
+        );
+        assert_eq!(
+            ai_keys::hex32(&files_root(&[a, b])),
+            "0x6b6777f3bc1f09b758944c9f75af2a5dadc7d66d7d45839830cd6dc0c59f1a0f"
+        );
+        assert_eq!(
+            ai_keys::hex32(&files_root(&[a, a])),
+            "0x1b3536cad5d06de2272f92088b7c071d557435807e8c9dcfbcbf9c14cb088cb0",
+            "a file listed twice gives two leaves"
         );
     }
 
