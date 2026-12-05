@@ -24,7 +24,7 @@
 # OUT is the Linux guest: what deploy/guest/build.sh makes, or the files of
 # the archive pins/guest.tsv names. The image's ai6529-init goes into each
 # ext4 image the test makes. It keeps its data in a folder of its own under
-# /tmp, and deletes it at the end.
+# /tmp, and deletes it at the end unless a check failed or KEEP=1.
 set -uo pipefail
 BIN="${BIN:?set BIN to the 6529-ai to test}"
 RUNSC="${RUNSC:?set RUNSC}"
@@ -179,5 +179,6 @@ if [ "$HELPER" = 1 ]; then
   rm -rf "$STATE"/images/oci-* "$STATE"/images/.oci-*
 fi
 printf '%d passed, %d failed\n' "$pass" "$fail"
-[ "$fail" = 0 ] && rm -rf "$WORK"
+[ "$fail" = 0 ] && [ "${KEEP:-0}" != 1 ] && rm -rf "$WORK"
+[ -d "$WORK" ] && echo "the data folder stays: $WORK"
 [ "$fail" = 0 ]
