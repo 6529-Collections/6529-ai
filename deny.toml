@@ -40,9 +40,11 @@ ignore = [
     # timing attack needs an attacker to time RSA private-key operations.
     # The Tor client and onion service in ai-net hold no RSA private key:
     # relays' RSA keys are only checked, and onion service keys are
-    # Ed25519. No fixed release exists. The validator ignores it for the
-    # same crates.
-    { id = "RUSTSEC-2023-0071", reason = "no RSA private-key operation in ai-net's Tor client; no fixed rsa release" },
+    # Ed25519. rsa 0.10.0 fixes it, but Arti 0.49, its latest release,
+    # still takes rsa 0.9 in tor-llcrypto and tor-key-forge. Arti's main
+    # branch moved both to rsa 0.10 on 1 December 2026: drop this once a
+    # release carries that. The validator ignores it for the same crates.
+    { id = "RUSTSEC-2023-0071", reason = "no RSA private-key operation in ai-net's Tor client; no Arti release takes the fixed rsa 0.10 yet" },
     # libsqlite3-sys 0.38.2 bundles SQLite 3.53.2, which can return stale
     # memory when it opens a database beside a crafted -wal file. Arti's
     # tor-dirmgr 0.47 takes rusqlite below 0.41 only, and two versions of
@@ -57,19 +59,6 @@ ignore = [
     # humantime-serde; ai-net builds that config in code. Drop it once an
     # Arti release moves off humantime.
     { id = "RUSTSEC-2026-0542", reason = "unmaintained, no known flaw; Arti 0.47's config reads durations with it" },
-    # ai-tray takes tao 0.37 and tray-icon 0.26 on Windows and macOS only,
-    # for the tray and menu bar icon. tao's Linux branch brings GTK3 and
-    # glib 0.18, which no 6529 AI build compiles or links (`cargo tree -i
-    # glib --target x86_64-unknown-linux-gnu` prints nothing), and this
-    # check reads every target's edges of a crate in the graph, so two
-    # advisories on that branch show up. The 6529 validator ignores them for
-    # the same crates.
-    # glib 0.18.5: VariantStrIter is unsound; the fix is in glib 0.20, which
-    # tao's GTK3 branch doesn't use.
-    { id = "RUSTSEC-2024-0429", reason = "glib only in tao's Linux GTK3 branch, which no build links: ai-tray takes tao on Windows and macOS alone" },
-    # proc-macro-error 1.0.4 (unmaintained), a build-time macro crate under
-    # glib-macros and gtk3-macros, the same branch.
-    { id = "RUSTSEC-2024-0370", reason = "build-time macro under glib-macros and gtk3-macros, in tao's Linux GTK3 branch, which no build links" },
     # curve25519-dalek 4.1.3 (ed25519-dalek 2, under Arti's tor-llcrypto)
     # and 5.0.0 (ed25519-dalek 3 and x25519-dalek 3, under libp2p-noise):
     # the AVX-512 backend can get a scalar multiplication wrong. 4.1.3
