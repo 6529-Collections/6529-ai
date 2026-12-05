@@ -4,7 +4,7 @@ A provider of 6529 AI is the holder of a 6529 account. Each computer that
 serves has its own serving key, and your account's wallet names the keys
 that serve for it by signing one message, the **authorization**.
 
-In `0.1.0-rc.9`, the ninth release candidate, the page leaves the
+In `0.1.0-rc.9.1`, a fix of the ninth release candidate, the page leaves the
 network out: its configs set `show_in_page = false` under `[network]`,
 and everything runs on your own computer. Linking an account needs a
 config that sets it to `true`.

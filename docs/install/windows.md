@@ -8,16 +8,16 @@ Program Files and starts it in the background whenever the computer
 starts, with an icon in the taskbar's notification area that stops and
 starts it.
 
-These steps install `0.1.0-rc.9`, the ninth release candidate, a test
-release. Its signed installer ran on a fresh Windows Server 2025 on an
-AWS computer with no GPU. It installed silently with sessions on and
-asked for the restart Windows Hypervisor Platform needs. It picked the
-CPU engines, fetched and served a model from the registry, answered a
-chat, ran the tray icon, a session in a Linux VM through OpenVMM, tools
-in Chat and MCP, and uninstalled. It refused an install folder that a
-standard user owned. Over `0.1.0-rc.8` from 6529.io, Update now
-installed `0.1.0-rc.9` by itself and kept the models and settings, and
-the page signed in once more.
+These steps install `0.1.0-rc.9.1`, a fix of the ninth release
+candidate, a test release. Its signed installer ran on a fresh Windows
+Server 2025 on an AWS computer with no GPU. It installed silently with
+sessions on and asked for the restart Windows Hypervisor Platform needs.
+It picked the CPU engines, fetched and served a model from the registry,
+and answered a chat. It ran the tray icon and tools in Chat, and a
+session in a Linux VM through OpenVMM that made and restored a
+checkpoint, then uninstalled. Over `0.1.0-rc.9` from 6529.io, Update now installed
+`0.1.0-rc.9.1` by itself, and kept the models, the settings and the
+page's sign-in.
 
 ## What you need
 
@@ -51,11 +51,11 @@ the page signed in once more.
 
 ## Download and check the installer
 
-Download `6529-ai-0.1.0-rc.9-windows-x64-setup.exe` and `SHA256SUMS` from the
+Download `6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe` and `SHA256SUMS` from the
 same release. In PowerShell, in the folder you saved them to:
 
 ```powershell
-Get-FileHash .\6529-ai-0.1.0-rc.9-windows-x64-setup.exe
+Get-FileHash .\6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe
 Select-String windows-x64-setup SHA256SUMS
 ```
 
@@ -116,14 +116,14 @@ chat with a model on this computer. In short:
   a model and **Serve here**. The first model you serve turns inference
   on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
   then its engine starts.
-- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9` that
+- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9.1` that
   is all: the page leaves the 6529 AI network out, and everything runs
   on this computer. With `show_in_page = true` under `[network]`, the
   page shows the network, and models other computers offer join the
   list once you turn it on, as [use-the-network.md](use-the-network.md)
   says. A network model's name ends in "(network)".
 - **Offer to others.** 6529 AI offers nothing to others until you turn
-  an offer on in the page, and in `0.1.0-rc.9` nothing goes on the
+  an offer on in the page, and in `0.1.0-rc.9.1` nothing goes on the
   network. [link-account.md](link-account.md) links this
   computer to your 6529 account, which serving on the network needs.
 - **Sessions.** In `0.1.0-rc.4` the page's Sessions and Internet access
@@ -404,7 +404,7 @@ served, the updater goes back to the release before.
   through Tor, and this computer's file of each newer release. Nothing that
   names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9.1` by hand once,
 as above, over it; it updates itself from then on.
 [updates.md](../updates.md) says how each part works and what it holds
 against.
@@ -424,7 +424,7 @@ the page says so.
 From an administrator's PowerShell:
 
 ```powershell
-.\6529-ai-0.1.0-rc.9-windows-x64-setup.exe /VERYSILENT /PLACEMENT=validator /ENGINES=cpu
+.\6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe /VERYSILENT /PLACEMENT=validator /ENGINES=cpu
 ```
 
 `/PLACEMENT` is `alone` or `validator`, and `/ENGINES` is `auto`,
@@ -441,7 +441,7 @@ doesn't open after a silent install.
 
 ## Uninstall
 
-In Settings, Apps, choose **6529 AI** `0.1.0-rc.9` and **Uninstall**. The
+In Settings, Apps, choose **6529 AI** `0.1.0-rc.9.1` and **Uninstall**. The
 uninstaller stops the service and the tray icon, removes the tasks, the programs, the
 updater's folders and the Start menu entry, then asks whether to delete the data folder too.
 For a standard account's install in `C:\Program Files\6529 AI`, that is

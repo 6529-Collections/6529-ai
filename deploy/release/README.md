@@ -4,32 +4,32 @@ The scripts in this folder build the packages a community member
 installs 6529 AI from, without a compiler. macOS gets a `.dmg` holding
 an app, Windows an installer `.exe`, and Linux a `.tar.gz` and a `.deb`.
 They build the service and the command line from this repository, at
-the version in `Cargo.toml`, `0.1.0-rc.9`. They build the engines from
+the version in `Cargo.toml`, `0.1.0-rc.9.1`. They build the engines from
 the commits in [pins/engines.tsv](../../pins/engines.tsv), then write a
 checksum file and a manifest of every package. A maintainer runs them for
 each release.
 
-Nine release candidates, `0.1.0-rc.1` to `0.1.0-rc.9`, are published
-as test releases at 6529.io/ai (Release checklist, below). 6529 signs
+Ten release candidates, `0.1.0-rc.1` to `0.1.0-rc.9` and
+`0.1.0-rc.9.1`, are published as test releases at 6529.io/ai (Release checklist, below). 6529 signs
 the Windows installer and the macOS disk image with its own identities,
 which this repository never holds (Signing, below). A build of yours is
 unsigned unless you sign it with identities of your own.
 
 ## The packages
 
-| Package | System | Engines run on | Size of `0.1.0-rc.9` |
+| Package | System | Engines run on | Size of `0.1.0-rc.9.1` |
 | --- | --- | --- | --- |
-| `6529-ai-0.1.0-rc.9-macos-arm64.dmg` | macOS 13.3 or later, Apple silicon | The GPU, through Metal | 101 MB |
-| `6529-ai-0.1.0-rc.9-windows-x64-setup.exe` | Windows 10 1809, Windows Server 2019 or later, x64 | The GPU through Vulkan, or the CPU, chosen at install | 100 MB |
-| `6529-ai-0.1.0-rc.9-linux-x86_64-cpu.tar.gz`, `6529-ai_0.1.0-rc.9_amd64.deb` | Linux on x86_64 with glibc 2.34 or later and systemd | The CPU | 143 MB, 111 MB |
-| `6529-ai-0.1.0-rc.9-linux-x86_64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.9_amd64.deb` | The same, with an NVIDIA GPU and its driver 575 or later | The GPU, through CUDA 12.9 | 1.26 GB, 1.05 GB |
-| `6529-ai-0.1.0-rc.9-linux-arm64-cpu.tar.gz`, `6529-ai_0.1.0-rc.9_arm64.deb` | Linux on 64-bit ARM with glibc 2.34 or later and systemd | The CPU | 122 MB, 91 MB |
-| `6529-ai-0.1.0-rc.9-linux-arm64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.9_arm64.deb` | The same, with an NVIDIA GPU and its driver 575 or later, such as NVIDIA's DGX Spark | The GPU, through CUDA 12.9 | 1.23 GB, 1.03 GB |
+| `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg` | macOS 13.3 or later, Apple silicon | The GPU, through Metal | 101 MB |
+| `6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe` | Windows 10 1809, Windows Server 2019 or later, x64 | The GPU through Vulkan, or the CPU, chosen at install | 100 MB |
+| `6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu.tar.gz`, `6529-ai_0.1.0-rc.9.1_amd64.deb` | Linux on x86_64 with glibc 2.34 or later and systemd | The CPU | 143 MB, 111 MB |
+| `6529-ai-0.1.0-rc.9.1-linux-x86_64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.9.1_amd64.deb` | The same, with an NVIDIA GPU and its driver 575 or later | The GPU, through CUDA 12.9 | 1.26 GB, 1.05 GB |
+| `6529-ai-0.1.0-rc.9.1-linux-arm64-cpu.tar.gz`, `6529-ai_0.1.0-rc.9.1_arm64.deb` | Linux on 64-bit ARM with glibc 2.34 or later and systemd | The CPU | 122 MB, 91 MB |
+| `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb` | The same, with an NVIDIA GPU and its driver 575 or later, such as NVIDIA's DGX Spark | The GPU, through CUDA 12.9 | 1.23 GB, 1.03 GB |
 
 Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take
 0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. A file name carries the
 version as `Cargo.toml` gives it. Inside a `.deb` the version is
-`0.1.0~rc.9`: Debian sorts a version with `~` before the same version
+`0.1.0~rc.9.1`: Debian sorts a version with `~` before the same version
 without it, so 0.1.0 installs over the release candidate as an upgrade.
 
 Every package holds `6529-ai`, `6529-ai-cli`, `llama-server`,
@@ -836,13 +836,14 @@ app, a copy on a disk image, and `uninstall.sh`, as
 
 ## The packages' tests
 
-The ten packages of `0.1.0-rc.9`, as those of each release candidate
+The ten packages of `0.1.0-rc.9.1`, as those of each release candidate
 before it, came from one commit and a clean tree, so `release.py
 manifest` wrote `manifest.json` and `SHA256SUMS` with no
 `--allow-dirty` or `--allow-mixed`. No package of `0.1.0-rc.3` to
-`0.1.0-rc.9` is a test-feed build. For `0.1.0-rc.9` and `0.1.0-rc.8` a
-`c8i.24xlarge` built both x86_64 targets, a `c8g.16xlarge` both arm64
-targets, and the `mac2.metal` of `0.1.0-rc.3` the disk image. For
+`0.1.0-rc.9.1` is a test-feed build. For `0.1.0-rc.9.1`, `0.1.0-rc.9` and
+`0.1.0-rc.8` a `c8i.24xlarge` built both x86_64 targets, a
+`c8g.16xlarge` both arm64 targets, and the `mac2.metal` of `0.1.0-rc.3`
+the disk image. For
 `0.1.0-rc.7` a `c8i.24xlarge` built the x86_64 targets and a
 `c8g.8xlarge` the arm64 ones.
 For `0.1.0-rc.6` a `c8i.24xlarge` built the x86_64 targets and a
@@ -857,12 +858,99 @@ with macOS 15.8.3. The Windows installer was built on Windows Server
 2025. Each machine had the tools under Build machines.
 
 The records below name the commits each package came from.
-`0.1.0-rc.9`'s commit, `34e98ce`, and `0.1.0-rc.8`'s, `9cb9ea0`, are in
-this repository's history. The
-release candidates up to `0.1.0-rc.7` came from commits before this
+`0.1.0-rc.9.1`'s, `ca91cbb`, is the head of #12, which GitHub keeps;
+main's squash merge of it, `5e987f4`, has the same tree. The release
+candidates up to `0.1.0-rc.9` came from commits before this
 repository's first public commit, so those commits are not in its
 history. Each release's `build-info.json` and `manifest.json` name the
 commit too, and the published files carry them.
+
+### Where `0.1.0-rc.9.1` ran
+
+Each package went onto a computer with no 6529 AI on it. The Windows
+installer and the Mac disk image ran signed. `qwen3-0.6b` from the
+registry answered a chat request 10 to 21 seconds after `registry
+serve`, its download included; on the T4G it took 93 and 95 seconds.
+
+| Package | Computer | What ran |
+| --- | --- | --- |
+| `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg` | EC2 `mac2.metal` (an M1 with 16 GB), macOS 15.8.3, the disk image given the quarantine mark Safari gives a download | `test-macos-app.sh`, a session in a Linux VM with this release's guest, its checkpoint and restore, the checkpoint with pax headers restored in a VM, and the updater's disk image check |
+| `6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe` | EC2 `c8i.xlarge` with nested virtualization, a fresh Windows Server 2025 with no GPU | A silent install with `/SESSIONS=1`, `test-install.ps1`, the tray icon, VM sessions with this release's guest from the gateway and through Kubo, tools in Chat, a checkpoint, and the checkpoint with pax headers |
+| `6529-ai_0.1.0-rc.9.1_amd64.deb` | EC2 `c8i.2xlarge` with Ubuntu 24.04 | `test-install.sh`, a session in gVisor through the sandbox helper with its checkpoint and restore, the checkpoint with pax headers, and the purge with a chat's folder left |
+| `6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu.tar.gz` | EC2 `c8i.xlarge` with Ubuntu 22.04; its `6529-ai` also on a `c8i.2xlarge` with nested virtualization and Ubuntu 24.04 | `test-install.sh`, beside a validator; `deploy/aws/sleep-test.sh` with Firecracker, its jailer and this release's guest |
+| `6529-ai-cuda_0.1.0-rc.9.1_amd64.deb`, `6529-ai-0.1.0-rc.9.1-linux-x86_64-cuda.tar.gz` | EC2 `g6.xlarge` with an NVIDIA L4, Ubuntu 24.04 and 22.04 with NVIDIA's driver | `test-install.sh`, the `.tar.gz` beside a validator; 29 of 29 layers on the GPU |
+| `6529-ai_0.1.0-rc.9.1_arm64.deb`, `6529-ai-0.1.0-rc.9.1-linux-arm64-cpu.tar.gz` | EC2 `c7g.xlarge` with Ubuntu 24.04 and 22.04 | `test-install.sh`, the `.tar.gz` beside a validator, and with the `.deb` a session in gVisor with its checkpoint and restore, and the checkpoint with pax headers |
+| `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb`, `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz` | EC2 `g5g.xlarge` with an NVIDIA T4G, Ubuntu 24.04 and 22.04 with NVIDIA's driver | `test-install.sh`, the `.tar.gz` beside a validator; 29 of 29 layers on the GPU |
+
+Every package's test kept a page's sign-in across a restart and
+uninstalled. The installer, its uninstaller and every program the test
+looked at, the tray icon and `openvmm.exe` among them, carried a valid
+signature by "6529 Collection LLC" with a timestamp. Setup with
+`/SESSIONS=1` ended with 3010 after 70 seconds, and after the restart
+VMs ran 7 seconds after Download and turn on. On the Mac, Gatekeeper
+accepted the disk image and the app copied from it as "Notarized
+Developer ID", and both carry a stapled ticket. Of the seven programs
+only `bin/6529-ai-vm` had an entitlement,
+`com.apple.security.virtualization`. VMs ran 3 seconds after Download
+and turn on.
+
+**Checkpoints.** A session made a checkpoint on both `.deb`s in gVisor,
+and on the Mac and on Windows in a Linux VM. Its SHA-256, from
+`sha256sum`, `shasum -a 256` or `Get-FileHash`, was the one the service
+gave, and a new session restored it. On both `.deb`s a checkpoint of the
+restored workspace had the first one's SHA-256. A checkpoint with pax
+headers, one before a GNU long name, made by hand and put in the
+service's checkpoint folder, started a session from its SHA-256. The
+workspace held the tar's three files, each with its SHA-256, and no
+other; ext4's own `lost+found` is left out of the count. The first run
+on the amd64 `.deb` counted `lost+found` as a fourth file and failed
+that check; every later run counted without it.
+
+**The guest** these packages pin was built from `19e0b1d`, the commit
+that set the version, on x86_64 and arm64. Its kernels match the pins of
+`0.1.0-rc.9`'s; its images differ by `ai6529-init`. 6529's origin
+pinned the folder, the releases bucket holds a copy of its 429 files,
+each checked, and the default gateway served both archives with their
+SHA-256s. On the Mac and on Windows the page refused VMs before the
+guest was accepted, then downloaded it from 6529's gateway.
+
+**Firecracker.** The `6529-ai` of the x86_64 CPU `.tar.gz` ran
+`deploy/aws/sleep-test.sh` on a `c8i.2xlarge` with nested
+virtualization, Firecracker 1.18.0 and its jailer, and this release's
+guest. It passed its 15 checks on its own and 15 through the sandbox
+helper.
+
+**The update from `0.1.0-rc.9`**, on a fresh Ubuntu 24.04 with the amd64
+`.deb`, the Mac, and a fresh Windows Server 2025. Each installed
+`0.1.0-rc.9` from 6529.io, served `qwen3-0.6b`, chatted, made an app key
+for it and signed the page in. Its config's `[registry] index` was set
+to `0.1.0-rc.7`'s, as an install first made from `0.1.0-rc.7` has it,
+and `0.1.0-rc.9` read that index: 297 entries, with
+`foundation-sec-8b-reasoning-safetensors` on PyTorch. On Linux and the
+Mac it also made a checkpoint, and refused the checkpoint with pax
+headers: "members found describing a future member but no future member
+found". Its `[update] url` named a copy of the list signed for
+`0.1.0-rc.9.1`, sequence 1796434912, at an address only that config
+named, with `0.1.0-rc.9.1`'s files beside it. Each offered
+`0.1.0-rc.9.1`, and Update now downloaded it and the updater installed
+it. The result, `Updated to 0.1.0-rc.9.1.`, came 211 seconds after
+Update now on Linux, 182 on the Mac and 305 on Windows. On each:
+
+- the config, `served.json`, `update.json` and the keys were as before,
+  byte for byte, the app key made on `0.1.0-rc.9` chatted, and the
+  page's sign-in from `0.1.0-rc.9` still signed in;
+- the config still named `0.1.0-rc.7`'s index, and the service read its
+  own release's, with `foundation-sec-8b-reasoning-safetensors` on vLLM;
+- on Linux and the Mac, the checkpoint made on `0.1.0-rc.9` restored,
+  on the Mac in a VM with this release's guest. On Linux a checkpoint of
+  it had the same SHA-256. The checkpoint with pax headers restored as
+  exactly its three files.
+
+`dpkg --compare-versions` on Ubuntu 24.04 put `0.1.0~rc.9.1` after
+`0.1.0~rc.9` and before `0.1.0~rc.10`. The Mac has Xcode's command line
+tools, and `6529-ai-cli update check-disk-image` of this release accepted
+its disk image with them out of reach and the network denied. The
+updates from `0.1.0-rc.3` to `0.1.0-rc.8` weren't run.
 
 ### Where `0.1.0-rc.9` ran
 
@@ -2003,8 +2091,8 @@ build above:
   on the EC2 Mac. Its user's screen was locked, and Apple's framework
   refused the key it saves a VM with (`errKCInteractionNotAllowed`). A
   sleep with the person at an unlocked screen hasn't been tried.
-- The release tests of `0.1.0-rc.7` and `0.1.0-rc.9` ran Firecracker
-  only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
+- The release tests of `0.1.0-rc.7`, `0.1.0-rc.9` and `0.1.0-rc.9.1`
+  ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
   there with the release's package, and on a `c7i.metal-24xl` with
   packages of an earlier commit of its code, where the warm pool's test
   ran a guest with no network device. The service's own Firecracker
@@ -2020,3 +2108,8 @@ build above:
   runs every night.
 - The approval card's change in `0.1.0-rc.9`, which shows a tool call's
   full arguments, ran in the page's JavaScript tests only.
+- The release tests of `0.1.0-rc.9.1` ran no network between installed
+  packages, no GPU session, no vLLM and no MCP through the official
+  SDKs. Of their code only the network's libraries changed, libp2p
+  0.57.1 and safelog 0.10.2, and the network's own tests ran on them in
+  CI on Ubuntu, Windows and macOS.

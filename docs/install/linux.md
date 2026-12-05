@@ -7,16 +7,16 @@ the computer reach them through an OpenAI-compatible API on 127.0.0.1.
 The packages install 6529 AI as a systemd service that starts with the
 computer.
 
-These steps install `0.1.0-rc.9`, the ninth release candidate, a test
-release. On AWS each of its eight packages installed on a fresh Ubuntu
-22.04 or 24.04, served a model, kept a page's sign-in across a restart
-and uninstalled. The CPU `.deb` and `.tar.gz` ran on x86_64 and on
-64-bit ARM, the x86_64 CUDA packages on an NVIDIA L4 and those for ARM
-on an NVIDIA T4G. On both processors the `.deb` ran a session in gVisor
-through the sandbox helper that slept and woke, and on x86_64 tools in
-Chat, MCP and PyTorch models. Over `0.1.0-rc.8` from 6529.io, the amd64
-`.deb` installed `0.1.0-rc.9` by itself with Update now and kept the
-models and settings, and the page signed in once more.
+These steps install `0.1.0-rc.9.1`, a fix of the ninth release
+candidate, a test release. On AWS each of its eight packages installed
+on a fresh Ubuntu 22.04 or 24.04, served a model, kept a page's sign-in
+across a restart and uninstalled. The CPU `.deb` and `.tar.gz` ran on
+x86_64 and on 64-bit ARM, the x86_64 CUDA packages on an NVIDIA L4 and
+those for ARM on an NVIDIA T4G. On both processors the `.deb` ran a
+session in gVisor through the sandbox helper, which made a checkpoint
+and restored it. Over `0.1.0-rc.9` from 6529.io, the amd64 `.deb`
+installed `0.1.0-rc.9.1` by itself with Update now, and kept the models,
+the settings and the page's sign-in.
 Nobody has run a package on a distribution other than Ubuntu and
 Debian.
 
@@ -24,10 +24,10 @@ Debian.
 
 | Your computer | Package |
 | --- | --- |
-| x86_64, with an NVIDIA GPU and its driver | `6529-ai-cuda_0.1.0-rc.9_amd64.deb`, or `6529-ai-0.1.0-rc.9-linux-x86_64-cuda.tar.gz` |
-| x86_64, no NVIDIA GPU | `6529-ai_0.1.0-rc.9_amd64.deb`, or `6529-ai-0.1.0-rc.9-linux-x86_64-cpu.tar.gz` |
-| 64-bit ARM, with an NVIDIA GPU and its driver, such as an NVIDIA DGX Spark | `6529-ai-cuda_0.1.0-rc.9_arm64.deb`, or `6529-ai-0.1.0-rc.9-linux-arm64-cuda.tar.gz` |
-| 64-bit ARM, no NVIDIA GPU | `6529-ai_0.1.0-rc.9_arm64.deb`, or `6529-ai-0.1.0-rc.9-linux-arm64-cpu.tar.gz` |
+| x86_64, with an NVIDIA GPU and its driver | `6529-ai-cuda_0.1.0-rc.9.1_amd64.deb`, or `6529-ai-0.1.0-rc.9.1-linux-x86_64-cuda.tar.gz` |
+| x86_64, no NVIDIA GPU | `6529-ai_0.1.0-rc.9.1_amd64.deb`, or `6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu.tar.gz` |
+| 64-bit ARM, with an NVIDIA GPU and its driver, such as an NVIDIA DGX Spark | `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb`, or `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz` |
+| 64-bit ARM, no NVIDIA GPU | `6529-ai_0.1.0-rc.9.1_arm64.deb`, or `6529-ai-0.1.0-rc.9.1-linux-arm64-cpu.tar.gz` |
 
 The `.deb` is for Debian, Ubuntu and their derivatives. The `.tar.gz`
 installs the same files on any distribution with systemd. `uname -m`
@@ -42,7 +42,7 @@ on a DGX Spark: AWS offers no computer with its GB10.
 
 A computer that runs the CPU `.deb`, such as a DGX Spark set up with
 `0.1.0-rc.3`, moves to the CUDA package by installing it by hand once:
-`sudo apt install ./6529-ai-cuda_0.1.0-rc.9_arm64.deb`. Each `.deb`
+`sudo apt install ./6529-ai-cuda_0.1.0-rc.9.1_arm64.deb`. Each `.deb`
 updates only from its own package's file ([updates.md](../updates.md),
 section 2.7), so the CPU package never brings the CUDA one. The CUDA
 package conflicts with the CPU one and replaces it, so apt removes the
@@ -95,7 +95,7 @@ the file and don't install it.
 ## Install the .deb
 
 ```bash
-sudo apt install ./6529-ai_0.1.0-rc.9_amd64.deb
+sudo apt install ./6529-ai_0.1.0-rc.9.1_amd64.deb
 ```
 
 apt asks whether a 6529 validator runs on this computer too:
@@ -119,8 +119,8 @@ echo "6529-ai 6529-ai/placement select validator" | sudo debconf-set-selections
 ## Install the .tar.gz
 
 ```bash
-tar -xzf 6529-ai-0.1.0-rc.9-linux-x86_64-cpu.tar.gz
-sudo ./6529-ai-0.1.0-rc.9-linux-x86_64-cpu/install.sh
+tar -xzf 6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu.tar.gz
+sudo ./6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu/install.sh
 ```
 
 It checks that the package fits the computer, asks the same question,
@@ -189,14 +189,14 @@ chat with a model on this computer. In short:
   a model and **Serve here**. The first model you serve turns inference
   on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
   then its engine starts.
-- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9` that
+- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9.1` that
   is all: the page leaves the 6529 AI network out, and everything runs
   on this computer. With `show_in_page = true` under `[network]`, the
   page shows the network, and models other computers offer join the
   list once you turn it on, as [use-the-network.md](use-the-network.md)
   says. A network model's name ends in "(network)".
 - **Offer to others.** 6529 AI offers nothing to others until you turn
-  an offer on in the page, and in `0.1.0-rc.9` nothing goes on the
+  an offer on in the page, and in `0.1.0-rc.9.1` nothing goes on the
   network. [link-account.md](link-account.md) links this
   computer to your 6529 account, which serving on the network needs.
 - **Run sessions.** A session is a sandbox on this computer for
@@ -484,7 +484,7 @@ served, the updater goes back to the release before.
   through Tor, and this computer's file of each newer release. Nothing that
   names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9.1` by hand once,
 as above, over it; it updates itself from then on.
 [updates.md](../updates.md) says how each part works and what it holds
 against.

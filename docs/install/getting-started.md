@@ -4,7 +4,7 @@
 page for them in your browser. These steps take you from a fresh
 install to your first chat, with a model running on this computer.
 
-In `0.1.0-rc.9`, the ninth release candidate, everything runs on your own
+In `0.1.0-rc.9.1`, a fix of the ninth release candidate, everything runs on your own
 computer. Its configs set `show_in_page = false` under `[network]`, so
 the page doesn't show the 6529 AI network or the account that serving
 needs, and the network stays off.
@@ -49,7 +49,7 @@ link that doesn't work.
 
 Chat opens first, and with no model it says **No model to chat with
 yet.** Press **Get started**. It opens the Provider screen at **Start**,
-which holds the whole first run. In `0.1.0-rc.9` that is one card, **Run a
+which holds the whole first run. In `0.1.0-rc.9.1` that is one card, **Run a
 model here**: what this computer can run, and a short list of models
 that fit, each with **Fetch and serve**.
 
@@ -108,7 +108,7 @@ OpenAI-compatible API at `/v1`, with an app key that you make on
 
 ## Next
 
-These two need the network in the page, which `0.1.0-rc.9` leaves out:
+These two need the network in the page, which `0.1.0-rc.9.1` leaves out:
 
 - [use-the-network.md](use-the-network.md): use models other providers
   serve.
