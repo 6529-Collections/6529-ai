@@ -227,6 +227,17 @@ pub fn body_bytes(body: &[u8]) -> Vec<u8> {
     b
 }
 
+/// A whole reply's [`body_commit`], and `keccak256` of its
+/// [`body_bytes`], which the typed receipt's output commitment takes, from
+/// one copy of a reply of up to 64 MiB.
+pub fn whole_hashes(salt: &B32, body: &[u8]) -> (B32, B32) {
+    let mut b = Vec::with_capacity(salt.len() + 1 + body.len());
+    b.extend_from_slice(salt);
+    b.push(0xff);
+    b.extend_from_slice(body);
+    (keccak256(&b), keccak256(&b[salt.len()..]))
+}
+
 /// Writes `bytes` as `data` frames of [`DATA_CHUNK`] bytes each.
 ///
 /// # Errors

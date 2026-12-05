@@ -963,3 +963,30 @@ async fn a_typed_receipt_that_doesnt_check_is_recorded_and_its_tab_dropped() {
         n.stop().await;
     }
 }
+
+/// A requester the provider refuses, here past its requests a minute,
+/// leaves the provider's tabs as they were: the opening voucher reaches
+/// the tabs only once the request is admitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_requesters_voucher_adds_no_tab() {
+    let p = start(Policy { requests_per_minute: 1, ..Policy::default() }, vec![], false).await;
+    serve(&p, &account(0x25, 65), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    let seen = wait_receipts(&p, |x| x.acks == 1).await;
+    assert_eq!(seen.tabs, 1);
+    for _ in 0..3 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, _) = collect(rx).await;
+        let Some(ChatEvent::Failed { code, .. }) = events.last() else { panic!("{events:?}") };
+        assert_eq!(*code, "provider_refused");
+    }
+    let seen = p.status().receipts;
+    assert_eq!((seen.tabs, seen.vouchers_taken, seen.vouchers_refused), (1, 1, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}

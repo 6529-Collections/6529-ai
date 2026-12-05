@@ -81,9 +81,11 @@ pub const LOG_KEEP: usize = 500;
 pub const TICK: Duration = Duration::from_secs(60);
 /// The paths a requester asks for in one tick at most.
 pub const PATHS_EACH_TICK: usize = 32;
-/// The hour books a provider keeps open at most: its current serving key's
-/// and those of keys it served with since it started.
+/// The hour books a provider keeps open for paths alone at most, beside the
+/// books of the key it signs with.
 pub const MAX_BOOKS: usize = 16;
+/// The paths a requester asks for at once.
+pub const PATHS_AT_ONCE: usize = 8;
 
 /// The request fields that set how the engine samples, other than
 /// temperature and seed, which `samplerHash` covers.
@@ -338,6 +340,10 @@ pub fn check_no_money(r: &SignedReceipt) -> Result<(), String> {
 pub struct PathRequest {
     pub version: u32,
     pub key: String,
+    /// The receipt's `provider`, `0x` hex, and its `keyIndex`: with `key`,
+    /// they name the hour book.
+    pub provider: String,
+    pub key_index: u16,
     pub hour: u32,
     pub digest: String,
 }
@@ -444,10 +450,20 @@ fn add(c: &AtomicU64) {
 
 /// One serving key's hour book.
 struct KeyBook {
-    key: Arc<ServingKey>,
+    /// The serving key whose receipts it holds.
+    public: [u8; 32],
+    /// That key, when this computer signs with it: only then does the book
+    /// sign leaves. A book of another key answers paths alone.
+    signer: Option<Arc<ServingKey>>,
     provider: B32,
     key_index: u16,
     book: Arc<HourBook>,
+}
+
+impl KeyBook {
+    fn is(&self, public: &[u8; 32], provider: &B32, key_index: u16) -> bool {
+        self.public == *public && self.provider == *provider && self.key_index == key_index
+    }
 }
 
 /// What both sides keep of typed receipts and vouchers.
@@ -517,11 +533,9 @@ impl Receipts {
         network_id: &B32,
     ) -> Result<Arc<HourBook>, String> {
         let mut books = lock(&self.books);
-        if let Some(i) = books
-            .iter()
-            .position(|b| b.key.public() == key.public() && b.provider == provider && b.key_index == key_index)
-        {
-            let b = books.remove(i);
+        if let Some(i) = books.iter().position(|b| b.is(&key.public(), &provider, key_index)) {
+            let mut b = books.remove(i);
+            b.signer = Some(key.clone());
             let book = b.book.clone();
             books.insert(0, b);
             return Ok(book);
@@ -530,33 +544,64 @@ impl Receipts {
         let book = Arc::new(
             HourBook::open(&dir, provider, key_index, *network_id).map_err(|e| format!("{}: {e}", dir.display()))?,
         );
-        books.insert(0, KeyBook { key: key.clone(), provider, key_index, book: book.clone() });
+        let kb = KeyBook { public: key.public(), signer: Some(key.clone()), provider, key_index, book: book.clone() };
+        books.insert(0, kb);
         Ok(book)
+    }
+
+    /// The book that holds the receipts `public` signed at `key_index` of
+    /// `provider`'s authorization, for a path: one open now, or one on disk,
+    /// opened. `current` is the serving key that serves now: a book of that
+    /// key signs leaves, any other answers paths alone. None when no book
+    /// of that key and place is kept.
+    fn book_for_path(
+        &self,
+        public: [u8; 32],
+        provider: B32,
+        key_index: u16,
+        network_id: &B32,
+        current: Option<Arc<ServingKey>>,
+    ) -> Option<Arc<HourBook>> {
+        let mut books = lock(&self.books);
+        if let Some(b) = books.iter().find(|b| b.is(&public, &provider, key_index)) {
+            return Some(b.book.clone());
+        }
+        let dir = book_dir(&self.root, network_id, &provider, key_index, &public);
+        if !dir.is_dir() {
+            return None;
+        }
+        let book = Arc::new(HourBook::open(&dir, provider, key_index, *network_id).ok()?);
+        let signer = current.filter(|k| k.public() == public);
+        books.push(KeyBook { public, signer, provider, key_index, book: book.clone() });
+        keep_books(&mut books);
+        Some(book)
     }
 
     /// Signs the leaves of the hours that ended, and deletes hours past
     /// [`KEEP_MS`]. `current` is the serving key that serves now, with its
     /// account's address word and its place: its book is opened when it
     /// isn't, so after a restart the hours signed before it get their
-    /// leaves and their paths before the next receipt is signed. The books
-    /// opened since the start stay open for paths, [`MAX_BOOKS`] at most.
+    /// leaves and their paths before the next receipt is signed. Only a
+    /// book of a key this computer signs with signs leaves.
     fn close_hours(&self, now: u64, prune: bool, current: Option<(Arc<ServingKey>, B32, u16, B32)>) {
         if let Some((key, provider, key_index, net)) = current {
             if let Err(e) = self.book(&key, provider, key_index, &net) {
                 log::error!("receipts: the hour book: {e}");
             }
         }
-        let books: Vec<(Arc<ServingKey>, Arc<HourBook>)> =
-            lock(&self.books).iter().map(|b| (b.key.clone(), b.book.clone())).collect();
-        for (key, book) in &books {
-            for leaf in book.close_ended(key, now) {
-                log::info!("receipts: signed the leaf of hour {}: {} receipts", leaf.leaf.hour, leaf.leaf.count);
+        let books: Vec<(Option<Arc<ServingKey>>, Arc<HourBook>)> =
+            lock(&self.books).iter().map(|b| (b.signer.clone(), b.book.clone())).collect();
+        for (signer, book) in &books {
+            if let Some(key) = signer {
+                for leaf in book.close_ended(key, now) {
+                    log::info!("receipts: signed the leaf of hour {}: {} receipts", leaf.leaf.hour, leaf.leaf.count);
+                }
             }
             if prune {
                 book.prune(now, KEEP_MS);
             }
         }
-        lock(&self.books).truncate(MAX_BOOKS);
+        keep_books(&mut lock(&self.books));
     }
 
     fn remember(&self, s: Served) {
@@ -595,6 +640,19 @@ impl Receipts {
         out.truncate(limit);
         out
     }
+}
+
+/// Keeps every book of a key this computer signs with, which no second
+/// book may ever open, and the [`MAX_BOOKS`] other books used last.
+fn keep_books(books: &mut Vec<KeyBook>) {
+    let mut others = 0;
+    books.retain(|b| {
+        if b.signer.is_some() {
+            return true;
+        }
+        others += 1;
+        others <= MAX_BOOKS
+    });
 }
 
 fn held_view(
@@ -730,20 +788,21 @@ pub(crate) async fn serve_path(inner: Arc<Inner>, peer: PeerId, mut stream: Stre
     let answer = if busy {
         PathAnswer::Busy
     } else {
-        match (parse32(&req.key), parse32(&req.digest)) {
-            (Ok(key), Ok(digest)) if req.version == 1 => {
-                let book = lock(&inner.receipts.books).iter().find(|b| b.key.public() == key).map(|b| b.book.clone());
-                match book {
-                    None => PathAnswer::NoHour,
-                    Some(book) => {
-                        let hour = req.hour;
-                        match tokio::task::spawn_blocking(move || book.path(hour, &digest)).await {
-                            Ok(Ok(p)) => PathAnswer::Path { path: p.wire() },
-                            Ok(Err(NoPath::Unknown(leaf))) => PathAnswer::Unknown { leaf: leaf.wire() },
-                            Ok(Err(NoPath::NotYet)) => PathAnswer::NotYet,
-                            Ok(Err(NoPath::NoHour)) | Err(_) => PathAnswer::NoHour,
-                        }
-                    }
+        match (parse32(&req.key), parse32(&req.provider), parse32(&req.digest)) {
+            (Ok(key), Ok(provider), Ok(digest)) if req.version == 1 => {
+                let current = lock(&inner.provider).as_ref().map(|s| s.key.clone());
+                let (i, hour, key_index, net) = (inner.clone(), req.hour, req.key_index, *inner.net.id());
+                // Opening a book from disk and building an hour's tree both
+                // read files.
+                let found = tokio::task::spawn_blocking(move || {
+                    let book = i.receipts.book_for_path(key, provider, key_index, &net, current)?;
+                    Some(book.path(hour, &digest))
+                });
+                match found.await {
+                    Ok(Some(Ok(p))) => PathAnswer::Path { path: p.wire() },
+                    Ok(Some(Err(NoPath::Unknown(leaf)))) => PathAnswer::Unknown { leaf: leaf.wire() },
+                    Ok(Some(Err(NoPath::NotYet))) => PathAnswer::NotYet,
+                    Ok(Some(Err(NoPath::NoHour)) | None) | Err(_) => PathAnswer::NoHour,
                 }
             }
             _ => PathAnswer::NoHour,
@@ -763,7 +822,15 @@ async fn ask_path(inner: &Inner, h: &HeldReceipt) -> Answer {
     if !inner.wait_connected(&peer, inner.timing.connect).await {
         return Answer::NoAnswer("no connection to the provider".into());
     }
-    let req = PathRequest { version: 1, key: hex32(&h.key), hour: h.receipt.receipt.hour, digest: hex32(&h.digest) };
+    let r = &h.receipt.receipt;
+    let req = PathRequest {
+        version: 1,
+        key: hex32(&h.key),
+        provider: hex32(&r.provider),
+        key_index: r.key_index,
+        hour: r.hour,
+        digest: hex32(&h.digest),
+    };
     add(&inner.receipts.counts.paths_asked);
     let work = async {
         let mut s = inner.control().open_stream(peer, RECEIPT_PROTOCOL).await.map_err(|e| e.to_string())?;
@@ -789,10 +856,9 @@ async fn ask_path(inner: &Inner, h: &HeldReceipt) -> Answer {
     }
 }
 
-/// Every [`TICK`]: as a provider, signs the leaves of the hours that ended,
-/// and once an hour deletes those past [`KEEP_MS`]; as a requester, asks for
-/// the paths of the receipts due and records what each answer shows.
-pub(crate) async fn keep(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiver<bool>) {
+/// Every [`TICK`], as a provider: signs the leaves of the hours that
+/// ended, and once an hour deletes those past [`KEEP_MS`].
+pub(crate) async fn keep_leaves(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(TICK);
     let mut last_prune: Option<Instant> = None;
     loop {
@@ -804,12 +870,27 @@ pub(crate) async fn keep(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiv
         if prune {
             last_prune = Some(Instant::now());
         }
-        once(&inner, now_ms(), prune).await;
+        leaves(&inner, now_ms(), prune).await;
     }
 }
 
-/// One tick of [`keep`], as at `now`, Unix milliseconds.
-pub(crate) async fn once(inner: &Arc<Inner>, now: u64, prune: bool) {
+/// Every [`TICK`], as a requester: asks for the paths of the receipts due,
+/// [`PATHS_AT_ONCE`] at a time, and records what each answer shows. It runs
+/// apart from [`keep_leaves`], so providers that don't answer never hold
+/// back this computer's own leaves.
+pub(crate) async fn keep_paths(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(TICK);
+    loop {
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = tick.tick() => {}
+        }
+        paths(&inner, now_ms()).await;
+    }
+}
+
+/// [`keep_leaves`]' work, as at `now`, Unix milliseconds.
+async fn leaves(inner: &Arc<Inner>, now: u64, prune: bool) {
     let key = lock(&inner.provider).as_ref().map(|s| s.key.clone());
     let current = key.and_then(|k| {
         let (account, key_index) = lock(&inner.book).key_place(&k.public())?;
@@ -817,13 +898,28 @@ pub(crate) async fn once(inner: &Arc<Inner>, now: u64, prune: bool) {
     });
     let i = inner.clone();
     let _ = tokio::task::spawn_blocking(move || i.receipts.close_hours(now, prune, current)).await;
-    for h in inner.receipts.held.due(now).into_iter().take(PATHS_EACH_TICK) {
-        let answer = ask_path(inner, &h).await;
-        let status = inner.receipts.held.answered(&h.digest, answer, now);
-        if !matches!(status, Status::Held | Status::Included) {
-            log::warn!("receipts: {}'s receipt {} is {}", h.peer, hex32(&h.digest), status.as_str());
-        }
-    }
+}
+
+/// [`keep_paths`]' work, as at `now`.
+async fn paths(inner: &Arc<Inner>, now: u64) {
+    use futures::StreamExt as _;
+    let due = inner.receipts.held.due(now);
+    futures::stream::iter(due.into_iter().take(PATHS_EACH_TICK))
+        .for_each_concurrent(PATHS_AT_ONCE, |h| async move {
+            let answer = ask_path(inner, &h).await;
+            let status = inner.receipts.held.answered(&h.digest, answer, now);
+            if !matches!(status, Status::Held | Status::Included) {
+                log::warn!("receipts: {}'s receipt {} is {}", h.peer, hex32(&h.digest), status.as_str());
+            }
+        })
+        .await;
+}
+
+/// Both ticks' work, as at `now`: for tests that can't wait for an hour to
+/// end.
+pub(crate) async fn once(inner: &Arc<Inner>, now: u64) {
+    leaves(inner, now, false).await;
+    paths(inner, now).await;
 }
 
 #[cfg(test)]

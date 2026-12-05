@@ -287,37 +287,53 @@ impl ProviderTabs {
     /// The voucher doesn't parse or check, or another key signed on the tab.
     pub fn open(&self, w: &VoucherWire, provider: B32, now_ms: u64) -> Result<Arc<Mutex<ProviderTab>>, String> {
         let (v, key) = from_wire(w, provider)?;
-        let tab = {
+        // Checked before the table changes: a voucher its key didn't sign
+        // neither adds a tab nor pushes another out.
+        if !key.verifies(&v.voucher.digest(&self.network_id), &v.sig) {
+            return Err("the voucher's signature doesn't check against its key".into());
+        }
+        let held = {
             let mut st = lock(&self.st);
-            if !st.contains_key(&v.voucher.channel_id) && st.len() >= MAX_PROVIDER_TABS {
-                let oldest = st.iter().min_by_key(|(_, k)| k.used).map(|(id, _)| *id);
-                if let Some(id) = oldest {
-                    st.remove(&id);
-                }
-            }
-            let kept = st.entry(v.voucher.channel_id).or_insert_with(|| {
-                let view = ChannelView {
-                    channel_id: v.voucher.channel_id,
-                    provider,
-                    deposited: u128::MAX,
-                    paid: 0,
-                    keys: vec![KeySlot { key, remove_at: 0 }],
-                    open: true,
-                    expires_at: u64::MAX,
-                    revoked: vec![],
-                };
-                let meter = ProviderMeter::new(view, terms(), self.network_id, 0, [0; 32]);
-                Kept { tab: Arc::new(Mutex::new(ProviderTab { meter, key })), used: now_ms }
-            });
-            kept.used = now_ms;
-            kept.tab.clone()
+            st.get_mut(&v.voucher.channel_id).map(|k| {
+                k.used = now_ms;
+                k.tab.clone()
+            })
         };
-        {
+        if let Some(tab) = held {
             let mut t = lock(&tab);
             if t.key != key {
                 return Err("another pay key signs on this tab".into());
             }
             t.meter.take(&v, now_ms)?;
+            drop(t);
+            return Ok(tab);
+        }
+        // A new tab joins the table only once its first voucher is taken.
+        let view = ChannelView {
+            channel_id: v.voucher.channel_id,
+            provider,
+            deposited: u128::MAX,
+            paid: 0,
+            keys: vec![KeySlot { key, remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let mut meter = ProviderMeter::new(view, terms(), self.network_id, 0, [0; 32]);
+        meter.take(&v, now_ms)?;
+        let tab = Arc::new(Mutex::new(ProviderTab { meter, key }));
+        let mut st = lock(&self.st);
+        if !st.contains_key(&v.voucher.channel_id) && st.len() >= MAX_PROVIDER_TABS {
+            let oldest = st.iter().min_by_key(|(_, k)| k.used).map(|(id, _)| *id);
+            if let Some(id) = oldest {
+                st.remove(&id);
+            }
+        }
+        // Another stream may have opened the same tab meanwhile: the first
+        // one in stays.
+        let kept = st.entry(v.voucher.channel_id).or_insert(Kept { tab: tab.clone(), used: now_ms });
+        if !Arc::ptr_eq(&kept.tab, &tab) {
+            return Err("another stream opened this tab at the same time".into());
         }
         Ok(tab)
     }
@@ -404,8 +420,7 @@ mod tests {
         let thief = PayerTabs::new(PaySigner::from_secret([4; 32]), NET);
         let mut other = thief.take([1; 32], PROVIDER).unwrap();
         other.tab = PayerTab::new(t.channel_id(), PROVIDER, u128::MAX, terms(), NET, PaySigner::from_secret([4; 32]));
-        let mut stolen = other.open(100, 1_000).unwrap();
-        stolen.seq = 9;
+        let stolen = other.open(100, 1_000).unwrap();
         assert!(provider.open(&stolen, PROVIDER, 1_000).err().unwrap().contains("another pay key"));
         // The receipt and its ack.
         let money = lock(&tab).meter.finish(40, 7);
@@ -442,11 +457,38 @@ mod tests {
     fn a_provider_forgets_its_oldest_tab_past_its_limit() {
         let provider = ProviderTabs::new(NET);
         let signer = PaySigner::from_secret([3; 32]);
+        let mut first = None;
         for i in 0..=MAX_PROVIDER_TABS as u64 {
             let mut tab = PayerTab::new(random32().unwrap(), PROVIDER, u128::MAX, terms(), NET, signer.clone());
             let w = to_wire(&tab.open(1, i).unwrap(), &signer.pay_key());
             provider.open(&w, PROVIDER, i).unwrap();
+            first.get_or_insert(tab.channel_id);
         }
         assert_eq!(provider.len(), MAX_PROVIDER_TABS);
+        assert!(!lock(&provider.st).contains_key(&first.unwrap()), "the one used longest ago went");
+    }
+
+    #[test]
+    fn a_voucher_that_doesnt_check_leaves_a_full_table_as_it_was() {
+        let provider = ProviderTabs::new(NET);
+        let signer = PaySigner::from_secret([3; 32]);
+        for i in 0..MAX_PROVIDER_TABS as u64 {
+            let mut tab = PayerTab::new(random32().unwrap(), PROVIDER, u128::MAX, terms(), NET, signer.clone());
+            provider.open(&to_wire(&tab.open(1, i).unwrap(), &signer.pay_key()), PROVIDER, i).unwrap();
+        }
+        let before: std::collections::BTreeSet<B32> = lock(&provider.st).keys().copied().collect();
+        // A forged signature on a fresh tab, and a signature by another key
+        // than the one named.
+        let mut tab = PayerTab::new(random32().unwrap(), PROVIDER, u128::MAX, terms(), NET, signer.clone());
+        let mut forged = to_wire(&tab.open(1, 9_999).unwrap(), &signer.pay_key());
+        forged.sig = format!("0x{}", "11".repeat(64));
+        assert!(provider.open(&forged, PROVIDER, 9_999).err().unwrap().contains("signature"));
+        let other = PaySigner::from_secret([4; 32]);
+        let mut tab = PayerTab::new(random32().unwrap(), PROVIDER, u128::MAX, terms(), NET, other);
+        let mut named = to_wire(&tab.open(1, 9_999).unwrap(), &signer.pay_key());
+        named.key_type = 2;
+        assert!(provider.open(&named, PROVIDER, 9_999).is_err());
+        let after: std::collections::BTreeSet<B32> = lock(&provider.st).keys().copied().collect();
+        assert_eq!(before, after, "no tab added and none pushed out");
     }
 }

@@ -896,8 +896,13 @@ MCP is off until the person turns it on in Settings
   signs them is a plain file, `keys/pay.key`, as the serving key is.
   Whoever reads it can sign vouchers for this computer. Once channels run
   on the chain, a voucher it signs pays out up to what its channel holds. A provider
-  binds a tab to the first pay key that signs on it, and keeps at most
-  4,096 tabs in memory, forgetting the one used longest ago.
+  takes an opening voucher only from a request it admitted, and only once
+  the voucher's signature checks. It binds a tab to the first pay key
+  that signs on it, and keeps at most 4,096 tabs in memory, forgetting
+  the one used longest ago. Each peer it admits can open new tabs, up to
+  `requests_per_minute`, and so push out others' tabs. A new peer ID
+  costs nothing, and the requesters of the tabs pushed out start new
+  ones.
 - **Receipts name each request's provider, model and size.** The
   requester keeps every typed receipt it takes in `receipts/held.jsonl`
   in the data folder, up to 100,000 and for 30 days. Each names the

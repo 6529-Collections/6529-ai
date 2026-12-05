@@ -423,8 +423,9 @@ tested".
   0.1.0-rc.9.1 does, is served with the JSON receipt and records the
   request as served without a typed one. A typed receipt over another
   output reaches the requester with the reply, which it records as
-  unchecked, and its next request starts a new tab. The fifteen tests
-  take about 12 seconds on Windows Server 2025. A requester that
+  unchecked, and its next request starts a new tab. A requester the
+  provider refuses, past its requests a minute, adds no tab. The sixteen
+  tests take about 12 seconds on Windows Server 2025. A requester that
   connects before a provider has signed its document asks again after
   the tests' 2-second refresh, and most of the time goes to that wait.
 - `crates/ai-net/tests/vectors.rs`: the network's typed receipts and
@@ -485,8 +486,11 @@ tested".
   a decimal of at most 39 digits, an unknown key type and a signature
   over 65 bytes. A provider binds a tab to its first pay key, and
   refuses another key on it and an `ack` of another receipt. It keeps at
-  most 4,096 tabs, and a requester runs at most 16 tabs with one serving
-  key.
+  most 4,096 tabs, and a voucher whose signature doesn't check leaves a
+  full table as it was. A requester runs at most 16 tabs with one
+  serving key. A provider that starts again with the same data folder
+  signs the leaf of an hour signed before, and answers its receipt's
+  path, with no receipt signed since.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says

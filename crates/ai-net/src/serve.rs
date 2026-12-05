@@ -16,8 +16,8 @@ use tokio::sync::watch;
 
 use crate::book::{Verdict, DOC_INTERVAL_MS, OFFER_INTERVAL_MS};
 use crate::call::{
-    body_bytes, body_commit, engine_request, file_of, read_data, reply_bytes, reply_commit, sha256_hex, write_data,
-    Call, Upload, MAX_REPLY_BYTES,
+    engine_request, file_of, read_data, reply_bytes, reply_commit, sha256_hex, whole_hashes, write_data, Call, Upload,
+    MAX_REPLY_BYTES,
 };
 use crate::doc::{DocModel, Offer, ProviderDoc, INFERENCE, LIFETIME_MS};
 use crate::frames::{
@@ -166,8 +166,16 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         None => None,
     };
     let account = proved.map(|k| k.account);
-    // The opening voucher binds a new tab to its key, or moves on a tab
-    // this computer keeps ([`crate::tabs`]).
+    let permit = match inner.limiter.admit(&inner.policy, &peer, account.as_ref()) {
+        Ok(p) => p,
+        Err((code, reason)) => {
+            send(&mut wr, &refuse(code, reason)).await;
+            return;
+        }
+    };
+    // Only an admitted request's opening voucher reaches the tabs: it binds
+    // a new tab to its key, or moves on a tab this computer keeps
+    // ([`crate::tabs`]).
     let tab = match &open.voucher {
         Some(w) => {
             let place = lock(&inner.book).key_place(&setup.key.public());
@@ -189,13 +197,6 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
             }
         }
         None => None,
-    };
-    let permit = match inner.limiter.admit(&inner.policy, &peer, account.as_ref()) {
-        Ok(p) => p,
-        Err((code, reason)) => {
-            send(&mut wr, &refuse(code, reason)).await;
-            return;
-        }
     };
     // Admitted: the limits on requests at once count it from here.
     drop(waiting);
@@ -342,10 +343,9 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                             reader.abort();
                             return;
                         }
-                        whole = Some(body_commit(&salt_out, &body));
-                        if v2 {
-                            whole_hash = Some(ai_keys::keccak256(&body_bytes(&body)));
-                        }
+                        let (commit, hash) = whole_hashes(&salt_out, &body);
+                        whole = Some(commit);
+                        whole_hash = Some(hash);
                         false
                     }
                     Some(Ok(Piece::Done { usage, finish })) => {

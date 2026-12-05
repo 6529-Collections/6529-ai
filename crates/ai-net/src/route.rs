@@ -45,7 +45,7 @@ use tokio::sync::mpsc;
 
 use crate::book::{Candidate, ModelGroup};
 use crate::call::{
-    body_bytes, body_commit, read_data, reply_bytes, reply_commit, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES,
+    read_data, reply_bytes, reply_commit, whole_hashes, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES,
     MAX_STREAMED_BYTES, MAX_STREAMED_FRAMES, MAX_TOOL_DELTAS, MAX_UPLOAD_BYTES,
 };
 use crate::frames::{
@@ -734,7 +734,8 @@ async fn attempt(
                     }
                 };
                 let sent = Sent { route, request_id: &request_id, model_id, salt_in: &salt_in, request: &request };
-                if let Err(e) = check_receipt(inner, cand, &receipt, &sent, &body_commit(&salt_out, &body)) {
+                let (commit, output_hash) = whole_hashes(&salt_out, &body);
+                if let Err(e) = check_receipt(inner, cand, &receipt, &sent, &commit) {
                     log::warn!("network: {}'s receipt doesn't match what it sent: {e}", cand.peer);
                     return Outcome::Failed(format!("its receipt doesn't check: {e}"));
                 }
@@ -748,12 +749,7 @@ async fn attempt(
                     n_in_bound,
                     opened_ms,
                 };
-                let got = Got {
-                    output_hash: ai_keys::keccak256(&body_bytes(&body)),
-                    n_out: usage.completion_tokens,
-                    usage,
-                    finish: &finish,
-                };
+                let got = Got { output_hash, n_out: usage.completion_tokens, usage, finish: &finish };
                 let typed = typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await;
                 let _ = wr.close().await;
                 return Outcome::Whole(Box::new(Whole {

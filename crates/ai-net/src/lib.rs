@@ -245,7 +245,8 @@ impl Net {
         let swarm = tokio::spawn(task.run());
         tasks.push(tokio::spawn(serve::publisher(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(listed::keep(inner.clone(), stop_rx.clone())));
-        tasks.push(tokio::spawn(receipts::keep(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_leaves(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_paths(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(route::keep_warm(inner.clone(), stop_rx)));
         let want = if cfg.dialing.listens_direct() { cfg.listen.len() } else { 0 } + usize::from(inner.onion.is_some());
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -410,7 +411,7 @@ impl Net {
     /// then. For tests that can't wait for an hour to end.
     #[doc(hidden)]
     pub async fn receipt_work_at(&self, now_ms: u64) {
-        receipts::once(&self.inner, now_ms, false).await;
+        receipts::once(&self.inner, now_ms).await;
     }
 
     /// The typed receipts this computer keeps, and the requests since it

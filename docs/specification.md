@@ -4468,7 +4468,8 @@ provider 10 s for `ack`.
 **Hourly leaves and paths.** Each serving key keeps an hour book in
 `receipts/hours/` in the data folder, which holds its signed receipts and
 no prompt or reply, for 37 days. Once an hour ends the provider signs
-3.6's AiHourLeaf over it, checking each minute. From 10 minutes after a
+3.6's AiHourLeaf over it, checking each minute, after a restart too. A
+book of a key it no longer signs with answers paths and signs nothing. From 10 minutes after a
 receipt's hour ends, the requester asks the provider for the receipt's
 path on `/6529/ai/1/receipt`, and again 15 minutes after a try that got
 no answer. It records what the answer shows:
@@ -4479,7 +4480,8 @@ no answer. It records what the answer shows:
 - `expired`: no path 48 hours after the hour's end.
 
  The request is
-`{"version", "key", "hour", "digest"}`. The answer is `path` with the
+`{"version", "key", "provider", "keyIndex", "hour", "digest"}`, the
+receipt's own fields, which name the hour book. The answer is `path` with the
 leaf, the index and the siblings, `unknown` with the leaf, `notYet`,
 `noHour`, or `busy` past 16 answers a second to one peer. No chain holds
 a leaf, so the leaf is the provider's own word, and nothing reads the
@@ -4495,9 +4497,11 @@ channel on any chain, so nothing can redeem a voucher signed on it. The
 requester runs a tab as 6.4 runs a channel, one stream at a time, and up
 to 16 tabs with one serving key; a request past that carries no voucher.
 It keeps a tab for the next request only once the typed receipt that
-ended its last one passed. The provider binds a tab to the first pay key
-that signs on it, checks each voucher as CHANNEL_CLAIM would, and keeps
-the highest, in memory, for at most 4,096 tabs. Every voucher authorizes
+ended its last one passed. The provider takes an opening voucher only
+once it has admitted the request and the voucher's signature checks
+against the key it names. It binds a tab to the first pay key that signs
+on it, checks each voucher as CHANNEL_CLAIM would, and keeps the highest,
+in memory, for at most 4,096 tabs. Every voucher authorizes
 0. No money moves.
 
 **A quote** is `{"version", "nonce", "modelId", "requester"}`, the last
