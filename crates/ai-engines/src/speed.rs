@@ -90,12 +90,13 @@ pub struct EngineDefaults {
     pub size_slots: bool,
 }
 
-/// What the benchmark kept for every llama.cpp chat model on `device`:
-/// prompt reuse on the CPU, where it took the later turns' time to first
-/// token from 2.66 s to 0.67 s on a c7g.2xlarge, and on an L4 saved 0.01
-/// s; slots sized from the room with CUDA, where 16 slots took an L4's
-/// tokens a second at 32 streams from 254 to 598, and on the CPU 8 slots
-/// added 6% there and made the first token at 8 streams wait longer.
+/// What the benchmark kept for every llama.cpp chat model on `device`.
+/// Prompt reuse on the CPU, where it took the later turns' time to first
+/// token from 2.65 s to 0.68 s on a c7g.2xlarge; on an L4 it saved 0.01
+/// s. Slots sized from the room with CUDA, where 16 slots took an L4's
+/// tokens a second at 32 streams from 254 to 598; on the CPU, 8 slots
+/// added at most 6% there, and on a c8i.2xlarge took the total at 8
+/// streams from 26.7 to 23.7.
 pub fn engine_defaults(device: Device) -> EngineDefaults {
     match device {
         Device::Cpu => EngineDefaults { cache_reuse: true, size_slots: false },
