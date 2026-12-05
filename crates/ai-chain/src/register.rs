@@ -213,9 +213,13 @@ pub fn check_model(m: &ModelRegister) -> Result<(), String> {
 }
 
 /// A model's files as the chain's list tree: a leaf `H("6529.AI.FileLeaf.v1",
-/// sha256)` for each file, in manifest order, under the root class
-/// `6529.AI.ModelFiles.v1`. The chain checks only that it isn't zero;
-/// a reader checks fetched files against it.
+/// sha256)` for each file, in the order of the manifest's `files`, a file
+/// listed twice giving two leaves, under the root class
+/// `6529.AI.ModelFiles.v1`: `H("6529.AI.ModelFiles.v1", uint64 count,
+/// TOP)`. One file's TOP is its leaf. An entry with no files carries zero
+/// in place of a root, as MODEL_REGISTER's check 6 asks, so a body never
+/// takes this function's root of no files. The chain checks only that
+/// `filesRoot` isn't zero; a reader checks fetched files against it.
 pub fn files_root(sha256s: &[B32]) -> B32 {
     use ai_keys::abi::Abi;
     let node = |l: &B32, r: &B32| Abi::tagged("6529.MerkleNode.v1").bytes32(l).bytes32(r).hash();
@@ -487,6 +491,24 @@ mod tests {
         assert!(grant_body(&account, &p, &[2; 32], Some(([8; 32], 0)), &[9; 64], 1).is_err(), "another's key");
         // A key of this provider's that a grant retired is seated again.
         assert!(grant_body(&account, &p, &[2; 32], Some((word, 3)), &[9; 64], 1).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_files_root_has_fixed_values() {
+        // One file: the root over its leaf alone. Three: leaves 1 and 2 make
+        // a node, and leaf 3 is promoted beside it.
+        use ai_keys::abi::Abi;
+        let leaf = |s: &B32| Abi::tagged("6529.AI.FileLeaf.v1").bytes32(s).hash();
+        let node = |l: &B32, r: &B32| Abi::tagged("6529.MerkleNode.v1").bytes32(l).bytes32(r).hash();
+        let root = |n: u64, top: &B32| Abi::tagged("6529.AI.ModelFiles.v1").uint(n).bytes32(top).hash();
+        let (a, b, c) = ([1; 32], [2; 32], [3; 32]);
+        assert_eq!(files_root(&[a]), root(1, &leaf(&a)));
+        assert_eq!(files_root(&[a, b, c]), root(3, &node(&node(&leaf(&a), &leaf(&b)), &leaf(&c))));
+        assert_eq!(files_root(&[]), root(0, &[0; 32]));
+        assert_eq!(
+            ai_keys::hex32(&files_root(&[a])),
+            "0x9070e0420dfa32379305358d28e60b940ce2df900270cf477194268914700a7b"
+        );
     }
 
     #[test]

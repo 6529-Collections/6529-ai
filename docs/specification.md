@@ -2252,9 +2252,10 @@ which differs from the text below in two ways:
   body's CE, so it binds every field, not the manifest alone.
 
 The client takes `filesRoot` as the list tree of 3.1 over each file's
-SHA-256, in manifest order. Its leaves are `H("6529.AI.FileLeaf.v1",
-sha256)` and its root class `6529.AI.ModelFiles.v1`, names the chain
-doesn't check. It drafts no MODEL_WITHDRAW, no AuditRef and no base
+SHA-256, in the order of the manifest's `files`, a file listed twice
+giving two leaves. Its leaves are `H("6529.AI.FileLeaf.v1", sha256)` and
+its root class `6529.AI.ModelFiles.v1`, names the chain doesn't check.
+One file's tree is its leaf, and an entry with no files carries zero. It drafts no MODEL_WITHDRAW, no AuditRef and no base
 entry. `licenseId` comes from the model list's table: 1 to 5 for
 Apache-2.0, MIT, BSD-3-Clause, CC-BY-4.0 and CC-BY-NC-4.0, and 0 for any
 other license. Not built: a deposit, and `GET /ai/v1/registry` from the

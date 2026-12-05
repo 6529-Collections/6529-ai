@@ -531,7 +531,8 @@ pub fn model_body(
         outputs: mask(&e.outputs, OUTPUTS) as u16,
         files_cid: cid(&e.files_cid)?,
         cid_profile: e.cid_profile,
-        files_root: register::files_root(&shas),
+        // An entry with no files carries zero (MODEL_REGISTER's check 6).
+        files_root: if e.files_cid.is_empty() { [0; 32] } else { register::files_root(&shas) },
         total_bytes: e.total_bytes,
         license_id,
         license_class: pos(LICENSE_CLASSES, &e.license_class).ok_or("licenseClass")? as u8,
