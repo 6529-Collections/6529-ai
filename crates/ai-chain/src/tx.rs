@@ -847,8 +847,8 @@ impl Tx {
         out
     }
 
-    /// The transaction's bytes with an empty list of signatures, as the
-    /// chain API's `/v1/draft` gives them.
+    /// The transaction's bytes up to and including the body, with no
+    /// signature list: the unsigned form the chain API's `/v1/draft` gives.
     pub fn unsigned(&self, network_id: &B32) -> Vec<u8> {
         Writer::new()
             .u8(0x40)
@@ -859,7 +859,6 @@ impl Tx {
             .u16(self.body.op_type())
             .u16(self.body.op_version())
             .fixed(&self.body.ce())
-            .u32(0)
             .finish()
     }
 

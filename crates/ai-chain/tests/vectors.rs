@@ -282,9 +282,9 @@ fn unsigned_bytes_parse_back_into_the_transaction() {
             let tx = Tx { header: header.clone(), body: body_of(v) };
             let unsigned = tx.unsigned(&net);
             let signed = bytes(&t["signedTx"]);
-            // The signed bytes are the unsigned ones with a list of one entry.
+            // The signed bytes are the unsigned ones and a list of one entry.
             let cut = 4 + 32 + bytes(&t["ceHeader"]).len() + 4 + bytes(&t["ceBody"]).len();
-            assert_eq!(unsigned[..cut], signed[..cut]);
+            assert_eq!(unsigned, signed[..cut]);
             let u = ai_chain::register::parse_unsigned(&unsigned).unwrap();
             assert_eq!(u.network, net);
             assert_eq!(u.header, header);

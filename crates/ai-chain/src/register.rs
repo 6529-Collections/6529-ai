@@ -247,19 +247,20 @@ pub struct Unsigned {
     pub header: TxHeader,
     pub op_type: u16,
     pub op_version: u16,
+    /// The body's CE, everything after `opVersion`.
     pub body: Vec<u8>,
 }
 
-/// Takes apart a transaction's bytes with an empty signature list. The
-/// body's end is taken from the trailing empty list, so signed bytes whose
-/// last entry has an empty proof parse too: a caller compares the bytes
-/// whole with its own encoding, as [`prepare`] does.
+/// Takes apart a transaction's unsigned bytes: up to and including the
+/// body, with no signature list. Signed bytes parse too, their signatures
+/// read as part of the body, so a caller compares the bytes whole with its
+/// own encoding, as [`prepare`] does.
 ///
 /// # Errors
 ///
 /// Bytes of another form.
 pub fn parse_unsigned(bytes: &[u8]) -> Result<Unsigned, String> {
-    if bytes.len() < 4 + 32 + 4 || bytes[..4] != [0x40, 0x01, 0x00, 0x01] {
+    if bytes.len() < 4 + 32 || bytes[..4] != [0x40, 0x01, 0x00, 0x01] {
         return Err("not a SignedTx v1".into());
     }
     let mut network = [0u8; 32];
@@ -268,15 +269,15 @@ pub fn parse_unsigned(bytes: &[u8]) -> Result<Unsigned, String> {
     // The header has options, so its length comes from reading it.
     let (header, header_len) = TxHeader::decode_prefix(rest).map_err(|e| e.to_string())?;
     let after = &rest[header_len..];
-    if after.len() < 8 || after[after.len() - 4..] != [0, 0, 0, 0] {
-        return Err("the bytes carry signatures, or no body".into());
+    if after.len() < 4 {
+        return Err("no operation after the header".into());
     }
     Ok(Unsigned {
         network,
         header,
         op_type: u16::from_be_bytes([after[0], after[1]]),
         op_version: u16::from_be_bytes([after[2], after[3]]),
-        body: after[4..after.len() - 4].to_vec(),
+        body: after[4..].to_vec(),
     })
 }
 
