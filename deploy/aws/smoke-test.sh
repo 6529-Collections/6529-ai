@@ -195,7 +195,7 @@ if [ -n "$speech_model" ]; then
   rm -rf "$(dirname "$wav")"
 fi
 
-# Text to speech: a sentence spoken, checked by its length and its level,
+# Text to speech: two sentences spoken, checked by their length and level,
 # and written down again by the speech-to-text model when one is served.
 voice_model=$(pick voice)
 if [ -n "$voice_model" ]; then
