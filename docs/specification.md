@@ -1228,7 +1228,12 @@ because every other path touches prompts or money.
   caller. `network` is false when the config's `[network]
   show_in_page` is false: the page then leaves out the network's
   choice, its sections and the account's linking, and the network's
-  routes answer as before. `POST /ai/v1/session/logout` ends the
+  routes answer as before. The release's configs set it to true.
+  From 16 November 2026 to `0.1.0-rc.9.1`, release.py wrote a comment
+  above `show_in_page = false`, `SHIPPED_HIDDEN_NETWORK` in
+  `crates/ai-service/src/config.rs`. A config with that line reads as
+  true, so an install updated from one of those releases shows the
+  network too. `POST /ai/v1/session/logout` ends the
   session. At most 64 sessions are kept, with at most 16 unused links.
   The sessions outlast a restart. The service keeps them in
   `ui/sessions.json` in the data folder, mode 0600 on Linux and macOS.
@@ -1678,7 +1683,10 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/egress/routes`, `POST /ai/v1/egress/routes`, `DELETE /ai/v1/egress/routes/{name}` | List credential routes without their secrets; add one `{name, base, inject, secret}`; remove one and take it from every session (13.7) |
 | `GET /ai/v1/egress/sessions/{id}`, `DELETE /ai/v1/egress/sessions/{id}` | The records' head and the last 50 records; end the credentials and return the final head (13.7) |
 | `GET /ai/v1/session`, `POST /ai/v1/session/logout`, `POST /ai/v1/session/login-url` | The page's sign-in (2.1) |
-| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, its peers and its request counts (4.6). `{"enabled": false}` while `[network]` is off |
+| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, each listed provider with its source, key, state and ping round trip, each source's count and problem, its peers and its request counts (4.6). `status` is null while the network is off. `choice` gives what the page set: use and serve, the transport, the models offered (null for every model), whom it serves, the models served here, and the providers list from every source with the ones the page removed |
+| `POST /ai/v1/network` `{use, serve}` | Use the network, and serve on it, or neither: kept in `network.json`, and the network starts again as chosen. Serving uses it too |
+| `POST /ai/v1/network/settings` `{transport, offer, whom}` | Each field given replaces the one in force: `tor`, `direct` or `both`; the models to offer while serving, by name, or `["*"]` for every model served here; `{requireAccount, allowAccounts}`, at most 64 accounts. Kept in `network.json`, and the network starts again with them while it runs. A transport that can't reach a provider the page added is refused |
+| `POST /ai/v1/network/providers` `{contact, account}`, `POST /ai/v1/network/providers/remove` `{key}` | Add a provider to use, 1 to 3 contact addresses its transport dials, or put back one the page removed; remove one by the `key` that `GET /ai/v1/network` lists. A provider the page added goes; one from another source is left out on this computer. Each changes the list at once, with no restart, and is kept in `network.json` (4.6) |
 | `GET /ai/v1/account` | This computer's serving key, made the first time, the network drafts name, and the authorization signed last here |
 | `POST /ai/v1/account/draft` | Draft an authorization for this computer's network `{account, keys, revoke}`: each key a public key or a join code |
 | `POST /ai/v1/account/authorization`, `GET /ai/v1/account/authorization` | Keep the wallet's signature `{account, authVersion, signature}` when it recovers to the account; return the authorization signed last for this network, whole |
@@ -4150,10 +4158,10 @@ Partly built, without the chain: the third column says what runs.
 
 ### 4.6 The network without the chain
 
-Built. `ai-net` runs it, and `[network]` in the config turns it on. It
-stands in for the chain where 4.1 to 4.5 read chain state, so providers
-serve and requesters route before the chain exists. Nothing here is paid
-or audited.
+Built. `ai-net` runs it, and `[network]` in the config or the page's
+Network section turns it on. It stands in for the chain where 4.1 to
+4.5 read chain state, so providers serve and requesters route before
+the chain exists. Nothing here is paid or audited.
 
 **The network's name.** Without a genesis, NETWORK_ID comes from a name
 of 1 to 64 lowercase letters, digits, `-` and `.`. It is derived as the
@@ -4260,15 +4268,32 @@ A document with a newer authorization drops the documents held from keys
 it no longer lists, with their offers. No status, bond or posted
 SERVING_GRANT is checked. A computer holds at most 4,096 documents.
 
-**The providers list.** `providers` in `[network]` stands in for the
-chain's provider records (3.3). Each entry is one contact address, or a
-table with `contact`, 1 to 3 multiaddrs of at most 64 bytes each, and
-`account`, the wallet address its documents must carry. A contact
-address that ends in `/p2p/<peer ID>` names the only peer taken.
-Without one, whichever peer answers at the address is the provider: an
-onion address proves its service's key, and libp2p's handshake gives
-the peer ID. A direct address proves nothing of who answers there. A
-computer that only serves needs no list.
+**The providers list.** The list stands in for the chain's provider
+records (3.3). Its entries come from sources, each an
+`ai_net::ProviderSource`: `providers` in `[network]`, the providers the
+page adds, and the chain's records once a source reads them, which is
+not built. Each entry is a contact of 1 to 3 multiaddrs of at most 64
+bytes each, and, when known, `account`: the wallet address its
+documents must carry. In the config an entry is one contact address, or
+a table with `contact` and `account`. A contact address that ends in
+`/p2p/<peer ID>` names the only peer taken. Without one, whichever peer
+answers at the address is the provider: an onion address proves its
+service's key, and libp2p's handshake gives the peer ID. A direct
+address proves nothing of who answers there. A computer that only serves
+needs no list.
+
+The list puts the sources' entries together in turn, the config's
+first, each identical entry once, at most 256 in all. The page removes
+an entry on this computer by its key: the peer ID its contact names, or
+else its contact addresses joined by spaces. A source that can't be read
+keeps its last entries on the list, and its problem shows on the page.
+The list changes while the network runs. An entry that stays keeps its
+connection and its document. A provider that leaves loses its document
+and offers, so no new request goes to it. This computer also closes its
+connections to it, and a request under way moves to another provider
+that serves its model, or ends.
+A new entry is dialed at once. A dial to a listed provider takes a new
+local port.
 
 **Dialing a provider.** A computer dials a listed provider at its
 contact addresses, whatever they are, when it has no connection to it.
@@ -5590,9 +5615,11 @@ chat, and run code in a session of the chat's own (9.1). The same tools
 reach apps on this computer over MCP, with an app key made for it, and
 Chat also uses the tools of the person's own MCP servers (2.7).
 
-With `[network]` on, it also runs the network without the chain (4.6):
-providers offer chat models on a named network, and requesters route chat
-requests to them over direct QUIC and TCP, with failover. Providers also
+With the network on, it also runs the network without the chain (4.6).
+Providers offer chat models on a named network, and requesters route
+chat requests to them over Tor or direct QUIC and TCP, with failover. The page's Network section sets the
+transport, the models offered and whom a provider serves, and adds and
+removes the providers this computer uses while the network runs. Providers also
 make the VM, hosting, IPFS and internet access offers there: requesters
 start and use sessions on them, check their pins, and send sessions'
 connections out through their proxies.

@@ -423,6 +423,41 @@ forward from a Windows computer started its session but never opened
 the local port. Every smoke test fetched the page from `/` on its
 instance.
 
+## The network set up from the page
+
+On 5 December 2026 three instances in two regions ran the network. Every
+setting went through the routes the page's Network section calls, with
+a page session: a one-time link's token, then the session's CSRF token
+and the page's Origin on each change. Two c7i.2xlarge instances,
+one in each region, served `qwen3-4b` (Q4_K_M) with llama.cpp on the
+CPU. A c7i.xlarge in the first region served nothing and used them. Each
+config left `[network]` off and named the network; the page set the
+transport to direct, chose to serve or to use, and added the providers
+by their contact addresses. `6529-ai-cli account link-test-wallet`
+linked each serving key to a test account of its own.
+
+| What | Result |
+| --- | --- |
+| Round trips the page showed | 0 ms to the provider in the same zone, 55 ms to the other region's; the second provider reached the first at 59 ms |
+| A chat to each provider | 12 tokens in 1.1 to 1.4 s, each with its provider's signed receipt |
+| The first provider set to serve only accounts that prove themselves | It refused the requester's 3 requests, which the other provider served, and served the second provider, which proved its test account |
+| The first provider offering no model, then every model | The requester's model list had one provider 16 s after the call, and two again 15 s after the next |
+| Two such changes within a minute | The second reached the requester only after the provider signed again: a requester takes a provider's document at most once a minute |
+| The other region's provider removed on the requester, then added | The removal's answer listed one provider; the addition's listed it as not reached, and it was reached within 8 s |
+| A stream pinned to the first provider, whose service was killed with SIGKILL 9 s in | It went on from the other region's provider, marked `continued`, after 286 characters, and ended at 200 with that provider's receipt. The count went from 58 to 59 at the handover, with nothing missing or repeated there. Before it, the model itself had written 41 twice |
+
+Chromium, through Playwright 1.49.1, opened the page on two of the
+instances at 1440 by 900 and 390 by 844 pixels, light and dark. It
+showed the Network section, the questions before adding and removing a
+provider, the What it serves card, and Chat's model list with "qwen3-4b
+(on another computer)" and the note under the message box. A builder in
+the second region ran the workspace's checks on Linux, and each passed:
+`cargo fmt`, clippy, `cargo test --workspace` and `cargo doc`.
+
+Not covered: Tor between instances, a provider behind NAT at home, the
+page on a Mac or Windows install, and the chain's provider records,
+which no source reads yet.
+
 ## DeepSeek V4.1 Flash from the registry
 
 [registry-deepseek-h100x8.toml](registry-deepseek-h100x8.toml) serves

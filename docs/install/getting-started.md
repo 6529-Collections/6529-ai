@@ -4,10 +4,8 @@
 page for them in your browser. These steps take you from a fresh
 install to your first chat, with a model running on this computer.
 
-In `0.1.0-rc.9.1`, a fix of the ninth release candidate, everything runs on your own
-computer. Its configs set `show_in_page = false` under `[network]`, so
-the page doesn't show the 6529 AI network or the account that serving
-needs, and the network stays off.
+Everything runs on your own computer until you choose otherwise: the
+6529 AI network stays off until you turn it on in the page.
 
 ## Before you start
 
@@ -49,14 +47,14 @@ link that doesn't work.
 
 Chat opens first, and with no model it says **No model to chat with
 yet.** Press **Get started**. It opens the Provider screen at **Start**,
-which holds the whole first run. In `0.1.0-rc.9.1` that is one card, **Run a
-model here**: what this computer can run, and a short list of models
-that fit, each with **Fetch and serve**.
+which holds the whole first run. Its first card, **Run a model here**,
+says what this computer can run, and gives a short list of models that
+fit, each with **Fetch and serve**.
 
-A config with `show_in_page = true` under `[network]` adds two cards
-below it. **The 6529 AI network** says whether this computer uses or
-serves models on the network, and starts on **Only this computer**.
-**Your 6529 account** says what serving to others needs.
+Two cards follow. **The 6529 AI network** says whether this computer
+uses or serves models on the network, and starts on **Only this
+computer**. **Your 6529 account** says what serving to others needs. A
+config with `show_in_page = false` under `[network]` leaves both out.
 
 The line under **Run a model here** says how big a model this computer
 can run. It is an estimate from what the service read about the

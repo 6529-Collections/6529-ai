@@ -497,10 +497,11 @@ providers = ["/ip4/127.0.0.1/udp/45291/quic-v1"]
    test-wallet`.
 3. Start the requester. Its `/v1/models` lists the model as
    `qwen3-4b@<8 hex>` with `owned_by` `network`, and chat lists it with
-   "(network)" after the name.
+   "(on another computer)" after the name.
 4. The Provider screen's Network section, on either computer, shows the
-   peers, the providers the config lists with each one's state, the
-   models and the counts of requests.
+   peers, the providers on the list with each one's state and round
+   trip, the models and the counts of requests. It adds and removes
+   providers too, with no restart.
 
 `offer` names models from `[[serve]]`, from the catalog or the registry,
 of any modality: a chat model also answers `/v1/completions`, and an

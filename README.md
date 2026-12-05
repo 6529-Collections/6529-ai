@@ -97,18 +97,31 @@ its call's arguments.
 ### Computers serving each other
 
 Computers that run 6529 AI can serve each other with no central server
-between them. Each connects to the providers its config lists, over Tor
-unless the config says direct, and each provider limits whom it serves.
-Models come by name from a registry on IPFS, and the service keeps a file
-only when its size and SHA-256 match the registry's. On 14 November 2026,
-on seven AWS instances in two regions, a reply moved to another provider
-when the first was killed mid-stream.
+between them. The page's Network section, under Provider, sets how this
+computer takes part:
+
+- whether it uses other providers' models, and whether it serves its
+  own;
+- whether it connects through Tor or directly;
+- which of its models it offers, and whom it serves: anyone, accounts
+  that prove themselves, or a list of accounts;
+- the providers it uses, each with its state and round trip. You add
+  one by its contact address, and remove one, with no restart.
+
+Each change that shows this computer to more of the network asks first,
+and says what the other side sees. Chat marks a model that another
+computer serves "(on another computer)". The config's `[network]` holds
+the same settings, and the page's choices win over it. Models come by
+name from a registry on IPFS, and the service keeps a file only when its
+size and SHA-256 match the registry's. On 5 December 2026, on three AWS
+instances in two regions, set up through the page's routes, a reply went
+on from the second provider when the first was killed mid-stream.
 
 This is the network's first step, and it has limits today:
 
 - Requests are free. Payment, and every part that needs the 6529 chain,
-  isn't built.
-- The page in 0.1.0-rc.9.1 leaves the network out.
+  isn't built. The providers list comes from the config and the page;
+  the chain's provider records aren't read yet.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. The chain's receipts and audits
   are meant to change that.

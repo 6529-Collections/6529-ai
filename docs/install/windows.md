@@ -116,15 +116,13 @@ chat with a model on this computer. In short:
   a model and **Serve here**. The first model you serve turns inference
   on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
   then its engine starts.
-- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9.1` that
-  is all: the page leaves the 6529 AI network out, and everything runs
-  on this computer. With `show_in_page = true` under `[network]`, the
-  page shows the network, and models other computers offer join the
-  list once you turn it on, as [use-the-network.md](use-the-network.md)
-  says. A network model's name ends in "(network)".
+- **Chat.** Models served here are listed in chat. Models that other
+  computers offer join the list once you turn the 6529 AI network on in
+  the page, as [use-the-network.md](use-the-network.md) says. Their
+  names end in "(on another computer)".
 - **Offer to others.** 6529 AI offers nothing to others until you turn
-  an offer on in the page, and in `0.1.0-rc.9.1` nothing goes on the
-  network. [link-account.md](link-account.md) links this
+  an offer on in the page, and nothing goes on the network until you
+  turn it on. [link-account.md](link-account.md) links this
   computer to your 6529 account, which serving on the network needs.
 - **Sessions.** In `0.1.0-rc.4` the page's Sessions and Internet access
   sections say that sandboxes run on Linux only. From `0.1.0-rc.5` on,
