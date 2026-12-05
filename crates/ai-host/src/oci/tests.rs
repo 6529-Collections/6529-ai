@@ -451,11 +451,24 @@ mod unpack {
         // the layers' tars the same.
         let small = ImportLimits { max_bytes: 256 << 10 };
         assert_eq!(small.max_tar_bytes(), (512 << 10) + (64 << 20));
+        // One small file, then 80 MiB of zeros after the tar's end, which
+        // no header counts and the decompressed bytes' limit stops.
         let d = dirs("bomb");
-        let bomb = zeros(&d, 80 << 20);
-        assert!(fs::metadata(&bomb.path).unwrap().len() < 1 << 20, "80 MiB of zeros compress to under 1 MiB");
+        let path = d.base.join("bomb.tar.gz");
+        let mut gz = flate2::write::GzEncoder::new(fs::File::create(&path).unwrap(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar_of(&[E::File("small", "x")])).unwrap();
+        std::io::copy(&mut std::io::Read::take(std::io::repeat(0), 80 << 20), &mut gz).unwrap();
+        gz.finish().unwrap();
+        assert!(fs::metadata(&path).unwrap().len() < 1 << 20, "80 MiB of zeros compress to under 1 MiB");
+        let bomb = LayerFile { path, compression: Compression::Gzip };
         let err = layers::unpack(&[bomb], &d.root, false, &small).unwrap_err().to_string();
         assert!(err.contains("decompress to more than"), "{err}");
+        assert!(!d.root.join("small").exists(), "the first pass refuses before anything is written");
+        // A file whose header says more than the files' limit stops at its
+        // header.
+        let d = dirs("bomb-header");
+        let err = layers::unpack(&[zeros(&d, 80 << 20)], &d.root, false, &small).unwrap_err().to_string();
+        assert!(err.contains("bytes of files"), "{err}");
         // Under the limit for decompressed bytes, over it for files.
         let d = dirs("files-limit");
         let big = zeros(&d, 2 << 20);
