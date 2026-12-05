@@ -532,9 +532,9 @@ pub const MLX_PARALLEL: u32 = 4;
 const MLX_CACHE_STEP: u64 = 256;
 
 /// What the MLX engine holds beside a model's files and its caches: Python,
-/// MLX and mlx-lm with the libraries they load, and the buffers MLX
-/// computes a batch in. Measured on an M1 with qwen3-4b-mlx-4bit; see
-/// [`mlx_working`].
+/// MLX and mlx-lm with the libraries they load, the buffers MLX computes a
+/// batch in, and the freed buffers it keeps, at most 512 MiB (serve.py).
+/// Measured on an M1 with qwen3-4b-mlx-4bit; see [`mlx_working`].
 pub const MLX_RUNTIME_BYTES: u64 = 1 << 30;
 
 /// Why MLX can't run here, or None on a Mac with Apple silicon and macOS
@@ -581,19 +581,23 @@ fn mlx_cache_bytes(shape: Option<&HfShape>, context: u32, parallel: u32) -> u64 
     }
 }
 
-/// What the MLX engine holds beside a model's files: the caches of the
-/// requests it serves at once ([`mlx_cache_bytes`]), as much again for the
-/// caches of earlier prompts it keeps to reuse (`--prompt-cache-bytes`
-/// bounds them), and [`MLX_RUNTIME_BYTES`].
+/// What the MLX engine holds beside a model's files: three times the
+/// caches of the requests it serves at once ([`mlx_cache_bytes`]), and
+/// [`MLX_RUNTIME_BYTES`].
 ///
-/// mlx-lm trims the kept caches to what the running requests leave of
-/// `--prompt-cache-bytes` when a request starts. Requests that end add
-/// theirs until the next start, so kept and running caches together reach
-/// twice the bound at most.
+/// The caches it keeps of earlier prompts, to reuse, take one of the
+/// three: mlx-lm trims them to what the running requests leave of
+/// `--prompt-cache-bytes` as each request starts. The running requests'
+/// caches take the other two: mlx-lm grows a cache by copying it into a
+/// larger one, so while it grows it is there twice. On an M1 a request of
+/// 14,908 tokens, which reused 11,892 tokens of one before, took 9.78 GB
+/// with the model's 2.14 GB of weights: 1.81 GB of kept caches, its own of
+/// about 2.1 GB twice, and 1.5 GB besides, with MLX keeping freed buffers
+/// up to its own limit.
 pub fn mlx_working(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&HfShape>) -> Working {
     let context = mlx_context(entry, opts);
     let cache = mlx_cache_bytes(shape, context, opts.parallel.unwrap_or(MLX_PARALLEL));
-    Working { bytes: 2 * cache + MLX_RUNTIME_BYTES, context: Some(context) }
+    Working { bytes: 3 * cache + MLX_RUNTIME_BYTES, context: Some(context) }
 }
 
 fn path_arg(p: &Path) -> String {
@@ -1137,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn mlx_holds_twice_its_shared_cache_and_its_runtime_beside_the_files() {
+    fn mlx_holds_three_times_its_shared_cache_and_its_runtime_beside_the_files() {
         let c = mlx_catalog();
         let e = c.get("qwen3-4b-mlx-4bit").unwrap();
         let shape = Shape::Hf(qwen3_4b());
@@ -1146,19 +1150,19 @@ mod tests {
         let mac16 = ServeOptions { memory_bytes: Some(16 * GIB), ..ServeOptions::default() };
         let w = working_on(e, &mac16, Some(&shape), true);
         let cache = (16_384 + 4 * 256) * (144 << 10);
-        assert_eq!(w, Working { bytes: 2 * cache + MLX_RUNTIME_BYTES, context: Some(16_384) });
+        assert_eq!(w, Working { bytes: 3 * cache + MLX_RUNTIME_BYTES, context: Some(16_384) });
         // An 8 GB Mac gives it 4,096 tokens, as it gives llama.cpp.
         let mac8 = ServeOptions { memory_bytes: Some(8 * GIB), ..ServeOptions::default() };
         let w = working_on(e, &mac8, Some(&shape), true);
         assert_eq!(w.context, Some(4096));
-        assert_eq!(w.bytes, 2 * (4096 + 4 * 256) * (144 << 10) + MLX_RUNTIME_BYTES);
+        assert_eq!(w.bytes, 3 * (4096 + 4 * 256) * (144 << 10) + MLX_RUNTIME_BYTES);
         // One request at a time grows one cache past the context.
         let one = ServeOptions { parallel: Some(1), context: Some(8192), ..mac16 };
-        assert_eq!(working_on(e, &one, Some(&shape), true).bytes, 2 * (8192 + 256) * (144 << 10) + MLX_RUNTIME_BYTES);
+        assert_eq!(working_on(e, &one, Some(&shape), true).bytes, 3 * (8192 + 256) * (144 << 10) + MLX_RUNTIME_BYTES);
         // Before its config.json is here, 128 KiB a token.
         assert_eq!(
             working_on(e, &ServeOptions::default(), None, true).bytes,
-            2 * (16_384 + 4 * 256) * KV_PER_TOKEN_ESTIMATE + MLX_RUNTIME_BYTES
+            3 * (16_384 + 4 * 256) * KV_PER_TOKEN_ESTIMATE + MLX_RUNTIME_BYTES
         );
     }
 

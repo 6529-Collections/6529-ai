@@ -19,12 +19,16 @@ where the two disagree.
   - registry models on `pytorch`, which the service still refuses;
   - an image with PyTorch for VM sessions on a Mac, on Windows and in
     Firecracker.
-- MLX on Macs. The registry and the catalog name the engine `mlx`, and
-  the service refuses to start it: "its engine, MLX, is not built". The
-  plan is to build it from a pinned source for Apple silicon, have the
-  fit check count its memory, and measure it beside llama.cpp with the
-  benchmark. MLX's server is Python, so the Mac package would need a
-  Python runtime or a different server.
+- MLX on Macs. Built: the Mac app carries MLX and mlx-lm with a Python
+  runtime, and serves a registry or catalog model whose engine is `mlx`
+  on Apple silicon with macOS 14 or later
+  ([install/macos.md](install/macos.md#mlx)). The plan:
+  - MLX built from its pinned source, which needs Xcode's Metal compiler
+    on the build Mac; the package carries MLX's own wheels today;
+  - more models in MLX's format in the registry, where the benchmark
+    shows them faster than their GGUF build;
+  - MLX's kernels for the M5's neural accelerators, which the wheels for
+    macOS 14 leave out.
 - A draft model for each large one. llama-server can run a small model
   that proposes tokens for a large one to check (`--model-draft`). The
   service passes none today. The plan is a draft model per model in the

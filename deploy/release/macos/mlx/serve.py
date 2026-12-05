@@ -29,7 +29,8 @@ loopback port. Here:
   and that product stays within --context. A request without
   max_tokens may write until the context is full.
 - --prompt-cache-bytes, which the service sets from the fit check,
-  bounds the caches mlx-lm keeps of earlier prompts;
+  bounds the caches mlx-lm keeps of earlier prompts, before each request;
+- MLX keeps at most 512 MiB of freed buffers to use again;
 - a request without its own sampling gets llama-server's defaults.
 
 The checks run in this file; mlx-lm's own code does the rest. Its
@@ -49,6 +50,8 @@ import sys
 import threading
 
 KEY_ENV = "MLX_API_KEY"
+# The freed buffers MLX keeps to use again: 512 MiB.
+FREED_BUFFERS_BYTES = 512 << 20
 # The paths a request may take, besides GET /health.
 POST_PATHS = ("/v1/chat/completions", "/v1/completions")
 # The name mlx-lm gives the model of its --model flag.
@@ -238,8 +241,12 @@ def main(argv: list[str]) -> None:
                  ("DO_NOT_TRACK", "1"), ("TOKENIZERS_PARALLELISM", "false")):
         os.environ[k] = v
 
+    import mlx.core as mx
     from mlx_lm import server as up
 
+    # MLX keeps freed buffers to use again, up to its memory limit unless
+    # told otherwise; past this it returns them to macOS.
+    mx.set_cache_limit(FREED_BUFFERS_BYTES)
     budget = Budget(context, parallel)
 
     class Provider(up.ModelProvider):
@@ -263,6 +270,14 @@ def main(argv: list[str]) -> None:
             out = super()._tokenize(tokenizer, request, args)
             args.max_tokens = clamp(len(out[0]), args.max_tokens, context)
             return out
+
+        def _serve_single(self, request, stream):
+            # mlx-lm trims its kept caches to --prompt-cache-bytes when a
+            # request joins a batch; a request served alone gets the same.
+            bound = self.model_provider.cli_args.prompt_cache_bytes
+            if bound is not None:
+                self.prompt_cache.trim_to(n_bytes=bound)
+            return super()._serve_single(request, stream)
 
     class Handler(up.APIHandler):
         def _set_cors_headers(self):

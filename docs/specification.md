@@ -521,7 +521,7 @@ The adapter contract (not built):
 | stable-diffusion.cpp (`sd-server`) | Yes | Images | CPU, CUDA, Metal, Vulkan | `--listen-ip 127.0.0.1 --listen-port P`, then each file by its role; no plugins | Same stack only | Float |
 | PyTorch, a model's own Python code | Partly: catalog image models that take no prompt | Images | Linux in gVisor tested; CPU | No child process: a loopback engine in the service, with a key of its own, that runs each request in the model's session of the VM offer, whose policy allows no host | The model's own; the runner seeds Python's, NumPy's and PyTorch's random numbers | Float |
 | Upstream (a closed provider's API: OpenAI, Anthropic, Google and others) | Yes | Whatever the upstream serves | Any machine with internet access | No child process: an HTTPS client in the service, with the provider's own upstream key | None: the upstream decides | Upstream |
-| MLX (`mlx_lm`) | No | Text | Apple Silicon | Loopback, random port, no key option | None | Float |
+| MLX (`mlx_lm` 0.32.2, MLX 0.32.5) | Yes, for chat | Text, from MLX's safetensors | A Mac with Apple silicon and macOS 14 or later | The Mac app's Python with `-I -B serve.py --model <folder> --served-model-name <model> --host 127.0.0.1 --port P --context N --parallel N --prompt-cache-bytes B`. A key in `MLX_API_KEY` | None | Float |
 | vLLM (`vllm serve`), 0.34.0 | Yes, for chat | Text, and images for a model that reads them, from safetensors. Not built: embeddings, transcription | Linux with NVIDIA GPUs, CUDA 13, NVIDIA's driver 580 or later. Not built: ROCm | `serve <folder> --host 127.0.0.1 --port P --served-model-name <model> --tensor-parallel-size N --gpu-memory-utilization 0.900 --max-model-len <context or auto> --enable-prefix-caching --load-format safetensors --disable-uvicorn-access-log`, then `--max-num-seqs` with `parallel`. A key in `VLLM_API_KEY` | `VLLM_BATCH_INVARIANT=1`, beta [C] | Float; TEE label in confidential-computing mode |
 | SGLang | No | Text | Linux, CUDA | `--api-key K` | `--enable-deterministic-inference`, 24-55% slower [C] | Float; TEE label |
 | `intref` (new, for the proved class) | No | Text | CUDA first | In-process library or child | Bit-exact by construction: the registry's integer arithmetic, fixed accumulation order | Proved |
@@ -555,6 +555,29 @@ as the tool-call parser a model needs (`--enable-auto-tool-choice
 can pass vLLM those two flags and `--reasoning-parser`, and no other
 (3.2).
 
+The Mac app carries MLX in `engines/mlx`: a Python runtime pinned in
+`pins/binaries.tsv`, the wheels `pins/mlx.tsv` pins by SHA-256, MLX's
+own among them, mlx-lm copied from its source in `pins/engines.tsv`, and
+`serve.py`. `[engines] mlx` names that folder, and the app's own copy is
+the default. `serve.py` runs mlx-lm's server for the one model the
+service starts it with. It checks the key on every path but `/health`,
+which answers 503 until the model is loaded. It refuses a request that
+names another model, an adapter or a draft model, and an image given by
+URL, so the engine loads no other file and fetches nothing. No browser
+origin gets CORS headers. The requests it serves at once, `parallel` or
+4 of them, share `context`'s tokens: each counts its prompt and the most
+tokens it may write, and mlx-lm pads a batch to its longest request, so
+N requests take N times the longest. A request waits while the others
+leave it too little, and one that alone needs more is refused. A
+request without its own sampling gets llama-server's defaults: a
+temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. The service
+starts MLX only on a Mac with Apple silicon and macOS 14 or later.
+Elsewhere an MLX model fails before anything is fetched and counts no
+memory, a `[[serve]]` entry for one in the catalog stops the service at
+its start, and the registry's serve route refuses one with HTTP 409.
+Its environment turns off the Hugging Face hub and puts its home folder
+in the model's working folder, as vLLM's does.
+
 Some stable-diffusion.cpp models have a text encoder of their own: a
 file with the role `llm`, `clip_l`, `clip_g` or `t5xxl`. On a Mac, such
 a model whose files are more than 85% of the GPU's part of memory (1.4)
@@ -581,7 +604,8 @@ starts even when it doesn't fit this computer's memory (2.3).
   `LLAMA_API_KEY`, and sends it with every request. A process of another
   user on the same computer can't use the engine; a process of the same
   user can read the key from the engine's environment. vLLM gets a key
-  the same way, in `VLLM_API_KEY`. vLLM checks it on `/v1`, `/v2`,
+  the same way, in `VLLM_API_KEY`, and so does MLX, in `MLX_API_KEY`,
+  which `serve.py` checks on every path but `/health`. vLLM checks it on `/v1`, `/v2`,
   `/inference` and `/cohere` alone: `/invocations`, which runs the same
   inference, and `/metrics` answer any local process on its loopback
   port. whisper.cpp and stable-diffusion.cpp have no key
@@ -5748,7 +5772,6 @@ with tier 2's onion service up, and on every validator in the open
 network's devnet (11.3). No release waits on it.
 
 **Off chain, still to build:**
-- MLX, for Macs (question 46).
 - The desktop client's chat screen (question 42).
 - Signing for the installers, which are built: Apple's Developer ID and
   notarization, Windows code signing, and a key for 6529 AI's own release
@@ -6149,10 +6172,16 @@ afterwards, so code-signing certificates never reach a hosted runner. A
 key of its own signs only 6529 AI's release list (updates.md, section
 3).
 
-**Question 46.** One exception to building from source. MLX and mlx-lm
-build from their pinned sources. A pinned, relocatable Python runtime for
-Apple Silicon, and mlx-lm's other dependencies, come as upstream wheels
-pinned by SHA-256. Each is listed with its URL and size before download.
+**Question 46.** Built, with one change from the recommendation that
+stood here. mlx-lm comes from its pinned source, and a pinned,
+relocatable Python runtime for Apple silicon and mlx-lm's other
+dependencies come as upstream wheels pinned by SHA-256, each listed with
+its URL, size and license in `pins/mlx.tsv`. MLX itself comes as its own
+wheels too, `mlx` and `mlx-metal`, because its Metal kernels build only
+with the Metal compiler of Xcode, and 6529's build Mac has the command
+line tools alone. Not built: MLX from its source, which needs Xcode on
+the build Mac. The Mac app carries the engine, and a native server in
+place of Python was measured and not built (`docs/install/macos.md`).
 
 **Champions' wakes, memory and caches** (section 13):
 
