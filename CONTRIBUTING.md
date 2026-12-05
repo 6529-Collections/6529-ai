@@ -81,10 +81,10 @@ python3 -I deploy/release/icons/make_icons.py --check
 cargo deny --locked check
 ```
 
-On Windows, use `python` in place of `python3`. `cargo deny` is cargo-deny 0.20.2:
-`cargo install cargo-deny --version =0.20.2 --locked`. The nightly
-workflow (`.github/workflows/nightly.yml`) runs the slower tests that
-need Linux and root; TESTING.md says which.
+On Windows, use `python` in place of `python3`. `cargo deny` is
+cargo-deny 0.20.2: `cargo install cargo-deny --version =0.20.2
+--locked`. The nightly workflow (`.github/workflows/nightly.yml`) runs
+the slower tests that need Linux and root; TESTING.md says which.
 
 The Writing workflow (`.github/workflows/writing.yml`) runs 6529 Writer
 on the lines a pull request changes, in the voices that
@@ -125,17 +125,14 @@ needs their own sign-off first.
 
 ## How a change is merged
 
-- `main` takes changes only through pull requests. Its two rule sets,
-  below, block direct pushes, force-pushes and deleting it. Repository
-  administrators can change the rule sets.
-- `main` has two rule sets. The first, `main: required checks, no
-  bypass`, requires the CI checks and the DCO app's check to pass on a
-  branch that is up to date with `main`. It has no bypass, so nobody can
-  merge before every check passes, maintainers and administrators
-  included. Repository administrators can still edit or delete the rule
-  set itself.
-- The second, `main: maintainer review and merge`, needs one approval
-  from a member of the `6529seize-maintainers` team and every review
+- `main` takes changes only through pull requests. Two rule sets block
+  direct pushes, force-pushes and deleting it.
+- The first, `main: required checks, no bypass`, requires the CI checks
+  and the DCO app's check to pass on a branch that is up to date with
+  `main`. It has no bypass, so nobody can merge before every check
+  passes, maintainers and administrators included.
+- The second, `main: maintainer review and merge`, needs one approval from
+  a member of the `6529seize-maintainers` team and every review
   conversation resolved. A push after the approval needs a new one. Only
   maintainers merge, with a squash merge.
 - GitHub does not let the author of a pull request approve it, so the
@@ -146,11 +143,13 @@ needs their own sign-off first.
 - For a question about a change, open an issue or comment on the pull
   request; the maintainers read both.
 - Only maintainers create release tags (`v*`), by the rule set `release
-  tags: only maintainers create`. The rule set `release tags: never moved
-  or deleted`, which has no bypass, blocks moving or deleting them. A
-  release's packages name their commit in `build-info.json`,
-  and 6529's signed release list names each file's SHA-256
+  tags: only maintainers create`. The rule set `release tags: never
+  moved or deleted`, which has no bypass, blocks moving or deleting
+  them. A release's packages name their commit in `build-info.json`, and
+  6529's signed release list names each file's SHA-256
   ([docs/updates.md](docs/updates.md)).
+- Repository administrators can edit or delete any of these four rule
+  sets.
 
 ## Rules for code
 

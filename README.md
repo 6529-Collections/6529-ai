@@ -2,12 +2,12 @@
 
 6529 AI runs AI models on your own computer, gives AI agents sandboxes
 to work in, and lets computers serve models to each other, with no
-company or central server in between. It is the software for a
-network of AI and compute in the 6529 network. In the design, anyone can
-serve or use models and compute with no sign-up and no approval, and the
-6529 chain holds the registry of providers, their payments and the
-receipts of their work. The parts that need the 6529 chain are designed
-and not built.
+central server between them. It is the software for a network of AI and
+compute in the 6529 network. In the design, anyone can serve or use
+models and compute with no sign-up and no approval, and the 6529 chain
+holds the registry of providers, their payments and the receipts of
+their work. The parts that need the 6529 chain are designed and not
+built.
 
 ## The network
 
@@ -50,14 +50,13 @@ Agents get sessions of their own to work in, on all three systems:
 - on Linux, a Firecracker microVM or a gVisor sandbox;
 - on a Mac or Windows, a Linux VM for each session.
 
-On Linux, Firecracker runs under its jailer where the host allows it: in a
-chroot, as a user of its own. Later sessions of an image start from a
+On Linux, Firecracker runs under its jailer where the host allows it: in
+a chroot, as a user of its own. Later sessions of an image start from a
 snapshot of a booted guest. A session can save checkpoints. It can also
 sleep with its memory and wake where it left off: on Linux, and on a Mac
 with macOS 14 or later while its screen is unlocked, which no test has
-run yet. Where the config
-allows it, a gVisor session can have a whole NVIDIA GPU, through gVisor's
-nvproxy.
+run yet. Where the config allows it, a gVisor session can have a whole
+NVIDIA GPU, through gVisor's nvproxy.
 
 A session's one way out is the egress proxy. Getting out another way
 needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and the
@@ -89,10 +88,10 @@ Claude Code, can use the same tools through 6529 AI's MCP server, and
 the chat page can use your own MCP servers.
 
 A write, a delete or a run of code waits until you approve it on the
-page, unless you let that tool run for that app from then on. Each tool you turn on
-sends what the model asks of it. A site gets the page's address, the
-search company whose key you added gets the query, and an MCP server gets
-its call's arguments.
+page, unless you let that tool run for that app from then on. Each tool
+you turn on sends what the model asks of it. A site gets the page's
+address, the search company whose key you added gets the query, and an
+MCP server gets its call's arguments.
 
 ### Computers serving each other
 
