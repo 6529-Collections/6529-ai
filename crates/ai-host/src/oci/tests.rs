@@ -182,7 +182,7 @@ mod unpack {
     use std::fs;
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use super::super::*;
 
@@ -527,7 +527,7 @@ mod unpack {
         assert!(import_folder(&images, &mut record, &[bad], false, &limits()).is_err());
         assert_eq!(fs::read_dir(&images).unwrap().count(), 0, "nothing is left after a failed import");
         let good = layer(&d, 2, &[E::Dir("etc/"), E::File("etc/hostname", "x")]);
-        let name = import_folder(&images, &mut record, &[good.clone()], false, &limits()).unwrap();
+        let name = import_folder(&images, &mut record, std::slice::from_ref(&good), false, &limits()).unwrap();
         assert_eq!(name, format!("oci-{}", "1".repeat(64)));
         assert!(images.join(&name).join("workspace").is_dir());
         let (found, kept) = find(&images, &Digest::parse(&record.digest).unwrap(), "folder").unwrap();

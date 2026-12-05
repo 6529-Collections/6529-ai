@@ -119,7 +119,9 @@ stop_all() {
   bad "a service or helper still runs 60 s after it was told to stop"
 }
 run() { # SESSION COMMAND...: the command's standard output
-  api POST "/ai/v1/vm/sessions/$1/exec" "$(jq -nc '{argv: $ARGS.positional}' --args "${@:2}")" | jq -r .stdout
+  # One argument a line into jq, which would read "-c" among its own
+  # options.
+  api POST "/ai/v1/vm/sessions/$1/exec" "$(printf '%s\n' "${@:2}" | jq -R . | jq -sc '{argv: .}')" | jq -r .stdout
 }
 
 start_helper
