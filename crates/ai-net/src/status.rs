@@ -34,6 +34,42 @@ pub struct NetStatus {
     pub services: ServicesView,
     /// How it connects, and what peers can see of it.
     pub transport: TransportView,
+    /// Typed receipts and vouchers, as requester and as provider.
+    pub receipts: ReceiptsView,
+}
+
+/// Typed receipts and vouchers ([`crate::receipts`], [`crate::tabs`]).
+/// Every voucher authorizes 0: no money moves, and nothing is redeemed.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptsView {
+    /// The Ed25519 pay key that signs this computer's vouchers, `0x` hex.
+    pub pay_key: String,
+    /// As requester: the typed receipts kept, by what checking each one's
+    /// path to its hourly leaf found ([`ai_receipts::held`]).
+    pub held: u64,
+    pub included: u64,
+    pub missing: u64,
+    pub conflict: u64,
+    pub refused: u64,
+    pub expired: u64,
+    /// As requester, since the service started: requests a provider served
+    /// with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
+    /// didn't check.
+    pub without: u64,
+    pub unchecked: u64,
+    /// Paths this computer asked providers for.
+    pub paths_asked: u64,
+    /// As provider, since the service started: typed receipts signed,
+    /// vouchers taken and refused, acks taken, and paths answered.
+    pub signed: u64,
+    pub vouchers_taken: u64,
+    pub vouchers_refused: u64,
+    pub acks: u64,
+    pub paths_answered: u64,
+    /// As provider: the tabs it keeps now.
+    pub tabs: u64,
 }
 
 /// The transport in use: direct, Tor or both, and Tor's state.
@@ -401,6 +437,36 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
         },
         services: services(inner),
         transport: transport(inner),
+        receipts: receipts(inner),
+    }
+}
+
+fn receipts(inner: &Inner) -> ReceiptsView {
+    use ai_receipts::held::Status;
+    let r = &inner.receipts;
+    let held = r.held.counts();
+    let h = |s: Status| held.get(&s).copied().unwrap_or(0) as u64;
+    let n = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
+    let word = match r.payer.pay_key() {
+        ai_pay::messages::PayKey::Ed25519(k) | ai_pay::messages::PayKey::Secp256k1(k) => k,
+    };
+    ReceiptsView {
+        pay_key: crate::signed::hex32(&word),
+        held: h(Status::Held),
+        included: h(Status::Included),
+        missing: h(Status::Missing),
+        conflict: h(Status::Conflict),
+        refused: h(Status::Refused),
+        expired: h(Status::Expired),
+        without: n(&r.counts.without),
+        unchecked: n(&r.counts.unchecked),
+        paths_asked: n(&r.counts.paths_asked),
+        signed: n(&r.counts.signed),
+        vouchers_taken: n(&r.counts.vouchers),
+        vouchers_refused: n(&r.counts.vouchers_refused),
+        acks: n(&r.counts.acks),
+        paths_answered: n(&r.counts.paths_answered),
+        tabs: r.tabs.len() as u64,
     }
 }
 

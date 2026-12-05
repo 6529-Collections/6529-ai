@@ -187,6 +187,15 @@ pub fn file_of(route: Route, request: &Value) -> Result<Option<FileMeta>, String
 /// commitment to a streamed reply, as the provider sent it.
 pub fn reply_commit(salt: &B32, text: &str, reasoning: &str, tools: &[Value]) -> B32 {
     let mut b = salt.to_vec();
+    b.extend_from_slice(&reply_bytes(text, reasoning, tools));
+    keccak256(&b)
+}
+
+/// A streamed reply's bytes, as [`reply_commit`] and the typed receipt's
+/// output commitment hash them: `text || 0x00 || reasoning`, with
+/// `|| 0x00 || JCS(tools)` when the reply has tool-call deltas.
+pub fn reply_bytes(text: &str, reasoning: &str, tools: &[Value]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(text.len() + reasoning.len() + 1);
     b.extend_from_slice(text.as_bytes());
     b.push(0);
     b.extend_from_slice(reasoning.as_bytes());
@@ -195,7 +204,7 @@ pub fn reply_commit(salt: &B32, text: &str, reasoning: &str, tools: &[Value]) ->
         let v = Value::Array(tools.to_vec());
         b.extend_from_slice(&canonical(&v).unwrap_or_else(|_| v.to_string().into_bytes()));
     }
-    keccak256(&b)
+    b
 }
 
 /// `keccak256(saltOut || 0xff || body)`: the commitment to a whole reply.
@@ -207,6 +216,15 @@ pub fn body_commit(salt: &B32, body: &[u8]) -> B32 {
     b.push(0xff);
     b.extend_from_slice(body);
     keccak256(&b)
+}
+
+/// A whole reply's bytes, as [`body_commit`] and the typed receipt's output
+/// commitment hash them: `0xff || body`.
+pub fn body_bytes(body: &[u8]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(1 + body.len());
+    b.push(0xff);
+    b.extend_from_slice(body);
+    b
 }
 
 /// Writes `bytes` as `data` frames of [`DATA_CHUNK`] bytes each.

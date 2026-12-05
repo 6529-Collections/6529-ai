@@ -16,16 +16,17 @@ use tokio::sync::watch;
 
 use crate::book::{Verdict, DOC_INTERVAL_MS, OFFER_INTERVAL_MS};
 use crate::call::{
-    body_commit, engine_request, file_of, read_data, reply_commit, sha256_hex, write_data, Call, Upload,
-    MAX_REPLY_BYTES,
+    body_bytes, body_commit, engine_request, file_of, read_data, reply_bytes, reply_commit, sha256_hex, write_data,
+    Call, Upload, MAX_REPLY_BYTES,
 };
 use crate::doc::{DocModel, Offer, ProviderDoc, INFERENCE, LIFETIME_MS};
 use crate::frames::{
     input_commit, DocsAnswer, DocsRequest, Frame, QuoteAnswer, QuoteRequest, Receipt, RefuseCode, Usage,
-    MAX_DOCS_ANSWER, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME, MAX_QUOTE_BYTES, MAX_REQUEST_BYTES, VERSION,
+    MAX_DOCS_ANSWER, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME, MAX_QUOTE_BYTES, MAX_REQUEST_BYTES, VERSION, VERSION_2,
 };
 use crate::grant::GrantProof;
 use crate::host::{lock, now_ms, Counters, Inner, ProviderSetup, Serving, Waiting};
+use crate::receipts::{receipt_of, Work, RECEIPT_WAIT};
 use crate::services::{prove, until_revoked, SERVICE_OFFERS};
 use crate::signed::{hex32, parse32, Signed};
 use crate::wire::{read_frame, write_frame};
@@ -56,8 +57,9 @@ async fn send(stream: &mut (impl futures::io::AsyncWrite + Unpin), f: &Frame) ->
 }
 
 /// Serves one inference stream from `peer`, which holds `waiting` until
-/// the provider admits it.
-pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiting: Waiting) {
+/// the provider admits it. `v2` is true on `/6529/ai/2/infer`: the stream
+/// takes vouchers, and a typed receipt follows `final`.
+pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiting: Waiting, v2: bool) {
     let (mut rd, mut wr) = stream.split();
     let open =
         match tokio::time::timeout(Duration::from_secs(10), read_frame::<_, Frame>(&mut rd, MAX_OPEN_BYTES)).await {
@@ -102,15 +104,21 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         send(&mut wr, &refuse(RefuseCode::Model, why)).await;
         return;
     }
-    if open.version != VERSION {
+    let version = if v2 { VERSION_2 } else { VERSION };
+    if open.version != version {
         send(
             &mut wr,
             &refuse(
                 RefuseCode::Policy,
-                format!("version {} of the protocol; this provider speaks {VERSION}", open.version),
+                format!("version {} of the protocol; this stream speaks {version}", open.version),
             ),
         )
         .await;
+        return;
+    }
+    if !v2 && open.voucher.is_some() {
+        let why = "vouchers travel on /6529/ai/2/infer";
+        send(&mut wr, &refuse(RefuseCode::Policy, why.into())).await;
         return;
     }
     let size = serde_json::to_vec(&open.request).map(|b| b.len()).unwrap_or(usize::MAX);
@@ -158,6 +166,30 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         None => None,
     };
     let account = proved.map(|k| k.account);
+    // The opening voucher binds a new tab to its key, or moves on a tab
+    // this computer keeps ([`crate::tabs`]).
+    let tab = match &open.voucher {
+        Some(w) => {
+            let place = lock(&inner.book).key_place(&setup.key.public());
+            let Some((own, _)) = place else {
+                send(&mut wr, &refuse(RefuseCode::Model, "this computer holds no document of its own yet".into()))
+                    .await;
+                return;
+            };
+            match inner.receipts.tabs.open(w, ai_receipts::typed::address_word(&own), now_ms()) {
+                Ok(t) => {
+                    Counters::add(&inner.receipts.counts.vouchers);
+                    Some(t)
+                }
+                Err(e) => {
+                    Counters::add(&inner.receipts.counts.vouchers_refused);
+                    send(&mut wr, &refuse(RefuseCode::Payment, format!("the opening voucher: {e}"))).await;
+                    return;
+                }
+            }
+        }
+        None => None,
+    };
     let permit = match inner.limiter.admit(&inner.policy, &peer, account.as_ref()) {
         Ok(p) => p,
         Err((code, reason)) => {
@@ -167,6 +199,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     };
     // Admitted: the limits on requests at once count it from here.
     drop(waiting);
+    let mut permit = Some(permit);
     let queue = inner.limiter.running().saturating_sub(1);
     let delay = *lock(&inner.accept_delay);
     if !delay.is_zero() {
@@ -200,19 +233,33 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     let started = now_ms();
     let t0 = Instant::now();
     let request = engine_request(route, &open.request, &model.name);
-    // The requester sends nothing more but `cancel`; any frame, or the end
-    // of its side, ends the request, a write under way included.
+    // On /6529/ai/1/infer the requester sends nothing more but `cancel`;
+    // any frame, or the end of its side, ends the request, a write under
+    // way included. On /6529/ai/2/infer its `voucher` and `ack` frames come
+    // to `paid`, and any other frame ends the request.
     let (gone_tx, mut gone) = watch::channel(false);
+    let (paid_tx, mut paid) = tokio::sync::mpsc::channel::<Frame>(8);
     let reader = tokio::spawn(async move {
-        let _ = read_frame::<_, Frame>(&mut rd, 4096).await;
+        loop {
+            match read_frame::<_, Frame>(&mut rd, 4096).await {
+                Ok(f @ (Frame::Voucher { .. } | Frame::Ack { .. })) if v2 => {
+                    if paid_tx.send(f).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
         let _ = gone_tx.send(true);
     });
     let mut pieces = setup.engine.run(&model.name, Call { route, request, upload });
     let mut from = 0u64;
     let (mut text, mut reasoning, mut tools) = (String::new(), String::new(), Vec::<Value>::new());
     let mut pend = Pending::default();
-    // The commitment to a whole reply, once one went out.
+    // The commitment to a whole reply, once one went out, and on
+    // /6529/ai/2/infer the hash its typed receipt commits to.
     let mut whole: Option<[u8; 32]> = None;
+    let mut whole_hash: Option<[u8; 32]> = None;
     let mut flush_at: Option<tokio::time::Instant> = None;
     let mut first: Option<Duration> = None;
     // A request the requester's proof opened ends once a newer
@@ -231,6 +278,21 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                 log::debug!("network: {peer} ended its request");
                 reader.abort();
                 return;
+            }
+            Some(f) = paid.recv() => {
+                // A voucher while the reply streams. Price 0 owes nothing,
+                // so the reply never waits for one.
+                let taken = match (f, &tab) {
+                    (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, now_ms()),
+                    _ => Err("a voucher with no tab, or an ack before the receipt".into()),
+                };
+                match taken {
+                    Ok(()) => Counters::add(&inner.receipts.counts.vouchers),
+                    Err(e) => {
+                        Counters::add(&inner.receipts.counts.vouchers_refused);
+                        log::info!("network: {peer}'s voucher: {e}");
+                    }
+                }
             }
             why = &mut revoked => {
                 log::info!("network: ending {peer}'s request: {why}");
@@ -281,6 +343,9 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                             return;
                         }
                         whole = Some(body_commit(&salt_out, &body));
+                        if v2 {
+                            whole_hash = Some(ai_keys::keccak256(&body_bytes(&body)));
+                        }
                         false
                     }
                     Some(Ok(Piece::Done { usage, finish })) => {
@@ -338,10 +403,43 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
             };
             match Signed::sign(receipt, &setup.key, &inner.net) {
                 Ok(receipt) => {
-                    let last = Frame::Final { usage, finish, receipt: Box::new(receipt) };
+                    let last = Frame::Final { usage, finish: finish.clone(), receipt: Box::new(receipt) };
                     if unless_gone(send(&mut wr, &last), &mut gone).await {
                         Counters::add(&inner.counters.served);
                         record(&inner, first, t0.elapsed(), usage.completion_tokens);
+                        if v2 {
+                            let output_hash = match whole_hash {
+                                Some(h) => h,
+                                None => ai_keys::keccak256(&reply_bytes(&text, &reasoning, &tools)),
+                            };
+                            let ms = |d: Duration| u32::try_from(d.as_millis()).unwrap_or(u32::MAX);
+                            let work = Work {
+                                request_id,
+                                model_id: model.model_id,
+                                class: &model.class,
+                                engine_build: crate::receipts::engine_build(&inner.software, &model.name),
+                                request: &open.request,
+                                salt_in,
+                                salt_out,
+                                output_hash,
+                                n_in: usage.prompt_tokens,
+                                n_out: if whole.is_some() { usage.completion_tokens } else { from },
+                                started_at: started,
+                                ttft_ms: first.map_or(0, ms),
+                                duration_ms: ms(t0.elapsed()),
+                                finish: &finish,
+                            };
+                            let receipt = receipt_of(&work);
+                            if let Some(digest) =
+                                send_typed(&inner, &peer, setup.key.clone(), receipt, tab.clone(), &mut wr).await
+                            {
+                                // The request's place is free once its receipt is out.
+                                drop(permit.take());
+                                if let Some(t) = &tab {
+                                    wait_ack(&inner, &peer, t, &digest, &mut paid).await;
+                                }
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -361,6 +459,47 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     let _ = futures::io::AsyncWriteExt::close(&mut wr).await;
     reader.abort();
     drop(permit);
+}
+
+/// Signs the typed receipt of a request served on `/6529/ai/2/infer`, and
+/// sends it right after `final`. Its digest once it went out.
+async fn send_typed(
+    inner: &Arc<Inner>,
+    peer: &PeerId,
+    key: Arc<ai_keys::serving::ServingKey>,
+    receipt: ai_receipts::typed::AiReceipt,
+    tab: Option<Arc<std::sync::Mutex<crate::tabs::ProviderTab>>>,
+    wr: &mut (impl futures::io::AsyncWrite + Unpin),
+) -> Option<B32> {
+    let signed = match inner.sign_typed(key, receipt, tab).await {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("network: no typed receipt for {peer}: {e}");
+            return None;
+        }
+    };
+    let digest = signed.receipt.digest(inner.net.id());
+    send(wr, &Frame::Typed { receipt: signed.wire() }).await.then_some(digest)
+}
+
+/// Waits up to [`RECEIPT_WAIT`] for the requester's `ack` of the typed
+/// receipt `digest`, and takes it on `tab`.
+async fn wait_ack(
+    inner: &Inner,
+    peer: &PeerId,
+    tab: &std::sync::Mutex<crate::tabs::ProviderTab>,
+    digest: &B32,
+    paid: &mut tokio::sync::mpsc::Receiver<Frame>,
+) {
+    match tokio::time::timeout(RECEIPT_WAIT, paid.recv()).await {
+        Ok(Some(Frame::Ack { voucher })) => match crate::tabs::ack(tab, &voucher, digest, now_ms()) {
+            Ok(()) => Counters::add(&inner.receipts.counts.acks),
+            Err(e) => log::info!("network: {peer}'s ack: {e}"),
+        },
+        Ok(Some(_)) => log::info!("network: {peer} sent a voucher where its ack belongs"),
+        Ok(None) => log::debug!("network: {peer} sent no ack"),
+        Err(_) => log::info!("network: {peer} sent no ack within {} s", RECEIPT_WAIT.as_secs()),
+    }
 }
 
 /// How long a provider tries to tell a requester that its request ends.

@@ -18,7 +18,7 @@ use ai_keys::eip712::{digest, hash_struct, type_hash, word_uint, Domain};
 use ai_keys::network::registry_domain;
 use ai_keys::serving::ServingKey;
 use ai_keys::B32;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// `encodeType(AiVoucher)`.
 pub const VOUCHER_TYPE: &str = "AiVoucher(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 cumulative,uint128 increase,uint64 seq,bytes32 lastReceipt,uint64 issuedAt,uint64 issuedAtSeconds)";
@@ -157,14 +157,22 @@ impl PayKey {
 }
 
 /// An Ed25519 pay key this computer holds, made on it for one purpose and
-/// never imported (part A's rule for where pay keys come from).
+/// never imported (part A's rule for where pay keys come from). A clone
+/// signs with the same key, for each channel's tab.
+#[derive(Clone)]
 pub struct PaySigner {
-    key: ServingKey,
+    key: Arc<ServingKey>,
 }
 
 impl PaySigner {
     pub fn from_secret(secret: [u8; 32]) -> PaySigner {
-        PaySigner { key: ServingKey::from_secret(secret) }
+        PaySigner { key: Arc::new(ServingKey::from_secret(secret)) }
+    }
+
+    /// The signer of a key read from its file
+    /// ([`ai_keys::serving::pay_key_path`]).
+    pub fn from_key(key: ServingKey) -> PaySigner {
+        PaySigner { key: Arc::new(key) }
     }
 
     pub fn pay_key(&self) -> PayKey {

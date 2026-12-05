@@ -26,6 +26,14 @@ pub fn key_path(data_dir: &Path) -> PathBuf {
     data_dir.join("keys").join("serving.key")
 }
 
+/// `keys/pay.key` in the data folder: the Ed25519 pay key that signs this
+/// computer's vouchers (crate `ai-pay`), kept in the serving key's file
+/// format. Anyone who can read it can sign vouchers on this computer's
+/// channels, up to what each channel holds.
+pub fn pay_key_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("keys").join("pay.key")
+}
+
 /// The file's contents. The public key is there so a damaged file is
 /// noticed: it must be the secret's.
 #[derive(Serialize, Deserialize)]
@@ -82,8 +90,18 @@ impl ServingKey {
     ///
     /// The folder can't be written, or the file there is damaged.
     pub fn load_or_create(data_dir: &Path) -> std::io::Result<ServingKey> {
-        let path = key_path(data_dir);
-        if let Some(k) = ServingKey::load(&path)? {
+        ServingKey::load_or_create_at(&key_path(data_dir), "serving key")
+    }
+
+    /// The Ed25519 key in `path`, made and kept the first time, in the
+    /// serving key's file format: the serving key's, or the pay key's at
+    /// [`pay_key_path`]. `what` names it in the log.
+    ///
+    /// # Errors
+    ///
+    /// The folder can't be written, or the file there is damaged.
+    pub fn load_or_create_at(path: &Path, what: &str) -> std::io::Result<ServingKey> {
+        if let Some(k) = ServingKey::load(path)? {
             return Ok(k);
         }
         let mut secret = Zeroizing::new([0u8; 32]);
@@ -99,11 +117,11 @@ impl ServingKey {
             .map_err(std::io::Error::other)?,
         );
         // Another request may have made one meanwhile: that one stays.
-        if files::write_private_new(&path, &file)? {
-            log::info!("made this machine's serving key {} in {}", hex::encode0x(&key.public), path.display());
+        if files::write_private_new(path, &file)? {
+            log::info!("made this machine's {what} {} in {}", hex::encode0x(&key.public), path.display());
             return Ok(key);
         }
-        ServingKey::load(&path)?.ok_or_else(|| std::io::Error::other(format!("{} vanished", path.display())))
+        ServingKey::load(path)?.ok_or_else(|| std::io::Error::other(format!("{} vanished", path.display())))
     }
 
     /// The key in `path`, or None when there is no file.
@@ -120,8 +138,8 @@ impl ServingKey {
         };
         let damaged = |why: &str| {
             std::io::Error::other(format!(
-                "{} is damaged: {why}. Move it aside to make a new key; the account's next authorization then needs \
-                 the new one",
+                "{} is damaged: {why}. Move it aside to make a new key; the account's next authorization, or a \
+                 channel for a pay key, then needs the new one",
                 path.display()
             ))
         };
