@@ -371,11 +371,11 @@ holds one: `qwen3-4b-mlx-4bit`, Qwen's own 4-bit MLX build of Qwen3-4B,
 on every system. The Windows and Linux apps, and a Mac with macOS 13,
 refuse it before anything is fetched, and the page says why.
 
-A catalog can list more: an entry with `engine = "mlx"`, `modality =
-"chat"`, weights named `model*.safetensors` with role `model` or
-`shard`, `config.json` with role `config`, and the tokenizer's files
-with role `tokenizer`, from a repository in MLX's format such as Qwen's
-or mlx-community's. mlx-lm 0.32.2 has a model class for 122
+A catalog can list more, from a repository in MLX's format such as
+Qwen's or mlx-community's. Its entry has `engine = "mlx"` and `modality
+= "chat"`. Its weights are named `model*.safetensors`, with role `model`
+or `shard`, `config.json` has role `config`, and the tokenizer's files
+role `tokenizer`. mlx-lm 0.32.2 has a model class for 122
 architectures; a repository that needs its own Python code doesn't run,
 because the service never passes `--trust-remote-code`.
 

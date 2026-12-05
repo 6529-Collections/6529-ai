@@ -184,6 +184,62 @@ for a slot. vLLM streams a reasoning model's reasoning as
 `delta.reasoning`, and llama.cpp as `delta.reasoning_content`. The bench
 and `GET /metrics` count both as text.
 
+## MLX and llama.cpp on an M1, 5 December 2026
+
+The EC2 mac2.metal, an Apple M1 with 16 GiB of memory and macOS 15.8.3,
+ran the chat part of the suite with one model in two formats, one engine
+at a time. The model was Qwen3-4B: `qwen3-4b-gguf` is llama.cpp's Q4_K_M
+build, and `qwen3-4b-mlx-4bit` Qwen's 4-bit MLX build. The service and both
+engines came from `deploy/release/build.sh macos-arm64` on the commit
+that adds MLX, before any release had it; it still reported
+`0.1.0-rc.9.1`. MLX was 0.32.5 and mlx-lm 0.32.2, with the Python
+runtime and wheels the package carries. The bench served each model
+with the service's defaults: llama.cpp with its own 4 slots, MLX with 4
+requests at once, both sharing 16,384 tokens of context. After the chat
+template the prompt came to 58 tokens, and every reply ran to its 128
+tokens. The file is
+[2026-12-05-mac2.metal-mlx.json](benchmarks/2026-12-05-mac2.metal-mlx.json).
+
+| Computer | Model | Streams | Time to first token, median s | Tokens/s per stream, median | Total tokens/s | Errors |
+| --- | --- | --- | --- | --- | --- | --- |
+| macos aarch64 | qwen3-4b-gguf | 1 | 0.14 | 22.5 | 22.1 | 0 |
+| macos aarch64 | qwen3-4b-gguf | 8 | 0.73 | 12.7 | 47.7 | 0 |
+| macos aarch64 | qwen3-4b-gguf | 32 | 33.13 | 12.6 | 47.5 | 0 |
+| macos aarch64 | qwen3-4b-mlx-4bit | 1 | 0.16 | 22.2 | 21.8 | 0 |
+| macos aarch64 | qwen3-4b-mlx-4bit | 8 | 0.33 | 15.1 | 59.2 | 0 |
+| macos aarch64 | qwen3-4b-mlx-4bit | 32 | 26.14 | 15.1 | 59.2 | 0 |
+
+| Computer | Model | Fit check | Its words | Ready, s | Ran |
+| --- | --- | --- | --- | --- | --- |
+| macos aarch64 | qwen3-4b-gguf | fits | - | 21.1 | yes |
+| macos aarch64 | qwen3-4b-mlx-4bit | fits | - | 12.0 | yes |
+
+One stream wrote 22.5 tokens a second on llama.cpp and 22.2 on MLX.
+With 4 requests running at once MLX wrote 59.2 tokens a second in all,
+24% more than llama.cpp's 47.7, and at 8 streams its first token came in
+0.33 s, against 0.73 s. Both files were on the Mac, so "Ready" is the
+engine's start alone.
+
+The suite's prompt is short. The same service then sent each engine a
+prompt of 11,908 tokens, and one of 14,908 tokens whose first 11,892 it
+had seen, each for a reply of up to 64 tokens. MLX then took one of
+15,708 tokens, 14,892 of them seen:
+
+| Engine | 11,908 new tokens | 3,016 new after 11,892 seen | 816 new after 14,892 seen | Peak memory |
+| --- | --- | --- | --- | --- |
+| llama.cpp | 80.9 s | 35.9 s | - | 2.43 GB of footprint, 4.99 GB resident with the model's file mapped |
+| MLX | 98.4 s | 36.9 s | 12.3 s | 5.65, 6.76 and 7.35 GB of footprint, the weights in it |
+
+llama.cpp keeps a cache of the whole context from its start. MLX grows
+each request's cache as it needs it, and keeps the caches of earlier
+prompts to use again: with the suite's short prompts its footprint
+peaked at 2.58 GB. The fit check counts MLX's caches for the whole
+context twice, and 1 GiB besides: 8.36 GB with this model's files
+([specification.md](specification.md), section 2.3).
+
+The app's page keeps `qwen3-4b-gguf` in its short list where both can
+run: for one chat MLX was no faster.
+
 ## What the suite measures
 
 `6529-ai-cli bench` runs on the computer that runs the service, and talks

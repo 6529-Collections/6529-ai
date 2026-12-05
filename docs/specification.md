@@ -565,15 +565,15 @@ which answers 503 until the model is loaded. It refuses a request that
 names another model, an adapter or a draft model, and an image given by
 URL, so the engine loads no other file and fetches nothing. No browser
 origin gets CORS headers. The requests it serves at once, `parallel` or
-4 of them, share `context`'s tokens: each counts its prompt and the most
-tokens it may write, and mlx-lm pads a batch to its longest request, so
-N requests take N times the longest. A request waits while the others
+4 of them, share `context`'s tokens. Each counts its prompt and its
+`max_tokens`. mlx-lm pads a batch to its longest request, so N requests
+take N times the longest. A request waits while the others
 leave it too little, and one that alone needs more is refused. A
 request without its own sampling gets llama-server's defaults: a
 temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. The service
 starts MLX only on a Mac with Apple silicon and macOS 14 or later.
 Elsewhere an MLX model fails before anything is fetched and counts no
-memory, a `[[serve]]` entry for one in the catalog stops the service at
+memory. A `[[serve]]` entry for one in the catalog stops the service at
 its start, and the registry's serve route refuses one with HTTP 409.
 Its environment turns off the Hugging Face hub and puts its home folder
 in the model's working folder, as vLLM's does.
@@ -1513,6 +1513,15 @@ counted from the flags the service passes that engine
   and a linear-attention layer nothing a token. When they don't fit,
   the check counts what the GPUs would need for them at that part, which
   is more than they have.
+- MLX: twice the KV cache of its context, which the requests it serves
+  at once share, and 1 GiB for Python, MLX and its buffers. One cache is
+  the running requests'; the other is the caches of earlier prompts it
+  keeps to use again, which `--prompt-cache-bytes` bounds to the same
+  size. Each request's cache grows in steps of 256 tokens, so the context
+  counts 256 more tokens for each of `parallel` requests. The KV cache
+  takes each layer's keys and values from the model's `config.json`, 2
+  bytes each. On an M1, `qwen3-4b-mlx-4bit` peaked at 7.35 GB with a
+  request of 15,708 tokens, and the check counts 8.36 GB.
 - stable-diffusion.cpp: 2 GiB, the largest compute reserve its own
   planner keeps for one part of a model. Each request names its own
   image size, so the check doesn't count by size.
@@ -1521,7 +1530,7 @@ counted from the flags the service passes that engine
 
 Until a registry model's files are here, 128 KiB for each token of
 context and Qwen3's vocabulary of 151,936 tokens stand in for its
-headers, or for a vLLM model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
+headers, or for a vLLM or MLX model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
 a token. Once the files are fetched, the service reads the headers and
 checks the model again before it starts the engine.
 
@@ -6173,10 +6182,10 @@ key of its own signs only 6529 AI's release list (updates.md, section
 3).
 
 **Question 46.** Built, with one change from the recommendation that
-stood here. mlx-lm comes from its pinned source, and a pinned,
-relocatable Python runtime for Apple silicon and mlx-lm's other
-dependencies come as upstream wheels pinned by SHA-256, each listed with
-its URL, size and license in `pins/mlx.tsv`. MLX itself comes as its own
+stood here. mlx-lm comes from its pinned source. A pinned, relocatable
+Python runtime for Apple silicon and mlx-lm's other dependencies come as
+upstream wheels pinned by SHA-256. `pins/mlx.tsv` lists each wheel with
+its URL, size and license. MLX itself comes as its own
 wheels too, `mlx` and `mlx-metal`, because its Metal kernels build only
 with the Metal compiler of Xcode, and 6529's build Mac has the command
 line tools alone. Not built: MLX from its source, which needs Xcode on

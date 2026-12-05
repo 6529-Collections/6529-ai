@@ -606,6 +606,23 @@ it vision when it reads images. `crates/ai-service/src/inference.rs`
 refuses vLLM without Linux, an NVIDIA GPU or `[engines] vllm`, and on a
 processor the engines can't run on.
 
+MLX's tests run on any system, and the command line's own on a Mac with
+Apple silicon alone. `crates/ai-engines/src/launch.rs` builds MLX's
+command line, through `serve.py` with the context, the requests at once
+and `--prompt-cache-bytes`, and its environment, and counts twice the
+shared cache and 1 GiB beside the files. Off a Mac it refuses MLX, and
+it reads the macOS version from SystemVersion.plist. `catalog.rs`
+refuses an MLX model without `config.json` or with weights mlx-lm
+doesn't load, and `registry.rs` reads `qwen3-4b-mlx-4bit` as an MLX chat
+model. `crates/ai-api/src/registry_routes.rs` refuses an MLX entry where
+the service names no MLX engine, and `inference.rs` refuses MLX off a
+Mac and without `[engines] mlx`. `scripts/test_mlx_serve.py` tests
+`serve.py`'s checks without MLX: the key, the bodies it refuses, its
+flags and the context its requests share. `release.py self-test` reads
+the load commands of a universal library, as the package's deps check
+does. `crates/ai-web/js-tests/first-run.test.js` keeps `qwen3-4b-gguf`
+in the short list where both builds of Qwen3-4B serve.
+
 `crates/ai-cli/src/account.rs` runs `account link-test-wallet` against
 the API with a data folder: the serving key is linked to the test
 account, and a second run makes authorization 2.

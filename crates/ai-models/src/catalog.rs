@@ -603,6 +603,62 @@ mod tests {
         format!("[[model]]\nid = \"v\"\nengine = \"vllm\"\nmodality = \"{modality}\"\nlicense = \"MIT\"\n{files}")
     }
 
+    fn mlx(modality: &str, files: &str) -> String {
+        format!(
+            "[[model]]
+id = \"x\"
+engine = \"mlx\"
+modality = \"{modality}\"
+license = \"MIT\"
+{files}"
+        )
+    }
+
+    /// mlx-lm loads the safetensors files whose names start with `model`
+    /// beside `config.json`.
+    #[test]
+    fn an_mlx_model_is_a_chat_model_of_model_safetensors_with_its_config_json() {
+        let files = [
+            file("model.safetensors", "model"),
+            file("model.safetensors.index.json", "config"),
+            file("config.json", "config"),
+            file("tokenizer.json", "tokenizer"),
+            file("LICENSE", "extra"),
+        ]
+        .concat();
+        let c = Catalog::parse(&mlx("chat", &files)).unwrap();
+        assert_eq!(c.get("x").unwrap().model.engine, Engine::Mlx);
+        let shards = [
+            file("model-00001-of-00002.safetensors", "model"),
+            file("model-00002-of-00002.safetensors", "shard"),
+            file("config.json", "config"),
+        ]
+        .concat();
+        assert!(Catalog::parse(&mlx("chat", &shards)).is_ok());
+        let prefixed = [file("mlx__model.safetensors", "model"), file("mlx__config.json", "config")].concat();
+        assert!(Catalog::parse(&mlx("chat", &prefixed)).is_ok());
+        let refused = [
+            // mlx-lm wouldn't load these weights.
+            mlx("chat", &[file("weights.safetensors", "model"), file("config.json", "config")].concat()),
+            mlx("chat", &[file("model.gguf", "model"), file("config.json", "config")].concat()),
+            // Weights beside another prefix's config.json.
+            mlx("chat", &[file("model.safetensors", "model"), file("mlx__config.json", "config")].concat()),
+            // No config.json, no weights.
+            mlx("chat", &file("model.safetensors", "model")),
+            mlx("chat", &file("config.json", "config")),
+            // MLX serves chat here.
+            mlx("embeddings", &[file("model.safetensors", "model"), file("config.json", "config")].concat()),
+            // A role mlx-lm has no use for.
+            mlx(
+                "chat",
+                &[file("model.safetensors", "model"), file("config.json", "config"), file("p.gguf", "vision")].concat(),
+            ),
+        ];
+        for text in refused {
+            assert!(Catalog::parse(&text).is_err(), "accepted: {text}");
+        }
+    }
+
     #[test]
     fn a_vllm_model_is_a_chat_model_of_safetensors_weights_with_its_config_json() {
         let files = [
