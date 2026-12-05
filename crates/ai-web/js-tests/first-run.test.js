@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 
 import {
   NETWORK_SECTIONS, SERVE_ANYWAY, cantRunWords, doesNotFit, fitBudget, lacksWords, licenseWords, networkBody, networkRow, noChatModelWords, notStartedWords, offerMeaning,
-  pageSections, parseTerritory, servesChat, startAnswer, startModels, territoryWords, tooBig, tooBigBeside, wayOf, wayWarning,
+  pageSections, parseTerritory, servesChat, startAnswer, startModels, territoryWords, tooBig, tooBigBeside, TWINS, wayOf, wayWarning,
 } from "../static/first-run.js";
 import { registryWhat } from "../static/format.js";
 import { usable } from "../static/models.js";
@@ -141,6 +141,18 @@ test("the short list holds chat models this install runs and that fit, biggest f
   assert.deepEqual(startModels(served, 5.5e9).map((m) => m.name), ["mine", "fits", "small"]);
   const many = Array.from({ length: 9 }, (_, i) => model({ name: `m${i}`, totalBytes: (i + 1) * 1e8 }));
   assert.equal(startModels(many, 5e9).length, 5);
+  // On a Mac both builds of Qwen3-4B serve, and the short list keeps the
+  // one TWINS names first; elsewhere the MLX build can't be served.
+  const [kept, other] = TWINS[0];
+  const twins = [model({ name: kept, totalBytes: 2.5e9 }), model({ name: other, totalBytes: 2.2e9 })];
+  assert.deepEqual(startModels(twins, 5.5e9).map((m) => m.name), [kept]);
+  const off = [twins[0], model({ name: other, totalBytes: 2.2e9, cannotServe: "its engine, MLX, runs on a Mac" })];
+  assert.deepEqual(startModels(off, 5.5e9).map((m) => m.name), [kept]);
+  const alone = [model({ name: other, totalBytes: 2.2e9 })];
+  assert.deepEqual(startModels(alone, 5.5e9).map((m) => m.name), [other], "alone, the other shows");
+  // Served or on disk, it shows whatever TWINS says.
+  const onDisk = [twins[0], model({ name: other, totalBytes: 2.2e9, onDisk: true })];
+  assert.deepEqual(startModels(onDisk, 5.5e9).map((m) => m.name), [other, kept]);
   assert.equal(servesChat(model({ cannotServe: "this install has no llama.cpp program; it needs [engines] llama_server in the config" })), false);
   assert.equal(tooBig(model({ totalBytes: 9e9 }), 5.5e9), "Bigger than this computer's estimate of 5.5 GB.");
   assert.equal(tooBig(model({ totalBytes: 1e9 }), 5.5e9), null);

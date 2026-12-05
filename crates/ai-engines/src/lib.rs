@@ -144,6 +144,7 @@ impl GpuFault {
             Modality::Embeddings => "embedding model",
             Modality::Image => "image model",
             Modality::SpeechToText => "speech model",
+            Modality::TextToSpeech => "text-to-speech model",
         };
         match self {
             GpuFault::OutOfMemory => {
@@ -397,9 +398,10 @@ impl Engines {
             return Err(format!("the model {model_id} is served twice"));
         }
         let mut status = EngineStatus::new(EngineState::Preparing);
-        if matches!(engine, Engine::LlamaCpp | Engine::Vllm) {
-            // llama-server and vLLM check this key, so other local programs
-            // can't use the engine behind the API's back (spec 1.3).
+        if matches!(engine, Engine::LlamaCpp | Engine::Vllm | Engine::Mlx) {
+            // llama-server, vLLM and the MLX engine check this key, so other
+            // local programs can't use the engine behind the API's back
+            // (spec 1.3).
             status.auth = Some(Secret::new(random_hex(24)));
         }
         let (tx, rx) = watch::channel(status);
@@ -655,12 +657,12 @@ enum Health {
 
 async fn check_local(client: &reqwest::Client, engine: Engine, base: &str) -> Health {
     match engine {
-        // llama-server answers /health with 503 while it loads the model.
-        // vLLM listens only once its model is loaded, and answers 503 when
-        // its engine process has died.
-        Engine::LlamaCpp | Engine::Vllm => match client.get(format!("{base}/health")).send().await {
+        // llama-server and the MLX engine answer /health with 503 while
+        // they load the model. vLLM listens only once its model is loaded,
+        // and answers 503 when its engine process has died.
+        Engine::LlamaCpp | Engine::Vllm | Engine::Mlx => match client.get(format!("{base}/health")).send().await {
             Ok(r) if r.status().is_success() => Health::Ready,
-            Ok(r) if r.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE && engine == Engine::LlamaCpp => {
+            Ok(r) if r.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE && engine != Engine::Vllm => {
                 Health::Loading
             }
             Ok(r) => Health::Down(format!("health check answered HTTP {}", r.status().as_u16())),
@@ -827,6 +829,9 @@ fn spawn(
             }
             Engine::Vllm => {
                 c.env("VLLM_API_KEY", key.expose());
+            }
+            Engine::Mlx => {
+                c.env("MLX_API_KEY", key.expose());
             }
             _ => {}
         }

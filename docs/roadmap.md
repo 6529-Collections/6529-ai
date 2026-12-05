@@ -19,12 +19,16 @@ where the two disagree.
   - registry models on `pytorch`, which the service still refuses;
   - an image with PyTorch for VM sessions on a Mac, on Windows and in
     Firecracker.
-- MLX on Macs. The registry and the catalog name the engine `mlx`, and
-  the service refuses to start it: "its engine, MLX, is not built". The
-  plan is to build it from a pinned source for Apple silicon, have the
-  fit check count its memory, and measure it beside llama.cpp with the
-  benchmark. MLX's server is Python, so the Mac package would need a
-  Python runtime or a different server.
+- MLX on Macs. Built: the Mac app carries MLX and mlx-lm with a Python
+  runtime, and serves a registry or catalog model whose engine is `mlx`
+  on Apple silicon with macOS 14 or later
+  ([install/macos.md](install/macos.md#mlx)). The plan:
+  - MLX built from its pinned source, which needs Xcode's Metal compiler
+    on the build Mac; the package carries MLX's own wheels today;
+  - more models in MLX's format in the registry, where the benchmark
+    shows them faster than their GGUF build;
+  - MLX's kernels for the M5's neural accelerators, which the wheels for
+    macOS 14 leave out.
 - A draft model for each large one. llama-server can run a small model
   that proposes tokens for a large one to check (`--model-draft`). The
   service passes none today. The plan is a draft model per model in the
@@ -50,9 +54,15 @@ where the two disagree.
 - Images over the network. Chat sends images to a model with a vision
   file on this computer. The plan is a test that a request with an image
   reaches a provider's model on the network and back.
-- Speech from text. `pins/ipfs.tsv` holds a text-to-speech model's
-  files, and no route serves speech. The plan is `POST /v1/audio/speech`
-  with an engine that runs it.
+- Speech from text. Built: `POST /v1/audio/speech`, which llama.cpp's
+  `/tts` answers, and the registry's `chatterbox-turbo`, which the chat
+  page uses to read a reply aloud ([models.md](models.md)). The plan:
+  - a voice from a recording of a speaker, for the models that take one,
+    such as `qwen3-tts-1.7b-base`, which the service refuses today;
+  - MP3 and Opus replies: the service makes WAV and bare samples;
+  - speech on the network: a provider offers no text-to-speech model;
+  - more languages: `chatterbox`, the multilingual model, fails each
+    request in llama.cpp b12110's server.
 - Request rates per app key. An app key limits the models, days and web
   origins it names, not how many requests it sends. The egress proxy
   already limits requests per minute for its clients.

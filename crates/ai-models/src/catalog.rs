@@ -332,10 +332,23 @@ pub(crate) fn check_roles(engine: Engine, modality: Modality, files: &[ModelFile
             if count("vision") > 1 {
                 return Err("at most one \"vision\" file".into());
             }
-            if !matches!(modality, Modality::Chat | Modality::Embeddings) {
-                return Err("llama.cpp serves chat and embeddings".into());
+            match modality {
+                Modality::Chat | Modality::Embeddings if count(SPEECH_ROLE) > 0 => {
+                    return Err("only a text-to-speech model has a \"speech\" file".into());
+                }
+                Modality::Chat | Modality::Embeddings => {}
+                // llama-server makes speech with the --mmproj file, which
+                // holds the voice encoder, the code predictor and the vocoder.
+                Modality::TextToSpeech if count(SPEECH_ROLE) != 1 || count("vision") > 0 => {
+                    return Err(
+                        "a llama.cpp text-to-speech model needs exactly one \"speech\" file and no \"vision\" file"
+                            .into(),
+                    );
+                }
+                Modality::TextToSpeech => {}
+                _ => return Err("llama.cpp serves chat, embeddings and text to speech".into()),
             }
-            &["model", "shard", "vision", EXTRA_ROLE]
+            &["model", "shard", "vision", SPEECH_ROLE, EXTRA_ROLE]
         }
         Engine::WhisperCpp => {
             if count("model") != 1 || modality != Modality::SpeechToText {
@@ -352,7 +365,10 @@ pub(crate) fn check_roles(engine: Engine, modality: Modality, files: &[ModelFile
             }
             SD_ROLES_AND_EXTRA
         }
-        Engine::Mlx => &["model", "shard", "config", "tokenizer", EXTRA_ROLE],
+        Engine::Mlx => {
+            check_mlx_files(modality, files)?;
+            &["model", "shard", "config", "tokenizer", EXTRA_ROLE]
+        }
         Engine::Vllm => {
             check_vllm_files(modality, files)?;
             VLLM_ROLES
@@ -401,24 +417,54 @@ fn check_vllm_files(modality: Modality, files: &[ModelFile]) -> Result<(), Strin
     if let Some(f) = weights.iter().find(|f| !f.name.ends_with(".safetensors")) {
         return Err(format!("{} has role \"model\", and vLLM here loads safetensors weights alone", f.name));
     }
-    if vllm_prefix(files).is_none() {
+    if hf_prefix(files).is_none() {
         return Err("a vLLM model needs its config.json, with role \"config\"".into());
     }
     Ok(())
 }
 
-/// The prefix of a vLLM model's `config.json` in its flat folder: "" for
-/// `config.json`, `safetensors__` for `safetensors__config.json`. The
-/// registry's files carry such a prefix, `__` for each `/` of a path, when
-/// they come from a subfolder of their repository, or when a folder holds
-/// a model in two formats. vLLM reads the files that share it, by their
-/// names without it.
-pub fn vllm_prefix(files: &[ModelFile]) -> Option<&str> {
+/// The rules for an MLX model's files. mlx-lm loads a chat model from the
+/// safetensors files of its folder whose names start with `model`, and
+/// reads its `config.json` and its tokenizer's files; the service starts
+/// it without `--trust-remote-code`.
+fn check_mlx_files(modality: Modality, files: &[ModelFile]) -> Result<(), String> {
+    if modality != Modality::Chat {
+        return Err("MLX serves chat models here".into());
+    }
+    let weights: Vec<&ModelFile> = files.iter().filter(|f| f.role == "model" || f.role == "shard").collect();
+    if weights.is_empty() {
+        return Err("an MLX model needs at least one weights file with role \"model\"".into());
+    }
+    let prefix = hf_prefix(files).ok_or("an MLX model needs its config.json, with role \"config\"")?;
+    let loads = |f: &&ModelFile| {
+        f.name.strip_prefix(prefix).is_some_and(|n| n.starts_with("model") && n.ends_with(".safetensors"))
+    };
+    if let Some(f) = weights.iter().find(|f| !loads(f)) {
+        return Err(format!(
+            "{} has role \"{}\", and mlx-lm loads safetensors weights named model*.safetensors beside config.json",
+            f.name, f.role
+        ));
+    }
+    Ok(())
+}
+
+/// The prefix of the `config.json` of a model in Hugging Face's layout,
+/// vLLM's or MLX's, in its flat folder: "" for `config.json`,
+/// `safetensors__` for `safetensors__config.json`. The registry's files
+/// carry such a prefix, `__` for each `/` of a path, when they come from a
+/// subfolder of their repository, or when a folder holds a model in two
+/// formats. The engine reads the files that share it, by their names
+/// without it.
+pub fn hf_prefix(files: &[ModelFile]) -> Option<&str> {
     files
         .iter()
         .filter(|f| f.role == "config")
         .find_map(|f| f.name.strip_suffix("config.json").filter(|p| p.is_empty() || p.ends_with("__")))
 }
+
+/// The role of a llama.cpp text-to-speech model's speech file, which
+/// llama-server loads with `--mmproj`.
+pub const SPEECH_ROLE: &str = "speech";
 
 /// The capabilities a catalog may name.
 pub const CAPABILITIES: &[&str] = &["vision", "tools"];
@@ -539,6 +585,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_llama_cpp_text_to_speech_model_has_one_speech_file() {
+        let speech = |files: &str| llama(files).replace("modality = \"chat\"", "modality = \"text-to-speech\"");
+        let c = Catalog::parse(&speech(&format!("{}{}", file("t.gguf", "model"), file("p.gguf", "speech")))).unwrap();
+        let m = c.get("m").unwrap();
+        assert_eq!(m.model.modality, Modality::TextToSpeech);
+        assert_eq!(m.file(SPEECH_ROLE).unwrap().name, "p.gguf");
+        assert!(m.capabilities.is_empty(), "a speech file gives no vision");
+        let refused = |text: String| Catalog::parse(&text).unwrap_err().to_string();
+        let e = refused(speech(&file("t.gguf", "model")));
+        assert!(e.contains("needs exactly one \"speech\" file and no \"vision\" file"), "{e}");
+        let e = refused(speech(&format!("{}{}", file("t.gguf", "model"), file("p.gguf", "vision"))));
+        assert!(e.contains("needs exactly one \"speech\" file"), "{e}");
+        let two = format!("{}{}{}", file("t.gguf", "model"), file("p.gguf", "speech"), file("q.gguf", "speech"));
+        assert!(refused(speech(&two)).contains("needs exactly one \"speech\" file"));
+        // Only a text-to-speech model takes one, and whisper.cpp serves none.
+        let e = refused(llama(&format!("{}{}", file("a.gguf", "model"), file("p.gguf", "speech"))));
+        assert!(e.contains("only a text-to-speech model has a \"speech\" file"), "{e}");
+        let whisper = speech(&file("w.bin", "model")).replace("llama-cpp", "whisper-cpp");
+        assert!(refused(whisper).contains("a whisper.cpp model is speech-to-text"));
+        let image = llama(&file("a.gguf", "model")).replace("modality = \"chat\"", "modality = \"image\"");
+        assert!(refused(image).contains("llama.cpp serves chat, embeddings and text to speech"));
+    }
+
     /// The fetcher keeps a partial file, a segments sidecar, its temporary
     /// copy and a checked mark beside each file. A model's own file of one
     /// of those names, in any case, would be read or replaced as the
@@ -574,6 +644,55 @@ mod tests {
         format!("[[model]]\nid = \"v\"\nengine = \"vllm\"\nmodality = \"{modality}\"\nlicense = \"MIT\"\n{files}")
     }
 
+    fn mlx(modality: &str, files: &str) -> String {
+        format!("[[model]]\nid = \"x\"\nengine = \"mlx\"\nmodality = \"{modality}\"\nlicense = \"MIT\"\n{files}")
+    }
+
+    /// mlx-lm loads the safetensors files whose names start with `model`
+    /// beside `config.json`.
+    #[test]
+    fn an_mlx_model_is_a_chat_model_of_model_safetensors_with_its_config_json() {
+        let files = [
+            file("model.safetensors", "model"),
+            file("model.safetensors.index.json", "config"),
+            file("config.json", "config"),
+            file("tokenizer.json", "tokenizer"),
+            file("LICENSE", "extra"),
+        ]
+        .concat();
+        let c = Catalog::parse(&mlx("chat", &files)).unwrap();
+        assert_eq!(c.get("x").unwrap().model.engine, Engine::Mlx);
+        let shards = [
+            file("model-00001-of-00002.safetensors", "model"),
+            file("model-00002-of-00002.safetensors", "shard"),
+            file("config.json", "config"),
+        ]
+        .concat();
+        assert!(Catalog::parse(&mlx("chat", &shards)).is_ok());
+        let prefixed = [file("mlx__model.safetensors", "model"), file("mlx__config.json", "config")].concat();
+        assert!(Catalog::parse(&mlx("chat", &prefixed)).is_ok());
+        let refused = [
+            // mlx-lm wouldn't load these weights.
+            mlx("chat", &[file("weights.safetensors", "model"), file("config.json", "config")].concat()),
+            mlx("chat", &[file("model.gguf", "model"), file("config.json", "config")].concat()),
+            // Weights beside another prefix's config.json.
+            mlx("chat", &[file("model.safetensors", "model"), file("mlx__config.json", "config")].concat()),
+            // No config.json, no weights.
+            mlx("chat", &file("model.safetensors", "model")),
+            mlx("chat", &file("config.json", "config")),
+            // MLX serves chat here.
+            mlx("embeddings", &[file("model.safetensors", "model"), file("config.json", "config")].concat()),
+            // A role mlx-lm has no use for.
+            mlx(
+                "chat",
+                &[file("model.safetensors", "model"), file("config.json", "config"), file("p.gguf", "vision")].concat(),
+            ),
+        ];
+        for text in refused {
+            assert!(Catalog::parse(&text).is_err(), "accepted: {text}");
+        }
+    }
+
     #[test]
     fn a_vllm_model_is_a_chat_model_of_safetensors_weights_with_its_config_json() {
         let files = [
@@ -590,7 +709,7 @@ mod tests {
         let m = c.get("v").unwrap();
         assert_eq!(m.model.engine, Engine::Vllm);
         assert_eq!(m.total_bytes(), 70);
-        assert_eq!(vllm_prefix(&m.model.files), Some(""));
+        assert_eq!(hf_prefix(&m.model.files), Some(""));
         // A folder that also holds the model's GGUF prefixes the
         // safetensors files' names, as Qwen3.8-27B-Uncensored-Cyber's does.
         let prefixed = [
@@ -600,7 +719,7 @@ mod tests {
         ]
         .concat();
         let c = Catalog::parse(&vllm("chat", &prefixed)).unwrap();
-        assert_eq!(vllm_prefix(&c.get("v").unwrap().model.files), Some("safetensors__"));
+        assert_eq!(hf_prefix(&c.get("v").unwrap().model.files), Some("safetensors__"));
         let refused = [
             // Pickle weights: vLLM starts with --load-format safetensors.
             vllm("chat", &[file("pytorch_model.bin", "model"), file("config.json", "config")].concat()),

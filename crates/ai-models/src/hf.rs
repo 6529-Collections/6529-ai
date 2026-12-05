@@ -60,14 +60,14 @@ impl HfShape {
     }
 }
 
-/// The shape of a vLLM model whose files are in `dir`, from its
+/// The shape of a vLLM or MLX model whose files are in `dir`, from its
 /// `config.json`. None for another engine, before the file is here, or
 /// when the file doesn't say enough.
 pub fn model_shape(model: &ModelDescriptor, dir: &Path) -> Option<HfShape> {
-    if model.engine != Engine::Vllm {
+    if !matches!(model.engine, Engine::Vllm | Engine::Mlx) {
         return None;
     }
-    let prefix = crate::catalog::vllm_prefix(&model.files)?;
+    let prefix = crate::catalog::hf_prefix(&model.files)?;
     let path = dir.join(format!("{prefix}config.json"));
     if std::fs::metadata(&path).ok()?.len() > MAX_CONFIG_BYTES {
         return None;
