@@ -248,6 +248,21 @@ impl VzBackend {
     }
 }
 
+/// Whether the console session of the user `uid` has its screen locked,
+/// from what `ioreg -n Root -d1 -a` prints. Apple's framework saves and
+/// restores a VM with a key it keeps for the signed-in user, and at a
+/// locked screen it can't use it (`errKCInteractionNotAllowed`): a save
+/// stops the VM, and a restore fails. macOS 14 and later can lock the
+/// screen at the moment it logs a user in by itself
+/// (`autoLoginUserScreenLocked` in `/Library/Preferences/com.apple.loginwindow`).
+pub fn screen_locked(ioreg: &str, uid: u32) -> bool {
+    let user = format!("<key>kCGSSessionUserIDKey</key><integer>{uid}</integer>");
+    ioreg.split("<dict>").skip(1).any(|d| {
+        let d: String = d.split("</dict>").next().unwrap_or("").split_whitespace().collect();
+        d.contains(&user) && d.contains("<key>CGSSessionScreenIsLocked</key><true/>")
+    })
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -269,6 +284,30 @@ mod unix {
     use crate::vm::{self, AgentLink, MainSlot};
     use crate::workspace::Checkpoint;
     use crate::BoxFuture;
+
+    /// Whether this user's screen is locked now ([`screen_locked`]). Only a
+    /// Mac can tell; elsewhere, where tests run this backend with a stand-in
+    /// runner, and when `ioreg` fails, the answer is no.
+    #[cfg(target_os = "macos")]
+    async fn screen_locked_now() -> bool {
+        match Command::new("/usr/sbin/ioreg").args(["-n", "Root", "-d1", "-a"]).output().await {
+            Ok(out) => screen_locked(&String::from_utf8_lossy(&out.stdout), rustix::process::getuid().as_raw()),
+            Err(_) => false,
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    async fn screen_locked_now() -> bool {
+        false
+    }
+
+    /// The refusal of a sleep or a wake at a locked screen.
+    fn locked_refusal(id: &SessionId, what: &str) -> HostError {
+        HostError::Invalid(format!(
+            "this Mac's screen is locked, and Apple's framework {what} a VM only while its user's screen is \
+             unlocked; session {id} is left as it was. Unlock the screen, then try again"
+        ))
+    }
 
     /// One run of the runner. Dropping `stdin` tells it to stop the VM;
     /// the line `sleep` on it saves the VM and ends the runner.
@@ -705,6 +744,10 @@ mod unix {
                          service's memory only, so it can't sleep"
                     )));
                 }
+                // A save at a locked screen would stop the VM.
+                if screen_locked_now().await {
+                    return Err(locked_refusal(id, "saves"));
+                }
                 let mut slot = s.vm.lock().await;
                 let Some(vm) = slot.as_mut() else {
                     return Err(HostError::Invalid(format!("session {id}'s VM isn't running, so it can't sleep")));
@@ -805,6 +848,11 @@ mod unix {
                     return Err(HostError::Invalid(format!(
                         "generation {generation} of session {id} woke at Unix millisecond {at}; a generation wakes once"
                     )));
+                }
+                // A restore at a locked screen fails, after the generation
+                // is marked spent below.
+                if screen_locked_now().await {
+                    return Err(locked_refusal(id, "restores"));
                 }
                 let started = std::time::Instant::now();
                 self.listen_egress(&s)?;
@@ -913,6 +961,28 @@ mod stub {
 
 #[cfg(test)]
 mod tests {
+    /// `ioreg -n Root -d1 -a`'s console users on an EC2 Mac with macOS
+    /// 15.8.3, its user, 502, logged in by itself at an unlocked screen
+    /// (5 December 2026).
+    const IOREG_UNLOCKED: &str = include_str!("vz/ioreg-unlocked.plist");
+
+    #[test]
+    fn a_locked_screen_is_read_from_ioreg() {
+        use super::screen_locked;
+        assert!(!screen_locked(IOREG_UNLOCKED, 502));
+        // The same, locked, as the Mac printed it right after a locked
+        // auto-login.
+        let locked = IOREG_UNLOCKED.replace(
+            "\t\t<key>CGSSessionUniqueSessionUUID</key>",
+            "\t\t<key>CGSSessionScreenIsLocked</key>\n\t\t<true/>\n\t\t<key>CGSSessionScreenLockedTime</key>\n\t\t<integer>1796491936</integer>\n\t\t<key>CGSSessionUniqueSessionUUID</key>",
+        );
+        assert_ne!(locked, IOREG_UNLOCKED);
+        assert!(screen_locked(&locked, 502));
+        // Another user's locked screen is not this user's.
+        assert!(!screen_locked(&locked, 501));
+        assert!(!screen_locked("", 502));
+    }
+
     use super::*;
     use crate::net::{SessionRange, DEFAULT_PROXY};
 
