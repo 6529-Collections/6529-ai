@@ -1051,8 +1051,8 @@ and the page and the CLI can draft transactions there.
   key.** `POST /ai/v1/chain/draft` asks the node for a draft and encodes
   the same transaction itself. It refuses the draft unless the node's
   bytes and txId are its own. It also refuses a draft signed by any key
-  but the account's wallet, or one with a sponsor, a tip, another nonce
-  lane or an Ethereum reference. It refuses a `maxFee` over `max_fee`,
+  but the account's wallet, or one with a sponsor, a tip, a `nonceLane`
+  other than 0 or an Ethereum reference. It refuses a `maxFee` over `max_fee`,
   0.1 unless set. It refuses a validity window over a day, or one not
   open now by this computer's clock, within 10 minutes, so a node can't
   keep signed bytes to post weeks later.
