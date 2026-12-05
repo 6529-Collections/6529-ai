@@ -215,7 +215,7 @@ authenticode() {
 # remote_sign KIND SYSTEMS ZIP DIR: one run of the workflow; the signed
 # files end up in DIR, with the run's SHA256SUMS.
 remote_sign() {
-  local kind=$1 systems=$2 zip=$3 dir=$4 sha url before started crun st last="" misses=0 p
+  local kind=$1 systems=$2 zip=$3 dir=$4 sha url before started crun st last="" failing_since="" deadline tries=0 p
   sha=$(sha256_of "$zip")
   log "== $kind ($systems): into the transfer bucket"
   upload "$zip" "$kind"
@@ -230,8 +230,12 @@ remote_sign() {
     -f notarize="$NOTARIZE" -f kind="$kind" -f systems="$systems" 2>&1) || die "gh workflow run failed: $started"
   unset url
   crun=$(grep -oE 'actions/runs/[0-9]+' <<<"$started" | grep -oE '[0-9]+$' || true)
-  for _ in 1 2 3 4 5 6; do
-    [ -n "$crun" ] && break
+  # The run can take a while to show in the list: look for 5 minutes, and
+  # at least 3 times, whatever GH_GAP is.
+  deadline=$((SECONDS + 300))
+  while [ -z "$crun" ] && { [ "$SECONDS" -lt "$deadline" ] || [ "$tries" -lt 3 ]; }; do
+    sleep 5
+    tries=$((tries + 1))
     crun=$(ghc run list -R "$CORE" --workflow "$WORKFLOW" --event workflow_dispatch --limit 5 \
       --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$before\")] | last | .databaseId // empty")
   done
@@ -239,16 +243,17 @@ remote_sign() {
   RUNS+=("https://github.com/$CORE/actions/runs/$crun")
   log "https://github.com/$CORE/actions/runs/$crun"
   while :; do
-    # A run just created can answer 404 for a few seconds.
+    # A run just created can answer 404 for a few seconds. Reads that keep
+    # failing for 15 minutes end the wait, whatever GH_GAP is.
     if ! st=$(ghc run view "$crun" -R "$CORE" --json status,conclusion,jobs \
       --jq '"\(.status) \(.conclusion // "") | " + ([.jobs[] | "\(.name): \(if .status == "completed" then .conclusion else .status end)"] | join("; "))' 2>&1); then
-      misses=$((misses + 1))
-      log "gh run view failed ($misses of 10): $(tail -n 1 <<<"$st" | cut -c1-160)"
-      [ "$misses" -lt 10 ] || die "the run could not be read: https://github.com/$CORE/actions/runs/$crun"
+      [ -n "$failing_since" ] || failing_since=$SECONDS
+      log "gh run view failed, $((SECONDS - failing_since)) s of 900: $(tail -n 1 <<<"$st" | cut -c1-160)"
+      [ $((SECONDS - failing_since)) -lt 900 ] || die "the run could not be read: https://github.com/$CORE/actions/runs/$crun"
       sleep 15
       continue
     fi
-    misses=0
+    failing_since=""
     if [ "$st" != "$last" ]; then log "$st"; last=$st; fi
     case "$st" in completed*) break ;; esac
     sleep 30
