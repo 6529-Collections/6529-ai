@@ -7575,9 +7575,12 @@ chooses any user for its own sessions.
      before the snapshot, and at the wake sets the guest's clock, adds the
      host's randomness, has the kernel reseed and thaws them.
 
-  Not built: sleeping sessions from the network, sleeping under TLS
-  recording, copies on IPFS, a wake on another provider, and a Mac's or
-  Windows' sessions.
+  A Mac's sessions sleep and wake on their own Mac, while its person's
+  screen is unlocked. Apple's framework saves a VM with a key it keeps
+  for the signed-in user, and the backend refuses a sleep or a wake
+  unless that user is at the screen with it unlocked. Not built:
+  sleeping sessions from the network, sleeping under TLS recording,
+  copies on IPFS, a wake on another provider, and Windows' sessions.
 - **The session record.** Each session keeps its kind, its backend and
   that backend's `isolation` number (3.4), its image digest, limits, and
   start and end times. It also keeps its running time
@@ -7677,9 +7680,10 @@ chooses any user for its own sessions.
     down and at least one, since macOS gives no process a share of a core.
     A flaw in the framework or in the runner gives the guest the rights of
     the service's user on the Mac. Not built: a session's ports from
-    another computer, since the host reaches no address in the VM; and
-    saving a VM's memory, which macOS 14 allows. A Mac is never a CVM
-    host.
+    another computer, since the host reaches no address in the VM. On
+    macOS 14 and later a session started with a sleep policy saves its
+    VM's memory and wakes from it, while its person's screen is
+    unlocked. A Mac is never a CVM host.
   - **OpenVMM on Windows** (`isolation` 5): a Linux VM of its own for each
     session, on Windows Hypervisor Platform, the hypervisor interface
     Windows offers to programs. OpenVMM is Microsoft's virtual machine

@@ -27,6 +27,7 @@ it runs on and its command. The Rust tests need the build in
 | The icons match the glyph | Any system with Python 3 | `python -I deploy/release/icons/make_icons.py --check` |
 | An installed package's test | The computer it is installed on, with a gateway that serves the registry | `deploy/release/test-install.sh DATA_DIR`, or `test-install.ps1` on Windows |
 | The macOS app's test | A Mac with the app in `/Applications`, its person logged in at the screen | `deploy/release/test-macos-app.sh [alone\|validator]` |
+| A Mac session's sleep through the app | macOS 14 or later, the app set up, its person at an unlocked screen, jq | `deploy/release/test-macos-sleep.sh` |
 | Supply chain | cargo-deny 0.20.2 | `cargo deny --locked check` |
 
 CI, in `.github/workflows/ci.yml`, runs on GitHub's hosted runners on
@@ -1460,8 +1461,9 @@ LaunchAgent in the GUI session of a user whose screen was locked. The
 VM booted ready to sleep, the framework's check that it can save passed,
 and the save failed with "Internal Virtualization error. The virtual
 machine stopped unexpectedly." The system log showed the key's creation
-refused with `errSecInteractionNotAllowed`. Nobody has run it with the
-screen unlocked, so no Mac session has slept. In the same run
+refused with `errSecInteractionNotAllowed`. A session slept and woke
+at an unlocked screen through the app on 5 December 2026
+(`deploy/release/test-macos-sleep.sh`, below). In the same run
 `vz_session_end_to_end` passed, its first session created and started
 in 0.65 seconds, with the pinned arm64 image whose `ai6529-init` was
 this build's.
@@ -2246,6 +2248,35 @@ the signed disk image with Safari, opened it and dragged the app onto
 Applications. It opened the app from Spotlight, chose **Open** in
 Gatekeeper's question and **Alone** in the app's dialog, chatted in the
 page, logged out and logged in. That script is not in the repository.
+
+## A Mac session's sleep through the app
+
+`deploy/release/test-macos-sleep.sh` sleeps and wakes a session through
+`6529 AI.app`'s API, run by the app's person from their GUI session at an
+unlocked screen: Apple's framework saves a VM with a key it keeps for
+that user. It turns the VM offer on, agrees to the Linux guest's
+download if needed, and prints one line per check:
+- the screen is unlocked;
+- a session with a sleep policy, whose process counts in memory, sleeps;
+- after `launchctl kickstart -k` restarts the service, it still sleeps;
+- it wakes, the same process counts on, and the guest's clock is within
+  2 seconds of the Mac's;
+- a second wake of the same generation gets `woken`;
+- it sleeps and wakes again, as generation 2;
+- a session without a sleep policy gets `not_supported` for a sleep.
+
+```bash
+deploy/release/test-macos-sleep.sh
+```
+
+On 5 December 2026, on an EC2 Mac with macOS 15.8.3 and `0.1.0-rc.9.1`'s
+signed app, it passed all 12 checks; deploy/release/README.md has the
+figures. The Mac backend's refusal at a locked screen reads `ioreg`'s
+console session, which `crates/ai-host/src/vz.rs` tests against what
+that Mac printed, locked and unlocked. On the same day, on the same Mac
+at a locked screen, a build of this branch with the app's VM runner
+refused a session's sleep with HTTP 400, and the session's process
+counted on.
 
 ## The menu bar and tray icons
 
