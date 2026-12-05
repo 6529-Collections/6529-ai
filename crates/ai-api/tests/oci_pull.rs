@@ -253,6 +253,7 @@ impl Env {
 
 /// How a test's pulls go.
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 enum Pulls {
     /// To the stand-in registry on loopback, over plain HTTP, making images
     /// as whoever runs the test: CI runs without root.
