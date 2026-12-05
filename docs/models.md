@@ -122,8 +122,8 @@ b12110 answers for it at `/tts`, and the service at `/v1/audio/speech`
 It ran on a c7i.4xlarge, 16 vCPUs and no GPU, on 5 December 2026. It
 spoke a sentence of 67 characters as 5.0 seconds of audio in 3.6
 seconds, and 250 characters as 14.3 seconds in 8.9 seconds. Served with
-`-c 4096 -np 1`, as the service serves it, it peaked at 2,599 MiB
-resident. Whisper large-v3-turbo wrote both back word for word.
+`-c 4096 -np 1`, as the service serves it, it held 2,599 MiB resident
+once it had spoken. Whisper large-v3-turbo wrote both back word for word.
 Through the service on Windows Server 2022, on the same instance type,
 it spoke 357 characters in two pieces as 21.0 seconds of audio in 21.2
 seconds, at most 2,212 MiB resident. Whisper wrote them back word for

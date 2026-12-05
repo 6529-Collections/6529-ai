@@ -288,9 +288,10 @@ pub const SPEECH_WORKING_BYTES: u64 = 1 << 30;
 /// it speaks, beside the KV cache and compute the model's own header gives:
 /// the voice encoder's, the code predictor's and the vocoder's buffers. On
 /// a c7i.4xlarge with 16 vCPUs, Chatterbox Turbo, 989 MiB of files, served
-/// with `-c 4096 -np 1`, peaked at 2,599 MiB resident while it spoke 14.8
+/// with `-c 4096 -np 1`, held 2,599 MiB resident once it had spoken 14.8
 /// seconds. Its 24 layers 1,024 wide and 56,839 tokens give 539 MiB of KV
-/// cache and compute at 4,096 tokens, which leaves 1,071 MiB.
+/// cache and compute at 4,096 tokens, which leaves 1,071 MiB. On Windows
+/// its peak working set was 2,212 MiB.
 pub const SPEECH_FILE_WORKING_BYTES: u64 = 1 << 30;
 
 /// The memory a pytorch model's session may use when the VM offer's

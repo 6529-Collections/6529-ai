@@ -1496,7 +1496,8 @@ counted from the flags the service passes that engine
   projector's work isn't counted. A text-to-speech model gets 4,096
   tokens. Its speech file counts 1 GiB more, for its voice encoder, code
   predictor and vocoder. On a c7i.4xlarge, `chatterbox-turbo` with
-  `-c 4096 -np 1` peaked at 2,599 MiB resident, its files 989 MiB.
+  `-c 4096 -np 1` held 2,599 MiB resident once it had spoken, its files
+  989 MiB.
 - vLLM: its part of the GPUs it runs on, less its files. At its start
   vLLM takes `--gpu-memory-utilization` of each GPU of its group, 0.90
   unless the model's or the config's flags give another, and keeps its

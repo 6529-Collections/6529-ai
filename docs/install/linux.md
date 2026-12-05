@@ -77,8 +77,8 @@ keeps them while the other package is installed, and says so.
   it unless told not to.
 - Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
   and needs no other program. On a c7i.4xlarge, 16 x86_64 cores on AWS,
-  its engine held 2.7 GB of memory at most while it spoke, faster than
-  the words take to say.
+  its engine held 2.7 GB of memory once it had spoken, and spoke faster
+  than the words take to say.
 - The place for chats' folders needs `setfacl`, from the `acl` package,
   which the server images of Ubuntu 22.04 and 24.04 and Debian 12 lack. The `.deb` recommends it, so apt
   installs it unless told not to; without it the install says how to add
