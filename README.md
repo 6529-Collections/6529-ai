@@ -1,30 +1,32 @@
 # 6529 AI
 
-6529 AI is building toward a permissionless, decentralized network of AI
-and compute for the 6529 network. Anyone in it can run AI models and offer
-their computer's power, and anyone can use them, with no company in
-between. The 6529 chain is meant to tie the network together: who serves
-what, who paid whom, and who cheated.
+6529 AI runs AI models on your own computer, gives AI agents sandboxes
+to work in, and lets computers serve models to each other, with no
+central server between them. It is the software for a network of AI and
+compute in the 6529 network. In the design, anyone can serve or use
+models and compute with no sign-up and no approval, and the 6529 chain
+holds the registry of providers, their payments and the receipts of
+their work. The parts that need the 6529 chain are designed and not
+built.
 
-Today 6529 AI is a release candidate, 0.1.0-rc.9.1. It runs models on your
-own computer, gives AI agents sandboxes to work in, and lets computers
-serve each other directly. The parts that need the 6529 chain are designed
-and not built.
+## The network
 
-## The goal
+In the design, anyone in the 6529 network can serve AI models or
+compute, with no sign-up and no approval, and anyone can use them. Any
+computer in the network can offer its spare GPUs and CPUs to the others.
+Computers connect to each other over Tor or directly, with no central
+server between them.
 
-- **Permissionless.** Anyone can serve models or compute, and anyone can
-  use them, with no sign-up and no gatekeeper.
-- **Decentralized.** Computers connect to each other directly, over Tor or
-  straight. No central server sits between them.
-- **Global.** Spare GPUs and CPUs anywhere in the 6529 network become
-  capacity for everyone in it.
-- **Tied together by the 6529 chain.** In the design, the chain holds a
-  public registry of providers, their keys and their models. Users pay
-  providers per request, signed receipts of the work are anchored on it,
-  and anyone can challenge a provider that lies about its work, against a
-  bond the provider loses. These are written as proposed chain
-  transactions, and none of them is built.
+In the design, the 6529 chain holds a public registry of providers,
+their keys and their models. Users pay providers per request, and signed
+receipts of the work are anchored on the chain. Anyone can challenge a
+provider that lies about its work, and the provider then loses its bond.
+
+Of these parts, computers serving each other over Tor or directly is
+built. The registry, payments, receipts, challenges and bonds are not.
+Section 3 of the specification, [On-chain
+objects](docs/specification.md#3-on-chain-objects), sets out the chain's
+records and operations, and none of them is built.
 
 ## What works today
 
@@ -48,26 +50,22 @@ Agents get sessions of their own to work in, on all three systems:
 - on Linux, a Firecracker microVM or a gVisor sandbox;
 - on a Mac or Windows, a Linux VM for each session.
 
-On Linux, Firecracker runs under its jailer where the host allows it: in a
-chroot, as a user of its own. Later sessions of an image start from a
+On Linux, Firecracker runs under its jailer where the host allows it: in
+a chroot, as a user of its own. Later sessions of an image start from a
 snapshot of a booted guest. A session there can start from a container
 image named by its digest, such as one of Docker Hub's. 6529 AI pulls it
 through a proxy that refuses addresses that aren't public, checks every
 layer against the digest, and makes gVisor's root folder or
-Firecracker's image of it. A session can save checkpoints, and on Linux
-it can sleep with its memory and wake where it left off. Where the config
-allows it, a gVisor session can have a whole NVIDIA GPU, through gVisor's
-nvproxy.
+Firecracker's image of it. A session can save checkpoints. It can also
+sleep with its memory and wake where it left off: on Linux, and on a Mac
+with macOS 14 or later while its screen is unlocked, which no test has
+run yet. Where the config allows it, a gVisor session can have a whole
+NVIDIA GPU, through gVisor's nvproxy.
 
-A session's one way out is the egress proxy, below. Getting out another
-way needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and
-the hypervisor on a Mac or Windows. What an escape reaches:
-
-- from gVisor, root on the host;
-- from Firecracker under its jailer, a process with no capabilities,
-  running as the VM's own user. A flaw in KVM, or in a kernel call
-  Firecracker's filters allow, still reaches the host;
-- on a Mac or Windows, the rights of the user 6529 AI runs as.
+A session's one way out is the egress proxy. Getting out another way
+needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and the
+hypervisor on a Mac or Windows. [Limits](#limits) gives what an escape
+from each one reaches.
 
 ### What a session sends out
 
@@ -80,9 +78,10 @@ records reach their size limit. Past it, the proxy refuses the session's
 requests without recording them. Each record carries the SHA-256 of the
 one before it, so changing or removing a record in the middle breaks the
 chain. A file cut short, or a changed last record, still checks on its
-own: only a head read before the change shows it. The records are neither
-signed nor published, and the provider who keeps them can rewrite a whole
-file and its chain.
+own. Only the head taken before the change shows it: the number of
+records and the last one's SHA-256, which the session's own record keeps
+when the session ends. The records are neither signed nor published, and
+the provider who keeps them can rewrite a whole file and its chain.
 
 ### Tools, and apps that use them
 
@@ -90,13 +89,13 @@ The chat page's models can read web pages, search, work in a folder you
 pick and run code in a session. Each tool is off until you turn it on.
 Apps on your computer that speak the Model Context Protocol (MCP), such as
 Claude Code, can use the same tools through 6529 AI's MCP server, and
-Chat can use your own MCP servers.
+the chat page can use your own MCP servers.
 
-A write, a delete or a run of code waits for your yes in the page, unless
-you let that tool run for that app from then on. Each tool you turn on
-sends what the model asks of it. A site gets the page's address, the
-search company whose key you added gets the query, and an MCP server gets
-its call's arguments.
+A write, a delete or a run of code waits until you approve it on the
+page, unless you let that tool run for that app from then on. Each tool
+you turn on sends what the model asks of it. A site gets the page's
+address, the search company whose key you added gets the query, and an
+MCP server gets its call's arguments.
 
 ### Computers serving each other
 
@@ -108,24 +107,27 @@ only when its size and SHA-256 match the registry's. On 14 November 2026,
 on seven AWS instances in two regions, a reply moved to another provider
 when the first was killed mid-stream.
 
-This is the network's first step, and it has limits today:
+The network has these limits today:
 
 - Requests are free. Payment, and every part that needs the 6529 chain,
   isn't built.
-- The page in 0.1.0-rc.9.1 leaves the network out.
+- In `0.1.0-rc.9.1` the network is set up in the config alone: the 6529
+  AI page shows none of it.
 - A provider reads every prompt it serves, and nothing checks that its
-  reply came from the model it names. The chain's receipts and audits
-  are meant to change that.
+  reply came from the model it names. In the design, receipts and
+  audits on the 6529 chain check this, and neither is built.
 
 ### The fit check
 
-Before a model starts, the fit check adds up its files and the memory its
-engine holds beside them, such as a chat model's KV cache. It compares the
-sum with what this computer can give models, and holds back a model that
-doesn't fit, with the numbers. On a Mac with 16 GB the service said: "with
-their working memory it and qwen3-0.6b need about 12.3 GB together, and
-this Mac has about 11.5 GB for models". The figures are estimates, from
-the flags the service passes the engine and the model file's headers.
+Before a model starts, the fit check adds up its files and the memory
+its engine holds beside them, such as a chat model's KV cache. It
+compares the sum with what this computer can give models, and holds back
+a model that doesn't fit, with the numbers. On a Mac with 16 GB, in
+`0.1.0-rc.7`'s release test, it held back `sdxl-base-1.0`. It said:
+"with their working memory it and qwen3-0.6b need about 12.3 GB
+together, and this Mac has about 11.5 GB for models". The figures are
+estimates, from the flags the service passes the engine and the model
+file's headers.
 
 ### Updates
 
@@ -137,14 +139,14 @@ installs a release only when:
 - the file's size and SHA-256 match.
 
 On Windows and the Mac it also checks the code signature. When a new
-release doesn't answer within its watch, the updater goes back to the one
-before, where the list allows it.
+release doesn't answer within 10 minutes of its install, the updater goes
+back to the one before, where the list allows it.
 
 The signing key is in AWS KMS, and one role can sign with it. The builds
 are not reproducible: a good signature shows who published a release,
 never how it was built.
 
-## See it
+## Screenshot
 
 ![The chat page: Qwen3-4B on an AWS c7i.8xlarge with no GPU answers a request for a Python function, at 34.7 tokens a second](docs/images/chat.png)
 
@@ -155,11 +157,13 @@ screenshot came from a test instance set up by
 [deploy/aws/bootstrap.sh](deploy/aws/bootstrap.sh) with no account
 linked.
 
-**Status:** `0.1.0-rc.9.1`, a fix of the ninth release candidate, is a
-test release, published on 5 December 2026. It has had no security audit.
-The VM and hosting offers run other people's code on your machine, so
-read [SECURITY.md](SECURITY.md#known-limits) before you offer a machine
-to anyone.
+## Status
+
+`0.1.0-rc.9.1`, a fix of the ninth release candidate, is a test release,
+published on 5 December 2026. It has had no security audit. The VM and
+hosting offers run other people's code on your machine, so read
+[SECURITY.md](SECURITY.md#known-limits) before you offer a machine to
+anyone.
 
 ## Download
 
@@ -184,37 +188,31 @@ run on Windows 10 or 11, on a GPU on Windows, on a Mac older than macOS
 has every test of every package. The guides for each system are in
 [docs/install/](docs/install/getting-started.md).
 
-`0.1.0-rc.9.1` fixes how an update reads the model registry, and moves
-six libraries to newer releases. [CHANGELOG.md](CHANGELOG.md) lists each
-change. Where each ran in its release test:
-
-| Change | Systems | Where it ran |
-| --- | --- | --- |
-| An update reads its own release's registry index | Every system | The update from `0.1.0-rc.9` on Linux, the Mac and Windows, with `0.1.0-rc.7`'s index in the config |
-| Checkpoints read with tar 0.4.46 | Every system | Both `.deb`s in gVisor, the disk image and the installer in a Linux VM, and the update from `0.1.0-rc.9` on each system |
-| A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; Firecracker under its jailer on a `c8i.2xlarge` with nested virtualization |
-| sha2 0.11.1, every SHA-256 unchanged | Every system | Known-answer tests on sha2 0.10.9 and 0.11.1; checkpoints of `0.1.0-rc.9` restored here with the same SHA-256 |
-| toml, safelog, libp2p and ed25519-zebra | Every system | Every package's install test, the network's own tests in CI, and `ai-keys`', `ai-receipts`' and `ai-pay`'s tests |
+[CHANGELOG.md](CHANGELOG.md) lists what each release changed, and where
+each change of `0.1.0-rc.9.1` ran in its release test.
 
 ## Limits
 
 - The VM and hosting offers run other people's code. On Linux the
   sandbox helper runs sessions with root's rights, so a gVisor escape is
-  root on the host; under the jailer, Firecracker needs a second flaw to
-  get there. On a Mac or Windows an escape has the rights of the user
-  6529 AI runs as.
+  root on the host. Under its jailer, a Firecracker escape is a process
+  with no capabilities, running as the VM's own user, and a flaw in KVM,
+  or in a kernel call Firecracker's filters allow, still reaches the
+  host. On a Mac or Windows an escape has the rights of the user 6529 AI
+  runs as.
 - A provider on the network reads every prompt it serves, and can
   answer from any model.
-- The egress records are chained, not signed: whoever keeps them can
-  rewrite them.
+- The egress records are not signed, and whoever keeps them can rewrite
+  them.
 - The fit check's numbers are estimates, from the engine's flags and
   the model file's headers, so a model it lets through can still run
   short of memory.
 - Chain registration of models, payment, provider bonds and requests
   for bids are not built. Until the chain carries them, a registry on
   IPFS whose index nobody signs stands in for the model list.
-- The builds are not reproducible, and the release list's key is as
-  trustworthy as this repository.
+- The builds are not reproducible. The updater trusts the key in
+  `RELEASE_KEYS`, in `crates/ai-releases/src/lib.rs`, so a change merged
+  there reaches every build made after it.
 
 [SECURITY.md](SECURITY.md#known-limits) has the full list, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#not-built) every part that
@@ -244,21 +242,19 @@ flowchart LR
   runs them. In the Linux packages that happens in the sandbox helper,
   which runs only the commands it planned; on the AWS setup the service
   itself runs as root while the VM or hosting offer is on.
-- Model files, engine sources and the programs the offers run are pinned
-  by SHA-256 and size in [pins/](pins/README.md), and nothing is used
-  until both match.
+- Engine sources and the programs the offers run are pinned by SHA-256
+  and size in [pins/](pins/README.md), and model files are checked
+  against the registry's SHA-256 and size. Nothing is used until both
+  match.
 - The workspace forbids `unsafe` code, and each dependency is pinned in
   `Cargo.lock` and checked by `cargo deny`.
-
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) gives each crate, each
-request's path and the trust model.
 
 ## Documentation
 
 | Read | To |
 | --- | --- |
 | [Getting started](docs/install/getting-started.md) | Install, sign in, fetch a model that fits, and chat |
-| [Install guides](docs/install/) | Windows, macOS and Linux; tools in Chat, closed models, LoRAs, IPFS, the network and privacy |
+| [Install guides](docs/install/) | Windows, macOS and Linux; tools in the chat page, closed models, LoRAs, IPFS, the network and privacy |
 | [Architecture](docs/ARCHITECTURE.md) | The processes, each crate, a request's path, and the trust model |
 | [Specification](docs/specification.md) | What 6529 AI does, with what is built marked |
 | [Building](docs/BUILDING.md) | Build the service and the engines, the config, and each platform |
@@ -267,7 +263,7 @@ request's path and the trust model.
 | [Benchmarks](docs/benchmarks.md) | The benchmark suite, and its results on AWS machines |
 | [Reviewing](REVIEWING.md) | Review the code, its tests and its claims, in order |
 | [Security](SECURITY.md) | Report a vulnerability, and every known limit |
-| [All documentation](docs/README.md) | Every page, and which one wins |
+| [All documentation](docs/README.md) | Every page, and which one takes precedence when two disagree |
 
 ## Build and test
 
@@ -289,8 +285,8 @@ folder on PATH before `cargo test`, as GitHub's Windows runners have it.
 `probe` reads the machine and lists the offers it suits, with no service
 running. CI runs the tests on Linux, Windows and
 macOS. The tests that need Linux, root, a GPU or a network are in
-[TESTING.md](docs/TESTING.md). To run the service, [BUILDING.md](docs/BUILDING.md)
-writes a config and builds the engines.
+[TESTING.md](docs/TESTING.md). To run the service, write a config and
+build the engines as [BUILDING.md](docs/BUILDING.md) describes.
 
 ## Contributing
 
