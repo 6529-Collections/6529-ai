@@ -310,6 +310,18 @@ impl Switch {
         })
     }
 
+    /// Puts the sources' list in the running host's place at once, so the
+    /// answer to the page's change shows it. The task that follows the
+    /// sources does the same a moment later.
+    fn apply_now(&self) {
+        if let Some(net) = self.parts.state.network() {
+            let c = self.parts.providers.current();
+            if let Err(e) = net.set_providers(c.entries, c.sources) {
+                log::warn!("the network: the providers list didn't change: {e}");
+            }
+        }
+    }
+
     /// The providers list, and the providers the page removed, from every
     /// source, as the page lists them.
     fn sourced(&self) -> (Vec<SourcedProvider>, Vec<SourcedProvider>) {
@@ -454,6 +466,7 @@ impl NetworkSwitch for Switch {
             // One from the config or the chain, put back.
             self.update(|f| f.removed.retain(|k| k != &key))?;
             self.parts.providers.set_removed(self.current().0.removed.iter().cloned().collect());
+            self.apply_now();
             log::info!("the network: provider {key} is used again, as the owner chose");
             return Ok(());
         }
@@ -474,6 +487,7 @@ impl NetworkSwitch for Switch {
         let mut entries = self.page.get();
         entries.push(entry);
         self.page.set(entries);
+        self.apply_now();
         log::info!("the network: provider {key} is added, as the owner chose; kept in {}", setup::NETWORK_FILE);
         Ok(())
     }
@@ -485,6 +499,7 @@ impl NetworkSwitch for Switch {
                 f.providers.retain(|p| page_entry(p).map(|e| entry_key(&e) != key).unwrap_or(false));
             })?;
             self.page.set(page.into_iter().filter(|e| entry_key(e) != key).collect());
+            self.apply_now();
         } else if self.parts.providers.current().entries.iter().any(|(e, _)| entry_key(e) == key) {
             let removed: BTreeSet<String> = self
                 .update(|f| {
@@ -496,6 +511,7 @@ impl NetworkSwitch for Switch {
                 .into_iter()
                 .collect();
             self.parts.providers.set_removed(removed);
+            self.apply_now();
         } else {
             return Err(format!("no provider on the list has the key {key}"));
         }
@@ -681,11 +697,7 @@ mod tests {
         s.remove_provider(from_config).unwrap();
         s.remove_provider(added).unwrap();
         assert!(s.remove_provider(added).unwrap_err().contains("no provider"));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !listed().is_empty() {
-            assert!(std::time::Instant::now() < deadline, "{:?}", listed());
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        assert!(listed().is_empty(), "the running host has the change when the call returns: {:?}", listed());
         let v = s.choice();
         assert_eq!((v.added, v.removed.len()), (0, 1));
         assert_eq!((v.removed[0].key.as_str(), v.removed[0].source), (from_config, Source::Config));
