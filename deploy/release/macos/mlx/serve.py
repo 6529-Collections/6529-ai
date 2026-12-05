@@ -29,7 +29,8 @@ loopback port. Here:
   and that product stays within --context. A request without
   max_tokens may write until the context is full.
 - --prompt-cache-bytes, which the service sets from the fit check,
-  bounds the caches mlx-lm keeps of earlier prompts.
+  bounds the caches mlx-lm keeps of earlier prompts;
+- a request without its own sampling gets llama-server's defaults.
 
 The checks run in this file; mlx-lm's own code does the rest. Its
 argument parser reads the flags this file doesn't take, so a model's
@@ -109,6 +110,18 @@ def check_body(body, served: str) -> None:
     for url in image_urls(body.get("messages")):
         if not url.startswith("data:"):
             raise Refused(400, "an image must come inline, as a data: URL; this engine fetches nothing")
+
+
+def prepare(body: dict, served: str) -> dict:
+    """The body mlx-lm gets for a checked request: it names the served
+    model, so replies name it as llama-server's name its alias, and a
+    greedy request (temperature 0) loses its seed, which changes nothing
+    there. mlx-lm serves a request with a seed alone, and one without it in
+    a batch with the others."""
+    body = dict(body, model=served)
+    if body.get("temperature") == 0:
+        body.pop("seed", None)
+    return body
 
 
 def split_flags(argv: list[str]) -> tuple[dict[str, str], list[str]]:
@@ -304,8 +317,7 @@ def main(argv: list[str]) -> None:
                 return self._refuse(e.status, str(e))
             except (ValueError, UnicodeDecodeError) as e:
                 return self._refuse(400, f"the body is not JSON: {e}")
-            # Replies name the served model, as llama-server's name its alias.
-            body["model"] = served
+            body = prepare(body, served)
             self._raw_body = body
             raw = json.dumps(body).encode()
             self.headers.replace_header("Content-Length", str(len(raw)))
@@ -337,9 +349,13 @@ def main(argv: list[str]) -> None:
     up.ModelProvider = Provider
     up.run = run
     # A request without max_tokens may write until the context is full;
-    # clamp() cuts it to what the prompt leaves.
+    # clamp() cuts it to what the prompt leaves. A request without its own
+    # sampling gets llama-server's defaults (common.h of the pinned
+    # llama.cpp), so a chat samples alike on either engine; mlx-lm's own
+    # default is greedy.
     defaults = ["--max-tokens", str(context), "--decode-concurrency", str(parallel),
-                "--prompt-concurrency", str(min(parallel, 8))]
+                "--prompt-concurrency", str(min(parallel, 8)),
+                "--temp", "0.8", "--top-k", "40", "--top-p", "0.95", "--min-p", "0.05"]
     place = ["--model", own["--model"], "--host", own.get("--host", "127.0.0.1"), "--port", own["--port"]]
     sys.argv = ["mlx_lm.server", *place, *defaults, *rest]
     logging.getLogger().handlers.clear()
