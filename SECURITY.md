@@ -1319,7 +1319,8 @@ MCP is off until the person turns it on in Settings
   Apple's framework encrypts a VM's saved state with a key it keeps for
   the signed-in user, and Apple says no other Mac or user can restore
   it. The key is used only while that user's screen is unlocked, so the
-  service refuses a sleep or a wake at a locked screen. Anyone who can
+  service refuses a sleep or a wake unless that user is at the screen
+  with it unlocked, or when it can't tell. Anyone who can
   run code as that user at an unlocked screen can restore it.
 - **One wake per sleep holds on this host alone.** The backend marks a
   generation woken in the session's folder before the guest runs, and

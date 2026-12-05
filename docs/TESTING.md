@@ -2273,9 +2273,10 @@ On 5 December 2026, on an EC2 Mac with macOS 15.8.3 and `0.1.0-rc.9.1`'s
 signed app, it passed all 12 checks; deploy/release/README.md has the
 figures. The Mac backend's refusal at a locked screen reads `ioreg`'s
 console session, which `crates/ai-host/src/vz.rs` tests against what
-that Mac printed, locked and unlocked. On the same day, on the same Mac at a locked screen, a build of this
-branch with the app's VM runner refused a session's sleep with HTTP 400,
-and the session's process counted on.
+that Mac printed, locked and unlocked. On the same day, on the same Mac
+at a locked screen, a build of this branch with the app's VM runner
+refused a session's sleep with HTTP 400, and the session's process
+counted on.
 
 ## The menu bar and tray icons
 

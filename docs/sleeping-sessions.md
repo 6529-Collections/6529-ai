@@ -774,7 +774,8 @@ What the framework needs:
   from a LaunchAgent in the GUI session of a user whose screen was locked
   failed. The framework's process couldn't create its key in the Secure
   Enclave (`errSecInteractionNotAllowed`), and the VM stopped. So the
-  backend refuses a sleep and a wake while the screen is locked. A sleep
+  backend refuses a sleep and a wake unless the service's user is at the
+  screen with it unlocked. A sleep
   the service starts itself, at a session's time limit, then becomes a
   suspend, which keeps the workspace. On the test Mac at a locked
   screen, a build of this code refused a session's sleep, and the

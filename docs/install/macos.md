@@ -223,9 +223,9 @@ your Mac.
   and it wakes where it left off, its processes and all. Apple's framework
   saves the VM with a key it keeps for you, so a session sleeps and wakes
   only while you are logged in at an unlocked screen, and only on this
-  Mac. At a locked screen the service refuses a sleep or a wake, and the
-  session stays as it was; a sleep at a session's time limit becomes a
-  suspend. A Mac that logs you in by itself can lock the screen at that
+  Mac. Unless you are at the screen with it unlocked, or when it can't
+  tell, the service refuses a sleep or a wake, and the session stays as
+  it was; a sleep at a session's time limit becomes a suspend. A Mac that logs you in by itself can lock the screen at that
   moment (`autoLoginUserScreenLocked` in
   `/Library/Preferences/com.apple.loginwindow`): unlock it before a
   session sleeps or wakes.
