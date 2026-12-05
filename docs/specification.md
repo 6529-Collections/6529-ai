@@ -359,8 +359,10 @@ built:
 | `ai-guest` | `ai6529-init`, the init and guest agent inside a Firecracker session's image (13.7) |
 | `ai-storage` | The IPFS offer: Kubo as a child process, pins by CID within a size limit, proofs of holding (1.4) |
 | `ai-egress` | The internet access offer: the recording outbound proxy, its policies and its records (1.4, 13.7) |
-| `ai-net` | The network without the chain: its own libp2p host over direct QUIC and TCP, provider documents and offers, and the quote, infer, session, hold and egress protocols with failover (4.1-4.6). Not built: the Arti client and onion services |
-| `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder. Not built: the OS keystore, and voucher and ticket keys |
+| `ai-net` | The network without the chain: its own libp2p host over Tor, QUIC and TCP, provider documents and offers, the quote, infer, receipt, session, hold and egress protocols with failover, and typed receipts and vouchers for 0 (4.1-4.6) |
+| `ai-pay` | Part A's `AiVoucher` and `AiChannelClose`, the pay keys that sign them, and the sums inside a stream: the payer's credit window and the provider's meter (6.4). Not built: channels, claims, tickets, spend policy |
+| `ai-receipts` | Part B's `AiReceipt` and `AiHourLeaf`, the hourly tree, a provider's hour book, and a requester's kept receipts and their inclusion checks (5.1-5.3). Not built: anchors, challenges |
+| `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder, the pay key that signs vouchers among them (`keys/pay.key`). Not built: the OS keystore, and ticket keys |
 | `ai-store` | SQLite storage for app keys and API keys |
 | `ai-web` | The chat page the API serves: chat, images, speech to text, and chat replies read aloud |
 | `ai-guard` | Below-normal CPU priority, and the back-off while a validator on the same computer reports pressure (1.7) |
@@ -373,8 +375,6 @@ These crates are not built; the network needs them:
 | --- | --- |
 | `ai-router` | Tier choice (4.4). Provider choice and failover without the chain are built in `ai-net` |
 | `ai-market` | Offer book, requests for bids, quotes, negotiation (6.2) |
-| `ai-pay` | Channels, vouchers, claim batching, tickets, spend policy (section 6) |
-| `ai-receipts` | Receipt signing and checking, hourly trees and leaves, inclusion proofs (5.1-5.3) |
 | `ai-audit` | Draws, replays, canaries, challenges, proof jobs, the panel member, commitment checks (5.4-5.7) |
 | `ai-chain` | Chain reads with state proofs, transaction building and submission (1.6) |
 
@@ -1413,8 +1413,9 @@ doesn't stream holds the tool calls put together, in
 output.
 
 **The `x6529` request object** (partly built). Built: `provider`, a peer
-ID on the network without the chain, which that provider tries first,
-and `lora` on `/v1/images/generations` (below). The service removes the
+ID on the network without the chain, which that provider tries first;
+`tier`, `auto`, `local` or `network` on the JSON routes, `devices`
+refused (below); and `lora` on `/v1/images/generations` (below). The service removes the
 object before the request goes on. Not built: the
 other fields, and the `X-6529-*` headers. It sits at the top level, or
 in `extra_body` in the SDKs, and each field also has an `X-6529-*`
@@ -1463,8 +1464,16 @@ the gateway's callers nor requests from the network apply this
 computer's LoRAs, and no LoRA leaves it.
 
 `auto` means: this computer if the model is loaded, else your devices if
-one of them has it, else the network if the key allows it. `class: any`
-means float, proved or TEE. The upstream class sends the prompt to a
+one of them has it, else the network if the key allows it. Built without
+paired devices:
+- `auto` is this computer when an engine here serves the model, else a
+  closed model added in Settings by that name, else the network;
+- `local` is this computer, and the closed models added in Settings,
+  whose requests go to their companies (1.4);
+- `network` is the network only, even when an engine here serves the
+  model. It answers 404 `model_not_found` when no provider offers it.
+
+`class: any` means float, proved or TEE. The upstream class sends the prompt to a
 company outside the network, so a caller gets it only by asking for
 `upstream` by name (1.4).
 
@@ -1475,11 +1484,15 @@ bytes in base64 and its digest). It holds `salts` only for the owner token
 or for the key that asked. In a non-streaming reply it sits at the top
 level. Built, on the network without the chain: `tier` (`network`),
 `provider` as the peer ID and the account, `class`, `modelId`, and
-`receipts`, each provider's signed receipt (4.6). A whole reply that is a
+`receipts`, each provider's signed receipt (4.6). `receipt` is the last
+provider's typed receipt (5.1), `{"ce", "sig", "digest"}` with the CE in
+base64, with its `charge` and `cumulative`, both `"0"`. When that
+provider sent none, or one that didn't check, `receipt` is null and
+`noReceipt` says why. A whole reply that is a
 JSON object holds it at the top level; any other, such as a transcript as
 plain text, carries it in the `X-6529` header as JSON. A streamed reply
 that moves to another provider sends a chunk whose object has
-`continued: true`. Not built: `charge`, `cumulative` and `salts`.
+`continued: true`. Not built: `salts`.
 
 ### 2.3 Model management (local only)
 
@@ -3004,11 +3017,14 @@ paid`. A CLOSED channel is deleted after `CH_RETAIN` (30 days) by
 EXPIRY_APPLY.
 
 **Vouchers** (off-chain), signed by one of the channel's voucher keys:
-`AiVoucher(bytes32 channelId,uint128 cumulative,uint64 seq,bytes32 lastReceipt,uint64 issuedAt)`.
+`AiVoucher(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 cumulative,uint128 increase,uint64 seq,bytes32 lastReceipt,uint64 issuedAt,uint64 issuedAtSeconds)`.
+No message carries `provider`, `networkId` or `issuedAtSeconds`: each
+verifier fills in the channel's provider, its own NETWORK_ID and the time
+in whole seconds.
 `cumulative` is the total the payer authorizes the provider to take from the
 channel, ever. `lastReceipt` is the digest of the newest receipt the payer
 has checked and accepted. **A cooperative close** is
-`AiChannelClose(bytes32 channelId,uint128 finalPaid)`, signed by a voucher
+`AiChannelClose(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 finalPaid,uint64 validUntil,uint64 validUntilSeconds)`, signed by a voucher
 key and by a serving key of the provider.
 
 | Code | Operation | Body | Signer | Checks (error) | Effects |
@@ -3081,11 +3097,13 @@ differs from it in two ways:
   provider. A provider runs up to 64 machines that share no counter.
 
 **AiHourLeaf** (off-chain), signed by the serving key:
-`AiHourLeaf(bytes32 provider,uint16 keyIndex,uint32 hour,uint32 count,bytes32 receiptsRoot,uint128 gross)`.
+`AiHourLeaf(bytes32 provider,bytes32 networkId,uint16 keyIndex,uint32 hour,uint32 count,bytes32 receiptsRoot,uint128 gross)`.
 - `receiptsRoot` is the list tree over the key's receipts of that hour, by
-  their `index` field, `0..count-1` (5.1). Each tree leaf is
-  `H("6529.AI.ReceiptLeaf.v1", receiptDigest, keccak256(signature))`.
-- The leaf's own hash is `H("6529.AI.HourLeaf.v1", leafDigest, keccak256(signature))`.
+  their `index` field, `0..count-1` (5.1), under the root class
+  `6529.AI.HourReceipts.v1`. Each tree leaf is
+  `H("6529.AI.ReceiptLeaf.v2", receiptDigest)`, so a receipt signed twice
+  is one leaf.
+- The leaf's own hash, in a batch, is `H("6529.AI.HourLeaf.v2", leafDigest)`.
 - A serving key that served nothing in an hour signs no leaf.
 - Off chain a leaf with its signature is about 160 bytes; an own post is
   about 320 bytes and a batch post about 360 bytes on chain [D].
@@ -4082,9 +4100,12 @@ The limits:
 
 ### 4.3 The inference stream
 
-Partly built: the frames without payment, in JSON, on the network without
-the chain (4.6). Not built: channels, tickets, the free-quota token,
-`Voucher` and `Ack`, and payment inside a stream. The request is plain
+Partly built: the frames, in JSON, on the network without the chain
+(4.6). On `/6529/ai/2/infer` an opening voucher, `Voucher`, the signed
+AiReceipt after `Final` and `Ack` run too, each voucher for 0 on a tab
+in place of a channel. Not built: channels, tickets, the free-quota
+token, prices, and a provider that waits for a voucher: at a price of 0
+nothing is owed. The request is plain
 JSON, not zstd-compressed. The network without the chain adds what the
 frames below leave out for routes other than chat (4.6). `Open` names
 its route, and `Tokens` carries tool-call deltas. Two more frames,
@@ -4219,7 +4240,8 @@ Partly built, without the chain: the third column says what runs.
 Built. `ai-net` runs it, and `[network]` in the config turns it on. It
 stands in for the chain where 4.1 to 4.5 read chain state, so providers
 serve and requesters route before the chain exists. Nothing here is paid
-or audited.
+or audited: vouchers authorize 0, and receipts are checked and kept by
+the requester alone.
 
 **The network's name.** Without a genesis, NETWORK_ID comes from a name
 of 1 to 64 lowercase letters, digits, `-` and `.`. It is derived as the
@@ -4399,18 +4421,24 @@ loses the document held from it.
 
 **Frames.** Each frame on every protocol here is a 4-byte big-endian
 length, then JSON. The inference stream's frames are 4.3's, named by a
-`frame` field, and two more, `reply` and `data`, which 4.3 lacks:
+`frame` field, and two more, `reply` and `data`, which 4.3 lacks. The
+stream runs on `/6529/ai/1/infer`, as 0.1.0-rc.9.1 and earlier speak it,
+or on `/6529/ai/2/infer`, where `open` carries `version` 2 and the
+frames for typed receipts and vouchers run too (below):
 
 | Frame | Fields |
 | --- | --- |
-| `open` | `version` (1), `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, and `requester` when it proves an account |
+| `open` | `version` (1, or 2 on `/6529/ai/2/infer`), `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, `requester` when it proves an account, and on `/6529/ai/2/infer` `voucher`, the opening voucher, when it opens a tab |
 | `accepted` | `queue`, the requests the provider runs now, and `key`, the serving key that serves |
-| `refused` | `code`: `policy`, `capacity`, `context`, `model` or `offer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
+| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check on `/6529/ai/2/infer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
 | `tokens` | `from`, `count`, `text`, `reasoning`, and `tools`, the tool-call deltas as the engine streamed them in `delta.tool_calls`. The engines' OpenAI streams carry text, not token IDs |
 | `reply` | `status`, `contentType` and `bytes`: a whole reply's HTTP status, content type and size, at most 64 MiB, whose bytes follow in `data` frames |
 | `data` | `from`, the offset of its first byte, and `data`, at most 128 KiB in base64 |
 | `final` | `usage`, `finish` and `receipt` |
 | `cancel` | `reason` |
+| `voucher` | On `/6529/ai/2/infer`, from the requester: `voucher` |
+| `receipt` | On `/6529/ai/2/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex |
+| `ack` | On `/6529/ai/2/infer`, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
 
 `route` is the OpenAI path under `/v1/`: `chat/completions`,
 `completions`, `embeddings`, `images/generations` or
@@ -4454,6 +4482,99 @@ requester checks the signature, the key, the route and both commitments
 against what it sent
 and received, and logs a mismatch. It gives the receipts to its caller in
 the `x6529` object (2.2). Nothing collects, posts or audits them.
+
+**Typed receipts.** A requester opens `/6529/ai/2/infer` to a provider
+whose identify lists it, and `/6529/ai/1/infer` to any other. On
+`/6529/ai/2/infer` the provider's serving key signs 5.1's AiReceipt
+after `final` and sends it in `receipt`. It fills in the fields so:
+- `provider` and `keyIndex`: the account of the provider's document,
+  and the key's place in the authorization the document carries, in
+  place of the chain's ServingKey records;
+- `hour` and `index`: the hour at signing and the next place in the
+  key's hour book, written to disk with the whole receipt before it
+  goes out;
+- `channelId` and `prevReceipt`: the opening voucher's tab and the
+  tab's last receipt, or zero when `open` carried no voucher;
+- `class`: 1 for float, 3 for upstream;
+- `engineBuild`: SHA-256 of the program and version, a newline and the
+  model's name on the provider, such as `6529-ai/0.1.0-rc.10`, whose
+  release pins each engine's build;
+- `decodeMode`, `temperatureMilli`, `seed` and `samplerHash`: from the
+  request, as 5.2 says;
+- the commitments: 5.2's byte forms. `requestCommit` and `inputCommit`
+  hash the request's RFC 8785 canonical JSON as the provider got it,
+  each number written as ECMAScript writes it. `outputCommit` hashes the
+  reply's bytes: `text || 0x00 || reasoning`, with `|| 0x00 || JCS(tools)`
+  in the same form when the reply holds tool calls, or `0xff || body` for
+  a whole reply. The JSON receipt's own commitments refuse fractional
+  numbers in that form and fall back to plain JSON, as 0.1.0-rc.9.1
+  peers do; the typed receipt doesn't;
+- `nIn`: the engine's count of prompt tokens. `nOut`: the `count`s of
+  the `tokens` frames added up, or the engine's count for a whole reply;
+- prices, `charge` and `cumulative`: 0, since offers carry no price;
+- `startedAt`, `ttftMs` and `durationMs`: when the engine got the
+  request, the time to its first piece, and the time to its end.
+
+The requester checks the signature against the offer's serving key, and
+each field it can against what it sent and got:
+- the account and key place against the document;
+- the request, the model and class, and the sampler fields;
+- the reply's bytes, and `nOut` against the counts it saw;
+- `nIn` against `final`, and at most the request's bytes, its upload's
+  and 4,096;
+- the finish reason;
+- the times and hour against its own clock, 5 minutes either way;
+- the money fields against its tab, or that all are zero without one.
+
+It keeps a receipt that passes in `receipts/held.jsonl` in the data
+folder, up to 100,000 and for 30 days, and only then, on a tab,
+acknowledges it with `ack`. One that doesn't pass, or that the file
+can't take, is logged and recorded as `unchecked`, and the reply reaches
+the caller as before. A
+request a provider on `/6529/ai/1/infer` served is recorded as `without`
+a typed receipt, with the provider's identify agent, such as
+`6529-ai/0.1.0-rc.9.1`. The requester waits 10 s for `receipt`, and a
+provider whose stream has a tab 10 s for `ack`.
+
+**Hourly leaves and paths.** Each serving key keeps an hour book in
+`receipts/hours/` in the data folder, which holds its signed receipts and
+no prompt or reply, for 37 days. Once an hour ends the provider signs
+3.6's AiHourLeaf over it, checking each minute, after a restart too. A
+book opened from disk only to answer a path, of a key other than the one
+it serves with, signs nothing. From 10 minutes after a
+receipt's hour ends, the requester asks the provider for the receipt's
+path on `/6529/ai/1/receipt`, and again 15 minutes after a try that got
+no answer. It records what the answer shows:
+- `included`: the path checks;
+- `missing`: the key's signed leaf leaves the receipt out;
+- `conflict`: the key signed two leaves for the hour;
+- `refused`: a path that doesn't check;
+- `expired`: no path 48 hours after the hour's end.
+
+ The request is
+`{"version", "key", "provider", "keyIndex", "hour", "digest"}`, the
+receipt's own fields, which name the hour book. The answer is `path` with the
+leaf, the index and the siblings, `unknown` with the leaf, `notYet`,
+`noHour`, or `busy` past 16 answers a second to one peer. No chain holds
+a leaf, so the leaf is the provider's own word, and nothing reads the
+evidence.
+
+**Vouchers.** A requester signs part A's AiVoucher (3.5) with its pay
+key, `keys/pay.key` in the data folder, an Ed25519 key (keyType 2) made
+on the computer. On the stream a voucher is `{"channelId",
+"cumulative", "increase", "seq", "lastReceipt", "issuedAt", "keyType",
+"key", "sig"}`, amounts as decimal strings. A tab stands in for a
+channel: its ID is 32 random bytes the requester draws, which name no
+channel on any chain, so nothing can redeem a voucher signed on it. The
+requester runs a tab as 6.4 runs a channel, one stream at a time, and up
+to 16 tabs with one serving key; a request past that carries no voucher.
+It keeps a tab for the next request only once the typed receipt that
+ended its last one passed. The provider takes an opening voucher only
+once it has admitted the request and the voucher's signature checks
+against the key it names. It binds a tab to the first pay key that signs
+on it, checks each voucher as CHANNEL_CLAIM would, and keeps the highest,
+in memory, for at most 4,096 tabs. Every voucher authorizes
+0. No money moves.
 
 **A quote** is `{"version", "nonce", "modelId", "requester"}`, the last
 two optional. The answer is the provider's standing offers, with the
@@ -4657,10 +4778,12 @@ open at once on one provider.
 - reading the providers from their records, and documents stored on
   IPFS;
 - the record's ACTIVE status, its bond and its keys;
-- prices, channels, vouchers, tickets and providers' free quotas;
+- prices, channels, vouchers that move money, tickets and providers'
+  free quotas;
 - requests for bids and sealed offers;
 - first-contact proofs that read TDH, NIC or balances, and stamps;
-- hourly leaves, verdicts, receipts on chain and audits;
+- anchored hourly leaves, challenges, verdicts, receipts on chain and
+  audits;
 - standing offers with limits and prices for the VM, hosting, IPFS and
   internet access offers, receipts for sessions, and the serving key's
   signature on proofs of holding and egress records.
@@ -4669,14 +4792,20 @@ Tor and onion services (4.2) need no chain, and are built.
 
 ## 5. Receipts and audits
 
-Not built: this needs the chain. The service signs no receipts today.
+Partly built, on the network without the chain (4.6): providers sign
+typed receipts and hourly leaves, and requesters check and keep the
+receipts and their paths to the leaves. Anchors, draws, canaries,
+challenges and verdicts need the chain, and are not built.
 
 ### 5.1 The receipt
 
-Not built: this needs the chain.
+Partly built: the network signs and checks AiReceipt as below, filled in
+as 4.6 says. `networkId` sits in the typed data after `provider`, and
+not in the CE: whoever checks a signature fills in the NETWORK_ID of
+its network.
 
 ```text
-AiReceipt(uint16 v,bytes32 provider,uint16 keyIndex,uint32 hour,uint32 index,
+AiReceipt(uint16 v,bytes32 provider,bytes32 networkId,uint16 keyIndex,uint32 hour,uint32 index,
   bytes32 channelId,bytes32 requestId,bytes32 prevReceipt,bytes32 modelId,uint8 class,
   bytes32 engineBuild,uint8 decodeMode,uint32 temperatureMilli,uint64 seed,
   bytes32 samplerHash,bytes32 requestCommit,bytes32 inputCommit,bytes32 outputCommit,
@@ -4705,7 +4834,16 @@ for images, a perceptual hash.
 
 ### 5.2 Commitments
 
-Not built: this needs the chain.
+Partly built: `requestCommit` as below, and the upstream class's byte
+forms for every class, since no engine on the network shows token IDs
+(4.6). The salts are 32 random bytes for each request: the client keeps
+no channel secret yet. `samplerHash` is
+`H("6529.AI.SamplerHash.v1", keccak256(JCS(settings)))`, with `settings`
+the request's `frequency_penalty`, `logit_bias`, `min_p`,
+`presence_penalty`, `repeat_penalty`, `top_k`, `top_p` and `typical_p`
+that it gives. `decodeMode` is 0 at a temperature of 0, and the
+temperature is 1 when the request leaves it out. Not built: the token
+forms.
 
 - `inputCommit = H("6529.AI.InputCommit.v1", saltIn, nIn, keccak256(input tokens as 32-bit big-endian words))`.
   The input tokens are the model's actual input: the request rendered
@@ -4728,7 +4866,16 @@ Not built: this needs the chain.
 
 ### 5.3 The life of a receipt
 
-Not built: this needs the chain.
+Partly built, on the network without the chain (4.6):
+- step 1's checks that need no chain, with the price at 0, and the
+  tab's chain of receipts in place of a channel's;
+- step 2's `Ack`;
+- step 3's leaf, with no batch or root posted;
+- step 4 against the provider's signed leaf, with no anchored root, from
+  10 minutes to 48 hours after the hour's end.
+
+Not built: the tokenization checks, pausing a channel, anchors,
+challenges, and step 6.
 
 1. **On `Final`, the requester's client checks:**
    - the signature and key, from chain state;
@@ -4948,7 +5095,7 @@ review with bonds (section 12).
 ## 6. Payments
 
 Not built: this needs the chain. Nothing in 6529 AI pays or is paid
-today.
+today: the network's vouchers authorize 0 (6.4).
 
 ### 6.1 The flow
 
@@ -5024,7 +5171,10 @@ Expiry: at `expiresAt` the provider stops serving. It can claim until
 
 ### 6.4 Vouchers
 
-Not built: this needs the chain.
+Partly built, with no money: on the network without the chain a
+requester signs AiVouchers for 0 on tabs in place of channels. The
+provider checks each one as a claim would, and keeps the highest.
+Nothing redeems them (4.6).
 
 - **Cumulative.** Each voucher authorizes a total, never an increment. The
   provider keeps only the highest. A lost or replayed voucher can't pay

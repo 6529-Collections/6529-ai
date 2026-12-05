@@ -276,7 +276,10 @@ tested".
   They test the hour book's paths, from the tree file or rebuilt from the
   receipts, and every path of trees of 1 to 40 leaves. They also cover the held receipts' checks:
   included, missing, two leaves for one hour, a leaf from another key,
-  and no answer for 48 hours. A conflict keeps its second leaf, and the
+  and no answer for 48 hours. A key at two places of its account's
+  authorization signs a leaf at each for one hour without a conflict.
+  Receipts past the keep go while the store runs, and from its file. A
+  receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
 - `crates/ai-api/tests/offers.rs`: the offers' management routes against
   stand-ins: a Kubo RPC API served from a map of blocks, a sandbox backend
@@ -418,10 +421,32 @@ tested".
   refuses a denied account and an account it can't see, and serves
   another. A provider on another network is dropped, and the list says
   so. A slow provider with nobody to fail over to gets the longer time
-  limits and finishes. The eight tests take about 10 seconds on Windows
-  Server 2025. A requester that connects before a provider has signed
-  its document asks again after the tests' 2-second refresh, and most of
-  the time goes to that wait.
+  limits and finishes. Two requests on `/6529/ai/2/infer` each get a
+  typed receipt, which the requester checks, keeps and acknowledges, the
+  second chained to the first on the same tab, after an opening voucher
+  for 0 each. Run as if two hours later, the provider signs the hour's
+  leaf and the requester finds each receipt under it on
+  `/6529/ai/1/receipt`. A requester that opens `/6529/ai/1/infer`, as
+  0.1.0-rc.9.1 does, is served with the JSON receipt and records the
+  request as served without a typed one. A typed receipt over another
+  output reaches the requester with the reply, which it records as
+  unchecked, and its next request starts a new tab. A requester the
+  provider refuses, past its requests a minute, adds no tab. The sixteen
+  tests take about 12 seconds on Windows Server 2025. A requester that
+  connects before a provider has signed its document asks again after
+  the tests' 2-second refresh, and most of the time goes to that wait.
+- `crates/ai-net/tests/vectors.rs`: the network's typed receipts and
+  vouchers against the chain's vectors, the files `ai-receipts` and
+  `ai-pay` copy. Part B's four receipts of one channel pass through a
+  payer's tab in order, as the network reads their money fields, and
+  each `ack` names the receipt's digest. Out of order, with a changed
+  total or another count, the tab refuses them. Part B's receipt
+  without a channel has the money fields a request without a voucher
+  gets, and its channel's receipts don't. Part B's hourly leaf crosses
+  `/6529/ai/1/receipt` in a path answer, and each receipt's path checks
+  and makes the held receipt `included`. Part A's two vouchers cross the
+  stream's wire form with their digests and signatures unchanged, and
+  fail once another provider's account fills in `provider`.
 - `crates/ai-net/tests/routes.rs`: every route over the network, with
   computers on 127.0.0.1 ports in one process and an engine that answers
   each route. Chat and completions stream; embeddings, a 600 KB image
@@ -461,6 +486,22 @@ tested".
   or anything after the port. Each onion service a requester dials has
   an isolation group of its own, renewed after a failed dial. The onion
   service's settings and Arti's take the values the code gives them.
+  A typed receipt that a provider's hour book signs passes the
+  requester's checks, and fails with any one of 18 fields changed and
+  signed again, or with its signature changed. The sampler fields come
+  from the request. A voucher's wire form refuses an amount that isn't
+  a decimal of at most 39 digits, an unknown key type and a signature
+  over 65 bytes. A provider binds a tab to its first pay key, and
+  refuses another key on it and an `ack` of another receipt. It keeps at
+  most 4,096 tabs, and a voucher whose signature doesn't check leaves a
+  full table as it was. A requester runs at most 16 tabs with one
+  serving key. A provider that starts again with the same data folder
+  signs the leaf of an hour signed before, and answers its receipt's
+  path, with no receipt signed since. Hours past the provider's 37 days
+  go from book folders no open book holds, and an open book's folder is
+  left to it. With every tab held by a stream, a new tab is refused and
+  none goes. Numbers in the RFC 8785 form typed receipts commit to match
+  the RFC's examples and ECMAScript's switches to exponent form.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says
@@ -511,8 +552,16 @@ tested".
   attached with its key. The network's model shows in `/v1/models`; the
   request streams back as OpenAI chunks with the reasoning, the usage and
   the `x6529` chunk, and comes back whole when it doesn't ask to stream.
-  An app key that doesn't list the model can neither see nor use it.
-  `/ai/v1/network` answers `enabled: false` when no network runs.
+  The `x6529` object holds the typed receipt, its 435-byte CE in base64,
+  with `charge` and `cumulative` at `"0"`, and `GET
+  /ai/v1/network/receipts` lists both requests' receipts as `held`, one
+  of them fetched again by its digest. An app key that doesn't list the
+  model can neither see nor use it.
+  `/ai/v1/network` answers `enabled: false` when no network runs. With a
+  model this computer and a provider both serve, `x6529.tier` `auto`
+  and `local` take this computer's engine and `network` the provider's.
+  `devices` and other values get a 400, and `network` for a model no
+  provider offers a 404.
 - `crates/ai-api/tests/network_offers.rs`: the VM, IPFS and internet
   access offers between computers' APIs on loopback. The sandbox is a
   stand-in whose commands echo their arguments and whose workspaces are

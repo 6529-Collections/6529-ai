@@ -136,6 +136,9 @@ The terms 6529 AI's code and pages use, and what each one means.
 | Test account | A throwaway account whose secret is in a file on a test machine. `6529-ai-cli account link-test-wallet` signs this computer's authorization with it |
 | Requester | A computer that sends a request to a provider on the network |
 | Receipt | What a provider signs at the end of a request on the network: commitments to the request and the reply, the usage and the times |
+| Typed receipt | The chain's `AiReceipt`, which a provider's serving key signs after a request's `final` on `/6529/ai/2/infer`: the model, the token counts, the times and the commitments, at a place in the key's hourly tree |
+| Voucher | A payer's signed statement of the total it authorizes a provider to take from a channel. On the network without the chain each one is for 0, on a tab |
+| Tab | What stands in for a channel on the network without the chain: a random 32-byte ID that names no channel on any chain, on which a requester signs vouchers for one provider's serving key |
 | Failover | A request moving to the next provider when one refuses, stalls or drops off |
 | Requester's tag | 20 hex digits of a hash of a requester's account, or of its peer when it proves none. A provider counts a requester's open ports by it, and an egress tunnel's client `net-<tag>-<session>` carries the VM host's |
 | Session secret | 32 random bytes a requester draws when it starts a session on another provider, and keeps in `keys/sessions.json`. It is the secret of the session key, whose signature every call on the session carries. The provider never sees it |

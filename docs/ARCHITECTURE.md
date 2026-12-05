@@ -361,8 +361,8 @@ and no crate allows it.
 | `ai-engines` | Builds each engine's command line, starts the engines on loopback ports, watches their health, restarts them, and checks upstreams |
 | `ai-store` | SQLite at `db/ai.sqlite` in the data folder: app keys and API keys, stored as SHA-256 only, and a settings table that nothing uses |
 | `ai-keys` | This computer's Ed25519 serving key, and the account's authorization of serving keys: EIP-712 hashing, secp256k1 recovery of the signing wallet, drafts and signed authorizations in `account/`. Copied from the 6529 validator's code, with the changes `copied.tsv` lists |
-| `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain, and the service doesn't use it yet |
-| `ai-receipts` | Receipts in the form the chain's part B checks. The service doesn't use it yet |
+| `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain. `ai-net` signs and checks its vouchers, each for 0 |
+| `ai-receipts` | Receipts in the form the chain's part B checks. `ai-net` signs them as a provider, and checks and keeps them as a requester |
 | `ai-api` | The HTTP server: the OpenAI-compatible `/v1` routes, the management API under `/ai/v1/`, the page's sign-in and the account routes, the chat page, the Host, key, Origin and CSRF checks, and the running state of each offer |
 | `ai-mcp` | The Model Context Protocol: JSON-RPC messages, a server's checks of each POST, a client over HTTP or as a command, and the stdio bridge of `6529-ai-cli mcp` |
 | `ai-web` | The chat page: HTML, CSS and JavaScript modules with no build step, compiled into the binary |
@@ -371,7 +371,7 @@ and no crate allows it.
 | `ai-egress` | The internet access offer: the egress proxy, its policies, credential routes, and the egress records |
 | `ai-storage` | The IPFS offer: runs Kubo, keeps the pin list within the storage limit, and answers proof-of-holding challenges |
 | `ai-guard` | Lowers the service's CPU and I/O priority, and polls a validator's pressure signal |
-| `ai-net` | The network without the chain: a libp2p host over Tor, TCP and QUIC, providers from a list, routes with failover, a provider's lists and limits, and the session, hold and egress protocols. `copied.tsv` lists the validator's code in it |
+| `ai-net` | The network without the chain: a libp2p host over Tor, TCP and QUIC, providers from a list, failover, a provider's lists and limits, typed receipts, vouchers, and the session, hold and egress protocols. `copied.tsv` lists the validator's code in it |
 | `ai-service` | The service binary, `6529-ai`: the config, startup order, the offers' tasks, turning each offer on and off, logging and shutdown |
 | `ai-cli` | The command-line binary, `6529-ai-cli`, which also builds the registry's manifests and index |
 | `ai-mac-app` | `6529-ai-app`, the macOS app's program, which runs the app's setup script with `/bin/bash` |
@@ -664,8 +664,35 @@ fills the same `ProviderEntry` type, with the record's active keys in
    ask to stream. A whole reply goes back with the engine's status and
    content type. The `x6529` object names the provider's peer and account
    and holds its signed receipt, which the requester checked against what
-   it sent and received. It is in the last chunk, at the top of a JSON
-   reply, or in the `X-6529` header of any other.
+   it sent and received, and the last provider's typed receipt. It is in
+   the last chunk, at the top of a JSON reply, or in the `X-6529` header
+   of any other.
+
+To a provider whose identify lists `/6529/ai/2/infer`, the requester
+opens that protocol in place of `/6529/ai/1/infer`, and two things run
+beside the steps above:
+- **Vouchers.** `open` carries a voucher for 0 that the requester's pay
+  key, `keys/pay.key`, signs on a tab: a random ID in place of a
+  channel, kept in memory. Up to 16 requests to one serving key run at
+  once on 16 tabs, and a request past that carries no voucher. The
+  provider binds a new tab to the key that signed and checks each
+  voucher with `ai-pay`'s meter.
+- **The typed receipt.** Right after `final` the provider signs the
+  chain's `AiReceipt` in its hour book, `receipts/hours/` in its data
+  folder, and sends it. The requester checks it against the offer's
+  serving key, the provider's document, the request, the reply's bytes,
+  the counts it saw and its own clock (`crates/ai-net/src/receipts.rs`,
+  `check`), and its money fields against the tab. It keeps one that
+  passes in `receipts/held.jsonl`, answers with an `ack` voucher that
+  names it, and keeps the tab for its next request. Once a minute the
+  provider signs the leaf of each hour that ended, and the requester
+  asks for the path of each receipt whose hour ended 10 minutes before,
+  on `/6529/ai/1/receipt`.
+
+A request a provider on `/6529/ai/1/infer` served, such as one on
+0.1.0-rc.9.1, is recorded as served `without` a typed receipt. `GET
+/ai/v1/network/receipts` lists the receipts kept and those requests, and
+`GET /ai/v1/network` counts them in `receipts`.
 
 ### Serving on the network
 
@@ -725,7 +752,7 @@ error on any route, is read whole, at most 64 MiB, and goes back as
 `reply` and `data` frames. A transcription's form is rebuilt from the
 request's fields and the audio, for whisper-server or an upstream, as
 the local route builds it. At the end the provider signs a receipt with
-the serving key. A request that the requester cancels, or whose
+the serving key, and on `/6529/ai/2/infer` a typed receipt after it. A request that the requester cancels, or whose
 connection closes, stops the engine's request.
 
 ### A session on another provider

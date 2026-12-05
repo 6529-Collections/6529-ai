@@ -486,7 +486,8 @@ async fn json_route(
     if !lora_asked.is_empty() && !ctx.local() {
         return Err(lora_not_local("LoRAs apply on this computer's own API, and a gateway serves others"));
     }
-    if ctx.local() && ctx.state.engines.find(&model).is_none() {
+    let tier = network::tier_asked(&value)?;
+    if tier != network::TierAsked::Network && ctx.local() && ctx.state.engines.find(&model).is_none() {
         if let Some(target) = ctx.state.upstreams.find(&model) {
             tag.model(&model);
             if !caller.allows_model(&model) {
@@ -500,7 +501,7 @@ async fn json_route(
             return upstream_routes::chat(ctx, target, value).await;
         }
     }
-    if let Some(net) = network::takes(ctx, &model, route) {
+    if let Some(net) = network::takes(ctx, &model, route, tier)? {
         tag.model(&model);
         if !lora_asked.is_empty() {
             return Err(lora_not_local(&format!(
@@ -677,7 +678,7 @@ async fn transcription(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: 
     if ctx.state.engines.find(&model).is_some() {
         tag.model(&model);
     }
-    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions) {
+    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions, network::TierAsked::Auto)? {
         tag.model(&model);
         let (request, upload) = speech::call_of(&parts).map_err(bad_request)?;
         return network::forward(caller, net, Route::Transcriptions, request, Some(upload)).await;

@@ -1067,6 +1067,42 @@ folderUrl: string | null,
 sourceBytes: number, };
 
 /**
+ * `GET /ai/v1/network/receipts/{digest}`: a typed receipt this computer
+ * keeps, as the chain takes it, and what checking its path found.
+ */
+export type HeldReceiptReply = { 
+/**
+ * The receipt's digest, `0x` hex.
+ */
+digest: string, 
+/**
+ * Its canonical encoding, 435 bytes, and the serving key's signature,
+ * `0x` hex.
+ */
+ce: string, sig: string, 
+/**
+ * The serving key that signed it, and the provider's peer ID.
+ */
+key: string, peer: string, 
+/**
+ * Unix milliseconds when this computer took it.
+ */
+received: number, 
+/**
+ * `held`, `included`, `missing`, `conflict`, `refused` or `expired`.
+ */
+status: string, note: string, 
+/**
+ * When its path was last checked, or 0.
+ */
+checked: number, 
+/**
+ * The hourly leaf the provider answered with, its CE and signature,
+ * when it gave one.
+ */
+leaf: LeafView | null, };
+
+/**
  * `POST /ai/v1/network/hold`.
  */
 export type HoldBody = { 
@@ -1371,6 +1407,11 @@ bytesReceived: number,
  * included.
  */
 totalOut: number, totalIn: number, };
+
+/**
+ * An hourly leaf a serving key signed.
+ */
+export type LeafView = { ce: string, sig: string, };
 
 /**
  * CPU, memory, disk and process count for one session.
@@ -1685,7 +1726,11 @@ services: ServicesView,
 /**
  * How it connects, and what peers can see of it.
  */
-transport: TransportView, };
+transport: TransportView, 
+/**
+ * Typed receipts and vouchers, as requester and as provider.
+ */
+receipts: ReceiptsView, };
 
 /**
  * How this computer takes part in the 6529 AI network.
@@ -2020,6 +2065,68 @@ cpuBusy: number | null, freeMemoryBytes: number | null,
  * Whether the daily TDH run is under way.
  */
 tdhRunning: boolean | null, };
+
+/**
+ * One request's receipt as the page lists it.
+ */
+export type ReceiptView = { 
+/**
+ * Unix milliseconds when this computer got the reply's end.
+ */
+at: number, peer: string, account: string, modelId: string, 
+/**
+ * The model's name, while a provider offers it.
+ */
+model: string | null, 
+/**
+ * The route, while this computer remembers the request: since it
+ * started.
+ */
+route: string | null, tokensIn: number, tokensOut: number, ttftMs: number | null, durationMs: number | null, finish: string | null, 
+/**
+ * The typed receipt's digest, when one came.
+ */
+digest: string | null, 
+/**
+ * `held`, `included`, `missing`, `conflict`, `refused` or `expired`
+ * for a receipt kept ([`ai_receipts::held`]); `without` when the
+ * provider sent none; `unchecked` when one didn't check.
+ */
+status: string, note: string, };
+
+/**
+ * Typed receipts and vouchers ([`crate::receipts`], [`crate::tabs`]).
+ * Every voucher authorizes 0: no money moves, and nothing is redeemed.
+ */
+export type ReceiptsView = { 
+/**
+ * The Ed25519 pay key that signs this computer's vouchers, `0x` hex.
+ */
+payKey: string, 
+/**
+ * As requester: the typed receipts kept, by what checking each one's
+ * path to its hourly leaf found ([`ai_receipts::held`]).
+ */
+held: number, included: number, missing: number, conflict: number, refused: number, expired: number, 
+/**
+ * As requester, since the service started: requests a provider served
+ * with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
+ * didn't check.
+ */
+without: number, unchecked: number, 
+/**
+ * Paths this computer asked providers for.
+ */
+pathsAsked: number, 
+/**
+ * As provider, since the service started: typed receipts signed,
+ * vouchers taken and refused, acks taken, and paths answered.
+ */
+signed: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
+/**
+ * As provider: the tabs it keeps now.
+ */
+tabs: number, };
 
 /**
  * The head of a records file: how many records, and the last line's hash.
