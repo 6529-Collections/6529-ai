@@ -1,0 +1,279 @@
+//! The chain API client and the reader against a stand-in API over HTTP,
+//! which serves the final state of the proposals' vectors as a validator's
+//! `/v1/state` would, and drafts as `/v1/draft` would.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use ai_chain::api::ChainApi;
+use ai_chain::read;
+use ai_chain::register::{self, Limits};
+use ai_chain::tx::{Body, Tx, TxHeader};
+use ai_keys::{Address, B32};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn fixture(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn bytes(v: &Value) -> Vec<u8> {
+    ai_keys::hex::decode(v.as_str().unwrap()).unwrap()
+}
+
+fn b32(v: &Value) -> B32 {
+    ai_keys::hex::decode_fixed::<32>(v.as_str().unwrap()).unwrap()
+}
+
+/// What the stand-in serves.
+struct Chain {
+    network: B32,
+    height: u64,
+    time_ms: u64,
+    ops: Vec<u16>,
+    currency: B32,
+    state: HashMap<String, String>,
+    /// The next `/v1/draft` answer, and the bodies asked for.
+    draft: Option<Value>,
+    asked: Vec<Value>,
+    submitted: Vec<String>,
+    /// The txId `/v1/submit` answers with.
+    submit_id: String,
+}
+
+fn stamp(c: &Chain) -> Value {
+    json!({
+        "at": "finalized", "height": c.height, "root": ai_keys::hex32(&[7; 32]), "slot": 100, "time": c.time_ms,
+        "finalizedHeight": c.height, "headHeight": c.height + 2, "network": ai_keys::hex32(&c.network),
+    })
+}
+
+fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let read = stamp(c);
+    if !query.is_empty() && query != format!("height={}", c.height) {
+        return (409, json!({ "read": read, "error": { "code": "height_gone", "message": query } }));
+    }
+    match (method, path) {
+        ("GET", "/v1/status") => (200, json!({ "data": { "node": "stand-in", "ready": true, "ruleVersion": 12,
+                                                      "finalized": read, "head": read } })),
+        ("GET", "/v1/ops") => (200, json!({ "read": read, "data": {
+            "ruleVersion": 12, "currencyAsset": ai_keys::hex32(&c.currency),
+            "ops": c.ops.iter().map(|o| json!({ "opType": o })).collect::<Vec<_>>() } })),
+        ("POST", "/v1/draft") => {
+            c.asked.push(serde_json::from_str(body).unwrap());
+            match c.draft.take() {
+                Some(d) => (200, json!({ "read": read, "data": d })),
+                None => (400, json!({ "read": read, "error": { "code": "bad", "message": "no draft set" } })),
+            }
+        }
+        ("POST", "/v1/submit") => {
+            let v: Value = serde_json::from_str(body).unwrap();
+            c.submitted.push(v["signed"].as_str().unwrap().to_string());
+            (200, json!({ "read": read, "data": { "txId": c.submit_id, "accepted": true } }))
+        }
+        ("GET", p) if p.starts_with("/v1/state/") => {
+            let key = &p["/v1/state/".len()..];
+            let value = c.state.get(key).cloned();
+            (200, json!({ "read": read, "data": { "key": key, "value": value } }))
+        }
+        _ => (404, json!({ "read": read, "error": { "code": "not_found", "message": path } })),
+    }
+}
+
+/// Serves `chain` on 127.0.0.1 until the test ends; returns its base URL.
+async fn serve(chain: Arc<Mutex<Chain>>) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { return };
+            let chain = chain.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 8192];
+                // Read the head, then the body by its length.
+                let (head, body) = loop {
+                    let n = s.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..i]).to_string();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .unwrap_or(0);
+                        while buf.len() < i + 4 + len {
+                            let n = s.read(&mut tmp).await.unwrap_or(0);
+                            if n == 0 {
+                                return;
+                            }
+                            buf.extend_from_slice(&tmp[..n]);
+                        }
+                        break (head, String::from_utf8_lossy(&buf[i + 4..i + 4 + len]).to_string());
+                    }
+                };
+                let mut first = head.lines().next().unwrap().split(' ');
+                let (method, path) = (first.next().unwrap().to_string(), first.next().unwrap().to_string());
+                let (status, v) = answer(&mut chain.lock().unwrap(), &method, &path, &body);
+                let text = v.to_string();
+                let out = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = s.write_all(out.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn chain_of(f: &Value, ops: Vec<u16>) -> Chain {
+    let state = f["finalState"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["stateKey"].as_str().unwrap().to_string(), r["valueBytes"].as_str().unwrap().to_string()))
+        .collect();
+    Chain {
+        network: b32(&f["networkId"]),
+        height: f["lastBlock"]["height"].as_u64().unwrap(),
+        time_ms: f["lastBlock"]["timeMs"].as_u64().unwrap(),
+        ops,
+        currency: register::fake6529(),
+        state,
+        draft: None,
+        asked: Vec::new(),
+        submitted: Vec::new(),
+        submit_id: String::new(),
+    }
+}
+
+fn client(base: &str, network: Option<B32>) -> ChainApi {
+    ChainApi::new(base, reqwest::Client::builder().build().unwrap(), network)
+}
+
+#[tokio::test]
+async fn the_providers_are_listed_from_the_first_cuts_final_state() {
+    let f = fixture(include_str!("first-cut.json"));
+    let chain = Arc::new(Mutex::new(chain_of(&f, vec![0x1004, 0x1005, 0x1009])));
+    let base = serve(chain.clone()).await;
+    let api = client(&base, Some(b32(&f["networkId"])));
+    let st = api.status().await.unwrap();
+    assert_eq!(st.rule_version, Some(12));
+    let (rv, ops, currency) = api.ops().await.unwrap();
+    assert_eq!((rv, ops.len(), currency), (12, 3, register::fake6529()));
+
+    let list = read::providers(&api).await.unwrap();
+    assert_eq!(list.count, 3);
+    assert!(list.problems.is_empty(), "{:?}", list.problems);
+    assert_eq!(list.items.iter().map(|p| p.number).collect::<Vec<_>>(), [3, 2, 1], "newest first");
+    let now = list.read.time_ms;
+    for p in &list.items {
+        // Every listed key's record was read, and the active ones count now.
+        assert_eq!(p.keys.len(), p.record.keys.len());
+        assert!(p.active_keys(now).len() <= p.keys.len());
+    }
+    // The vectors' paused provider and the one whose grant retired every
+    // key are both skipped.
+    let skipped: Vec<_> = list.items.iter().filter_map(|p| p.skip_reason(now)).collect();
+    assert!(!skipped.is_empty());
+
+    // One provider by its account, with its number.
+    let p1 = &list.items[2];
+    let (_, got) = read::provider_of(&api, &p1.address).await.unwrap();
+    assert_eq!(got.unwrap(), *p1);
+    let (_, none) = read::provider_of(&api, &Address([0x42; 20])).await.unwrap();
+    assert!(none.is_none());
+
+    // An API that serves another network is refused.
+    let wrong = client(&base, Some([9; 32]));
+    assert!(matches!(wrong.status().await, Err(ai_chain::api::ApiError::OtherNetwork { .. })));
+}
+
+#[tokio::test]
+async fn the_model_list_is_read_and_each_entry_hashes_to_its_id() {
+    let f = fixture(include_str!("part-a-models.json"));
+    let chain = Arc::new(Mutex::new(chain_of(&f, vec![0x1001, 0x1002, 0x1004, 0x1005, 0x1009])));
+    let base = serve(chain).await;
+    let api = client(&base, None);
+    let list = read::models(&api).await.unwrap();
+    assert_eq!(list.count, 5);
+    assert_eq!(list.items.len(), 5, "{:?}", list.problems);
+    for m in &list.items {
+        assert_eq!(ai_chain::records::model_id(&m.entry.body), m.model_id);
+    }
+}
+
+/// A draft the node answers with the vector's own bytes is taken; one whose
+/// bytes the node changed is refused before any wallet sees it.
+#[tokio::test]
+async fn a_draft_is_taken_only_when_it_is_this_computers_encoding() {
+    let f = fixture(include_str!("first-cut.json"));
+    let net = b32(&f["networkId"]);
+    // The vectors' first accepted PROVIDER_REGISTER.
+    let v = f["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["opType"] == "0x1004" && v["admitted"] == true && v["name"].as_str().unwrap().contains("accepted"))
+        .unwrap()
+        .clone();
+    let t = &v["tx"];
+    let header = TxHeader::decode(&bytes(&t["ceHeader"])).unwrap();
+    let b = &v["body"];
+    let body = Body::ProviderRegister {
+        offers: b["offers"].as_u64().unwrap() as u8,
+        classes: b["classes"].as_u64().unwrap() as u8,
+        doc_cid: bytes(&b["docCid"]),
+        doc_hash: b32(&b["docHash"]),
+        contact: b["contact"].as_array().unwrap().iter().map(bytes).collect(),
+    };
+    let tx = Tx { header, body: body.clone() };
+    let account = Address::parse(v["signer"].as_str().unwrap()).unwrap();
+    let good = json!({ "txId": t["txId"], "unsigned": ai_keys::hex::encode0x(&tx.unsigned(&net)), "typedData": {} });
+
+    let chain = Arc::new(Mutex::new(chain_of(&f, vec![0x1004, 0x1005, 0x1009])));
+    let base = serve(chain.clone()).await;
+    let api = client(&base, Some(net));
+
+    chain.lock().unwrap().draft = Some(good.clone());
+    chain.lock().unwrap().submit_id = t["txId"].as_str().unwrap().to_string();
+    let p = register::prepare(&api, &account, body.clone(), Limits::default()).await.unwrap();
+    assert_eq!(p.tx_id, b32(&t["txId"]));
+    assert_eq!(p.typed_data["primaryType"], "ProviderRegister");
+    assert_eq!(p.typed_data["domain"]["salt"], ai_keys::hex32(&net));
+    // The node was asked for this operation by this signer.
+    let asked = chain.lock().unwrap().asked[0].clone();
+    assert_eq!(asked["opType"], "0x1004");
+    assert_eq!(asked["signer"], account.to_string());
+    assert_eq!(asked["body"]["contact"], b["contact"]);
+    // The signature goes in, and only the account's.
+    let sig: [u8; 65] = bytes(&t["signature"]).try_into().unwrap();
+    assert_eq!(p.signed(&account, &sig).unwrap(), bytes(&t["signedTx"]));
+    assert!(p.signed(&Address([1; 20]), &sig).is_err());
+    let sent = api.submit(&p.signed(&account, &sig).unwrap()).await.unwrap();
+    assert_eq!(sent, p.tx_id);
+    assert_eq!(chain.lock().unwrap().submitted, [t["signedTx"].as_str().unwrap()]);
+
+    // The node changes a byte of the body: refused.
+    let mut bad_unsigned = tx.unsigned(&net);
+    let n = bad_unsigned.len();
+    bad_unsigned[n - 6] ^= 1;
+    chain.lock().unwrap().draft =
+        Some(json!({ "txId": t["txId"], "unsigned": ai_keys::hex::encode0x(&bad_unsigned), "typedData": {} }));
+    assert!(register::prepare(&api, &account, body.clone(), Limits::default()).await.is_err());
+
+    // The node's txId differs from the bytes: refused.
+    chain.lock().unwrap().draft = Some(json!({ "txId": ai_keys::hex32(&[3; 32]),
+        "unsigned": ai_keys::hex::encode0x(&tx.unsigned(&net)), "typedData": {} }));
+    assert!(register::prepare(&api, &account, body.clone(), Limits::default()).await.is_err());
+
+    // A maxFee over this computer's limit: refused.
+    chain.lock().unwrap().draft = Some(good);
+    let low = Limits { max_fee: tx.header.max_fee - 1, ..Limits::default() };
+    let e = register::prepare(&api, &account, body, low).await.unwrap_err();
+    assert!(e.contains("maxFee"), "{e}");
+}

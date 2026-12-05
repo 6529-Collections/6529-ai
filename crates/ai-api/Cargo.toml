@@ -11,6 +11,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The 6529 chain's test network: its transactions, records and API.
+ai-chain = { path = "../ai-chain" }
 ai-egress = { path = "../ai-egress" }
 ai-engines = { path = "../ai-engines" }
 ai-guard = { path = "../ai-guard" }

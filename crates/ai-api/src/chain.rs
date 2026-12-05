@@ -1,0 +1,697 @@
+//! The 6529 chain's test network, read and written through a validator's
+//! chain API: the providers and the model registry from chain state, and
+//! the transactions that put this computer's provider record, its serving
+//! key and its models there. Off unless the config's `[chain]` turns it
+//! on; then [`ChainDesk`] reads the chain every few minutes.
+//!
+//! | Route | Does |
+//! | --- | --- |
+//! | `GET /ai/v1/chain` | The chain as read last: its network, rule version and finalized block, which of 6529 AI's operations it runs, and why a read failed |
+//! | `GET /ai/v1/chain/providers` | The provider records, newest number first, with their keys, and whether a requester here uses each |
+//! | `GET /ai/v1/chain/models` | The model registry's entries, newest number first |
+//! | `POST /ai/v1/chain/draft` | `{action, account, model}`: drafts this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet |
+//! | `POST /ai/v1/chain/submit` | `{txId, signature}`: the wallet's signature for a draft; sent to the chain when it recovers to the account |
+//! | `GET /ai/v1/chain/tx/{txId}` | Where a transaction stands: pending, in a block or final, with its result code |
+//!
+//! Every draft comes from the node's `/v1/draft` and is checked against
+//! this computer's own encoding (`ai_chain::register::prepare`), so a wallet
+//! signs only bytes this computer built. The desk drafts nothing while the
+//! chain's currency is anything but $fake6529.
+//!
+//! The reads take the chain API's word for every record: the desk doesn't
+//! check the records' proofs.
+
+// Handlers return a response either way; see routes.rs.
+#![allow(clippy::result_large_err)]
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ai_chain::api::{ChainApi, TxState};
+use ai_chain::read::{self, ChainModel, ChainProvider, Listing};
+use ai_chain::records;
+use ai_chain::register::{self, Prepared, ThisProvider};
+use ai_chain::tx::{Body, ModelRegister};
+use ai_keys::{hex, provisional, Address, B32};
+use ai_net::{Multiaddr, ProviderEntry};
+use hyper::body::Incoming;
+use hyper::{Request, StatusCode};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::watch;
+
+use crate::reply::{bad_request, error, json, Reply};
+use crate::routes::{read_body, Ctx};
+
+/// The chain's line for every amount of its currency on screen.
+pub const FAKE6529_LINE: &str = "Test money for fees on the 6529 chain. It is worth nothing and never becomes $6529. \
+     When $6529 starts, all $fake6529 is deleted.";
+
+/// The operations of module 0x10 a rule version may run, by what they let
+/// this computer do.
+const FIRST_CUT: [u16; 3] = [0x1004, 0x1005, 0x1009];
+const MODEL_LIST: [u16; 2] = [0x1001, 0x1002];
+const CHANNELS: u16 = 0x1010;
+
+/// The most drafts kept for their signatures, and for how long.
+const MAX_DRAFTS: usize = 16;
+const DRAFT_KEEP_MS: u64 = 3_600_000;
+
+/// `[chain]` as the service checked it.
+#[derive(Clone, Debug)]
+pub struct ChainSettings {
+    /// The chain API's base URL: HTTPS, or plain HTTP to this computer's
+    /// loopback.
+    pub api: String,
+    /// The NETWORK_ID every answer must name, when the config gives one.
+    pub network: Option<B32>,
+    /// How often the desk reads the chain.
+    pub refresh: Duration,
+    /// The oldest finalized block, behind this computer's clock, whose
+    /// records the desk takes.
+    pub max_lag: Duration,
+    /// The most fee, in base units, one drafted transaction may name.
+    pub max_fee: u128,
+}
+
+/// What the desk read last.
+#[derive(Default)]
+struct Snapshot {
+    node: Option<String>,
+    rule_version: Option<u32>,
+    ops: Vec<u16>,
+    currency: Option<B32>,
+    network: Option<B32>,
+    finalized: Option<ai_chain::api::Read>,
+    providers: Option<Listing<ChainProvider>>,
+    models: Option<Listing<ChainModel>>,
+    /// Unix ms of the last read that succeeded, and the last problem.
+    read_ms: u64,
+    problem: Option<String>,
+}
+
+/// A draft that waits for the wallet's signature.
+struct Pending {
+    prepared: Prepared,
+    account: Address,
+    op: &'static str,
+    made_ms: u64,
+}
+
+/// The chain as this computer reads it, and the drafts its wallet signs.
+pub struct ChainDesk {
+    settings: ChainSettings,
+    api: Mutex<ChainApi>,
+    snap: Mutex<Snapshot>,
+    changed: watch::Sender<u64>,
+    drafts: Mutex<Vec<Pending>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+impl ChainDesk {
+    /// A desk that reads the API `settings` name through `http`.
+    pub fn new(settings: ChainSettings, http: reqwest::Client) -> Arc<ChainDesk> {
+        let api = ChainApi::new(&settings.api, http, settings.network);
+        Arc::new(ChainDesk {
+            settings,
+            api: Mutex::new(api),
+            snap: Mutex::new(Snapshot::default()),
+            changed: watch::channel(0).0,
+            drafts: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn api(&self) -> ChainApi {
+        lock(&self.api).clone()
+    }
+
+    /// Reads the chain once: the node's status, the operations it runs,
+    /// and the providers and models where the rule version has them.
+    pub async fn read_once(&self) {
+        match self.read().await {
+            Ok(()) => lock(&self.snap).problem = None,
+            Err(e) => {
+                log::warn!("chain: {e}");
+                lock(&self.snap).problem = Some(e);
+            }
+        }
+    }
+
+    async fn read(&self) -> Result<(), String> {
+        let api = self.api();
+        let status = api.status().await.map_err(|e| e.to_string())?;
+        let finalized = status.finalized.clone().ok_or("the node has no finalized block yet")?;
+        if api.network().is_none() {
+            // The first answer names the network; every later one must too.
+            *lock(&self.api) = api.clone().with_network(finalized.network);
+            log::info!("chain: the API at {} serves network {}", api.base(), ai_keys::hex32(&finalized.network));
+        }
+        let api = self.api();
+        let (rule_version, ops, currency) = api.ops().await.map_err(|e| e.to_string())?;
+        finalized.check_fresh(now_ms(), self.max_lag_ms())?;
+        let providers = if FIRST_CUT.iter().all(|o| ops.contains(o)) {
+            Some(read::providers(&api).await.map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let models = if MODEL_LIST.iter().all(|o| ops.contains(o)) {
+            Some(read::models(&api).await.map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let entries_before = self.entries_now();
+        {
+            let mut s = lock(&self.snap);
+            s.node = Some(status.node);
+            s.rule_version = Some(rule_version);
+            s.ops = ops;
+            s.currency = Some(currency);
+            s.network = Some(finalized.network);
+            s.finalized = Some(finalized);
+            s.providers = providers;
+            s.models = models;
+            s.read_ms = now_ms();
+        }
+        if self.entries_now() != entries_before {
+            self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        }
+        Ok(())
+    }
+
+    fn max_lag_ms(&self) -> u64 {
+        u64::try_from(self.settings.max_lag.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Reads the chain now and then every `refresh`, until the task is
+    /// aborted.
+    pub fn spawn_reads(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                me.read_once().await;
+                tokio::time::sleep(me.settings.refresh).await;
+            }
+        })
+    }
+
+    /// Changes whenever [`ChainDesk::provider_entries`] would answer
+    /// differently after a read.
+    pub fn changed(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    fn entries_now(&self) -> Result<Vec<ProviderEntry>, String> {
+        self.provider_entries_at(now_ms())
+    }
+
+    /// The providers a requester here uses: each ACTIVE record with a key
+    /// active now, its contact, its account and those keys, from the last
+    /// read. A record that names an address an older record named is left
+    /// out, so one address is dialed once. Empty while the last read is
+    /// older than `max_lag`, since an old read can show a retired key as
+    /// active.
+    ///
+    /// # Errors
+    ///
+    /// Why the chain wasn't read, while the last good read is still fresh;
+    /// a providers list keeps the last entries then.
+    pub fn provider_entries(&self) -> Result<Vec<ProviderEntry>, String> {
+        self.provider_entries_at(now_ms())
+    }
+
+    fn provider_entries_at(&self, now: u64) -> Result<Vec<ProviderEntry>, String> {
+        let s = lock(&self.snap);
+        let Some(list) = &s.providers else {
+            return match &s.problem {
+                Some(p) => Err(p.clone()),
+                None => Ok(Vec::new()),
+            };
+        };
+        if list.read.check_fresh(now, self.max_lag_ms()).is_err() {
+            return Ok(Vec::new());
+        }
+        // "Now" for a key's times is the finalized block's, as the records
+        // were read at it.
+        let now = list.read.time_ms;
+        let mut out = Vec::new();
+        let mut taken = BTreeSet::new();
+        // Oldest number first, so an older record keeps its addresses.
+        let mut items: Vec<&ChainProvider> = list.items.iter().collect();
+        items.sort_by_key(|p| p.number);
+        for p in items {
+            if p.skip_reason(now).is_some() {
+                continue;
+            }
+            let Ok(entry) = entry_of(p, now) else { continue };
+            let addrs: Vec<String> = entry.contact.iter().map(|a| a.to_string()).collect();
+            if addrs.iter().any(|a| taken.contains(a)) {
+                continue;
+            }
+            taken.extend(addrs);
+            out.push(entry);
+        }
+        match &s.problem {
+            Some(p) if !out.is_empty() => Err(p.clone()),
+            _ => Ok(out),
+        }
+    }
+}
+
+/// A provider record as a providers list takes it.
+///
+/// # Errors
+///
+/// A contact that isn't a multiaddr, or that the list refuses.
+pub fn entry_of(p: &ChainProvider, now: u64) -> Result<ProviderEntry, String> {
+    let contact = p
+        .record
+        .contact
+        .iter()
+        .map(|c| Multiaddr::try_from(c.clone()).map_err(|e| format!("a contact that isn't a multiaddr: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let e = ProviderEntry { contact, account: Some(p.address), keys: p.active_keys(now) };
+    e.check()?;
+    Ok(e)
+}
+
+fn desk(ctx: &Ctx) -> Result<Arc<ChainDesk>, hyper::Response<crate::reply::Body>> {
+    ctx.state.chain().ok_or_else(|| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "chain_off",
+            "the 6529 chain is off on this computer; [chain] enabled = true in the config turns it on",
+        )
+    })
+}
+
+fn hx(b: &[u8]) -> String {
+    hex::encode0x(b)
+}
+
+fn ops_view(ops: &[u16]) -> Value {
+    json!({
+        "providers": FIRST_CUT.iter().all(|o| ops.contains(o)),
+        "models": MODEL_LIST.iter().all(|o| ops.contains(o)),
+        "channels": ops.contains(&CHANNELS),
+    })
+}
+
+/// `GET /ai/v1/chain`.
+pub(crate) fn status(ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let s = lock(&d.snap);
+    let fake = s.currency == Some(register::fake6529());
+    Ok(json(
+        StatusCode::OK,
+        &json!({
+            "api": d.settings.api,
+            "node": s.node,
+            "network": s.network.map(|n| hx(&n)),
+            "ruleVersion": s.rule_version,
+            "runs": ops_view(&s.ops),
+            "currency": s.currency.map(|c| hx(&c)),
+            "currencyIsFake6529": fake,
+            "currencyLine": if fake { Some(FAKE6529_LINE) } else { None },
+            "finalized": s.finalized.as_ref().map(|r| json!({ "height": r.height, "timeMs": r.time_ms })),
+            "readAtMs": s.read_ms,
+            "problem": s.problem,
+            "providers": s.providers.as_ref().map(|l| l.count),
+            "models": s.models.as_ref().map(|l| l.count),
+        }),
+    ))
+}
+
+fn provider_view(p: &ChainProvider, now: u64) -> Value {
+    let r = &p.record;
+    json!({
+        "number": p.number,
+        "account": p.address.to_string(),
+        "status": if r.status == records::ACTIVE { "active" } else { "paused" },
+        "offers": r.offers,
+        "classes": r.classes,
+        "contact": r.contact.iter().map(|c| Multiaddr::try_from(c.clone()).map(|m| m.to_string()).unwrap_or_else(|_| hx(c))).collect::<Vec<_>>(),
+        "grantVersion": r.grant_version,
+        "registeredAt": r.registered_at,
+        "keys": p.keys.iter().map(|(i, k)| json!({
+            "index": i, "publicKey": hx(&k.public_key), "activeFrom": k.active_from, "retiredAt": k.retired_at,
+            "activeNow": k.counts_at(now),
+        })).collect::<Vec<_>>(),
+        "skipped": p.skip_reason(now),
+    })
+}
+
+/// `GET /ai/v1/chain/providers`.
+pub(crate) fn providers(ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let s = lock(&d.snap);
+    let Some(l) = &s.providers else {
+        return Ok(json(StatusCode::OK, &json!({ "runs": false, "providers": [], "problem": s.problem })));
+    };
+    let now = l.read.time_ms;
+    Ok(json(
+        StatusCode::OK,
+        &json!({
+            "runs": true,
+            "height": l.read.height,
+            "count": l.count,
+            "providers": l.items.iter().map(|p| provider_view(p, now)).collect::<Vec<_>>(),
+            "unread": l.problems.iter().map(|(n, e)| json!({ "number": n, "problem": e })).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+fn names(mask: u32, table: &[&str]) -> Vec<String> {
+    table.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| n.to_string()).collect()
+}
+
+/// `GET /ai/v1/chain/models`. Each entry is named by the registry index
+/// this computer reads, where it lists the same manifest.
+pub(crate) async fn models(ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let index = match ctx.state.offers.registry() {
+        Some(r) => r.index(None).await.ok(),
+        None => None,
+    };
+    let s = lock(&d.snap);
+    let Some(l) = &s.models else {
+        return Ok(json(StatusCode::OK, &json!({ "runs": false, "models": [], "problem": s.problem })));
+    };
+    use ai_models::registry::{ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
+    let view = |m: &ChainModel| {
+        let b = &m.entry.body;
+        let sha = hex_of(&b.manifest_sha256);
+        let name = index.as_ref().and_then(|i| i.models.iter().find(|e| e.manifest_sha256 == sha)).map(|e| e.name.clone());
+        json!({
+            "number": m.number,
+            "modelId": hx(&m.model_id),
+            "name": name,
+            "status": if m.entry.status == records::REGISTERED { "listed" } else { "withdrawn" },
+            "registrant": hx(&m.entry.registrant[12..]),
+            "kind": KINDS.get(usize::from(b.kind).wrapping_sub(1)),
+            "inputs": names(b.inputs.into(), INPUTS),
+            "outputs": names(b.outputs.into(), OUTPUTS),
+            "engines": names(b.engines.into(), ENGINES),
+            "licenseClass": LICENSE_CLASSES.get(usize::from(b.license_class).wrapping_sub(1)),
+            "licenseId": b.license_id,
+            "conditions": b.conditions,
+            "totalBytes": b.total_bytes,
+            "manifestSha256": sha,
+            "registeredAt": m.entry.registered_at,
+        })
+    };
+    Ok(json(
+        StatusCode::OK,
+        &json!({
+            "runs": true,
+            "height": l.read.height,
+            "count": l.count,
+            "models": l.items.iter().map(view).collect::<Vec<_>>(),
+            "unread": l.problems.iter().map(|(n, e)| json!({ "number": n, "problem": e })).collect::<Vec<_>>(),
+        }),
+    ))
+}
+
+/// Lowercase hex without `0x`, as the registry index writes SHA-256.
+fn hex_of(b: &[u8]) -> String {
+    hex::encode(b)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftBody {
+    /// `provider`, `grant` or `model`.
+    action: String,
+    /// The wallet's address.
+    account: String,
+    /// For `model`: the registry model's name.
+    #[serde(default)]
+    model: Option<String>,
+}
+
+fn address(s: &str) -> Result<Address, hyper::Response<crate::reply::Body>> {
+    Address::parse(s).map_err(|e| bad_request(format!("account: {e}")))
+}
+
+fn refuse(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
+    error(StatusCode::CONFLICT, "chain_refused", e)
+}
+
+fn unreachable(e: impl std::fmt::Display) -> hyper::Response<crate::reply::Body> {
+    error(StatusCode::BAD_GATEWAY, "chain_unreachable", e.to_string())
+}
+
+/// The offers bits the running network's document names: inference, then
+/// `vm`, `hosting`, `ipfs` and `internet-access`.
+fn offers_bits(models: bool, offers: &[String]) -> u8 {
+    let mut bits = u8::from(models);
+    for (i, name) in ["vm", "hosting", "ipfs", "internet-access"].iter().enumerate() {
+        if offers.iter().any(|o| o == name) {
+            bits |= 2 << i;
+        }
+    }
+    bits
+}
+
+/// This computer's provider record, from the running network: its onion
+/// address, then the addresses its document gives, of the five forms a
+/// record takes, at most 3.
+fn this_provider(ctx: &Ctx) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
+    let net = ctx.state.network().ok_or_else(|| refuse("the network is off here, so this computer has no address to register"))?;
+    let st = net.status();
+    let models = !st.serving.models.is_empty();
+    let offers = offers_bits(models, &st.serving.offers);
+    if offers == 0 {
+        return Err(refuse("this computer offers nothing on the network yet"));
+    }
+    let mut contact: Vec<Vec<u8>> = Vec::new();
+    for a in st.transport.onion.iter().chain(st.announce.iter()) {
+        let bare = a.split("/p2p/").next().unwrap_or(a);
+        let Ok(m) = bare.parse::<Multiaddr>() else { continue };
+        let b = m.to_vec();
+        if register::contact_ok(&b) && !contact.contains(&b) && contact.len() < records::MAX_CONTACTS {
+            contact.push(b);
+        }
+    }
+    let me = ThisProvider { offers, classes: u8::from(models), contact, doc_cid: Vec::new(), doc_hash: [0; 32] };
+    me.check().map_err(refuse)?;
+    Ok(me)
+}
+
+/// A registry model's MODEL_REGISTER body, from its index entry and
+/// manifest.
+///
+/// # Errors
+///
+/// A field the chain would refuse, or a CID that doesn't parse.
+pub fn model_body(e: &ai_models::registry::IndexEntry, m: &ai_models::registry::Manifest) -> Result<ModelRegister, String> {
+    use ai_models::registry::{mask, ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
+    let cid = |s: &str| ai_models::registry::check_cid(s).map(|c| c.to_bytes());
+    let pos = |table: &[&str], v: &str| table.iter().position(|t| *t == v).map(|i| i + 1);
+    let mut shas = Vec::with_capacity(m.files.len());
+    for f in &m.files {
+        shas.push(hex::decode_fixed::<32>(&format!("0x{}", f.sha256)).map_err(|e| format!("{}: {e}", f.path))?);
+    }
+    let license_id = match m.license.spdx.as_deref() {
+        Some("Apache-2.0") => 1,
+        Some("MIT") => 2,
+        Some("BSD-3-Clause") => 3,
+        Some("CC-BY-4.0") => 4,
+        Some("CC-BY-NC-4.0") => 5,
+        _ => 0,
+    };
+    let body = ModelRegister {
+        kind: pos(KINDS, &e.kind).ok_or("kind")? as u8,
+        inputs: mask(&e.inputs, INPUTS) as u8,
+        outputs: mask(&e.outputs, OUTPUTS) as u16,
+        files_cid: cid(&e.files_cid)?,
+        cid_profile: e.cid_profile,
+        files_root: register::files_root(&shas),
+        total_bytes: e.total_bytes,
+        license_id,
+        license_class: pos(LICENSE_CLASSES, &e.license_class).ok_or("licenseClass")? as u8,
+        conditions: e.conditions,
+        engines: mask(&e.engines, ENGINES) as u16,
+        manifest_cid: cid(&e.manifest_cid)?,
+        manifest_sha256: hex::decode_fixed::<32>(&format!("0x{}", e.manifest_sha256))?,
+        base_model_id: [0; 32],
+        relation: 0,
+        audit_ref: Vec::new(),
+    };
+    register::check_model(&body)?;
+    Ok(body)
+}
+
+/// `POST /ai/v1/chain/draft`.
+pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let raw = read_body(req, 16 << 10).await?;
+    let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
+    let account = address(&b.account)?;
+    let (ops, currency, network) = {
+        let s = lock(&d.snap);
+        (s.ops.clone(), s.currency, s.network)
+    };
+    let Some(network) = network else {
+        return Err(refuse("the chain hasn't been read yet; try again in a minute"));
+    };
+    if currency != Some(register::fake6529()) {
+        return Err(refuse(
+            "the chain's currency isn't $fake6529, so this computer drafts nothing that would spend it",
+        ));
+    }
+    let api = d.api();
+    let (body, op): (Body, &'static str) = match b.action.as_str() {
+        "provider" => {
+            if !FIRST_CUT.iter().all(|o| ops.contains(o)) {
+                return Err(refuse("the chain's rule version doesn't run provider records yet"));
+            }
+            let me = this_provider(ctx)?;
+            let (_, current) = read::provider_of(&api, &account).await.map_err(unreachable)?;
+            match register::provider_body(current.as_ref().map(|p| &p.record), &me) {
+                Some(body) => {
+                    let op = if current.is_some() { "PROVIDER_UPDATE" } else { "PROVIDER_REGISTER" };
+                    (body, op)
+                }
+                None => return Err(refuse("the provider record already holds this computer's offers and contact")),
+            }
+        }
+        "grant" => {
+            if !FIRST_CUT.iter().all(|o| ops.contains(o)) {
+                return Err(refuse("the chain's rule version doesn't run provider records yet"));
+            }
+            let (read, current) = read::provider_of(&api, &account).await.map_err(unreachable)?;
+            let current = current.ok_or_else(|| refuse("the account has no provider record yet: draft `provider` first"))?;
+            let key = ctx
+                .state
+                .account
+                .as_ref()
+                .ok_or_else(|| refuse("this service has no data folder for its serving key"))?
+                .serving_key()?;
+            let public = key.public();
+            let owner = read::key_owner(&api, &public, read.height).await.map_err(unreachable)?;
+            let proof = key.pop(&provisional::registry_domain(), &network, &account);
+            // The grant lapses a day after the later of this computer's
+            // clock and the chain's, so a clock behind the chain's doesn't
+            // draft one that lapsed already.
+            let now = now_ms().max(read.time_ms);
+            match register::grant_body(&account, &current, &public, owner, &proof, now).map_err(refuse)? {
+                Some(body) => (body, "SERVING_GRANT"),
+                None => return Err(refuse("the provider record lists this computer's serving key already")),
+            }
+        }
+        "model" => {
+            if !MODEL_LIST.iter().all(|o| ops.contains(o)) {
+                return Err(refuse("the chain's rule version doesn't run the model registry yet"));
+            }
+            let name = b.model.as_deref().ok_or_else(|| bad_request("a model draft names its registry model"))?;
+            let registry = ctx.state.offers.registry().ok_or_else(|| refuse("this computer reads no model registry"))?;
+            let (entry, manifest) = registry
+                .manifest(name, None)
+                .await
+                .map_err(|e| refuse(format!("the registry model {name}: {e:?}")))?;
+            let body = model_body(&entry, &manifest).map_err(|e| refuse(format!("the registry model {name}: {e}")))?;
+            let id = records::model_id(&body);
+            let (_, have) = api.state(&records::model_entry_key(&id)).await.map_err(unreachable)?;
+            if let Some(v) = have {
+                if records::ModelEntry::decode(&v).is_ok_and(|e| e.status == records::REGISTERED) {
+                    return Err(refuse(format!("the registry lists {name} already, as {}", hx(&id))));
+                }
+            }
+            (Body::ModelRegister(body), "MODEL_REGISTER")
+        }
+        other => return Err(bad_request(format!("action {other:?}: provider, grant or model"))),
+    };
+    let limits = register::Limits { max_fee: d.settings.max_fee, ..register::Limits::default() };
+    let prepared = register::prepare(&api, &account, body, limits).await.map_err(refuse)?;
+    let reply = json!({
+        "op": op,
+        "txId": hx(&prepared.tx_id),
+        "typedData": prepared.typed_data,
+        "maxFee": prepared.tx.header.max_fee.to_string(),
+        "nonce": prepared.tx.header.nonce,
+        "expiresAt": prepared.tx.header.expires_at,
+        "currencyLine": FAKE6529_LINE,
+    });
+    log::info!("chain: drafted {op} for {account}, txId {}", hx(&prepared.tx_id));
+    let mut drafts = lock(&d.drafts);
+    let now = now_ms();
+    drafts.retain(|p| now.saturating_sub(p.made_ms) < DRAFT_KEEP_MS);
+    if drafts.len() >= MAX_DRAFTS {
+        drafts.remove(0);
+    }
+    drafts.push(Pending { prepared, account, op, made_ms: now });
+    Ok(json(StatusCode::OK, &reply))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SubmitBody {
+    tx_id: String,
+    signature: String,
+}
+
+/// `POST /ai/v1/chain/submit`.
+pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let d = desk(ctx)?;
+    let raw = read_body(req, 16 << 10).await?;
+    let b: SubmitBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad submit request: {e}")))?;
+    let id = hex::decode_fixed::<32>(&b.tx_id).map_err(|e| bad_request(format!("txId: {e}")))?;
+    let sig = ai_keys::grant::parse_signature(&b.signature).map_err(|e| bad_request(e.msg().to_string()))?;
+    let (signed, op, account) = {
+        let drafts = lock(&d.drafts);
+        let p = drafts
+            .iter()
+            .find(|p| p.prepared.tx_id == id)
+            .ok_or_else(|| error(StatusCode::NOT_FOUND, "no_draft", "no draft here has that txId; draft it again"))?;
+        (p.prepared.signed(&p.account, &sig).map_err(bad_request)?, p.op, p.account)
+    };
+    let sent = d.api().submit(&signed).await.map_err(|e| refuse(e.to_string()))?;
+    if sent != id {
+        return Err(refuse("the node took the transaction under another txId"));
+    }
+    lock(&d.drafts).retain(|p| p.prepared.tx_id != id);
+    log::info!("chain: sent {op} for {account}, txId {}", hx(&id));
+    Ok(json(StatusCode::OK, &json!({ "op": op, "txId": hx(&id) })))
+}
+
+/// `GET /ai/v1/chain/tx/{txId}`.
+pub(crate) async fn tx(ctx: &Ctx, id: &str) -> Reply {
+    let d = desk(ctx)?;
+    let id = hex::decode_fixed::<32>(id).map_err(|e| bad_request(format!("txId: {e}")))?;
+    let state = d.api().tx(&id).await.map_err(unreachable)?;
+    let row = |status: &str, height: u64, code: u16, name: &str, detail: u64, fee: u128| {
+        json!({ "txId": hx(&id), "status": status, "height": height, "code": format!("0x{code:04x}"),
+                "name": name, "detail": detail, "feePaid": fee.to_string(), "ok": code == 0 })
+    };
+    let v = match state {
+        TxState::Pending => json!({ "txId": hx(&id), "status": "pending" }),
+        TxState::InBlock { height, code, name, detail, fee_paid } => row("in_block", height, code, &name, detail, fee_paid),
+        TxState::Final { height, code, name, detail, fee_paid } => row("final", height, code, &name, detail, fee_paid),
+        TxState::Failed { height, code, name, detail, fee_paid } => row("failed", height, code, &name, detail, fee_paid),
+    };
+    Ok(json(StatusCode::OK, &v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_offers_bits_follow_the_documents_names() {
+        assert_eq!(offers_bits(true, &[]), 1);
+        assert_eq!(offers_bits(false, &["vm".into()]), 2);
+        assert_eq!(offers_bits(true, &["ipfs".into(), "internet-access".into()]), 1 | 8 | 16);
+        assert_eq!(offers_bits(false, &["hosting".into()]), 4);
+    }
+}

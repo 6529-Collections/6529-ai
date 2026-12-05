@@ -15,6 +15,7 @@ pub mod account;
 pub mod anthropic;
 pub mod asleep;
 pub mod auth;
+pub mod chain;
 pub mod checkpoint_cipher;
 pub mod checkpoints;
 mod cors;
@@ -122,6 +123,8 @@ pub struct ApiState {
     /// The release check and automatic updates, once the service has set
     /// them up.
     update_desk: std::sync::RwLock<Option<Arc<dyn update::UpdateDesk>>>,
+    /// The 6529 chain, while `[chain]` turns it on.
+    chain: std::sync::RwLock<Option<Arc<chain::ChainDesk>>>,
     /// Whether the page shows the network, from `[network] show_in_page`.
     network_in_page: std::sync::atomic::AtomicBool,
     /// The data folder, where the page's choices are kept, when the
@@ -195,6 +198,7 @@ impl ApiState {
             configured_network: std::sync::RwLock::new(None),
             network_switch: std::sync::RwLock::new(None),
             update_desk: std::sync::RwLock::new(None),
+            chain: std::sync::RwLock::new(None),
             network_in_page: std::sync::atomic::AtomicBool::new(true),
             upstreams: Arc::new(upstreams::Upstreams::load(data_dir.clone(), upstream_client.clone())),
             tools: Arc::new(tools::Tools::load(data_dir.clone())),
@@ -264,6 +268,15 @@ impl ApiState {
 
     pub fn update_desk(&self) -> Option<Arc<dyn update::UpdateDesk>> {
         self.update_desk.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The service sets this when `[chain]` turns the chain on.
+    pub fn set_chain(&self, desk: Option<Arc<chain::ChainDesk>>) {
+        *self.chain.write().unwrap_or_else(|e| e.into_inner()) = desk;
+    }
+
+    pub fn chain(&self) -> Option<Arc<chain::ChainDesk>> {
+        self.chain.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Sets whether the page shows the network, as `[network]

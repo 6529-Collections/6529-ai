@@ -7,6 +7,7 @@
 //! The page turns offers on and off while it runs. Ctrl-C or SIGTERM stops
 //! it all.
 
+mod chain;
 mod choices;
 mod config;
 mod fit;
@@ -395,6 +396,7 @@ async fn run(cfg: Config) -> Result<(), String> {
     // The closed models' lists, read by themselves about a minute from now
     // and then about once a day.
     let upstream_reads = state.upstreams.spawn_reads();
+    let chain_reads = chain::start(&cfg.chain, &state)?;
     let port = match cfg.port {
         Some(p) => p,
         None => ai_api::local_port(&data).map_err(|e| format!("cannot keep a port in ui/port.json: {e}"))?,
@@ -447,6 +449,10 @@ async fn run(cfg: Config) -> Result<(), String> {
     wait_for_signal().await;
     log::info!("stopping");
     upstream_reads.abort();
+    if let Some(c) = chain_reads {
+        c.abort();
+    }
+    state.set_chain(None);
     state.set_update_desk(None);
     drop(updates);
     ai_api::remove_api_info(&data);

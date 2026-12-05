@@ -67,6 +67,7 @@ dependencies = [
 name = "ai-api"
 version = "0.1.0-rc.9.1"
 dependencies = [
+ "ai-chain",
  "ai-egress",
  "ai-engines",
  "ai-guard",
@@ -368,6 +369,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "log",
+ "reqwest",
  "rustix",
  "rustls",
  "serde",
