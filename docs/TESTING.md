@@ -704,8 +704,8 @@ layers, and checks that nothing lands outside the root:
   nothing, to a folder or to the root fails;
 - a device or a pipe fails before the layer writes anything;
 - 80 MiB of zeros after a tar's end, under 1 MiB as gzip, stop at 64.5
-  MiB, the limit of a 256 KiB workspace's checkpoint, and a file whose
-  header says 80 MiB stops at its header;
+  MiB, the limit of a 256 KiB workspace's checkpoint;
+- a file whose header says 80 MiB stops at its header;
 - 65,537 whiteouts in one gzip layer stop at the entries limit, 65,536;
 - whiteouts and opaque folders delete from the layers below and keep
   what their own layer wrote, a setuid bit is dropped, and gzip and
