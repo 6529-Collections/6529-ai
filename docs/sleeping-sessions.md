@@ -334,7 +334,7 @@ here:
 | CPU | The same CPU model, or the same CPU template on hosts that template supports. Never between Intel and AMD [C] | Every CPU feature the source exposed. An annotation limits the features a session sees [C] |
 | Host kernel | The same series. Firecracker calls a restore across host kernels unstable, with one exception on identical hardware [C] | No condition stated, and none tested |
 | Guest kernel | Travels in the memory file | Not used: gVisor is the guest's kernel |
-| Image | The same bytes, at the same path inside the host's images folder | The same root folder and mounts [C] |
+| Image | The same bytes, at the same path inside the host's images folder. From a container image, `oci-<digest>.ext4` has one name everywhere and its own bytes on each provider: `mkfs.ext4` gives each a UUID and times | The same root folder and mounts [C]. An image from a container image has the same files on every provider that pulled it |
 | Paths | The disks at the same paths. The backend names them relative to the VM's folder, so a snapshot loads in another folder, and Firecracker 1.18 remaps the network and vsock [C] | The same mounts and network namespace path |
 
 Firecracker's static CPU templates are T2, T2S, T2CL and C3 for Intel,
@@ -714,8 +714,7 @@ takes the host's own `/usr` and can't move to another computer.
 
 ### Apple's Virtualization framework
 
-The code is written and hasn't passed its test, so a Mac's sessions
-don't sleep yet:
+Built, and tested on one Mac, as below:
 - The VM runner takes a `state_file` and a `machine_id_file` in its
   config, for a session whose start carried a sleep policy. It then
   gives the VM a machine identifier, kept in that file, and no entropy
@@ -731,8 +730,26 @@ don't sleep yet:
   `restore_file` and sends the agent's woke op. A session started
   without a sleep policy can't sleep, since its VM booted with an
   entropy device.
-- On an EC2 Mac with macOS 15.8.3 the VM booted ready to sleep and the
-  check passed. The save then failed, with the screen locked (below).
+- The backend reads the console session from `ioreg` before a sleep
+  and before a wake. It refuses either unless the service's user is at
+  the screen with it unlocked, an `ioreg` that fails included, which
+  leaves the session running or asleep.
+
+On 5 December 2026, `0.1.0-rc.9.1`'s signed, notarized app slept and
+woke a session through its API, on an EC2 Mac with an Apple M1 and macOS
+15.8.3. Its person was logged in at an unlocked screen
+(deploy/release/test-macos-sleep.sh, 12 checks). The session had one
+core and 512 MiB of memory and a process that counted in memory. It
+slept in 0.46 seconds, into a state file of 15.5 MB. It slept on while
+the service restarted, then woke in 10.2 seconds, with the same process
+counting on from where it stopped and the guest's clock 29 ms from the
+Mac's. A second wake of the same sleep was refused, and a second sleep
+took 0.41 seconds and its wake 0.30 seconds.
+In `0.1.0-rc.7`'s test the save failed: macOS had logged the test user in
+by itself at boot and locked the screen at once, which
+`autoLoginUserScreenLocked` in `/Library/Preferences/com.apple.loginwindow`
+asks for. With it off, the same Mac logged the user in at an unlocked
+screen, and the framework made its keys.
 
 What the framework needs:
 - macOS 14. `saveMachineStateTo` and `restoreMachineStateFrom` need
@@ -747,8 +764,8 @@ What the framework needs:
   disks and vsock, and no entropy device; nobody has run it with one.
 - One Mac. Apple's state file is encrypted by the Mac's hardware, and
   no other Mac or user account can read it or restore from it [C]. A Mac
-  session sleeps and wakes on its own Mac only, and moves by resume. The
-  encrypted file doesn't compress, so it takes its full size.
+  session sleeps and wakes on its own Mac only, and moves by resume. A
+  512 MiB session's state file held 15.5 MB in the test above.
 - A signed-in user. The state is protected through the keychain. One
   developer's restore, started over SSH with the keychain locked, failed
   [C]. 6529 AI runs as the person's own LaunchAgent, so a Mac at its
@@ -756,8 +773,13 @@ What the framework needs:
   screen stops a save too: on an EC2 Mac with macOS 15.8.3, a save run
   from a LaunchAgent in the GUI session of a user whose screen was locked
   failed. The framework's process couldn't create its key in the Secure
-  Enclave (`errSecInteractionNotAllowed`), and the VM stopped. So a Mac
-  whose screen locks puts no session to sleep while it is locked.
+  Enclave (`errSecInteractionNotAllowed`), and the VM stopped. So the
+  backend refuses a sleep and a wake unless the service's user is at the
+  screen with it unlocked. A sleep
+  the service starts itself, at a session's time limit, then becomes a
+  suspend, which keeps the workspace. On the test Mac at a locked
+  screen, a build of this code refused a session's sleep, and the
+  session's process counted on.
 - Speed. Developers report saves at 30 to 40 MB/s by default, and 831
   MB/s after raising the process's priority [C]. A 2 GiB guest takes 61
   seconds at 35 MB/s, or under 3 seconds at 831 MB/s [D].
@@ -857,10 +879,8 @@ Each step uses the one before it. The first two are built:
    connection, since this computer's own sessions publish no port.
 3. gVisor's checkpoint and restore on the same host, for hosts without
    KVM. Built.
-4. The Mac on macOS 14, on the same Mac. Not built: the VM runner saves
-   and restores a VM, and the backend calls it, but the save hasn't
-   passed its test, which ran with the screen locked ("Apple's
-   Virtualization framework" below).
+4. The Mac on macOS 14, on the same Mac, while its person's screen is
+   unlocked. Built ("Apple's Virtualization framework" below).
 5. Firecracker sessions with no network device, the proxy reached over
    vsock as on the Mac. Built, without the sandbox helper.
 6. Sealed copies on IPFS, waking on another provider that matches,
@@ -947,7 +967,7 @@ These couldn't be confirmed:
 - the default of the Lambda MicroVMs quota, which one article from the
   launch gives as half the figures on AWS's quota page;
 - which devices of Apple's framework save, among them the entropy device,
-  the serial port and vsock, and how large the state file is;
+  the serial port and vsock;
 - whether vsock connections survive a save on a Mac;
 - whether OpenVMM's snapshots work on Windows Hypervisor Platform;
 - what CPU templates cost in speed, and how well a session's memory

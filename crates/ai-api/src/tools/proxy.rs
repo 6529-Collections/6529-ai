@@ -63,41 +63,57 @@ pub fn records_dir(data: &Path) -> PathBuf {
 impl ToolProxy {
     /// Starts the proxy on loopback and registers the tools as its client.
     pub async fn start(data: &Path, setup: ProxySetup) -> Result<ToolProxy, String> {
-        let mut config = EgressConfig::new(records_dir(data));
+        ToolProxy::start_for(records_dir(data), CLIENT, "the tools' proxy", setup, None).await
+    }
+
+    /// Starts a proxy of this kind for one other client, `client`, with its
+    /// records in `records`; container image pulls use one
+    /// ([`crate::oci_pull`]). `what` names it in errors. With
+    /// `read_timeout`, a read that waits that long for a byte fails.
+    pub async fn start_for(
+        records: PathBuf,
+        client: &str,
+        what: &str,
+        setup: ProxySetup,
+        read_timeout: Option<Duration>,
+    ) -> Result<ToolProxy, String> {
+        let mut config = EgressConfig::new(records.clone());
         config.provider = setup.provider;
         config.tls_roots = setup.tls_roots;
-        let egress = Egress::new(config).map_err(|e| format!("cannot start the tools' proxy: {e}"))?;
+        let egress = Egress::new(config).map_err(|e| format!("cannot start {what}: {e}"))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
-            .map_err(|e| format!("cannot start the tools' proxy on 127.0.0.1: {e}"))?;
+            .map_err(|e| format!("cannot start {what} on 127.0.0.1: {e}"))?;
         let addr: SocketAddr = listener.local_addr().map_err(|e| e.to_string())?;
         let serving = egress.clone();
         let task = tokio::spawn(async move { serving.serve(listener).await });
-        let id = ClientId::new(CLIENT).map_err(|e| e.to_string())?;
+        let id = ClientId::new(client).map_err(|e| e.to_string())?;
         let password: String = ai_store::random_bytes(24).iter().map(|b| format!("{b:02x}")).collect();
         let policy = ClientPolicy { record_tls: true, ..ClientPolicy::default() };
         egress
             .register(ClientRegistration::with_token(id.clone(), &password, policy))
-            .map_err(|e| format!("cannot start the tools' proxy: {e}"))?;
-        let ca = egress.tls_trust(&id).ok_or("the tools' proxy made no certificate authority")?.ca_pem;
+            .map_err(|e| format!("cannot start {what}: {e}"))?;
+        let ca = egress.tls_trust(&id).ok_or_else(|| format!("{what} made no certificate authority"))?.ca_pem;
         let proxy = reqwest::Proxy::all(format!("http://{addr}"))
             .map_err(|e| e.to_string())?
             .basic_auth(id.as_str(), &password);
         let build = |redirect: reqwest::redirect::Policy| -> Result<reqwest::Client, String> {
-            reqwest::Client::builder()
+            let mut builder = reqwest::Client::builder()
                 .use_rustls_tls()
                 .tls_built_in_root_certs(false)
                 .add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes()).map_err(|e| e.to_string())?)
                 .proxy(proxy.clone())
                 .redirect(redirect)
                 .connect_timeout(Duration::from_secs(10))
-                .user_agent(concat!("6529-ai/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .map_err(|e| format!("cannot start the tools' HTTP client: {e}"))
+                .user_agent(concat!("6529-ai/", env!("CARGO_PKG_VERSION")));
+            if let Some(t) = read_timeout {
+                builder = builder.read_timeout(t);
+            }
+            builder.build().map_err(|e| format!("cannot start the HTTP client of {what}: {e}"))
         };
         let client = build(reqwest::redirect::Policy::limited(5))?;
         let no_redirects = build(reqwest::redirect::Policy::none())?;
-        log::info!("tools: proxy on {addr}, recording to {}", records_dir(data).display());
+        log::info!("{}: proxy on {addr}, recording to {}", id.as_str(), records.display());
         Ok(ToolProxy { egress, id, client, no_redirects, task })
     }
 

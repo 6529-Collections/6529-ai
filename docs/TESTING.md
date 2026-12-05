@@ -16,6 +16,7 @@ it runs on and its command. The Rust tests need the build in
 | The AWS smoke test | An AWS instance set up by bootstrap.sh | `sudo /opt/6529-ai-repo/deploy/aws/smoke-test.sh` |
 | The benchmark | A computer with 6529 AI running and a registry its config names | `6529-ai-cli bench --audio jfk.wav` |
 | Sleeping sessions through the API | Linux as root, with KVM, Firecracker and a guest built by deploy/guest/build.sh; `BEFORE=` an older build to test an update | `sudo BIN=... FIRECRACKER=... KERNEL=... IMAGE=... deploy/aws/sleep-test.sh` |
+| Sessions from container images through the API | Linux as root, with KVM, runsc, Firecracker, the Linux guest, e2fsprogs, jq, curl and the internet; `HELPER=1` through the sandbox helper | `sudo BIN=... RUNSC=... FIRECRACKER=... KERNEL=... IMAGE=... IMAGES=... deploy/aws/oci-test.sh` |
 | GPU sessions through the API | Linux as root, with an NVIDIA GPU whose driver runsc supports, runsc, and the test images unpacked | `sudo BIN=... RUNSC=... IMAGES=... deploy/aws/gpu-test.sh` |
 | PyTorch models through the API | Linux as root, with gVisor's runsc, mmdebstrap, jq and curl | `sudo BIN=... RUNSC=... deploy/aws/pytorch-test.sh` |
 | The content check | Any system with Python 3.10 or later | `python -I scripts/scrub_check.py --strict` |
@@ -26,6 +27,7 @@ it runs on and its command. The Rust tests need the build in
 | The icons match the glyph | Any system with Python 3 | `python -I deploy/release/icons/make_icons.py --check` |
 | An installed package's test | The computer it is installed on, with a gateway that serves the registry | `deploy/release/test-install.sh DATA_DIR`, or `test-install.ps1` on Windows |
 | The macOS app's test | A Mac with the app in `/Applications`, its person logged in at the screen | `deploy/release/test-macos-app.sh [alone\|validator]` |
+| A Mac session's sleep through the app | macOS 14 or later, the app set up, its person at an unlocked screen, jq | `deploy/release/test-macos-sleep.sh` |
 | Supply chain | cargo-deny 0.20.2 | `cargo deny --locked check` |
 
 CI, in `.github/workflows/ci.yml`, runs on GitHub's hosted runners on
@@ -337,6 +339,17 @@ tested".
   session with a GPU can't sleep, and its GPU is free when it stops. A
   start on a backend other than gVisor is refused, and frees the GPU it
   was granted.
+- `crates/ai-api/tests/oci_pull.rs`: container image pulls from a
+  stand-in registry on loopback, which answers with a `Bearer` challenge
+  and serves an index for two processors and two layers, the second with
+  a whiteout. On every system, a reference with a tag is refused before
+  any request. On Linux, the pull's proxy refuses the registry under its
+  default rules, and a changed manifest, a changed layer and a layer cut
+  short each fail the pull with nothing made. Then a pull makes the
+  image, a second one fetches nothing, the list shows the digest, and a
+  session named by the container image alone boots it, once pulled and
+  once pulled at its start. On a Mac and Windows the pull is refused
+  before any request.
 - `crates/ai-api/tests/suspend.rs`: checkpoints, suspend and resume
   against stand-ins. A Kubo RPC stand-in adds, pins and returns files
   from a map of blocks. A backend keeps each workspace in a folder and
@@ -809,13 +822,44 @@ destroy. The helper refuses each of these:
 
 A network up ends what a run before left. A checkpoint's tar crosses
 whole and keeps its SHA-256, and one whose bytes
-don't hash to what the helper named is refused. Unknown requests and
+don't hash to what the helper named is refused. A container image
+crosses whole. The helper refuses a manifest past 4 MiB, one that doesn't
+hash to its reference's digest, and a layer whose bytes changed. Its
+reason reaches the service, and nothing it received is left over. Unknown requests and
 fields are refused, errors keep their kind, and only root and the
 socket's group are let in. On Linux, the image of this computer's
 programs is a skeleton of links and a few files, readable under any
 umask, made again over itself and never over another folder.
 `crates/ai-host/src/gvisor.rs` checks that only that image gets the
 computer's files, each read-only.
+
+`crates/ai-host/src/oci/tests.rs` checks container images on any
+system: references, with every tag refused, index and manifest reading,
+the platform chosen from an index, a manifest's limits and media types,
+and each entry's header against the rules. On Unix it unpacks crafted
+layers, and checks that nothing lands outside the root:
+- a path with `..`, and an absolute path, fail the image;
+- a symlink out of the root, then a file under it in the same layer or a
+  later one, fails, and so do a whiteout and an opaque folder under it;
+- a folder or a file over a symlink replaces the link, and its target
+  stays as it was;
+- a hard link with `..`, with an absolute path, through a symlink, to
+  nothing, to a folder or to the root fails;
+- a device or a pipe fails before the layer writes anything;
+- 80 MiB of zeros after a tar's end, under 1 MiB as gzip, stop at 64.5
+  MiB, the limit of a 256 KiB workspace's checkpoint;
+- a file whose header says 80 MiB stops at its header;
+- 65,537 whiteouts in one gzip layer stop at the entries limit, 65,536;
+- whiteouts and opaque folders delete from the layers below and keep
+  what their own layer wrote, a setuid bit is dropped, and gzip and
+  multi-frame zstd layers unpack.
+
+`ai6529-init`'s path is followed inside the root through a relative and
+an absolute link, a link that climbs out stops at the root, and a loop
+of links fails. An image's own link where `ai6529-init` goes is
+replaced, and its target kept. A failed import leaves nothing in the
+images folder, a second import of the same digest keeps the first, and
+an import that doesn't run as root is refused.
 
 `crates/ai-guest/src/serve.rs` runs the guest agent's side of the
 protocol on any system, over loopback TCP in place of vsock, against the
@@ -1118,6 +1162,34 @@ sudo BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
 sudo HELPER=1 BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
   KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 deploy/aws/sleep-test.sh
 ```
+
+### Sessions from container images
+
+[deploy/aws/oci-test.sh](../deploy/aws/oci-test.sh) runs a 6529-ai of its
+own with the VM offer on gVisor and the hosting offer on Firecracker, and
+pulls each image in `IMAGES`, references with digests, from its
+registry. It prints one line per check:
+- a reference with a tag is refused;
+- each pull makes a root folder and an ext4 file, and a second pull
+  answers from what is there;
+- a session on each backend, named by the container image alone, starts
+  with its record naming the digest, and runs the image's own
+  `/etc/os-release` as user 1000;
+- it writes its workspace, and finds no setuid or setgid file.
+
+```bash
+sudo BIN=target/release/6529-ai RUNSC=/usr/local/bin/runsc FIRECRACKER=/usr/local/bin/firecracker \
+  KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 IMAGES="docker.io/library/alpine@sha256:..." \
+  deploy/aws/oci-test.sh
+```
+
+On 5 December 2026, on a `c7i.metal-24xl` with Ubuntu 24.04, gVisor
+20261109.0, Firecracker 1.18.0 and the Linux guest that pins/guest.tsv
+names, it passed all 26 checks without the sandbox helper and with it.
+The images were Docker Hub's Alpine 3.21 and Debian 12's slim image, by
+the digests their tags named that day. A pull and both images took 3.0
+to 6.9 seconds, a gVisor session started in 4.4 to 4.5 seconds, and a
+Firecracker one in 0.8 to 1.0 seconds.
 
 ### GPU sessions
 
@@ -1428,8 +1500,9 @@ LaunchAgent in the GUI session of a user whose screen was locked. The
 VM booted ready to sleep, the framework's check that it can save passed,
 and the save failed with "Internal Virtualization error. The virtual
 machine stopped unexpectedly." The system log showed the key's creation
-refused with `errSecInteractionNotAllowed`. Nobody has run it with the
-screen unlocked, so no Mac session has slept. In the same run
+refused with `errSecInteractionNotAllowed`. A session slept and woke
+at an unlocked screen through the app on 5 December 2026
+(`deploy/release/test-macos-sleep.sh`, below). In the same run
 `vz_session_end_to_end` passed, its first session created and started
 in 0.65 seconds, with the pinned arm64 image whose `ai6529-init` was
 this build's.
@@ -2214,6 +2287,35 @@ the signed disk image with Safari, opened it and dragged the app onto
 Applications. It opened the app from Spotlight, chose **Open** in
 Gatekeeper's question and **Alone** in the app's dialog, chatted in the
 page, logged out and logged in. That script is not in the repository.
+
+## A Mac session's sleep through the app
+
+`deploy/release/test-macos-sleep.sh` sleeps and wakes a session through
+`6529 AI.app`'s API, run by the app's person from their GUI session at an
+unlocked screen: Apple's framework saves a VM with a key it keeps for
+that user. It turns the VM offer on, agrees to the Linux guest's
+download if needed, and prints one line per check:
+- the screen is unlocked;
+- a session with a sleep policy, whose process counts in memory, sleeps;
+- after `launchctl kickstart -k` restarts the service, it still sleeps;
+- it wakes, the same process counts on, and the guest's clock is within
+  2 seconds of the Mac's;
+- a second wake of the same generation gets `woken`;
+- it sleeps and wakes again, as generation 2;
+- a session without a sleep policy gets `not_supported` for a sleep.
+
+```bash
+deploy/release/test-macos-sleep.sh
+```
+
+On 5 December 2026, on an EC2 Mac with macOS 15.8.3 and `0.1.0-rc.9.1`'s
+signed app, it passed all 12 checks; deploy/release/README.md has the
+figures. The Mac backend's refusal at a locked screen reads `ioreg`'s
+console session, which `crates/ai-host/src/vz.rs` tests against what
+that Mac printed, locked and unlocked. On the same day, on the same Mac
+at a locked screen, a build of this branch with the app's VM runner
+refused a session's sleep with HTTP 400, and the session's process
+counted on.
 
 ## The menu bar and tray icons
 

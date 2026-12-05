@@ -69,18 +69,26 @@ where the two disagree.
 
 ## Sessions
 
-- Sleep and wake on a Mac, tested. `0.1.0-rc.7` shipped it untested, because the
-  test Mac's screen was locked. The test needs a logged-in session on a
-  Mac.
+- Sleep and wake on a Mac. Built and tested: a session slept and woke
+  on an EC2 Mac at an unlocked screen
+  ([sleeping-sessions.md](sleeping-sessions.md)), and a sleep at a locked
+  screen is refused. The plan: a Mac's sleeping session that moves by its
+  sealed copy.
 - Firecracker on its own hardware. `0.1.0-rc.7` tested Firecracker only on an
   instance with nested virtualization. The plan is the same tests on a
   bare-metal instance.
 - Sleeping sessions that wake on another provider.
   [sleeping-sessions.md](sleeping-sessions.md) describes it; `0.1.0-rc.7` built
   only this computer's own sessions.
-- A session's image from a container image, named by its digest and
-  turned into gVisor's root folder or Firecracker's ext4 file, so agents
-  can start from images they already use.
+- A session's image from a container image. Built on Linux: a session
+  names a container image by its digest, and the service pulls it and
+  makes gVisor's root folder or Firecracker's ext4 file of it
+  ([install/linux.md](install/linux.md), specification.md 13.7). The
+  plan:
+  - images made on a Mac and on Windows, whose pull refuses today;
+  - credentials for registries that refuse anonymous pulls;
+  - deleting an image through the API;
+  - the image's entrypoint and environment as a session's defaults.
 - Storage that outlives a hosting session, with a size limit and a price
   in the hosting offer.
 - A GPU in a Firecracker session through VFIO. It takes a VFIO device in

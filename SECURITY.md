@@ -147,6 +147,7 @@ stops. Known limits, below, gives each limit in full.
 | A session reaches private addresses or the cloud's metadata service | By default the egress proxy resolves each name itself and refuses addresses that aren't public, and port 25 | A provider's policy can turn either off, and the proxy doesn't refuse the machine's own public address (The egress proxy) |
 | Nobody can tell what a session did online | The proxy records each request, refused ones too, each record chained to the one before by its SHA-256 | Past a session's records limit the proxy refuses without recording. A file cut short checks on its own, and the provider can rewrite a whole file and its chain |
 | A web page or another program on the computer drives the API | The API listens on 127.0.0.1, refuses a Host header that isn't its own, and needs the owner token, an app key, or a session from a one-time sign-in link | Anyone who can read the data folder has the owner token and the serving key |
+| A container image writes outside its root, or someone swaps its bytes | Every layer's SHA-256 is checked against the digest the reference names, and every entry against a checkpoint restore's rules, before the layer writes anything | A bug in those checks or in the decoders would write outside the images folder, as root under the sandbox helper. The digest doesn't vouch for what the image's programs do (Sessions from container images) |
 | A wrong model file runs | A download is kept only when its size and SHA-256 match its pin | The pin is as good as its source: a catalog entry or registry manifest with a wrong hash gets a wrong file accepted |
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
@@ -189,6 +190,9 @@ welcome.
     sandbox;
   - run commands in them and read their output;
   - checkpoint their workspaces and get the tars;
+  - make images in an offer's images folder from container images it
+    sends, which the helper checks against their digests and unpacks as
+    root, within that offer's disk limit;
   - put the sessions' network up in a range the machine's network leaves
     free, take it down, and end every session.
 
@@ -1325,6 +1329,63 @@ and the page and the CLI can draft transactions there.
   by its name. Anyone who can write `host/checkpoints/` can replace a tar
   under its name.
 
+### Sessions from container images
+
+- **A pull reaches the registry the requester names, from this
+  computer.** `POST /ai/v1/vm/images`, or a session's `image.oci`, makes
+  the service fetch from the host the reference names, from this
+  computer's address. Each request goes through the pulls' own proxy,
+  which refuses addresses that aren't public, after DNS and at each
+  redirect. So a reference can't point a pull at this computer's own
+  services, its network or a cloud's metadata endpoint, but the proxy
+  doesn't refuse the machine's own public address. The owner token and
+  app keys with the `sessions` scope can pull. A session from the network
+  can start from an image already here, and can't start a pull. A pull
+  sends no credentials, and the registry learns this computer's address
+  and which image it asked for.
+- **The digest decides which bytes, not what they do.** The service, and
+  the sandbox helper again, check the index, the manifest and every
+  layer against the digest the reference names. That stops a registry, a
+  mirror or anyone in between from handing over other bytes. It says
+  nothing of who published the image or what its programs do: they run in
+  the session as its user, as any image's do. The image's own config,
+  its entrypoint, environment and user, is not applied; the request's
+  process runs.
+- **The layers are unpacked as root.** With the sandbox helper on, the
+  helper unpacks each layer into its images folder as root, and so does
+  a service that runs as root. A service that runs as another user
+  refuses to make an image, since every file in it would belong to that
+  user, who can be the session's own, user 1000. Before a layer writes anything, every
+  header is read. A device, a pipe, a sparse file, an absolute path, a
+  path with `..`, an entry under a symlink, or a hard link to anything
+  but a file in the root fails the whole image. tar 0.4.46 checks each
+  entry's path again as it writes. A bug in these checks, or in the tar,
+  gzip or zstd decoders, would let a crafted image write outside the
+  images folder with root's rights. The service, and so every program
+  that runs as `ai6529`, can ask the helper for such imports. Each stays
+  within the offer's disk limit and its entries limit, whiteouts
+  included. It runs only while the images folder's disk keeps twice that
+  limit and 1 GiB free, and the helper's own folder the layers' bytes and
+  1 GiB.
+- **What a session reaches doesn't change.** A session from a container
+  image runs in the same sandbox, with the same network, limits and
+  workspace as any other. Its files are the image's: setuid and setgid
+  bits are dropped, and extended attributes with file capabilities, so a
+  process that starts as user 1000 can't become root through the image's
+  files. A Firecracker session from such an image runs 6529's
+  `ai6529-init` as its init, copied from the Linux guest's image.
+- **A folder image's files keep their owners on the host.** gVisor's
+  root folder holds each file with the user and group its layer gave,
+  and the packaged helper's images folder is readable by every user. So
+  a local account whose user ID matches a file's owner in an image, such
+  as 1000, can change that file on the host, and later sessions boot the
+  changed file under the same digest. An ext4 image is root's file, and
+  its owners exist only inside it.
+- **Images stay until deleted by hand.** No API deletes an image or a
+  cached blob. The cache in `host/oci/blobs/` keeps at most 16 GiB, and
+  the images folder keeps what each import wrote, an image's files once
+  for gVisor and once more as an ext4 file for Firecracker.
+
 ### Sleeping sessions
 
 - **A sleeping session's memory is a plain file on the host.** A
@@ -1335,6 +1396,13 @@ and the page and the CLI can draft transactions there.
   Anyone who reads the service's sessions folder, or the sandbox helper's,
   root included, reads it. It stays until the session wakes and sleeps
   again, or ends.
+- **A Mac's saved VM opens only for its user.**
+  Apple's framework encrypts a VM's saved state with a key it keeps for
+  the signed-in user, and Apple says no other Mac or user can restore
+  it. The key is used only while that user's screen is unlocked, so the
+  service refuses a sleep or a wake unless that user is at the screen
+  with it unlocked, or when it can't tell. Anyone who can
+  run code as that user at an unlocked screen can restore it.
 - **One wake per sleep holds on this host alone.** The backend marks a
   generation woken in the session's folder before the guest runs, and
   refuses to wake it again. Anyone who can write that folder can clear

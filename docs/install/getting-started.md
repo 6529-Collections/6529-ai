@@ -100,7 +100,8 @@ Press **Open chat**. Pick the model at the top of the chat, type, and
 press **Send**. Chats stay in this browser only. A model whose engine
 isn't ready, or failed, stays out of the list until it works.
 
-To hear replies, serve `chatterbox-turbo` too: find it under **Models**
+Builds from `main`, after `0.1.0-rc.9.1`, can read replies aloud. To
+hear replies, serve `chatterbox-turbo` too: find it under **Models**
 and press **Fetch and serve**, or run `6529-ai-cli registry serve
 chatterbox-turbo`. Each finished reply then has **Read aloud** beside
 **Copy**. It reads the reply's words in English, in the model's one
@@ -145,6 +146,6 @@ words, so no real model answered. A model the gateway lacked showed
 on macOS or Linux, or with a real llama-server on Windows.
 
 `chatterbox-turbo` and `/v1/audio/speech` ran with a real llama-server
-on Linux and on Windows, on AWS, served from a config through the API,
+on AWS instances with Linux, Windows and macOS, served from a config through the API,
 not from the page. Nobody has pressed **Read aloud** in a browser; the page's
 JavaScript tests cover the words it reads and the pieces it asks for.

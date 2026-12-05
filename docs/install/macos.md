@@ -17,9 +17,8 @@ in it as "Notarized Developer ID". Copied to Applications and set up
 from Terminal, the app ran the service as a LaunchAgent and the menu bar
 icon, and a model served there answered a chat request. A session ran
 in a Linux VM from the guest 6529 publishes, and made and restored a
-checkpoint. A session's sleep and wake wasn't tested: the test Mac's
-screen was locked, and Apple's framework saves a VM with a key it keeps
-for the signed-in user. On a Mac with Xcode's command line tools, Update
+checkpoint, and a session slept and woke where it left off (Sessions,
+below). On a Mac with Xcode's command line tools, Update
 now over `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1`, and kept
 the models, the settings and the page's sign-in. Without the tools, a
 release before `0.1.0-rc.9` can't update itself (Updates, below). An earlier build of the disk image,
@@ -38,6 +37,11 @@ macOS yet.
   fit in the Mac's memory beside everything else that runs.
 - Speech to text needs `ffmpeg`, which the app doesn't carry: `brew
   install ffmpeg` with Homebrew.
+- Reading chat replies aloud, which `0.1.0-rc.9.1` lacks and builds
+  from `main` have, takes `chatterbox-turbo`, 1.0 GB of disk, and needs
+  no other program. In a build from `main` on an EC2 Mac with an M1 and
+  16 GB, its engine held 2.2 GB of memory at most, and spoke 23 seconds
+  of audio in 19 seconds.
 
 If you installed a 6529 AI release candidate from a `.pkg` before,
 remove it first: `sudo /usr/local/6529-ai/share/uninstall.sh`. The app
@@ -219,10 +223,23 @@ your Mac.
   in the runner, that a session exploits gives it your rights on this
   Mac. The GPU stays with the models you serve.
 
+- **Sleep.** On macOS 14 and later, a session started with a sleep
+  policy can sleep. Its VM's memory and state go to a file on your Mac,
+  and it wakes where it left off, its processes and all. Apple's framework
+  saves the VM with a key it keeps for you, so a session sleeps and wakes
+  only while you are logged in at an unlocked screen, and only on this
+  Mac. Unless you are at the screen with it unlocked, or when it can't
+  tell, the service refuses a sleep or a wake, and the session stays as
+  it was; a sleep at a session's time limit becomes a suspend. A Mac
+  that logs you in by itself can lock the screen at that moment
+  (`autoLoginUserScreenLocked` in
+  `/Library/Preferences/com.apple.loginwindow`): unlock it before a
+  session sleeps or wakes.
+
 Not built on a Mac: reaching a session's ports from another computer,
-since your Mac reaches no address in the VM, and saving a VM's memory.
-A suspend keeps the workspace, as on Linux, and a resume starts the
-session's processes afresh.
+since your Mac reaches no address in the VM. A suspend keeps the
+workspace, as on Linux, and a resume starts the session's processes
+afresh.
 
 On an EC2 Mac with an Apple M1 and macOS 15.8.3, the service built from
 this repository ran sessions through its API as the page makes them. A
@@ -234,8 +251,21 @@ proxy failed at once. Its checkpoint and suspend worked, and the proxy's
 records held both requests. On 29 November 2026 a session also ran
 from `0.1.0-rc.7`'s signed disk image on the same kind of Mac, and on
 30 November from `0.1.0-rc.8`'s, and on 4 December from
-`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s. Sessions
-haven't run on macOS 13 or 14. Every call to the Virtualization framework the
+`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s.
+
+On 5 December 2026, `0.1.0-rc.9.1`'s signed, notarized app slept and
+woke a session through its API, on an EC2 Mac with an Apple M1 and macOS
+15.8.3. Its person was logged in at an unlocked screen
+(deploy/release/test-macos-sleep.sh, 12 checks). The session had one
+core and 512 MiB of memory and a process that counted in memory. It
+slept in 0.46 seconds, into a state file of 15.5 MB. It slept on while
+the service restarted, then woke in 10.2 seconds, with the same process
+counting on from where it stopped and the guest's clock 29 ms from the
+Mac's. A second wake of the same sleep was refused, and a second sleep
+took 0.41 seconds and its wake 0.30 seconds.
+At a locked screen on the same Mac, a build with the refusal refused a
+session's sleep, and the session's process counted on. Sessions haven't
+run on macOS 13 or 14. Every call to the Virtualization framework the
 runner makes is in macOS 12 and later.
 
 ### The Linux guest

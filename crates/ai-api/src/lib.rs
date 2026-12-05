@@ -30,6 +30,7 @@ pub mod metrics;
 pub mod multipart;
 pub mod network;
 pub mod network_offers;
+pub mod oci_pull;
 mod offer_routes;
 pub mod offers;
 pub mod pytorch;

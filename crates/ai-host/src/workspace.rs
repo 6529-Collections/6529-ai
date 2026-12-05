@@ -414,13 +414,16 @@ pub fn restore_reader<R: io::Read>(tar: R, dir: &Path, owners: bool) -> io::Resu
         }
     }
     for (folder, mtime) in folders {
-        set_folder_mtime(&folder, UNIX_EPOCH + Duration::from_secs(mtime))?;
+        // A time past what the system's clock holds is left unset.
+        if let Some(when) = UNIX_EPOCH.checked_add(Duration::from_secs(mtime)) {
+            set_folder_mtime(&folder, when)?;
+        }
     }
     Ok(())
 }
 
 /// Sets a folder's modification time, without following a symlink.
-fn set_folder_mtime(folder: &Path, mtime: SystemTime) -> io::Result<()> {
+pub(crate) fn set_folder_mtime(folder: &Path, mtime: SystemTime) -> io::Result<()> {
     if !fs::symlink_metadata(folder)?.is_dir() {
         return Ok(());
     }

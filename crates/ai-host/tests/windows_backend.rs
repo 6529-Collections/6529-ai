@@ -57,7 +57,7 @@ fn spec(id: &str, image: String) -> SessionSpec {
     SessionSpec {
         id: SessionId::new(id).unwrap(),
         kind: SessionKind::Work,
-        image: ImageSpec { digest: format!("sha256:{}", "0".repeat(64)), path: image },
+        image: ImageSpec { digest: format!("sha256:{}", "0".repeat(64)), path: image, oci: None },
         process: ProcessSpec {
             argv: vec!["sleep".into(), "3600".into()],
             env: BTreeMap::new(),
