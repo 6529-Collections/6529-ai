@@ -7,7 +7,7 @@ import { noChatModelWords } from "./first-run.js";
 import { fillSelect, findModel, modelsOf, openKeyDialog } from "./key.js";
 import { splitThinking, splitToolCalls, toolCallNote } from "./markdown.js";
 import { openSection } from "./provider.js";
-import { asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
+import { NETWORK_NOTE, asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
 import { $, autosize, canCall, copyText, el, events, flash, icon, newId, readStored, setMarkdown, showView, state, writeStored } from "./page.js";
 import { readEvents } from "./stream.js";
 import { allowWords, callView, cutNote, definitionsFor, placeFolder, placeWords, runWords, stoppedText, systemText, toolLoop, turnMessages } from "./tools.js";
@@ -929,17 +929,19 @@ function renderAttachments() {
 }
 
 /**
- * The lines under the composer: an image the model may not read, and, for
- * a closed model added in Settings, whose API the messages go to.
+ * The lines under the composer: an image the model may not read; for a
+ * closed model added in Settings, whose API the messages go to; and for a
+ * model another computer serves, what its provider can do with them.
  */
 function updateVisionNote() {
   const model = findModel($("#chat-model", HTMLSelectElement).value);
   const note = $("#vision-note", HTMLElement);
   note.hidden = !chats.attachments.length || !model || model.vision;
   note.textContent = model && model.upstream ? visionNote(model.upstream) : VISION_NOTE;
-  const closed = $("#upstream-note", HTMLElement);
-  closed.hidden = !model || !model.upstream;
-  closed.textContent = model && model.upstream ? chatNote(model.upstream, !!model.retired) : "";
+  const where = $("#upstream-note", HTMLElement);
+  const words = !model ? "" : model.upstream ? chatNote(model.upstream, !!model.retired) : model.network ? NETWORK_NOTE : "";
+  where.hidden = !words;
+  where.textContent = words;
 }
 
 const VISION_NOTE = "This model isn't marked as reading images. Pick one marked \"reads images\".";

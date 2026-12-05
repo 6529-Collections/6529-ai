@@ -1766,9 +1766,14 @@ models: Array<string>,
  */
 whom: Whom, whomFromPage: boolean, 
 /**
+ * The providers list, from every source, while the network runs or
+ * not: GET /ai/v1/network's `status.listed` adds each one's state.
+ */
+list: Array<SourcedProvider>, 
+/**
  * The providers from the config or the chain that the page removed.
  */
-removed: Array<RemovedView>, 
+removed: Array<SourcedProvider>, 
 /**
  * Why the network last failed to start from the page, until it
  * starts again.
@@ -2305,12 +2310,6 @@ export type RemoveProviderBody = {
 key: string, };
 
 /**
- * A provider the page removed on this computer, from the config or the
- * chain.
- */
-export type RemovedView = { key: string, source: Source, contact: Array<string>, account: string | null, };
-
-/**
  * The checkpoint a new session's workspace starts from. The tar must
  * match `sha256` before anything is unpacked, wherever it comes from. A
  * tar that isn't in this host's checkpoints folder is fetched through
@@ -2787,6 +2786,15 @@ removed: number,
  * Why it can't be read now, or why some of its entries are left out.
  */
 problem: string | null, };
+
+/**
+ * A provider from one of the sources, as the page lists it.
+ */
+export type SourcedProvider = { 
+/**
+ * What the page names it by to remove it, or to put it back.
+ */
+key: string, source: Source, contact: Array<string>, account: string | null, };
 
 /**
  * `GET /ai/v1/status`.

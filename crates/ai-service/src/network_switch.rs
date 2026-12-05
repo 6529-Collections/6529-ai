@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ai_api::setup::{
-    self, NetworkChoice, NetworkChoiceView, NetworkFile, NetworkSettings, NetworkSwitch, ProviderBody, RemovedView,
+    self, NetworkChoice, NetworkChoiceView, NetworkFile, NetworkSettings, NetworkSwitch, ProviderBody, SourcedProvider,
     Whom, MAX_PAGE_PROVIDERS,
 };
 use ai_api::{offers::SwitchFuture, ApiState};
@@ -310,20 +310,17 @@ impl Switch {
         })
     }
 
-    /// The providers from every source, as the page lists them.
-    fn removed_views(&self) -> Vec<RemovedView> {
-        self.parts
-            .providers
-            .current()
-            .removed
-            .into_iter()
-            .map(|(e, source)| RemovedView {
-                key: entry_key(&e),
-                source,
-                contact: e.contact.iter().map(ToString::to_string).collect(),
-                account: e.account.map(|a| a.to_string()),
-            })
-            .collect()
+    /// The providers list, and the providers the page removed, from every
+    /// source, as the page lists them.
+    fn sourced(&self) -> (Vec<SourcedProvider>, Vec<SourcedProvider>) {
+        let view = |(e, source): (ProviderEntry, Source)| SourcedProvider {
+            key: entry_key(&e),
+            source,
+            contact: e.contact.iter().map(ToString::to_string).collect(),
+            account: e.account.map(|a| a.to_string()),
+        };
+        let c = self.parts.providers.current();
+        (c.entries.into_iter().map(view).collect(), c.removed.into_iter().map(view).collect())
     }
 }
 
@@ -384,6 +381,7 @@ impl NetworkSwitch for Switch {
         models.sort();
         models.dedup();
         let offer = (!cfg.offer.iter().any(|m| m == EVERY_MODEL)).then(|| cfg.offer.clone());
+        let (list, removed) = self.sourced();
         NetworkChoiceView {
             use_network: choice.use_network,
             serve: choice.serve,
@@ -402,7 +400,8 @@ impl NetworkSwitch for Switch {
                 allow_accounts: cfg.allow_accounts.clone(),
             },
             whom_from_page: file.whom.is_some(),
-            removed: self.removed_views(),
+            list,
+            removed,
             failed: self.failed.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
     }
@@ -665,6 +664,9 @@ mod tests {
         let e = s.add_provider(ProviderBody { contact: vec![onion.into()], account: None }).unwrap_err();
         assert!(e.contains("only an onion address"), "{e}");
         assert_eq!(s.choice().added, 1);
+        // Listed while the network is off, from both sources.
+        let list: Vec<(String, Source)> = s.choice().list.into_iter().map(|p| (p.key, p.source)).collect();
+        assert_eq!(list, [(from_config.to_string(), Source::Config), (added.to_string(), Source::Page)]);
 
         s.set(NetworkChoice { use_network: true, serve: false }).await.unwrap();
         let listed = || state.network().unwrap().status().listed;

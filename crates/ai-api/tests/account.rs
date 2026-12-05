@@ -660,6 +660,7 @@ impl ai_api::setup::NetworkSwitch for FakeSwitch {
             models: vec![],
             whom: ai_api::setup::Whom::default(),
             whom_from_page: false,
+            list: vec![],
             removed: vec![],
             failed: None,
         }

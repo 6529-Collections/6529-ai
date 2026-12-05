@@ -150,12 +150,12 @@ pub(crate) struct RemoveProviderBody {
     key: String,
 }
 
-/// A provider the page removed on this computer, from the config or the
-/// chain.
+/// A provider from one of the sources, as the page lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-pub struct RemovedView {
+pub struct SourcedProvider {
+    /// What the page names it by to remove it, or to put it back.
     pub key: String,
     pub source: ai_net::Source,
     pub contact: Vec<String>,
@@ -195,8 +195,11 @@ pub struct NetworkChoiceView {
     /// Whom it serves while serving.
     pub whom: Whom,
     pub whom_from_page: bool,
+    /// The providers list, from every source, while the network runs or
+    /// not: GET /ai/v1/network's `status.listed` adds each one's state.
+    pub list: Vec<SourcedProvider>,
     /// The providers from the config or the chain that the page removed.
-    pub removed: Vec<RemovedView>,
+    pub removed: Vec<SourcedProvider>,
     /// Why the network last failed to start from the page, until it
     /// starts again.
     pub failed: Option<String>,
