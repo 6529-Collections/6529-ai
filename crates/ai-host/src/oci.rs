@@ -810,20 +810,21 @@ fn remove_any(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Makes `rel` a folder under `root` if nothing is there. Something else
-/// there is left as it is: the image chose it.
+/// Makes `rel`, a place the sandbox mounts on, a real folder under
+/// `root`. A folder the image has there stays as it is; a file or a link
+/// there gives way, since nothing can be mounted on it.
 #[cfg(unix)]
 fn ensure_dir(root: &Path, rel: &Path, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let path = root.join(rel);
     match fs::symlink_metadata(&path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&path)?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode))
-        }
-        Err(e) => Err(e),
+        Ok(m) if m.is_dir() => return Ok(()),
+        Ok(_) => fs::remove_file(&path)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
+    fs::create_dir(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode))
 }
 
 /// Copies `ai6529-init` out of the guest's image with `debugfs`, and checks
@@ -835,11 +836,21 @@ fn extract_init(guest: &Path, out: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::NotFound, "no such image"));
     }
     let _ = fs::remove_file(out);
-    let request = format!("dump {GUEST_INIT} {}", out.display());
+    // debugfs splits its request at spaces, so the output is named
+    // relative to a working folder.
+    let (dir, file) = match (out.parent(), out.file_name()) {
+        (Some(d), Some(f)) => (d, f.to_string_lossy().into_owned()),
+        _ => return Err(refuse(format!("{} names no file", out.display()))),
+    };
+    if file.contains(char::is_whitespace) || file.contains('"') {
+        return Err(refuse(format!("{file:?} can't go through debugfs's request")));
+    }
+    let request = format!("dump {GUEST_INIT} {file}");
     let run = std::process::Command::new("debugfs")
+        .current_dir(dir)
         .arg("-R")
         .arg(&request)
-        .arg(guest)
+        .arg(std::path::absolute(guest)?)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| io::Error::new(e.kind(), format!("debugfs, which copies ai6529-init out of the guest: {e}")))?;

@@ -325,8 +325,10 @@ for gVisor and Firecracker at once. What else holds:
   each request in `host/oci/egress/` in the data folder.
 - An image takes at most as many bytes as a session's disk, 4,096 MiB
   unless the config says otherwise. Layers are kept in `host/oci/blobs/`, at most
-  16 GiB of them. Nothing deletes an image: remove its folder, and the
-  `.oci-<digest>.oci.json` beside it, from the helper's images folder.
+  16 GiB of them, or one pull's if that is more. Nothing deletes an
+  image: remove from the helper's images folder `oci-<digest>` and
+  `.oci-<digest>.oci.json`, and for Firecracker `oci-<digest>.ext4` and
+  `.oci-<digest>.ext4.oci.json`.
 
 ### Make a session and run commands
 

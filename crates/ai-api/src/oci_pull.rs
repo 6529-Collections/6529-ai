@@ -77,12 +77,22 @@ pub struct Puller {
     setup: PullSetup,
     proxy: tokio::sync::OnceCell<ToolProxy>,
     one: tokio::sync::Mutex<()>,
+    /// Held by an import running in this process, from its start to its
+    /// end. A request cancelled meanwhile drops its pull lock, and the
+    /// import goes on; the next pull waits for this.
+    imports: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 impl Puller {
     /// Pulls keep their blobs and records in `dir`, `host/oci/`.
     pub fn new(dir: PathBuf, setup: PullSetup) -> Puller {
-        Puller { dir, setup, proxy: tokio::sync::OnceCell::new(), one: tokio::sync::Mutex::new(()) }
+        Puller {
+            dir,
+            setup,
+            proxy: tokio::sync::OnceCell::new(),
+            one: tokio::sync::Mutex::new(()),
+            imports: std::sync::Arc::new(std::sync::Mutex::new(())),
+        }
     }
 
     pub fn blobs(&self) -> PathBuf {
@@ -94,9 +104,18 @@ impl Puller {
         self.setup.owners
     }
 
-    /// Holds the pull lock while the guard lives.
+    /// Holds the pull lock while the guard lives, once no import in this
+    /// process runs, a cancelled pull's included.
     pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.one.lock().await
+        let guard = self.one.lock().await;
+        let imports = self.imports.clone();
+        let _ = tokio::task::spawn_blocking(move || drop(imports.lock())).await;
+        guard
+    }
+
+    /// What an import running in this process holds while it runs.
+    pub fn import_gate(&self) -> std::sync::Arc<std::sync::Mutex<()>> {
+        self.imports.clone()
     }
 
     async fn client(&self) -> Result<&reqwest::Client, String> {
@@ -174,9 +193,13 @@ impl Puller {
             let digest = Digest::parse(&layer.digest)?;
             let path = blobs.join(digest.hex());
             let have = tokio::fs::metadata(&path).await.ok().map(|m| m.len());
-            if have == Some(layer.size) {
+            // A cached layer is hashed again before it is used: the cache
+            // is a folder anyone with this service's rights can change.
+            let kept = have == Some(layer.size) && hashes_to(&path, &digest).await;
+            if kept {
                 touch(&path);
             } else {
+                let _ = tokio::fs::remove_file(&path).await;
                 session
                     .blob(&digest, layer.size, &path)
                     .await
@@ -211,6 +234,35 @@ impl Puller {
                 total -= n;
             }
         }
+    }
+}
+
+/// Whether the file at `path` hashes to `digest`.
+async fn hashes_to(path: &Path, digest: &Digest) -> bool {
+    let (path, want) = (path.to_path_buf(), digest.hex().to_string());
+    tokio::task::spawn_blocking(move || {
+        std::fs::File::open(&path)
+            .and_then(|mut f| {
+                let mut h = Sha256::new();
+                std::io::copy(&mut f, &mut HashWrite(&mut h))?;
+                Ok(ai_host::workspace::hex(&h.finalize()) == want)
+            })
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// A writer that feeds a hasher, for `io::copy`.
+struct HashWrite<'a>(&'a mut Sha256);
+
+impl std::io::Write for HashWrite<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

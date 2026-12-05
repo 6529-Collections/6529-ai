@@ -7271,7 +7271,9 @@ chooses any user for its own sessions.
     land, in the blob cache or the sandbox helper's own folder.
 
   Blobs are kept in `host/oci/blobs/sha256/` by their SHA-256, at most 16
-  GiB of them; past that the blobs used longest ago go. The layers unpack
+  GiB of them, or the last pull's if that is more; past that the blobs
+  used longest ago go. A cached blob is hashed again before a pull uses
+  it. The layers unpack
   in order into one root folder, under a checkpoint restore's rules, with
   hard links allowed. A device, a pipe, a sparse file, an absolute path, a
   path with `..`, or an entry under a symlink fails the image, and so does

@@ -124,6 +124,8 @@ run() { # SESSION COMMAND...: the command's standard output
   api POST "/ai/v1/vm/sessions/$1/exec" "$(printf '%s\n' "${@:2}" | jq -R . | jq -sc '{argv: .}')" | jq -r .stdout
 }
 
+# A run cut off by a signal still stops what it started.
+trap 'stop_all; exit 130' INT TERM
 start_helper
 start_service
 
@@ -180,7 +182,7 @@ listed=$(api GET /ai/v1/vm/images | jq -c '[.data[] | select(.oci != null) | {na
 ok "the images the pulls made: $listed"
 stop_all
 if [ "$HELPER" = 1 ]; then
-  rm -rf "$STATE"/images/oci-* "$STATE"/images/.oci-*
+  rm -rf "$STATE"/images/oci-* "$STATE"/images/.oci-* "$STATE/images/$GUEST_NAME"
 fi
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ] && [ "${KEEP:-0}" != 1 ] && rm -rf "$WORK"

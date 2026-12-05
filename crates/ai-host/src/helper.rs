@@ -1364,6 +1364,10 @@ impl HelperClient {
                 }
                 return Err(e.into());
             }
+            // A source that ended short of what the line announced leaves
+            // the helper waiting for the rest; the closed half ends that.
+            stream.flush().await?;
+            let _ = stream.shutdown().await;
         }
         stream.flush().await?;
         let mut r = BufReader::new(stream);
@@ -1633,13 +1637,16 @@ mod tests {
     }
 
     fn setup(tag: &str) -> Setup {
+        setup_with(tag, Limits { cpu_millis: 2000, memory_bytes: 2048 * MIB, disk_bytes: 4096 * MIB, pids: 512 })
+    }
+
+    fn setup_with(tag: &str, max: Limits) -> Setup {
         let dir = temp(tag);
         std::fs::create_dir_all(dir.join("images/rootfs/bin")).unwrap();
         std::fs::write(dir.join("images/rootfs/bin/sh"), "#!").unwrap();
         std::fs::write(dir.join("images/disk.ext4"), "ext4").unwrap();
         let fake = Arc::new(FakeBackend::default());
         let runner = Arc::new(FakeRunner::default());
-        let max = Limits { cpu_millis: 2000, memory_bytes: 2048 * MIB, disk_bytes: 4096 * MIB, pids: 512 };
         let mut offers = BTreeMap::new();
         offers.insert(
             Offer::Vm,
@@ -1897,7 +1904,10 @@ mod tests {
     #[tokio::test]
     async fn container_images_cross_whole_and_every_digest_is_checked_again() {
         use crate::oci;
-        let s = setup("oci");
+        // A small disk limit, so the import's room check asks for little
+        // more than 1 GiB.
+        let s =
+            setup_with("oci", Limits { cpu_millis: 2000, memory_bytes: 2048 * MIB, disk_bytes: 64 * MIB, pids: 512 });
         let mut b = tar::Builder::new(Vec::new());
         let mut h = tar::Header::new_ustar();
         h.set_entry_type(tar::EntryType::Regular);

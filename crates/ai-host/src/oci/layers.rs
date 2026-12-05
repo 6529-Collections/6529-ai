@@ -106,7 +106,8 @@ impl<R: Read> Read for Budget<R> {
     }
 }
 
-type ZstdFrame<R> = ruzstd::decoding::StreamingDecoder<R, ruzstd::decoding::FrameDecoder>;
+type ZstdFrame<R> =
+    ruzstd::decoding::StreamingDecoder<io::Chain<io::Cursor<[u8; 4]>, R>, ruzstd::decoding::FrameDecoder>;
 
 /// zstd's frames, one after another until the input ends: ruzstd's
 /// decoder reads one. Skippable frames, which hold no data, are passed
@@ -121,25 +122,36 @@ impl<R: BufRead> ZstdFrames<R> {
     }
 }
 
-/// The next data frame in `input`, or none at its end.
+/// The next data frame in `input`, or none at its end. Each frame starts
+/// with a magic number, read whole here, wherever the input's buffer ends.
 fn next_frame<R: BufRead>(mut input: R) -> io::Result<Option<ZstdFrame<R>>> {
     loop {
-        let head = input.fill_buf()?;
-        if head.is_empty() {
+        let mut magic = [0u8; 4];
+        let mut got = 0;
+        while got < 4 {
+            match input.read(&mut magic[got..])? {
+                0 => break,
+                n => got += n,
+            }
+        }
+        if got == 0 {
             return Ok(None);
+        }
+        if got < 4 {
+            return Err(refuse("a layer's zstd stream ends inside a frame's magic number".into()));
         }
         // A skippable frame: a magic number from 0x184D2A50 to 0x184D2A5F,
         // then its length, little-endian.
-        if head.len() >= 4 && u32::from_le_bytes([head[0], head[1], head[2], head[3]]) & 0xffff_fff0 == 0x184d_2a50 {
-            let mut h = [0u8; 8];
-            input.read_exact(&mut h)?;
-            let len = u64::from(u32::from_le_bytes([h[4], h[5], h[6], h[7]]));
+        if u32::from_le_bytes(magic) & 0xffff_fff0 == 0x184d_2a50 {
+            let mut len = [0u8; 4];
+            input.read_exact(&mut len)?;
+            let len = u64::from(u32::from_le_bytes(len));
             if io::copy(&mut (&mut input).take(len), &mut io::sink())? != len {
                 return Err(refuse("a layer's zstd stream ends inside a skippable frame".into()));
             }
             continue;
         }
-        return ruzstd::decoding::StreamingDecoder::new(input)
+        return ruzstd::decoding::StreamingDecoder::new(io::Cursor::new(magic).chain(input))
             .map(Some)
             .map_err(|e| refuse(format!("a layer's zstd stream: {e}")));
     }
@@ -153,7 +165,7 @@ impl<R: BufRead> Read for ZstdFrames<R> {
             if n > 0 || buf.is_empty() {
                 return Ok(n);
             }
-            let input = self.frame.take().map(|f| f.into_inner()).expect("a frame");
+            let (_, input) = self.frame.take().map(|f| f.into_inner().into_inner()).expect("a frame");
             self.frame = next_frame(input)?;
         }
     }
@@ -398,7 +410,10 @@ fn remove_any(path: &Path) -> io::Result<()> {
 /// Applies one layer's whiteouts to what the layers below left.
 fn delete(root: &Path, s: &Survey) -> io::Result<()> {
     for dir in &s.opaque {
-        if !parents(root, &dir.join("x"), false)? {
+        // The folder's own parents must be real folders. The folder itself
+        // may be a file a layer below wrote, which this layer replaces, and
+        // then it has nothing to clear.
+        if !parents(root, dir, false)? {
             continue;
         }
         let at = root.join(dir);
@@ -524,9 +539,12 @@ pub fn unpack(layers: &[LayerFile], root: &Path, owners: bool, limits: &ImportLi
     // a link, or fail.
     let mut seen = BTreeSet::new();
     for (rel, mtime) in folders.into_iter().rev() {
-        if seen.insert(rel.clone()) && real_folders(root, &rel)? {
-            let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
-            crate::workspace::set_folder_mtime(&root.join(&rel), when)?;
+        // A time past what the system's clock holds is left unset.
+        let when = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(mtime));
+        if let Some(when) = when.filter(|_| seen.insert(rel.clone())) {
+            if real_folders(root, &rel)? {
+                crate::workspace::set_folder_mtime(&root.join(&rel), when)?;
+            }
         }
     }
     Ok(done)

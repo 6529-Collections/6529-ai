@@ -966,11 +966,16 @@ impl HostOffer {
         #[cfg(target_os = "linux")]
         {
             let owners = self.pulls.owners();
-            let name =
-                tokio::task::spawn_blocking(move || oci::import(&images, kind, &mut record, &files, &limits, owners))
-                    .await
-                    .map_err(|e| fail(e.to_string()))?
-                    .map_err(|e| fail(e.to_string()))?;
+            let gate = self.pulls.import_gate();
+            let name = tokio::task::spawn_blocking(move || {
+                // Held to the end, even when the request that started it is
+                // cancelled; the next pull waits for it.
+                let _running = gate.lock().unwrap_or_else(|e| e.into_inner());
+                oci::import(&images, kind, &mut record, &files, &limits, owners)
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?
+            .map_err(|e| fail(e.to_string()))?;
             log::info!("made the image {name} from {reference}");
             Ok(name)
         }

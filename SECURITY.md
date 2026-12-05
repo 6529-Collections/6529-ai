@@ -1233,6 +1233,13 @@ MCP is off until the person turns it on in Settings
   process that starts as user 1000 can't become root through the image's
   files. A Firecracker session from such an image runs 6529's
   `ai6529-init` as its init, copied from the Linux guest's image.
+- **A folder image's files keep their owners on the host.** gVisor's
+  root folder holds each file with the user and group its layer gave,
+  and the packaged helper's images folder is readable by every user. So
+  a local account whose user ID matches a file's owner in an image, such
+  as 1000, can change that file on the host, and later sessions boot the
+  changed file under the same digest. An ext4 image is root's file, and
+  its owners exist only inside it.
 - **Images stay until deleted by hand.** No API deletes an image or a
   cached blob. The cache in `host/oci/blobs/` keeps at most 16 GiB, and
   the images folder keeps what each import wrote, an image's files once
