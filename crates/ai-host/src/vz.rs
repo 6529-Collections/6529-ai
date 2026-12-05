@@ -248,18 +248,23 @@ impl VzBackend {
     }
 }
 
-/// Whether the console session of the user `uid` has its screen locked,
-/// from what `ioreg -n Root -d1 -a` prints. Apple's framework saves and
-/// restores a VM with a key it keeps for the signed-in user, and at a
-/// locked screen it can't use it (`errKCInteractionNotAllowed`): a save
-/// stops the VM, and a restore fails. macOS 14 and later can lock the
-/// screen at the moment it logs a user in by itself
-/// (`autoLoginUserScreenLocked` in `/Library/Preferences/com.apple.loginwindow`).
-pub fn screen_locked(ioreg: &str, uid: u32) -> bool {
+/// Whether the user `uid` is logged in at the Mac's screen, with the
+/// screen unlocked, from what `ioreg -n Root -d1 -a` prints. Apple's
+/// framework saves and restores a VM with a key it keeps for the
+/// signed-in user, and at a locked screen it can't use it
+/// (`errKCInteractionNotAllowed`): a save stops the VM, and a restore
+/// fails. macOS 14 and later can lock the screen at the moment it logs a
+/// user in by itself (`autoLoginUserScreenLocked` in
+/// `/Library/Preferences/com.apple.loginwindow`). Anything short of this
+/// user's session on the console with no lock, an output that doesn't
+/// read included, answers no.
+pub fn unlocked_at_screen(ioreg: &str, uid: u32) -> bool {
     let user = format!("<key>kCGSSessionUserIDKey</key><integer>{uid}</integer>");
     ioreg.split("<dict>").skip(1).any(|d| {
         let d: String = d.split("</dict>").next().unwrap_or("").split_whitespace().collect();
-        d.contains(&user) && d.contains("<key>CGSSessionScreenIsLocked</key><true/>")
+        d.contains(&user)
+            && d.contains("<key>kCGSSessionOnConsoleKey</key><true/>")
+            && !d.contains("<key>CGSSessionScreenIsLocked</key><true/>")
     })
 }
 
@@ -285,27 +290,32 @@ mod unix {
     use crate::workspace::Checkpoint;
     use crate::BoxFuture;
 
-    /// Whether this user's screen is locked now ([`screen_locked`]). Only a
-    /// Mac can tell; elsewhere, where tests run this backend with a stand-in
-    /// runner, and when `ioreg` fails, the answer is no.
+    /// Whether this user is at the Mac's screen, unlocked, now
+    /// ([`unlocked_at_screen`]). An `ioreg` that fails answers no: a refused
+    /// sleep costs a retry, and a save that fails costs the session's
+    /// memory. Elsewhere than a Mac, where tests run this backend with a
+    /// stand-in runner, the answer is yes.
     #[cfg(target_os = "macos")]
-    async fn screen_locked_now() -> bool {
+    async fn unlocked_now() -> bool {
         match Command::new("/usr/sbin/ioreg").args(["-n", "Root", "-d1", "-a"]).output().await {
-            Ok(out) => screen_locked(&String::from_utf8_lossy(&out.stdout), rustix::process::getuid().as_raw()),
-            Err(_) => false,
+            Ok(out) if out.status.success() => {
+                unlocked_at_screen(&String::from_utf8_lossy(&out.stdout), rustix::process::getuid().as_raw())
+            }
+            _ => false,
         }
     }
 
     #[cfg(not(target_os = "macos"))]
-    async fn screen_locked_now() -> bool {
-        false
+    async fn unlocked_now() -> bool {
+        true
     }
 
     /// The refusal of a sleep or a wake at a locked screen.
     fn locked_refusal(id: &SessionId, what: &str) -> HostError {
         HostError::Invalid(format!(
-            "this Mac's screen is locked, and Apple's framework {what} a VM only while its user's screen is \
-             unlocked; session {id} is left as it was. Unlock the screen, then try again"
+            "this Mac's screen is locked, or this service's user isn't logged in at it, and Apple's framework \
+             {what} a VM only for a user at an unlocked screen; session {id} is left as it was. Unlock the \
+             screen, then try again"
         ))
     }
 
@@ -745,7 +755,7 @@ mod unix {
                     )));
                 }
                 // A save at a locked screen would stop the VM.
-                if screen_locked_now().await {
+                if !unlocked_now().await {
                     return Err(locked_refusal(id, "saves"));
                 }
                 let mut slot = s.vm.lock().await;
@@ -851,7 +861,7 @@ mod unix {
                 }
                 // A restore at a locked screen fails, after the generation
                 // is marked spent below.
-                if screen_locked_now().await {
+                if !unlocked_now().await {
                     return Err(locked_refusal(id, "restores"));
                 }
                 let started = std::time::Instant::now();
@@ -968,8 +978,8 @@ mod tests {
 
     #[test]
     fn a_locked_screen_is_read_from_ioreg() {
-        use super::screen_locked;
-        assert!(!screen_locked(IOREG_UNLOCKED, 502));
+        use super::unlocked_at_screen;
+        assert!(unlocked_at_screen(IOREG_UNLOCKED, 502));
         // The same, locked, as the Mac printed it right after a locked
         // auto-login.
         let locked = IOREG_UNLOCKED.replace(
@@ -977,10 +987,19 @@ mod tests {
             "\t\t<key>CGSSessionScreenIsLocked</key>\n\t\t<true/>\n\t\t<key>CGSSessionScreenLockedTime</key>\n\t\t<integer>1796491936</integer>\n\t\t<key>CGSSessionUniqueSessionUUID</key>",
         );
         assert_ne!(locked, IOREG_UNLOCKED);
-        assert!(screen_locked(&locked, 502));
-        // Another user's locked screen is not this user's.
-        assert!(!screen_locked(&locked, 501));
-        assert!(!screen_locked("", 502));
+        assert!(!unlocked_at_screen(&locked, 502));
+        // A user with no session at the screen, as 50 is beside 502, and
+        // an output that doesn't read, answer no.
+        assert!(!unlocked_at_screen(IOREG_UNLOCKED, 50));
+        assert!(!unlocked_at_screen("", 502));
+        assert!(!unlocked_at_screen("ioreg: error", 502));
+        // So does a session that isn't the console's.
+        let away = IOREG_UNLOCKED.replace(
+            "<key>kCGSSessionOnConsoleKey</key>\n\t\t<true/>",
+            "<key>kCGSSessionOnConsoleKey</key>\n\t\t<false/>",
+        );
+        assert_ne!(away, IOREG_UNLOCKED);
+        assert!(!unlocked_at_screen(&away, 502));
     }
 
     use super::*;

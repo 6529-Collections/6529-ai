@@ -731,8 +731,9 @@ Built, and tested on one Mac, as below:
   without a sleep policy can't sleep, since its VM booted with an
   entropy device.
 - The backend reads the console session from `ioreg` before a sleep
-  and before a wake, and refuses either at a locked screen, which leaves
-  the session running or asleep.
+  and before a wake. It refuses either unless the service's user is at
+  the screen with it unlocked, an `ioreg` that fails included, which
+  leaves the session running or asleep.
 
 On 5 December 2026, `0.1.0-rc.9.1`'s signed, notarized app slept and
 woke a session through its API, on an EC2 Mac with an Apple M1 and macOS

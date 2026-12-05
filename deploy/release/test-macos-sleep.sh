@@ -28,6 +28,8 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 APP="/Applications/6529 AI.app"
 DATA="$HOME/Library/Application Support/6529-ai"
 JOB="gui/$(id -u)/io.6529.ai"
+URL=
+TOKEN=
 pass=0
 fail=0
 ok() { printf 'ok    %s\n' "$*"; pass=$((pass + 1)); }
@@ -62,8 +64,13 @@ finish() {
 [ "$(id -u)" != 0 ] || { echo "run it as the person who uses the app, not as root" >&2; exit 2; }
 major=$(sw_vers -productVersion | cut -d. -f1)
 [ "$major" -ge 14 ] || { echo "macOS $(sw_vers -productVersion): a session's sleep needs macOS 14 or later" >&2; exit 2; }
-if ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers xml1 -o - - | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
-  bad "the screen is locked; unlock it and run this again"
+# This user's session at the screen, as the backend reads it: present, on
+# the console, and not locked.
+at_screen=$(ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers json -o - - 2>/dev/null \
+  | jq -r --argjson uid "$(id -u)" '[.[] | select(.kCGSSessionUserIDKey == $uid and .kCGSSessionOnConsoleKey == true
+      and (.CGSSessionScreenIsLocked // false) == false)] | length')
+if [ "$at_screen" != 1 ]; then
+  bad "$(whoami) isn't at an unlocked screen; log in at the screen, unlock it, and run this again"
   finish
 fi
 ok "macOS $(sw_vers -productVersion), $(whoami) at an unlocked screen"

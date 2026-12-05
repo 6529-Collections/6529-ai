@@ -2118,7 +2118,7 @@ build above:
   `0.1.0-rc.7` tried one, and Apple's framework refused the key it saves
   a VM with (`errKCInteractionNotAllowed`). At an unlocked screen a
   session slept and woke ("A Mac session's sleep, 5 December 2026",
-  below), and the refusal at a locked screen that came after it hasn't
+  above), and the refusal at a locked screen that came after it hasn't
   run on a Mac.
 - The release tests of `0.1.0-rc.7`, `0.1.0-rc.9` and `0.1.0-rc.9.1`
   ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
