@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 
 use crate::account;
 use crate::auth::{bearer, constant_time_eq, host_ok, origin_ok, Caller};
+use crate::chain;
 use crate::cors;
 use crate::discovery::{identity_hmac, parse_challenge, API_VERSION};
 use crate::login::{self, SessionRef};
@@ -199,6 +200,15 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             Ok(login::logout(&ctx.state, session.as_ref(), local_port.unwrap_or(0)))
         }
         (&Method::POST, "/ai/v1/session/login-url") => Ok(login::login_url_reply(&ctx.state, local_port.unwrap_or(0))),
+        (&Method::GET, "/ai/v1/chain") => chain::status(ctx),
+        (&Method::GET, "/ai/v1/chain/providers") => chain::providers(ctx),
+        (&Method::GET, "/ai/v1/chain/models") => chain::models(ctx).await,
+        (&Method::POST, "/ai/v1/chain/draft") => chain::draft(req, ctx).await,
+        (&Method::POST, "/ai/v1/chain/submit") => chain::submit(req, ctx).await,
+        (&Method::GET, p) if p.starts_with("/ai/v1/chain/tx/") => {
+            let id = p["/ai/v1/chain/tx/".len()..].to_string();
+            chain::tx(ctx, &id).await
+        }
         (&Method::GET, "/ai/v1/account") => account::account(ctx),
         (&Method::POST, "/ai/v1/account/draft") => account::draft(req, ctx).await,
         (&Method::GET, "/ai/v1/account/authorization") => account::signed(ctx),
