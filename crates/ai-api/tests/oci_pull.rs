@@ -251,9 +251,20 @@ impl Env {
     }
 }
 
-/// The service with a VM offer on the recording backend. With `loopback`,
-/// the pulls' proxy may reach the stand-in registry, over plain HTTP.
-async fn setup(tag: &str, loopback: bool) -> Env {
+/// How a test's pulls go.
+#[derive(Clone, Copy, PartialEq)]
+enum Pulls {
+    /// To the stand-in registry on loopback, over plain HTTP, making images
+    /// as whoever runs the test: CI runs without root.
+    Loopback,
+    /// With the proxy's default rules, which refuse loopback.
+    ProxyDefaults,
+    /// As the service makes them: refused without root.
+    AsTheService,
+}
+
+/// The service with a VM offer on the recording backend.
+async fn setup(tag: &str, pulls: Pulls) -> Env {
     let dir = std::env::temp_dir().join(format!("ai-api-oci-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let images = dir.join("images");
@@ -264,12 +275,15 @@ async fn setup(tag: &str, loopback: bool) -> Env {
     let proxy = "127.0.0.1:3128".parse().unwrap();
     let mut host =
         HostOffer::new(BTreeMap::from([(Offer::Vm, vm)]), dir.join("checkpoints"), SessionRange::DEFAULT, proxy);
-    if loopback {
-        let provider = ProviderPolicy { refuse_non_public: false, ..ProviderPolicy::default() };
-        // CI runs the tests without root, so the images' files may belong
-        // to the user who runs them.
-        let owners = oci::Owners::AsWhoeverRuns;
-        host = host.with_pulls(PullSetup { proxy: ProxySetup { provider, tls_roots: None }, scheme: "http", owners });
+    let owners = oci::Owners::AsWhoeverRuns;
+    match pulls {
+        Pulls::Loopback => {
+            let provider = ProviderPolicy { refuse_non_public: false, ..ProviderPolicy::default() };
+            let proxy = ProxySetup { provider, tls_roots: None };
+            host = host.with_pulls(PullSetup { proxy, scheme: "http", owners });
+        }
+        Pulls::ProxyDefaults => host = host.with_pulls(PullSetup { owners, ..PullSetup::default() }),
+        Pulls::AsTheService => {}
     }
     let offers = Offers::new();
     offers.set_state(Offer::Vm, OfferState::Running { detail: None });
@@ -288,7 +302,7 @@ async fn a_mac_or_windows_makes_no_image_and_fetches_nothing() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
     let img = image(&mut served.lock().unwrap());
-    let env = setup("not-linux", true).await;
+    let env = setup("not-linux", Pulls::Loopback).await;
     let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
     let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
     assert_eq!((status, v["error"]["code"].as_str()), (503, Some("offer_unavailable")), "{v}");
@@ -304,7 +318,7 @@ fn message(v: &Value) -> String {
 async fn a_reference_with_a_tag_is_refused_before_anything_is_fetched() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
-    let env = setup("tag", true).await;
+    let env = setup("tag", Pulls::Loopback).await;
     for oci in [format!("127.0.0.1:{port}/library/demo:latest"), format!("127.0.0.1:{port}/library/demo")] {
         let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
         assert_eq!((status, v["error"]["code"].as_str()), (400, Some("invalid_request")), "{v}");
@@ -322,7 +336,7 @@ async fn the_pulls_proxy_refuses_a_registry_on_this_computers_own_addresses() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
     let img = image(&mut served.lock().unwrap());
-    let env = setup("private", false).await;
+    let env = setup("private", Pulls::ProxyDefaults).await;
     let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
     let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
     assert_eq!((status, v["error"]["code"].as_str()), (502, Some("pull_failed")), "{v}");
@@ -333,11 +347,28 @@ async fn the_pulls_proxy_refuses_a_registry_on_this_computers_own_addresses() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn a_service_without_root_refuses_before_it_fetches() {
+    if oci::keeps_owners() {
+        return;
+    }
+    let served = Arc::new(Mutex::new(Served::default()));
+    let port = registry(served.clone()).await;
+    let img = image(&mut served.lock().unwrap());
+    let env = setup("no-root", Pulls::AsTheService).await;
+    let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
+    let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
+    assert_eq!((status, v["error"]["code"].as_str()), (503, Some("offer_unavailable")), "{v}");
+    assert!(message(&v).contains("is made as root"), "{v}");
+    assert!(served.lock().unwrap().asked.is_empty(), "{:?}", served.lock().unwrap().asked);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn bytes_that_differ_from_their_digest_fail_the_pull() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
     let img = image(&mut served.lock().unwrap());
-    let env = setup("mismatch", true).await;
+    let env = setup("mismatch", Pulls::Loopback).await;
     let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
     // A manifest changed after its digest was taken.
     let key = format!("/v2/library/demo/manifests/{}", img.manifest_digest);
@@ -372,7 +403,7 @@ async fn an_image_is_pulled_by_digest_made_once_and_booted_by_a_session() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
     let img = image(&mut served.lock().unwrap());
-    let env = setup("pull", true).await;
+    let env = setup("pull", Pulls::Loopback).await;
     let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
 
     let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
@@ -437,7 +468,7 @@ async fn a_session_that_names_a_new_image_pulls_it_first() {
     let served = Arc::new(Mutex::new(Served::default()));
     let port = registry(served.clone()).await;
     let img = image(&mut served.lock().unwrap());
-    let env = setup("on-start", true).await;
+    let env = setup("on-start", Pulls::Loopback).await;
     // Named by the manifest's own digest this time, with no index.
     let oci = format!("127.0.0.1:{port}/library/demo@{}", img.manifest_digest);
     let (status, v) =
