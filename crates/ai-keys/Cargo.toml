@@ -19,7 +19,7 @@ k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "st
 # Ed25519 serving keys, signed and checked under ZIP-215, as the
 # specification's section 3.3 names them: the version the validator's
 # chain-tx tests sign with.
-ed25519-zebra = { version = "=4.0.3", default-features = false, features = ["std"] }
+ed25519-zebra = { version = "=5.0.1", default-features = false, features = ["std"] }
 # A new serving key's 32 random bytes, from the operating system.
 getrandom = "=0.4.3"
 log = "=0.4.35"

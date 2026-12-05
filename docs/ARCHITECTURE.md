@@ -996,7 +996,11 @@ the role `code`, which defines `sample(seed, n, steps, files)`.
 
 The interim registry names models by CID on IPFS, so a model needs no
 catalog entry and no URL. The config's `[registry]` names the index's CID
-and the IPFS gateways to try.
+and the IPFS gateways to try. The packages keep the config across an
+update. When its CID is one an earlier release's default config named,
+the service reads its own release's index in place of it
+(`SHIPPED_INDEXES` in `crates/ai-service/src/config.rs`), so an updated
+install lists the models added since. A CID no release shipped stays.
 
 1. The service reads the index the first time it needs it: from the
    local Kubo while the IPFS offer runs, then from each gateway at

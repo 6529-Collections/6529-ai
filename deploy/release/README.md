@@ -155,7 +155,11 @@ them. Both put the service in local mode with:
   own copy wherever it is;
 - the interim registry on IPFS, so the page's Provider screen lists its
   models under Models, and the first model served there turns inference
-  on;
+  on. The index is the CID of `pins/registry/index.json` at the
+  release's commit. An update keeps the config, so the service reads its
+  own release's index in place of an index that an earlier release's
+  config named, as `SHIPPED_INDEXES` in `crates/ai-service/src/config.rs`
+  lists them. An index no release shipped stays;
 - the 6529 AI network off, and out of the page with `show_in_page =
   false`. The page shows no network choice, no Network or Other
   providers section and no account linking. The network's routes still
