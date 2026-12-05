@@ -75,10 +75,11 @@ keeps them while the other package is installed, and says so.
   room for the models you serve, from 0.6 GB to over 100 GB.
 - Speech to text needs ffmpeg. The `.deb` recommends it, so apt installs
   it unless told not to.
-- Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
-  and needs no other program. On a c7i.4xlarge, 16 x86_64 vCPUs on AWS,
-  its engine held 2.7 GB of memory once it had spoken, and spoke faster
-  than the words take to say.
+- Reading chat replies aloud, which `0.1.0-rc.9.1` lacks and builds
+  from `main` have, takes `chatterbox-turbo`, 1.0 GB of disk, and needs
+  no other program. In a build from `main` on a c7i.4xlarge, 16 x86_64
+  vCPUs on AWS, its engine held 2.7 GB of memory once it had spoken,
+  and spoke faster than the words take to say.
 - The place for chats' folders needs `setfacl`, from the `acl` package,
   which the server images of Ubuntu 22.04 and 24.04 and Debian 12 lack. The `.deb` recommends it, so apt
   installs it unless told not to; without it the install says how to add
