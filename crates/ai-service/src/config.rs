@@ -610,6 +610,41 @@ parallel = 4
         attached.check(&catalog()).unwrap();
     }
 
+    /// A catalog model on MLX stops the service at its start off a Mac
+    /// with Apple silicon, with why; on such a Mac it needs the engine's
+    /// folder, from `[engines] mlx` or beside the service's program.
+    #[test]
+    fn a_served_mlx_model_needs_a_mac_and_the_engine() {
+        let file = |name: &str, role: &str| {
+            format!(
+                "[[model.file]]\nname = \"{name}\"\nrole = \"{role}\"\nurl = \"https://x/{name}\"\nsha256 = \"{}\"\nbytes = 1\n",
+                "a".repeat(64)
+            )
+        };
+        let mlx = Catalog::parse(&format!(
+            "[[model]]\nid = \"x\"\nengine = \"mlx\"\nmodality = \"chat\"\nlicense = \"MIT\"\n{}{}",
+            file("model.safetensors", "model"),
+            file("config.json", "config")
+        ))
+        .unwrap();
+        let serve = "mode = \"local\"\n[[serve]]\nmodel = \"x\"\n";
+        let named = "mode = \"local\"\n[engines]\nmlx = \"/app/engines/mlx\"\n[[serve]]\nmodel = \"x\"\n";
+        match ai_engines::launch::mlx_missing() {
+            Some(why) => {
+                for text in [serve, named] {
+                    let e = Config::parse(text).unwrap().check(&mlx).unwrap_err();
+                    assert_eq!(e, format!("x: {why}; take it out of [[serve]]"));
+                }
+            }
+            None => {
+                Config::parse(named).unwrap().check(&mlx).unwrap();
+                // A test program has no app's engines/mlx beside it.
+                let e = Config::parse(serve).unwrap().check(&mlx).unwrap_err();
+                assert_eq!(e, "x needs [engines] mlx");
+            }
+        }
+    }
+
     /// An index no release shipped: one someone chose, which the config keeps.
     const INDEX: &str = "bafkreigfxm46igrarmatst5k2wlulnse4hwje35b4gpzboxab7rtnizvn4";
 

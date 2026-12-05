@@ -604,14 +604,7 @@ mod tests {
     }
 
     fn mlx(modality: &str, files: &str) -> String {
-        format!(
-            "[[model]]
-id = \"x\"
-engine = \"mlx\"
-modality = \"{modality}\"
-license = \"MIT\"
-{files}"
-        )
+        format!("[[model]]\nid = \"x\"\nengine = \"mlx\"\nmodality = \"{modality}\"\nlicense = \"MIT\"\n{files}")
     }
 
     /// mlx-lm loads the safetensors files whose names start with `model`
