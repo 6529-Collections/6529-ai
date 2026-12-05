@@ -359,7 +359,7 @@ built:
 | `ai-guest` | `ai6529-init`, the init and guest agent inside a Firecracker session's image (13.7) |
 | `ai-storage` | The IPFS offer: Kubo as a child process, pins by CID within a size limit, proofs of holding (1.4) |
 | `ai-egress` | The internet access offer: the recording outbound proxy, its policies and its records (1.4, 13.7) |
-| `ai-net` | The network without the chain: its own libp2p host over direct QUIC and TCP, provider documents and offers, and the quote, infer, session, hold and egress protocols with failover (4.1-4.6). Typed receipts and vouchers for 0 on `/6529/ai/2/infer`, and receipts' paths on `/6529/ai/1/receipt` (4.6). Not built: the Arti client and onion services |
+| `ai-net` | The network without the chain: its own libp2p host over Tor, QUIC and TCP, provider documents and offers, the quote, infer, receipt, session, hold and egress protocols with failover, and typed receipts and vouchers for 0 (4.1-4.6) |
 | `ai-pay` | Part A's `AiVoucher` and `AiChannelClose`, the pay keys that sign them, and the sums inside a stream: the payer's credit window and the provider's meter (6.4). Not built: channels, claims, tickets, spend policy |
 | `ai-receipts` | Part B's `AiReceipt` and `AiHourLeaf`, the hourly tree, a provider's hour book, and a requester's kept receipts and their inclusion checks (5.1-5.3). Not built: anchors, challenges |
 | `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder, the pay key that signs vouchers among them (`keys/pay.key`). Not built: the OS keystore, and ticket keys |
@@ -1414,10 +1414,12 @@ computer's LoRAs, and no LoRA leaves it.
 
 `auto` means: this computer if the model is loaded, else your devices if
 one of them has it, else the network if the key allows it. Built without
-paired devices: `auto` is this computer when an engine here serves the
-model, else the network; `local` is this computer only; `network` is the
-network only, even when an engine here serves the model, and answers 404
-`model_not_found` when no provider offers it. `class: any`
+paired devices:
+- `auto` is this computer when an engine here serves the model, else the
+  network;
+- `local` is this computer only;
+- `network` is the network only, even when an engine here serves the
+  model. It answers 404 `model_not_found` when no provider offers it. `class: any`
 means float, proved or TEE. The upstream class sends the prompt to a
 company outside the network, so a caller gets it only by asking for
 `upstream` by name (1.4).
@@ -4444,13 +4446,17 @@ after `final` and sends it in `receipt`. It fills in the fields so:
   request, the time to its first piece, and the time to its end.
 
 The requester checks the signature against the offer's serving key, and
-each field it can against what it sent and got: the account and key
-place against the document, the request, the model and class, the
-sampler fields, the reply's bytes, `nOut` against the counts it saw,
-`nIn` against `final` and at most the request's bytes, its upload's and
-4,096, the finish reason, and the times and hour against its own clock,
-5 minutes either way. It checks the money fields against its tab, or
-that all are zero without one. It keeps a receipt that passes in
+each field it can against what it sent and got:
+- the account and key place against the document;
+- the request, the model and class, and the sampler fields;
+- the reply's bytes, and `nOut` against the counts it saw;
+- `nIn` against `final`, and at most the request's bytes, its upload's
+  and 4,096;
+- the finish reason;
+- the times and hour against its own clock, 5 minutes either way;
+- the money fields against its tab, or that all are zero without one.
+
+ It keeps a receipt that passes in
 `receipts/held.jsonl` in the data folder, up to 100,000 and for 30 days,
 and acknowledges it with `ack`. One that doesn't pass is logged and
 recorded as `unchecked`, and the reply reaches the caller as before. A
@@ -4464,11 +4470,15 @@ provider 10 s for `ack`.
 no prompt or reply, for 37 days. Once an hour ends the provider signs
 3.6's AiHourLeaf over it, checking each minute. From 10 minutes after a
 receipt's hour ends, the requester asks the provider for the receipt's
-path on `/6529/ai/1/receipt`, again 15 minutes after a try that got no
-answer, and records what the answer shows: `included`, `missing` (the
-key's signed leaf leaves the receipt out), `conflict` (the key signed two
-leaves for the hour), `refused` (a path that doesn't check), or
-`expired` (no path 48 hours after the hour's end). The request is
+path on `/6529/ai/1/receipt`, and again 15 minutes after a try that got
+no answer. It records what the answer shows:
+- `included`: the path checks;
+- `missing`: the key's signed leaf leaves the receipt out;
+- `conflict`: the key signed two leaves for the hour;
+- `refused`: a path that doesn't check;
+- `expired`: no path 48 hours after the hour's end.
+
+ The request is
 `{"version", "key", "hour", "digest"}`. The answer is `path` with the
 leaf, the index and the siblings, `unknown` with the leaf, `notYet`,
 `noHour`, or `busy` past 16 answers a second to one peer. No chain holds
@@ -4780,13 +4790,16 @@ forms.
 
 ### 5.3 The life of a receipt
 
-Partly built, on the network without the chain (4.6): step 1's checks
-that need no chain, with the price at 0 and the tab's chain of receipts
-in place of a channel's; step 2's `Ack`; step 3's leaf, with no batch or
-root posted; and step 4 against the provider's signed leaf, with no
-anchored root, from 10 minutes to 48 hours after the hour's end. Not
-built: the tokenization checks, pausing a channel, anchors, challenges,
-and step 6.
+Partly built, on the network without the chain (4.6):
+- step 1's checks that need no chain, with the price at 0, and the
+  tab's chain of receipts in place of a channel's;
+- step 2's `Ack`;
+- step 3's leaf, with no batch or root posted;
+- step 4 against the provider's signed leaf, with no anchored root, from
+  10 minutes to 48 hours after the hour's end.
+
+Not built: the tokenization checks, pausing a channel, anchors,
+challenges, and step 6.
 
 1. **On `Final`, the requester's client checks:**
    - the signature and key, from chain state;
@@ -5083,9 +5096,9 @@ Expiry: at `expiresAt` the provider stops serving. It can claim until
 ### 6.4 Vouchers
 
 Partly built, with no money: on the network without the chain a
-requester signs AiVouchers for 0 on tabs in place of channels, and the
-provider checks each one as a claim would and keeps the highest. Nothing
-redeems them (4.6).
+requester signs AiVouchers for 0 on tabs in place of channels. The
+provider checks each one as a claim would, and keeps the highest.
+Nothing redeems them (4.6).
 
 - **Cumulative.** Each voucher authorizes a total, never an increment. The
   provider keeps only the highest. A lost or replayed voucher can't pay

@@ -868,10 +868,10 @@ MCP is off until the person turns it on in Settings
   `AiReceipt` after `final`. The requester checks that the key is the
   one the provider's signed offer names, and that the receipt commits to
   the request it sent and the reply bytes it got. It also checks the
-  output count against the `tokens` frames it counted, the input count
-  against `final`, the account and key place against the provider's
-  document, and the times and hour against its own clock, 5 minutes
-  either way. A provider can't later deny a receipt it signed. What a
+  output count against the `tokens` frames it counted, and the input
+  count against `final`. It checks the account and key place against the
+  provider's document, and the times and hour against its own clock, 5
+  minutes either way. A provider can't later deny a receipt it signed. What a
   receipt doesn't show:
   - that the model it names produced the reply. A provider can answer
     from any model and sign the ID of another;
@@ -883,7 +883,7 @@ MCP is off until the person turns it on in Settings
   - that the provider applied the sampler settings it commits to.
 - **An hourly leaf is the provider's own word until the chain anchors
   it.** After each hour the provider's key signs a leaf over its
-  receipts, and from 10 minutes after the hour's end to 48 hours the
+  receipts. From 10 minutes after the hour's end to 48 hours, the
   requester asks for each receipt's path to it on `/6529/ai/1/receipt`.
   A receipt left out of its leaf (`missing`), or two leaves for one hour
   (`conflict`), is recorded with both signed objects as evidence. No
@@ -894,14 +894,15 @@ MCP is off until the person turns it on in Settings
   on a tab whose ID is 32 random bytes that name no channel on any chain,
   so nothing can redeem them. Offers carry no price. The pay key that
   signs them is a plain file, `keys/pay.key`, as the serving key is.
-  Whoever reads it can sign vouchers for this computer; once channels run
-  on the chain, that key could spend what each channel holds. A provider
+  Whoever reads it can sign vouchers for this computer. Once channels run
+  on the chain, a voucher it signs pays out up to what its channel holds. A provider
   binds a tab to the first pay key that signs on it, and keeps at most
   4,096 tabs in memory, forgetting the one used longest ago.
 - **Receipts name each request's provider, model and size.** The
   requester keeps every typed receipt it takes in `receipts/held.jsonl`
-  in the data folder, up to 100,000 and for 30 days: the provider's
-  account and peer, the model's ID, the token counts and the times.
+  in the data folder, up to 100,000 and for 30 days. Each names the
+  provider's account and peer, the model's ID, the token counts and the
+  times.
   Whoever reads the data folder reads them, and `GET
   /ai/v1/network/receipts` lists them for the owner token and the page's
   session. A provider keeps its own receipts, with no prompt or reply, in
@@ -917,7 +918,7 @@ MCP is off until the person turns it on in Settings
   model.
 - **Whole replies and uploads are held in memory.** A requester holds a
   whole reply, such as an image, until its receipts are in: at most 64 MiB
-  for each request it sends, and 10 s more for a typed receipt that
+  for each request it sends. It waits 10 s for a typed receipt that
   doesn't come. A provider waits 10 s for a requester's `ack` after its
   typed receipt, with the request's place among `max_concurrent` freed
   and the stream still open. A provider holds a transcription's audio,

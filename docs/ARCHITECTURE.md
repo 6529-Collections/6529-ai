@@ -371,7 +371,7 @@ and no crate allows it.
 | `ai-egress` | The internet access offer: the egress proxy, its policies, credential routes, and the egress records |
 | `ai-storage` | The IPFS offer: runs Kubo, keeps the pin list within the storage limit, and answers proof-of-holding challenges |
 | `ai-guard` | Lowers the service's CPU and I/O priority, and polls a validator's pressure signal |
-| `ai-net` | The network without the chain: a libp2p host over Tor, TCP and QUIC, providers from a list, routes with failover, a provider's lists and limits, typed receipts and vouchers, and the session, hold and egress protocols. `copied.tsv` lists the validator's code in it |
+| `ai-net` | The network without the chain: a libp2p host over Tor, TCP and QUIC, providers from a list, failover, a provider's lists and limits, typed receipts, vouchers, and the session, hold and egress protocols. `copied.tsv` lists the validator's code in it |
 | `ai-service` | The service binary, `6529-ai`: the config, startup order, the offers' tasks, turning each offer on and off, logging and shutdown |
 | `ai-cli` | The command-line binary, `6529-ai-cli`, which also builds the registry's manifests and index |
 | `ai-mac-app` | `6529-ai-app`, the macOS app's program, which runs the app's setup script with `/bin/bash` |
