@@ -126,8 +126,8 @@ seconds, and 250 characters as 14.3 seconds in 8.9 seconds. Served with
 resident. Whisper large-v3-turbo wrote both back word for word.
 Through the service on Windows Server 2022, on the same instance type,
 it spoke 357 characters in two pieces as 21.0 seconds of audio in 21.2
-seconds, at most 2,212 MiB resident, and Whisper wrote them back word
-for word too.
+seconds, at most 2,212 MiB resident. Whisper wrote them back word for
+word too.
 
 Three more speech models in the registry run on llama.cpp's speech code,
 and the service refuses two of them, with the reason, as it refuses a
