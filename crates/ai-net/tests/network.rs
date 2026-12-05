@@ -2,6 +2,7 @@
 //! that streams tokens, and requesters that route to the providers they
 //! list.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,10 +14,11 @@ use ai_net::doc::{model_id, DocModel, ModelManifest, Offer, ProviderDoc};
 use ai_net::frames::{DocsAnswer, Frame, Open, QuoteAnswer, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME};
 use ai_net::grant::{sign_for_tests, GrantProof};
 use ai_net::signed::{hex32, Signed};
+use ai_net::sources::{entry_key, ListSource};
 use ai_net::status::{ListedState, ListedView};
 use ai_net::{
     Call, ChatEvent, ChatOptions, Engine, Keypair, Net, NetConfig, NetworkId, OfferedModel, Piece, Pieces, Policy,
-    ProviderEntry, ProviderSetup, Timing, Usage,
+    ProviderEntry, ProviderSetup, Providers, Source, Timing, Usage,
 };
 use libp2p::Multiaddr;
 use serde_json::{json, Value};
@@ -305,12 +307,14 @@ async fn a_requester_routes_to_the_providers_it_lists() {
         let (want_account, name) = if pin == p1.peer_id() { (&pa, "a") } else { (&pb, "b") };
         assert_eq!(account.to_string(), want_account.grant.account);
         assert_eq!(text, format!("{name}0 {name}1 {name}2 {name}3 {name}4 {name}5 "));
-        let Some(ChatEvent::Done { usage, finish, receipts, unverified: None }) = events.last() else {
+        let Some(ChatEvent::Done { usage, finish, receipts, unverified: None, typed }) = events.last() else {
             panic!("{events:?}")
         };
         assert_eq!((usage.completion_tokens, finish.as_str()), (6, "stop"));
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].verify(r.network()).unwrap(), want_account.key.public(), "signed by its serving key");
+        let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{typed:?}") };
+        assert!(t.verify(&want_account.key.public(), r.network().id()), "a typed receipt, signed by the serving key");
     }
     // The provider got the request with its own model name and no x6529.
     assert_eq!(ea.requests()[0]["model"], "m");
@@ -336,6 +340,70 @@ async fn a_requester_routes_to_the_providers_it_lists() {
     for n in [r, p2, p1] {
         n.stop().await;
     }
+}
+
+/// The providers list follows its sources while the host runs: a provider
+/// the page adds is dialed and used with no restart, its round trip shows,
+/// a provider the page removes loses its document and gets no new request,
+/// and once back on the list it is used again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_providers_list_follows_its_sources_while_the_host_runs() {
+    let (pa, pb) = (account(0x11, 41), account(0x22, 42));
+    let (ea, eb) = (Fake::new("a"), Fake::new("b"));
+    let p1 = start(Policy::default(), vec![], false).await;
+    serve(&p1, &pa, &ea);
+    let p2 = start(Policy::default(), vec![], true).await;
+    serve(&p2, &pb, &eb);
+    // The config lists the first provider, and the page none yet.
+    let first = ProviderEntry::at(contact_of(&p1));
+    let r = Arc::new(start(Policy::default(), vec![contact_of(&p1)], false).await);
+    let config = ListSource::new(Source::Config, vec![first.clone()]);
+    let page = ListSource::new(Source::Page, vec![]);
+    let providers = Providers::new(vec![config, page.clone()], BTreeSet::new());
+    let follow = tokio::spawn(providers.clone().follow(r.clone()));
+    wait_for_providers(&r, 1).await;
+
+    page.set(vec![ProviderEntry::at(addr_of(&p2))]);
+    wait_for_providers(&r, 2).await;
+    let s = r.status();
+    assert_eq!(s.listed.iter().map(|l| l.source).collect::<Vec<_>>(), [Source::Config, Source::Page]);
+    let counts: Vec<(Source, u32)> = s.sources.iter().map(|v| (v.source, v.entries)).collect();
+    assert_eq!(counts, [(Source::Config, 1), (Source::Page, 1)]);
+    assert_eq!(s.listed[1].key, p2.peer_id().to_string(), "a contact with a peer ID is named by it");
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(p2.peer_id()) }).unwrap();
+    assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    // libp2p's ping gives each reached provider a round trip.
+    let listed = wait_listed(&r, |l| l.rtt_ms.is_some()).await;
+    assert!(listed.iter().all(|l| l.state == ListedState::Reached), "{listed:#?}");
+
+    providers.set_removed([entry_key(&first)].into());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = r.status();
+        let held = s.providers.iter().any(|p| p.peer_id == p1.peer_id().to_string());
+        if s.listed.len() == 1 && !held {
+            assert_eq!(s.sources[0].removed, 1);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the removed provider stays: {s:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let served_before = ea.requests().len();
+    for _ in 0..3 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    }
+    assert_eq!(ea.requests().len(), served_before, "no new request goes to the removed provider");
+    assert_eq!(r.models()[0].providers, 1);
+
+    // Back on the list, it is used again, with no restart.
+    providers.set_removed(BTreeSet::new());
+    wait_for_providers(&r, 2).await;
+    follow.abort();
+    for n in [p2, p1] {
+        n.stop().await;
+    }
+    r.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -804,6 +872,7 @@ async fn a_provider_stops_when_a_requester_that_stopped_reading_cancels() {
         salt_in: hex32(&[2; 32]),
         salt_out: hex32(&[3; 32]),
         requester: None,
+        voucher: None,
     };
     ai_net::wire::write_frame(&mut s, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await.unwrap();
     let accepted: Frame = ai_net::wire::read_frame(&mut s, MAX_PROVIDER_FRAME).await.unwrap();
@@ -831,4 +900,162 @@ async fn a_provider_stops_when_a_requester_that_stopped_reading_cancels() {
     }
     r.stop().await;
     p.stop().await;
+}
+
+/// The typed receipt of each event list's `Done`, by what came of it.
+fn typed_of(events: &[ChatEvent]) -> Vec<ai_net::Typed> {
+    match events.last() {
+        Some(ChatEvent::Done { typed, .. }) => typed.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Waits until `n`'s receipt counts pass `done`.
+async fn wait_receipts(n: &Net, done: impl Fn(&ai_net::status::ReceiptsView) -> bool) -> ai_net::status::ReceiptsView {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let r = n.status().receipts;
+        if done(&r) {
+            return r;
+        }
+        assert!(Instant::now() < deadline, "the receipt counts: {r:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Two requests to a provider on /6529/ai/2/infer: each comes with a typed
+/// receipt that the requester checks, keeps and acknowledges, the second
+/// chained to the first on the same tab, with an opening voucher for 0
+/// each. After the hour, the provider signs its leaf and each receipt's
+/// path to it checks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn typed_receipts_come_with_vouchers_chain_on_a_tab_and_reach_their_leaf() {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x21, 61);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let mut kept = Vec::new();
+    for i in 0..2u64 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, text) = collect(rx).await;
+        assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+        let typed = typed_of(&events);
+        let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{events:?}") };
+        kept.push(*t.clone());
+        // The provider takes the ack before the next request's opening
+        // voucher, whose seq would make the ack a stale one.
+        wait_receipts(&p, |x| x.acks == i + 1).await;
+    }
+    let (one, two) = (&kept[0].receipt, &kept[1].receipt);
+    assert_ne!(one.channel_id, [0; 32], "on a tab");
+    assert_eq!(one.channel_id, two.channel_id, "the same tab for the next request");
+    assert_eq!(one.prev_receipt, [0; 32]);
+    assert_eq!(two.prev_receipt, one.digest(r.network().id()), "chained to the first");
+    assert_eq!((two.n_out, two.n_in, two.charge, two.cumulative), (6, 5, 0, 0), "six tokens out, nothing charged");
+    assert_eq!(two.provider[12..], ai_keys::Address::parse(&pa.grant.account).unwrap().0[..]);
+    let seen = wait_receipts(&p, |x| x.acks == 2).await;
+    assert_eq!((seen.signed, seen.vouchers_taken, seen.vouchers_refused, seen.tabs), (2, 2, 0, 1), "{seen:#?}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.without, held.unchecked), (2, 0, 0), "{held:#?}");
+    let listed = r.receipts(10);
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|v| v.status == "held" && v.route.as_deref() == Some("chat/completions")), "{listed:#?}");
+    // An hour and more later: the provider signs the hour's leaf, and the
+    // requester asks for each receipt's path and finds it under the leaf.
+    let later = ai_net::now_ms() + 2 * 3_600_000;
+    p.receipt_work_at(later).await;
+    r.receipt_work_at(later).await;
+    let after = r.status().receipts;
+    assert_eq!((after.included, after.held, after.paths_asked), (2, 0, 2), "{after:#?}");
+    assert_eq!(p.status().receipts.paths_answered, 2);
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A requester that opens /6529/ai/1/infer, as 0.1.0-rc.9.1 does, is
+/// served as before, with the JSON receipt and no typed one, and the
+/// requester records the request as served without one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_requester_on_the_first_protocol_is_served_and_records_no_typed_receipt() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x23, 63), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    r.speak_v1_only(true);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    let Some(ChatEvent::Done { receipts, unverified: None, .. }) = events.last() else { panic!("{events:?}") };
+    assert_eq!(receipts.len(), 1, "the JSON receipt still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Without(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("/6529/ai/1/infer only"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.without), (0, 1), "{held:#?}");
+    assert_eq!(r.receipts(5)[0].status, "without");
+    let seen = p.status().receipts;
+    assert_eq!((seen.signed, seen.vouchers_taken), (0, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A typed receipt over another output: the reply reaches the caller, the
+/// requester records the receipt as unchecked and sends no ack, and its
+/// next request starts a new tab.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_typed_receipt_that_doesnt_check_is_recorded_and_its_tab_dropped() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x24, 64), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    p.sign_wrong_typed_receipts(true);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("output commitment"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.unchecked), (0, 1), "{held:#?}");
+    p.sign_wrong_typed_receipts(false);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{events:?}") };
+    assert_eq!(t.receipt.prev_receipt, [0; 32], "a new tab, whose first receipt follows none");
+    let seen = wait_receipts(&p, |x| x.acks == 1).await;
+    assert_eq!((seen.signed, seen.tabs), (2, 2), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A requester the provider refuses, here past its requests a minute,
+/// leaves the provider's tabs as they were: the opening voucher reaches
+/// the tabs only once the request is admitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_requesters_voucher_adds_no_tab() {
+    let p = start(Policy { requests_per_minute: 1, ..Policy::default() }, vec![], false).await;
+    serve(&p, &account(0x25, 65), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    let seen = wait_receipts(&p, |x| x.acks == 1).await;
+    assert_eq!(seen.tabs, 1);
+    for _ in 0..3 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, _) = collect(rx).await;
+        let Some(ChatEvent::Failed { code, .. }) = events.last() else { panic!("{events:?}") };
+        assert_eq!(*code, "provider_refused");
+    }
+    let seen = p.status().receipts;
+    assert_eq!((seen.tabs, seen.vouchers_taken, seen.vouchers_refused), (1, 1, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
 }

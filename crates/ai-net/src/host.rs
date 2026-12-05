@@ -33,7 +33,7 @@ use crate::book::Book;
 use crate::frames::DocsAnswer;
 use crate::grant::GrantProof;
 use crate::listed::Plan;
-use crate::network::{NetworkId, DOCS_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL};
+use crate::network::{NetworkId, DOCS_PROTOCOL, INFER2_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL, RECEIPT_PROTOCOL};
 use crate::policy::{Limiter, Policy};
 use crate::tor::{OnionListen, OnionService, Tor, TorTransport, INBOUND_UPGRADE_TIMEOUT, TOR_UPGRADE_TIMEOUT};
 use crate::transport::Dialing;
@@ -238,6 +238,10 @@ pub(crate) struct PeerState {
     pub docs_answered: Option<Instant>,
     /// The last round trip libp2p's ping measured to it, every 15 s.
     pub rtt: Option<Duration>,
+    /// Whether its identify lists `/6529/ai/2/infer`: a requester opens that
+    /// to it, with vouchers and the typed receipt, and `/6529/ai/1/infer`
+    /// otherwise.
+    pub infer2: bool,
 }
 
 /// A provider's record, as this computer measures it when it requests.
@@ -267,8 +271,8 @@ impl Counters {
 }
 
 pub(crate) enum Command {
-    /// Dial the listed provider of this index at its contact addresses.
-    Dial(usize),
+    /// Dial the listed provider of this ID at its contact addresses.
+    Dial(u64),
 }
 
 /// Whether this computer serves, and why not.
@@ -318,6 +322,8 @@ pub(crate) struct Inner {
     pub rates: Mutex<VecDeque<u32>>,
     /// The providers this computer uses, and the only addresses it dials.
     pub listed: crate::listed::ProviderList,
+    /// What the page shows of where the list came from.
+    pub sources: Mutex<Vec<crate::sources::SourceView>>,
     /// What the session, hold and egress protocols keep.
     pub ext: crate::services::ServiceState,
     /// The secrets of this computer's sessions on other providers.
@@ -337,6 +343,13 @@ pub(crate) struct Inner {
     pub unadmitted: Mutex<Unadmitted>,
     /// Set only by tests: sign receipts over the wrong output.
     pub wrong_receipts: std::sync::atomic::AtomicBool,
+    /// Set only by tests: sign typed receipts over the wrong output.
+    pub wrong_typed: std::sync::atomic::AtomicBool,
+    /// Set only by tests: open `/6529/ai/1/infer` to every provider, as
+    /// 0.1.0-rc.9.1 does.
+    pub v1_only: std::sync::atomic::AtomicBool,
+    /// Typed receipts and vouchers, on both sides.
+    pub receipts: crate::receipts::Receipts,
 }
 
 impl Inner {
@@ -386,15 +399,20 @@ impl Inner {
         lock(&self.peers).get(peer).is_some_and(|p| p.connections > 0)
     }
 
+    /// Whether to open `/6529/ai/2/infer` to `peer`: its identify lists it.
+    pub fn speaks_v2(&self, peer: &PeerId) -> bool {
+        !self.v1_only.load(Ordering::Relaxed) && lock(&self.peers).get(peer).is_some_and(|p| p.infer2)
+    }
+
     /// Whether a dial to `peer` goes through Tor, at its contact addresses.
     pub fn over_tor(&self, peer: &PeerId) -> bool {
-        self.listed.contact_of(peer).is_some_and(|a| self.dialing.over_tor(a))
+        self.listed.contact_of(peer).is_some_and(|a| self.dialing.over_tor(&a))
     }
 
     /// Dials `peer` at its contact addresses, when the list has it.
     pub fn dial_peer(&self, peer: &PeerId) {
-        match self.listed.index_of(peer) {
-            Some(i) => self.send(Command::Dial(i)),
+        match self.listed.id_of(peer) {
+            Some(id) => self.send(Command::Dial(id)),
             None => log::debug!("network: {peer} is not on the providers list, so this computer doesn't dial it"),
         }
     }
@@ -630,9 +648,9 @@ impl SwarmTask {
 
     /// Dials listed provider `i`. Every dial passes here, and goes only to
     /// the entry's contact addresses, never to an address a document names.
-    fn dial(&mut self, i: usize) {
-        let Some(entry) = self.inner.listed.entries().get(i) else { return };
-        if self.inner.listed.peer(i).is_some_and(|p| self.inner.connected(&p)) {
+    fn dial(&mut self, id: u64) {
+        let Some(entry) = self.inner.listed.entry(id) else { return };
+        if self.inner.listed.peer(id).is_some_and(|p| self.inner.connected(&p)) {
             return;
         }
         // On Tor, a direct address is dropped unless allow_direct lets it
@@ -644,32 +662,38 @@ impl SwarmTask {
                 self.inner.dialing.transport,
                 if self.inner.dialing.allow_direct { " with allow_direct" } else { "" }
             );
-            self.inner.listed.undialable(i, why);
+            self.inner.listed.undialable(id, why);
             return;
         }
         // A dial to it is under way: over Tor one takes up to 2 minutes,
         // and this asks every 10 s.
-        let Some(plan) = self.inner.listed.plan(i, addrs, &self.inner.local_peer) else { return };
+        let Some(plan) = self.inner.listed.plan(id, addrs, &self.inner.local_peer) else { return };
+        // Each dial takes a new local port. Reusing the listening port, as
+        // libp2p does by default, fails on Windows for minutes after a
+        // connection to the same address closed (TIME_WAIT), as when a
+        // provider comes back on the list.
         let opts = match plan {
-            Plan::Peer(p, addrs) => {
-                DialOpts::peer_id(p).addresses(addrs).condition(PeerCondition::DisconnectedAndNotDialing).build()
-            }
-            Plan::Anyone(addr) => DialOpts::unknown_peer_id().address(addr).build(),
+            Plan::Peer(p, addrs) => DialOpts::peer_id(p)
+                .addresses(addrs)
+                .condition(PeerCondition::DisconnectedAndNotDialing)
+                .allocate_new_port()
+                .build(),
+            Plan::Anyone(addr) => DialOpts::unknown_peer_id().address(addr).allocate_new_port().build(),
         };
-        let id = opts.connection_id();
+        let conn = opts.connection_id();
         match self.swarm.dial(opts) {
-            Ok(()) => self.inner.listed.dialing(i, id),
+            Ok(()) => self.inner.listed.dialing(id, conn),
             Err(libp2p::swarm::DialError::DialPeerConditionFalse(_)) => {}
             Err(e) => {
-                log::debug!("network: cannot dial provider {}: {e}", i + 1);
-                self.inner.listed.undialable(i, format!("dialing it failed: {e}"));
+                log::debug!("network: cannot dial provider {}: {e}", entry.contact[0]);
+                self.inner.listed.undialable(id, format!("dialing it failed: {e}"));
             }
         }
     }
 
     fn command(&mut self, cmd: Command) {
         match cmd {
-            Command::Dial(i) => self.dial(i),
+            Command::Dial(id) => self.dial(id),
         }
     }
 
@@ -729,6 +753,7 @@ impl SwarmTask {
                     let p = peers.entry(peer_id).or_default();
                     p.identified = Some(ours);
                     p.agent = info.agent_version.chars().take(64).collect();
+                    p.infer2 = info.protocols.contains(&INFER2_PROTOCOL);
                 }
                 self.changed();
                 if !ours {
@@ -862,13 +887,15 @@ impl Drop for InboundSlot {
 pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, String> {
     let mut control = inner.control();
     let mut out = Vec::new();
-    for protocol in [QUOTE_PROTOCOL, INFER_PROTOCOL, DOCS_PROTOCOL] {
+    for protocol in [QUOTE_PROTOCOL, INFER_PROTOCOL, INFER2_PROTOCOL, DOCS_PROTOCOL, RECEIPT_PROTOCOL] {
         let mut incoming = control.accept(protocol.clone()).map_err(|e| format!("{protocol}: {e}"))?;
         let inner = inner.clone();
-        let first = if protocol == INFER_PROTOCOL {
+        let first = if protocol == INFER_PROTOCOL || protocol == INFER2_PROTOCOL {
             crate::frames::MAX_OPEN_BYTES
         } else if protocol == QUOTE_PROTOCOL {
             crate::frames::MAX_QUOTE_BYTES
+        } else if protocol == RECEIPT_PROTOCOL {
+            crate::receipts::MAX_PATH_BYTES
         } else {
             crate::serve::MAX_DOCS_REQUEST
         };
@@ -890,7 +917,11 @@ pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, 
                         return;
                     };
                     if protocol == INFER_PROTOCOL {
-                        crate::serve::infer(inner, peer, stream, waiting).await;
+                        crate::serve::infer(inner, peer, stream, waiting, false).await;
+                    } else if protocol == INFER2_PROTOCOL {
+                        crate::serve::infer(inner, peer, stream, waiting, true).await;
+                    } else if protocol == RECEIPT_PROTOCOL {
+                        crate::receipts::serve_path(inner, peer, stream, waiting).await;
                     } else if protocol == QUOTE_PROTOCOL {
                         crate::serve::quote(inner, peer, stream, waiting).await;
                     } else {

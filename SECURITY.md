@@ -112,7 +112,8 @@ machine and on the network.
   another network, or that doesn't list its signing key. Serving a
   request a provider's lists refuse. Reaching a provider's engine, API or files beyond the chat request.
   Growing a computer's memory or connections without bound from one peer.
-  Forging a receipt, or an account proof for a request. Reaching another
+  Forging a receipt, a typed receipt, an hourly leaf or a path to one,
+  a voucher, or an account proof for a request. Reaching another
   requester's session, starting a session or a tunnel the provider's
   lists refuse, or getting a provider's proxy to connect where its policy
   or the session's refuses. Running a session from the network as a user
@@ -883,16 +884,75 @@ MCP is off until the person turns it on in Settings
 - **Nothing checks a reply.** No audit runs, and a model's ID only names
   the files the provider's catalog lists, or a registry manifest. A
   provider can answer from another model, or with anything, and claim a
-  registry model's ID without its files. Its signed receipt binds it to
-  the reply it sent, and nothing collects receipts.
+  registry model's ID without its files. Its signed receipts bind it to
+  the reply it sent. The requester keeps the typed ones and the provider
+  keeps its own in its hour book; nothing else collects them.
+- **A typed receipt shows what the provider signed, never what ran.** On
+  `/6529/ai/2/infer` the provider's serving key signs the chain's
+  `AiReceipt` after `final`. The requester checks that the key is the
+  one the provider's signed offer names, and that the receipt commits to
+  the request it sent and the reply bytes it got. It also checks the
+  output count against the `tokens` frames it counted, and the input
+  count against `final`. It checks the account and key place against the
+  provider's document, and the times and hour against its own clock, 5
+  minutes either way. A provider can't later deny a receipt it signed. What a
+  receipt doesn't show:
+  - that the model it names produced the reply. A provider can answer
+    from any model and sign the ID of another;
+  - the input count, beyond the engine's own figure: the requester takes
+    any count up to the request's bytes plus 4,096;
+  - the engine's build, which hashes the provider's program, version and
+    model name as the provider states them;
+  - the times, which come from the provider's clock;
+  - that the provider applied the sampler settings it commits to.
+- **An hourly leaf is the provider's own word until the chain anchors
+  it.** After each hour the provider's key signs a leaf over its
+  receipts. From 10 minutes after the hour's end to 48 hours, the
+  requester asks for each receipt's path to it on `/6529/ai/1/receipt`.
+  `missing` records the provider's word that the receipt isn't under its
+  signed leaf: an answer of `unknown` carries the leaf and no proof of
+  what it leaves out. `conflict` records two leaves the key signed for
+  one hour and key place. Both keep the signed objects as evidence. No
+  chain holds the leaf, so a provider that signs one leaf and shows it to
+  every requester passes. Nothing reads the evidence, and no challenge
+  runs.
+- **Vouchers carry no money.** A requester's vouchers each authorize 0,
+  on a tab whose ID is 32 random bytes that name no channel on any chain,
+  so nothing can redeem them. Offers carry no price. The pay key that
+  signs them is a plain file, `keys/pay.key`, as the serving key is.
+  Whoever reads it can sign vouchers for this computer. Once channels run
+  on the chain, a voucher it signs pays out up to what its channel holds. A provider
+  takes an opening voucher only from a request it admitted, and only once
+  the voucher's signature checks. It binds a tab to the first pay key
+  that signs on it, and keeps at most 4,096 tabs in memory, forgetting
+  the one used longest ago. Each peer it admits can open new tabs, up to
+  `requests_per_minute`, and so push out others' tabs. A new peer ID
+  costs nothing, and the requesters of the tabs pushed out start new
+  ones.
+- **Receipts name each request's provider, model and size.** The
+  requester keeps every typed receipt it takes in `receipts/held.jsonl`
+  in the data folder, up to 100,000 and for 30 days. Each names the
+  provider's account and peer, the model's ID, the token counts and the
+  times.
+  Whoever reads the data folder reads them, and `GET
+  /ai/v1/network/receipts` lists them for the owner token and the page's
+  session. A provider keeps its own receipts, with no prompt or reply, in
+  `receipts/hours/` for 37 days.
+- **A provider answers path requests from any peer on the network,** 16
+  a second for one peer ID. An answer can make it build an hour's tree:
+  up to 64 MiB for a key's full hour, and it keeps 2 built. A peer can
+  come back under a new peer ID to ask sooner.
 - **A provider's tool calls reach the caller as its engine sent them.**
   6529 AI runs no tool, and the caller's agent decides what to run. A
   provider can send any tool call, with any arguments, so an agent that
   runs tool calls from the network trusts every provider that offers the
   model.
 - **Whole replies and uploads are held in memory.** A requester holds a
-  whole reply, such as an image, until its receipt is in: at most 64 MiB
-  for each request it sends. A provider holds a transcription's audio,
+  whole reply, such as an image, until its receipts are in: at most 64 MiB
+  for each request it sends. It waits 10 s for a typed receipt that
+  doesn't come. A provider waits 10 s for a requester's `ack` after its
+  typed receipt, with the request's place among `max_concurrent` freed
+  and the stream still open. A provider holds a transcription's audio,
   at most 25 MiB, for each request it admits, up to `max_concurrent`. A
   requester that sends its audio slowly holds one of those places for up
   to 2 minutes, and a new peer ID gets two more.

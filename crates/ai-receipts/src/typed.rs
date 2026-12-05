@@ -126,7 +126,13 @@ pub fn input_commit(salt_in: &B32, n_in: u32, input: &[u8]) -> B32 {
 /// `outputCommit` over bytes, as [`input_commit`]: `H("6529.AI.OutputCommit.v1",
 /// saltOut, nOut, keccak256(output))`.
 pub fn output_commit(salt_out: &B32, n_out: u32, output: &[u8]) -> B32 {
-    h("6529.AI.OutputCommit.v1", &[salt_out, &uint_word(u64::from(n_out)), &keccak256(output)])
+    output_commit_hashed(salt_out, n_out, &keccak256(output))
+}
+
+/// [`output_commit`] from `keccak256(output)`, for a whole reply of up to
+/// 64 MiB that the network hashes once.
+pub fn output_commit_hashed(salt_out: &B32, n_out: u32, output_hash: &B32) -> B32 {
+    h("6529.AI.OutputCommit.v1", &[salt_out, &uint_word(u64::from(n_out)), output_hash])
 }
 
 /// Token IDs as 32-bit big-endian words, which the token forms of 5.2

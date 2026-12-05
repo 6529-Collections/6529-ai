@@ -1067,6 +1067,42 @@ folderUrl: string | null,
 sourceBytes: number, };
 
 /**
+ * `GET /ai/v1/network/receipts/{digest}`: a typed receipt this computer
+ * keeps, as the chain takes it, and what checking its path found.
+ */
+export type HeldReceiptReply = { 
+/**
+ * The receipt's digest, `0x` hex.
+ */
+digest: string, 
+/**
+ * Its canonical encoding, 435 bytes, and the serving key's signature,
+ * `0x` hex.
+ */
+ce: string, sig: string, 
+/**
+ * The serving key that signed it, and the provider's peer ID.
+ */
+key: string, peer: string, 
+/**
+ * Unix milliseconds when this computer took it.
+ */
+received: number, 
+/**
+ * `held`, `included`, `missing`, `conflict`, `refused` or `expired`.
+ */
+status: string, note: string, 
+/**
+ * When its path was last checked, or 0.
+ */
+checked: number, 
+/**
+ * The hourly leaf the provider answered with, its CE and signature,
+ * when it gave one.
+ */
+leaf: LeafView | null, };
+
+/**
  * `POST /ai/v1/network/hold`.
  */
 export type HoldBody = { 
@@ -1389,6 +1425,11 @@ bytesReceived: number,
 totalOut: number, totalIn: number, };
 
 /**
+ * An hourly leaf a serving key signed.
+ */
+export type LeafView = { ce: string, sig: string, };
+
+/**
  * CPU, memory, disk and process count for one session.
  */
 export type Limits = { 
@@ -1409,9 +1450,17 @@ export type List<T> = { object: "list", data: Array<T>, };
 export type ListedState = "this" | "reached" | "connected" | "unreached";
 
 /**
- * A provider the config's `providers` lists.
+ * A provider on the providers list.
  */
 export type ListedView = { 
+/**
+ * What the page names it by to remove it: [`crate::sources::entry_key`].
+ */
+key: string, 
+/**
+ * Where it came from.
+ */
+source: Source, 
 /**
  * Its contact addresses: the only ones this computer dials it at.
  */
@@ -1433,6 +1482,11 @@ problem: string | null,
  * Unix milliseconds when its document last came.
  */
 fetched: number | null, 
+/**
+ * The last round trip to it that libp2p's ping measured, in
+ * milliseconds, while a connection is up: through Tor, the circuit's.
+ */
+rttMs: number | null, 
 /**
  * The models and offers its document names, while one is held.
  */
@@ -1685,10 +1739,16 @@ peerId: string,
  */
 listening: Array<string>, announce: Array<string>, peers: Array<PeerView>, 
 /**
- * The providers the config's `providers` lists, in its order, and
- * what this computer got from each.
+ * The providers this computer uses, from every source in turn, and
+ * what it got from each.
  */
 listed: Array<ListedView>, 
+/**
+ * Where the list comes from: the config, the page and the chain, each
+ * with its count and any problem. Empty while nothing follows the
+ * sources, and the config's list is the whole list.
+ */
+sources: Array<SourceView>, 
 /**
  * The provider documents this computer holds: its own, and those of
  * the listed providers.
@@ -1701,7 +1761,11 @@ services: ServicesView,
 /**
  * How it connects, and what peers can see of it.
  */
-transport: TransportView, };
+transport: TransportView, 
+/**
+ * Typed receipts and vouchers, as requester and as provider.
+ */
+receipts: ReceiptsView, };
 
 /**
  * How this computer takes part in the 6529 AI network.
@@ -1736,10 +1800,41 @@ name: string,
  */
 providers: number, 
 /**
- * How the network connects: `tor`, `direct` or `both`, as `transport`
- * in `[network]` sets it or the mode's default.
+ * How many providers the page added.
  */
-transport: string, 
+added: number, 
+/**
+ * How the network connects: `tor`, `direct` or `both`, as the page,
+ * else `transport` in `[network]`, sets it, or the mode's default.
+ */
+transport: string, transportFromPage: boolean, 
+/**
+ * On `tor`: whether it dials a provider's direct addresses when the
+ * provider gives no onion address, `allow_direct` in `[network]`.
+ */
+allowDirect: boolean, 
+/**
+ * The models it offers while serving, by name; null offers every
+ * model served here.
+ */
+offer: Array<string> | null, offerFromPage: boolean, 
+/**
+ * The models served here now, which it can offer.
+ */
+models: Array<string>, 
+/**
+ * Whom it serves while serving.
+ */
+whom: Whom, whomFromPage: boolean, 
+/**
+ * The providers list, from every source, while the network runs or
+ * not: GET /ai/v1/network's `status.listed` adds each one's state.
+ */
+list: Array<SourcedProvider>, 
+/**
+ * The providers from the config or the chain that the page removed.
+ */
+removed: Array<SourcedProvider>, 
 /**
  * Why the network last failed to start from the page, until it
  * starts again.
@@ -1756,6 +1851,21 @@ export type NetworkReply = { enabled: boolean, status: NetStatus | null,
  * page can't change the network.
  */
 choice: NetworkChoiceView | null, };
+
+/**
+ * `POST /ai/v1/network/settings`: each field given replaces the one in
+ * force, and a field left out keeps it.
+ */
+export type NetworkSettings = { 
+/**
+ * `tor`, `direct` or `both`.
+ */
+transport?: string | null, 
+/**
+ * The models to offer while serving, each by its name here; `["*"]`
+ * offers every model served here.
+ */
+offer?: Array<string> | null, whom?: Whom | null, };
 
 /**
  * The five things a provider can offer. What a provider offers is its own
@@ -1967,6 +2077,20 @@ etaUnix: number | null, };
 export type ProvenBlock = { cid: string, data: string, };
 
 /**
+ * A provider to use, as the page adds one: `POST /ai/v1/network/providers`.
+ */
+export type ProviderBody = { 
+/**
+ * 1 to 3 multiaddrs: an onion address, or direct ones, each of which
+ * may end in `/p2p/<peer ID>`.
+ */
+contact: Array<string>, 
+/**
+ * The wallet address its documents must carry, when known.
+ */
+account?: string | null, };
+
+/**
  * A provider document this computer holds.
  */
 export type ProviderView = { account: string, 
@@ -2036,6 +2160,68 @@ cpuBusy: number | null, freeMemoryBytes: number | null,
  * Whether the daily TDH run is under way.
  */
 tdhRunning: boolean | null, };
+
+/**
+ * One request's receipt as the page lists it.
+ */
+export type ReceiptView = { 
+/**
+ * Unix milliseconds when this computer got the reply's end.
+ */
+at: number, peer: string, account: string, modelId: string, 
+/**
+ * The model's name, while a provider offers it.
+ */
+model: string | null, 
+/**
+ * The route, while this computer remembers the request: since it
+ * started.
+ */
+route: string | null, tokensIn: number, tokensOut: number, ttftMs: number | null, durationMs: number | null, finish: string | null, 
+/**
+ * The typed receipt's digest, when one came.
+ */
+digest: string | null, 
+/**
+ * `held`, `included`, `missing`, `conflict`, `refused` or `expired`
+ * for a receipt kept ([`ai_receipts::held`]); `without` when the
+ * provider sent none; `unchecked` when one didn't check.
+ */
+status: string, note: string, };
+
+/**
+ * Typed receipts and vouchers ([`crate::receipts`], [`crate::tabs`]).
+ * Every voucher authorizes 0: no money moves, and nothing is redeemed.
+ */
+export type ReceiptsView = { 
+/**
+ * The Ed25519 pay key that signs this computer's vouchers, `0x` hex.
+ */
+payKey: string, 
+/**
+ * As requester: the typed receipts kept, by what checking each one's
+ * path to its hourly leaf found ([`ai_receipts::held`]).
+ */
+held: number, included: number, missing: number, conflict: number, refused: number, expired: number, 
+/**
+ * As requester, since the service started: requests a provider served
+ * with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
+ * didn't check.
+ */
+without: number, unchecked: number, 
+/**
+ * Paths this computer asked providers for.
+ */
+pathsAsked: number, 
+/**
+ * As provider, since the service started: typed receipts signed,
+ * vouchers taken and refused, acks taken, and paths answered.
+ */
+signed: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
+/**
+ * As provider: the tabs it keeps now.
+ */
+tabs: number, };
 
 /**
  * The head of a records file: how many records, and the last line's hash.
@@ -2236,6 +2422,15 @@ error?: string, };
  * provider asked.
  */
 export type RemoteSessionsReply = { object: "list", data: Array<RemoteSessionsAt>, };
+
+/**
+ * `POST /ai/v1/network/providers/remove`.
+ */
+export type RemoveProviderBody = { 
+/**
+ * The provider's `key`, as `GET /ai/v1/network` lists it.
+ */
+key: string, };
 
 /**
  * The checkpoint a new session's workspace starts from. The tar must
@@ -2692,6 +2887,37 @@ wakeAtMs?: number,
  * out, or past this computer's most, the most.
  */
 keepDays?: number, };
+
+/**
+ * Where an entry on the providers list came from.
+ */
+export type Source = "config" | "page" | "chain";
+
+/**
+ * What the page shows of one source.
+ */
+export type SourceView = { source: Source, 
+/**
+ * The entries it gives that are on the list.
+ */
+entries: number, 
+/**
+ * The entries it gives that the page removed on this computer.
+ */
+removed: number, 
+/**
+ * Why it can't be read now, or why some of its entries are left out.
+ */
+problem: string | null, };
+
+/**
+ * A provider from one of the sources, as the page lists it.
+ */
+export type SourcedProvider = { 
+/**
+ * What the page names it by to remove it, or to put it back.
+ */
+key: string, source: Source, contact: Array<string>, account: string | null, };
 
 /**
  * `GET /ai/v1/status`.
@@ -3242,3 +3468,17 @@ full: boolean,
  * Its notes on 6529.io.
  */
 url: string, };
+
+/**
+ * Whom this computer serves on the network.
+ */
+export type Whom = { 
+/**
+ * Serve only requesters that prove their account.
+ */
+requireAccount: boolean, 
+/**
+ * Serve only these accounts, wallet addresses. A list sets
+ * `requireAccount` too.
+ */
+allowAccounts: Array<string>, };

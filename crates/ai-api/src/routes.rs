@@ -188,6 +188,9 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::GET, "/ai/v1/network") => network::status(ctx),
         (&Method::POST, "/ai/v1/network") => setup::set_network(req, ctx).await,
         (&Method::POST, "/ai/v1/territory") => setup::set_territory(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/settings") => setup::set_network_settings(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers") => setup::add_provider(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers/remove") => setup::remove_provider(req, ctx).await,
         (_, p) if p.starts_with("/ai/v1/network/") => {
             let rest = p["/ai/v1/network/".len()..].to_string();
             network_offers::route(req, ctx, &rest).await
@@ -487,7 +490,8 @@ async fn json_route(
     if !lora_asked.is_empty() && !ctx.local() {
         return Err(lora_not_local("LoRAs apply on this computer's own API, and a gateway serves others"));
     }
-    if ctx.local() && ctx.state.engines.find(&model).is_none() {
+    let tier = network::tier_asked(&value)?;
+    if tier != network::TierAsked::Network && ctx.local() && ctx.state.engines.find(&model).is_none() {
         if let Some(target) = ctx.state.upstreams.find(&model) {
             tag.model(&model);
             if !caller.allows_model(&model) {
@@ -501,7 +505,7 @@ async fn json_route(
             return upstream_routes::chat(ctx, target, value).await;
         }
     }
-    if let Some(net) = network::takes(ctx, &model, route) {
+    if let Some(net) = network::takes(ctx, &model, route, tier)? {
         tag.model(&model);
         if !lora_asked.is_empty() {
             return Err(lora_not_local(&format!(
@@ -678,7 +682,7 @@ async fn transcription(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: 
     if ctx.state.engines.find(&model).is_some() {
         tag.model(&model);
     }
-    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions) {
+    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions, network::TierAsked::Auto)? {
         tag.model(&model);
         let (request, upload) = speech::call_of(&parts).map_err(bad_request)?;
         return network::forward(caller, net, Route::Transcriptions, request, Some(upload)).await;
