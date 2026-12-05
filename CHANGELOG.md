@@ -1679,7 +1679,17 @@ Today the code does this:
   `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1` with Update now and
   kept the models, the settings and the page's sign-in.
   deploy/release/README.md, under The packages' tests, says what each
-  test showed. The SHA-256s:
+  test showed. Where each change ran in its release test:
+
+  | Change | Systems | Where it ran |
+  | --- | --- | --- |
+  | An update reads its own release's registry index | Every system | The update from `0.1.0-rc.9` on Linux, the Mac and Windows, with `0.1.0-rc.7`'s index in the config |
+  | Checkpoints read with tar 0.4.46 | Every system | Both `.deb`s in gVisor, the disk image and the installer in a Linux VM, and the update from `0.1.0-rc.9` on each system |
+  | A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; Firecracker under its jailer on a `c8i.2xlarge` with nested virtualization |
+  | sha2 0.11.1, every SHA-256 unchanged | Every system | Known-answer tests on sha2 0.10.9 and 0.11.1; checkpoints of `0.1.0-rc.9` restored here with the same SHA-256 |
+  | toml, safelog, libp2p and ed25519-zebra | Every system | Every package's install test, the network's own tests in CI, and `ai-keys`', `ai-receipts`' and `ai-pay`'s tests |
+
+  The SHA-256s:
 
   | Package | Bytes | SHA-256 |
   | --- | --- | --- |
