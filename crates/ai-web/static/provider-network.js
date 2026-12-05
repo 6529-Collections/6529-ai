@@ -130,7 +130,15 @@ function settle(body, question, ctx) {
     ctx.reload();
     return Promise.resolve();
   }
-  return change("settings", () => callJson("/ai/v1/network/settings", "POST", body), ctx);
+  return change(cardOf(body), () => callJson("/ai/v1/network/settings", "POST", body), ctx);
+}
+
+/**
+ * The card a change of settings is made in, where its error shows.
+ * @param {NetworkSettings} body
+ */
+function cardOf(body) {
+  return body.transport ? "transport" : "settings";
 }
 
 /**
@@ -189,7 +197,7 @@ function transportChoice(c, ctx) {
  */
 function thisComputer(s, c, ctx) {
   const confirm = draft.confirm && draft.confirm.kind === "settings" && draft.confirm.body.transport ? draft.confirm : null;
-  const choose = c ? [transportChoice(c, ctx), confirm ? askSettings(confirm, ctx) : null, failed("transport")] : [];
+  const choose = c ? [transportChoice(c, ctx), confirm ? askSettings(confirm, ctx) : null, failed("transport"), el("div", { className: "mt12" })] : [];
   if (!s) {
     if (!c) return null;
     return card("This computer",
@@ -221,7 +229,7 @@ function thisComputer(s, c, ctx) {
  * @param {SectionContext} ctx
  */
 function askSettings(q, ctx) {
-  return ask(q.title, q.words, q.go, q.keep, () => change("settings", () => callJson("/ai/v1/network/settings", "POST", q.body), ctx), ctx);
+  return ask(q.title, q.words, q.go, q.keep, () => change(cardOf(q.body), () => callJson("/ai/v1/network/settings", "POST", q.body), ctx), ctx);
 }
 
 /** @param {Whom} w @returns {WhomWay} */
@@ -308,7 +316,7 @@ function servingCard(c, ctx) {
     c.models.length ? el("div", { className: "btns mt8" }, saveModels) : null,
     setrow("Who it serves", whomWords(c.whom), null),
     el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": "Who it serves" }, ...radios),
-    way === "listed" ? field("Wallet addresses", accounts, "One a line. Each must prove it is that account.") : null,
+    way === "listed" ? el("div", { className: "ai-form mt12" }, field("Wallet addresses", accounts, "One a line. Each must prove it is that account.")) : null,
     el("div", { className: "btns mt8" }, saveWhom),
     confirm ? askSettings(confirm, ctx) : null,
     failed("settings"),
@@ -429,9 +437,10 @@ function addForm(c, ctx) {
   const q = draft.confirm && draft.confirm.kind === "add" ? draft.confirm : null;
   return el("div", { className: "mt16" },
     el("b", { textContent: "Add a provider" }),
-    field("Contact address", contact, "Its onion address, or up to 3 direct addresses. Each can end in /p2p/ and its peer ID."),
-    field("Account", account, "Optional: the wallet address its documents must carry."),
-    el("div", { className: "btns mt8" }, add),
+    el("div", { className: "ai-form mt8" },
+      field("Contact address", contact, "Its onion address, or up to 3 direct addresses. Each can end in /p2p/ and its peer ID."),
+      field("Account", account, "Optional: the wallet address its documents must carry.")),
+    el("div", { className: "btns mt12" }, add),
     q ? ask("Before you use it", addWarning(c.transport, c.allowDirect, q.body.contact), "Use this provider", "Keep it as it is",
       () => change("providers", () => callJson("/ai/v1/network/providers", "POST", q.body), ctx), ctx) : null);
 }
