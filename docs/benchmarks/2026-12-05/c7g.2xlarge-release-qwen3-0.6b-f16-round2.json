@@ -1,0 +1,1235 @@
+{
+  "format": "6529.ai.bench.v1",
+  "started": "2026-12-05T16:19:49Z",
+  "ended": "2026-12-05T16:20:35Z",
+  "app": {
+    "version": "0.1.0-rc.9.1",
+    "bench_version": "0.1.0-rc.9.1 unknown",
+    "commit": null,
+    "dirty": null,
+    "target": null,
+    "engines": [],
+    "cuda": null
+  },
+  "machine": {
+    "instance_type": "c7g.2xlarge",
+    "cloud": "aws",
+    "os": "linux",
+    "os_release": "Ubuntu 24.04.5 LTS",
+    "kernel": "7.0.0-1021-aws",
+    "arch": "aarch64",
+    "cpu": "Neoverse-V1",
+    "logical_cores": 8,
+    "memory_bytes": 16425922560,
+    "gpus": [],
+    "driver": null
+  },
+  "settings": {
+    "chat": {
+      "models": [
+        "qwen3-0.6b"
+      ],
+      "prompt": "Write a short story about a lighthouse keeper who finds a message in a bottle. Describe the island, the weather that morning, what the message says, and what the keeper decides to do about it. Use plain language and keep every sentence short.",
+      "max_tokens": 128,
+      "streams": [
+        1,
+        8,
+        32
+      ],
+      "rounds": [
+        3,
+        1,
+        1
+      ],
+      "temperature": 0.0,
+      "seed": 6529,
+      "ignore_eos": true
+    },
+    "image": {
+      "model": "sdxl-base-1.0",
+      "prompt": "a red lighthouse on a rocky island at sunrise, calm sea, photograph",
+      "size": "512x512",
+      "steps": 20,
+      "seed": 6529,
+      "count": 2
+    },
+    "speech": {
+      "model": "whisper-large-v3-turbo",
+      "source_sha256": null,
+      "source_seconds": null,
+      "minute_sha256": null,
+      "seconds": 60.0,
+      "language": "en",
+      "count": 2
+    },
+    "sessions": {
+      "cold": 3,
+      "wakes": 3
+    },
+    "serve": false,
+    "label": "f16",
+    "turns": 6,
+    "answers": true
+  },
+  "models": [
+    {
+      "name": "qwen3-0.6b",
+      "part": "chat",
+      "engine": "llama.cpp",
+      "manifest_cid": "bafkreifdq5fwri66elfzt652yacqbjdoj2kigitl655qeiajle6vaz55qa",
+      "files": [
+        {
+          "path": "Qwen3-0.6B-Q8_0.gguf",
+          "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+          "bytes": 639446688
+        },
+        {
+          "path": "LICENSE",
+          "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+          "bytes": 11544
+        }
+      ],
+      "fit": {
+        "verdict": "fits",
+        "words": null
+      },
+      "ready_seconds": null,
+      "error": null
+    }
+  ],
+  "chat": [
+    {
+      "model": "qwen3-0.6b",
+      "levels": [
+        {
+          "streams": 1,
+          "rounds": 3,
+          "requests": [
+            {
+              "ttft_s": 0.044,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 163.88,
+              "seconds": 0.819,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 6.767,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.05,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 163.75,
+              "seconds": 0.826,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 6.547,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": null,
+              "completion_tokens": null,
+              "prompt_tokens": null,
+              "tokens_per_s": null,
+              "seconds": 0.502,
+              "error": "HTTP 503: qwen3-0.6b did not answer"
+            }
+          ],
+          "summary": {
+            "ok": 2,
+            "errors": 1,
+            "ttft_p50_s": 0.044,
+            "ttft_p90_s": 0.05,
+            "tokens_per_s_p50": 163.75,
+            "tokens_per_s_min": 163.75,
+            "throughput_tokens_per_s": 154.9607188742032,
+            "completion_tokens_min": 128,
+            "completion_tokens_max": 128
+          }
+        },
+        {
+          "streams": 8,
+          "rounds": 1,
+          "requests": [
+            {
+              "ttft_s": 0.221,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.13,
+              "seconds": 1.83,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 190.905,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.228,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.28,
+              "seconds": 1.83,
+              "error": null,
+              "timings": {
+                "cache_n": 0,
+                "prompt_n": 58,
+                "prompt_ms": 193.084,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.224,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.08,
+              "seconds": 1.83,
+              "error": null,
+              "timings": {
+                "cache_n": 0,
+                "prompt_n": 58,
+                "prompt_ms": 192.457,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.222,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.98,
+              "seconds": 1.83,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 191.683,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.913,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 80.79,
+              "seconds": 3.485,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 26.749,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.913,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 80.78,
+              "seconds": 3.485,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 26.838,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.913,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 80.76,
+              "seconds": 3.486,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 27.008,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.913,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 80.74,
+              "seconds": 3.487,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 27.273,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            }
+          ],
+          "summary": {
+            "ok": 8,
+            "errors": 0,
+            "ttft_p50_s": 0.228,
+            "ttft_p90_s": 1.913,
+            "tokens_per_s_p50": 79.28,
+            "tokens_per_s_min": 78.98,
+            "throughput_tokens_per_s": 293.65242776155293,
+            "completion_tokens_min": 128,
+            "completion_tokens_max": 128
+          }
+        },
+        {
+          "streams": 32,
+          "rounds": 1,
+          "requests": [
+            {
+              "ttft_s": 0.095,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.23,
+              "seconds": 1.698,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.06,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.095,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.13,
+              "seconds": 1.7,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.256,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.09,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.88,
+              "seconds": 1.7,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.471,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 0.087,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.93,
+              "seconds": 1.701,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 18.875,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.776,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.18,
+              "seconds": 3.382,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.272,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.777,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.96,
+              "seconds": 3.385,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.759,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.776,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 79.03,
+              "seconds": 3.385,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.578,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 1.776,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.95,
+              "seconds": 3.385,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.411,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 3.463,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 5.084,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.31,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 3.463,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.34,
+              "seconds": 5.084,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.699,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 3.463,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 5.085,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.501,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 3.465,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 5.086,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.902,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 5.165,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.07,
+              "seconds": 6.793,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.683,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 5.175,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.49,
+              "seconds": 6.793,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.856,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 5.179,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.67,
+              "seconds": 6.794,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 20.045,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 5.172,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 6.794,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 20.226,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 6.867,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.31,
+              "seconds": 8.489,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 12.122,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 6.864,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.15,
+              "seconds": 8.49,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 12.27,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 6.871,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.4,
+              "seconds": 8.492,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 12.343,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 6.865,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.07,
+              "seconds": 8.493,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 12.528,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 8.572,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 76.84,
+              "seconds": 10.225,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.342,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 8.572,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 76.83,
+              "seconds": 10.225,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.848,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 8.568,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 76.75,
+              "seconds": 10.224,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 19.162,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 8.572,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 76.79,
+              "seconds": 10.226,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 20.039,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 10.302,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 11.923,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.505,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 10.302,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.35,
+              "seconds": 11.923,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.282,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 10.303,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.39,
+              "seconds": 11.923,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 12.477,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 10.301,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 78.34,
+              "seconds": 11.922,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 11.743,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 11.998,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 77.92,
+              "seconds": 13.628,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 16.354,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 11.998,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 77.9,
+              "seconds": 13.629,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 16.117,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 11.999,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 77.96,
+              "seconds": 13.628,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 17.063,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            },
+            {
+              "ttft_s": 11.999,
+              "completion_tokens": 128,
+              "prompt_tokens": 58,
+              "tokens_per_s": 77.94,
+              "seconds": 13.629,
+              "error": null,
+              "timings": {
+                "cache_n": 57,
+                "prompt_n": 1,
+                "prompt_ms": 16.601,
+                "draft_n": null,
+                "draft_n_accepted": null
+              }
+            }
+          ],
+          "summary": {
+            "ok": 32,
+            "errors": 0,
+            "ttft_p50_s": 5.179,
+            "ttft_p90_s": 11.998,
+            "tokens_per_s_p50": 78.35,
+            "tokens_per_s_min": 76.75,
+            "throughput_tokens_per_s": 300.5338948689806,
+            "completion_tokens_min": 128,
+            "completion_tokens_max": 128
+          }
+        }
+      ]
+    }
+  ],
+  "images": [],
+  "speech": [],
+  "sessions": null,
+  "turns": [
+    {
+      "model": "qwen3-0.6b",
+      "turns": [
+        {
+          "sample": {
+            "ttft_s": 0.384,
+            "completion_tokens": 94,
+            "prompt_tokens": 229,
+            "tokens_per_s": 143.07,
+            "seconds": 1.04,
+            "error": null,
+            "timings": {
+              "cache_n": 1,
+              "prompt_n": 228,
+              "prompt_ms": 352.117,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "Plan a 14-kilometre walk for Saturday. Start at 9:00, return by 17:00. The walk includes stages: 5 km uphill, 5 km downhill, and 4 km on flat terrain. Each stage takes 1 hour and 30 minutes. Include a first aid kit, map, compass, and water for 10 minutes per hour. Avoid steep descents in wet weather."
+        },
+        {
+          "sample": {
+            "ttft_s": 0.577,
+            "completion_tokens": 93,
+            "prompt_tokens": 352,
+            "tokens_per_s": 137.93,
+            "seconds": 1.251,
+            "error": null,
+            "timings": {
+              "cache_n": 225,
+              "prompt_n": 127,
+              "prompt_ms": 571.789,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "The forecast suggests rain after 13:00, so we’ll adjust the plan to avoid steep descents. We’ll keep the 14-kilometre walk but will switch to flat terrain and keep the stages as before. We’ll carry the first aid kit, map, compass, and water for 10 minutes per hour. The walk will still start at 9:00 and end by 17:00."
+        },
+        {
+          "sample": {
+            "ttft_s": 0.283,
+            "completion_tokens": 53,
+            "prompt_tokens": 469,
+            "tokens_per_s": 142.89,
+            "seconds": 0.654,
+            "error": null,
+            "timings": {
+              "cache_n": 348,
+              "prompt_n": 121,
+              "prompt_ms": 278.014,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "Two members walk slowly, so we’ll add 10 minutes to the total time. The walk will continue from 9:00 to 17:00, so the total time will be 14 hours and 10 minutes."
+        },
+        {
+          "sample": {
+            "ttft_s": 0.262,
+            "completion_tokens": 52,
+            "prompt_tokens": 548,
+            "tokens_per_s": 139.72,
+            "seconds": 0.634,
+            "error": null,
+            "timings": {
+              "cache_n": 465,
+              "prompt_n": 83,
+              "prompt_ms": 256.111,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "The stage that needs the most care in wet weather is the 5 km downhill. In wet conditions, steep descents are avoided, so we’ll keep the 5 km downhill stage as is. This stage requires careful planning to ensure safety and comfort."
+        },
+        {
+          "sample": {
+            "ttft_s": 0.218,
+            "completion_tokens": 77,
+            "prompt_tokens": 628,
+            "tokens_per_s": 135.47,
+            "seconds": 0.786,
+            "error": null,
+            "timings": {
+              "cache_n": 544,
+              "prompt_n": 84,
+              "prompt_ms": 211.833,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "Dear Members,  \n\nStart your walk at 9:00, return by 17:00. Bring your first aid kit, map, compass, and water for 10 minutes per hour. The walk includes 5 km uphill, 5 km downhill, and 4 km on flat terrain. Avoid steep descents in wet weather. Enjoy the journey!"
+        },
+        {
+          "sample": {
+            "ttft_s": 0.267,
+            "completion_tokens": 22,
+            "prompt_tokens": 730,
+            "tokens_per_s": 139.06,
+            "seconds": 0.425,
+            "error": null,
+            "timings": {
+              "cache_n": 624,
+              "prompt_n": 106,
+              "prompt_ms": 259.738,
+              "draft_n": null,
+              "draft_n_accepted": null
+            }
+          },
+          "text": "Yes, dogs can come, but we’ll keep the walk on flat terrain and avoid steep descents."
+        }
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "model": "qwen3-0.6b",
+      "replies": [
+        {
+          "id": 1,
+          "text": "17 multiplied by 23 equals **391**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 2,
+          "text": "144 divided by 12 is **12**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 3,
+          "text": "Tokyo",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 4,
+          "text": "The number of days in a leap year is **366**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 5,
+          "text": "Au",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 6,
+          "text": "Mercury",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 7,
+          "text": "A hexagon has **6 sides**. \n\nSo, the answer is: **6**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 8,
+          "text": "2 to the power of 10 is:\n\n**2^10 = 1024**\n\nSo, the number is **1024**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 9,
+          "text": "The largest ocean on Earth is the Pacific Ocean.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 10,
+          "text": "3 hours = 180 minutes.  \n\nSo, the answer is **180**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 11,
+          "text": "sugar",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 12,
+          "text": "At sea level, water boils at **100°C**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 13,
+          "text": "shouhouse",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 14,
+          "text": "1000 minus 357 equals **643**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 15,
+          "text": "Kenya is located on the African continent.",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 16,
+          "text": "The square root of 81 is **9**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 17,
+          "text": "2",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 18,
+          "text": "The sequence is: **2, 4, 8, 16**\n\nEach term is multiplied by **2** to get the next term:\n\n- 2 × 2 = 4  \n- 4 × 2 =",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 19,
+          "text": "same",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 20,
+          "text": "ancient",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 21,
+          "text": "1 week = 7 days.",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 22,
+          "text": "15% of 200 is **30**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 23,
+          "text": "The water freezes at **32°F**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 24,
+          "text": "Monday.",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 25,
+          "text": "The smallest prime number is **2**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 26,
+          "text": "The number of letters in the English alphabet is **26**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 27,
+          "text": "9 × 8 = 72.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 28,
+          "text": "5 kilometres is equal to **5000 metres**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 29,
+          "text": "blue",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 30,
+          "text": "mouse",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 31,
+          "text": "The parcel from Soferi weighs **95 kilograms**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 32,
+          "text": "The parcel from Miridu weighs 58 kilograms and sits on shelf **L**. \n\nSo, the answer is: **L**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 33,
+          "text": "The parcel from Mirari weighs **10 kilograms**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 34,
+          "text": "The parcel from Miveri comes from **O** (shelf O).",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 35,
+          "text": "The parcel from **Nidumi** weighs **72 kilograms**. \n\nSo, the answer is: **72**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 36,
+          "text": "The parcel from Mikave weighs 73 kilograms and sits on shelf **K**.\n\nAnswer: **K**",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 37,
+          "text": "The parcel from **Soradu** weighs **20 kilograms**. \n\nAnswer: 20",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 38,
+          "text": "The parcel from Duguza weighs 39 kilograms and sits on shelf Q. \n\nSo, the answer is: **Q**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 39,
+          "text": "The parcel from **Riboso** weighs **49 kilograms**. \n\nAnswer: 49",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 40,
+          "text": "The parcel from Tubobo weighs 11 kilograms and sits on shelf **R**. \n\nAnswer: **R**",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 41,
+          "text": "The parcel from **Pegugu** weighs **40 kilograms**. \n\nSo, the answer is: **40**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 42,
+          "text": "The parcel from **Loveve** sits on shelf **S**. \n\nAnswer: **S**",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 43,
+          "text": "The parcel from Nimigu weighs **40 kilograms**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 44,
+          "text": "The parcel from Rarini sits on shelf **K**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 45,
+          "text": "The parcel from **Gupeso** weighs **17 kilograms**. \n\nSo, the answer is: **17**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 46,
+          "text": "The parcel from Zatutu weighs 12 kilograms and sits on shelf **R**. \n\nAnswer: **R**",
+          "right": false,
+          "error": null
+        },
+        {
+          "id": 47,
+          "text": "The parcel from **Vefeha** weighs **22 kilograms**. \n\nSo, the answer is: **22**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 48,
+          "text": "The parcel from Dusoha comes from **Y**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 49,
+          "text": "The parcel from Ferini weighs **43 kilograms**.",
+          "right": true,
+          "error": null
+        },
+        {
+          "id": 50,
+          "text": "The parcel from Tuvedu weighs 62 kilograms and sits on shelf H. \n\nSo, the answer is: **H**.",
+          "right": true,
+          "error": null
+        }
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "part": "image",
+      "why": "--skip image"
+    },
+    {
+      "part": "speech",
+      "why": "--skip speech"
+    },
+    {
+      "part": "sessions",
+      "why": "--skip sessions, or --sessions 0"
+    }
+  ]
+}

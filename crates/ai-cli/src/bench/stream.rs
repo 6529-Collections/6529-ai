@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::report::Timings;
+
 #[derive(Debug, Default)]
 pub struct Reader {
     line: Vec<u8>,
@@ -16,6 +18,25 @@ pub struct Reader {
     pub prompt_tokens: Option<u64>,
     /// The message of an error object the stream sent.
     pub error: Option<String>,
+    /// llama.cpp's `timings` of the request, from the chunk that carried
+    /// them last.
+    pub timings: Option<Timings>,
+    /// The reply's text without its reasoning, as the chat page sends a
+    /// reply back in the next turn.
+    pub content: String,
+}
+
+/// llama-server's `timings` object, as a stream chunk or a whole reply
+/// carries it.
+pub fn timings_of(v: &Value) -> Option<Timings> {
+    let t = v.get("timings").filter(|t| t.is_object())?;
+    Some(Timings {
+        cache_n: t["cache_n"].as_u64(),
+        prompt_n: t["prompt_n"].as_u64(),
+        prompt_ms: t["prompt_ms"].as_f64(),
+        draft_n: t["draft_n"].as_u64(),
+        draft_n_accepted: t["draft_n_accepted"].as_u64(),
+    })
 }
 
 impl Reader {
@@ -43,6 +64,16 @@ impl Reader {
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
             self.completion_tokens = u["completion_tokens"].as_u64().or(self.completion_tokens);
             self.prompt_tokens = u["prompt_tokens"].as_u64().or(self.prompt_tokens);
+        }
+        if let Some(t) = timings_of(&v) {
+            self.timings = Some(t);
+        }
+        if let Some(cs) = v["choices"].as_array() {
+            for c in cs {
+                if let Some(s) = c["delta"]["content"].as_str() {
+                    self.content.push_str(s);
+                }
+            }
         }
         let text = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
         let carries = v["choices"].as_array().is_some_and(|cs| {
@@ -99,6 +130,21 @@ mod tests {
         // 10 tokens after the first in half a second.
         assert_eq!(r.tokens_per_second(), Some(20.0));
         assert_eq!(r.error, None);
+        assert_eq!(r.content, "Hi", "the reasoning stays out of the text sent back");
+        assert_eq!(r.timings, None);
+    }
+
+    #[test]
+    fn llama_cpps_timings_are_kept() {
+        let mut r = Reader::default();
+        r.feed(
+            b"data: {\"choices\":[{\"delta\":{}}],\"timings\":{\"cache_n\":30,\"prompt_n\":12,\"prompt_ms\":40.5,\
+              \"draft_n\":64,\"draft_n_accepted\":41}}\n\n",
+            Instant::now(),
+        );
+        let t = r.timings.unwrap();
+        assert_eq!((t.cache_n, t.prompt_n, t.prompt_ms), (Some(30), Some(12), Some(40.5)));
+        assert_eq!((t.draft_n, t.draft_n_accepted), (Some(64), Some(41)));
     }
 
     #[test]

@@ -29,18 +29,20 @@ where the two disagree.
     shows them faster than their GGUF build;
   - MLX's kernels for the M5's neural accelerators, which the wheels for
     macOS 14 leave out.
-- A draft model for each large one. llama-server can run a small model
-  that proposes tokens for a large one to check (`--model-draft`). The
-  service passes none today. The plan is a draft model per model in the
-  config, counted by the fit check, kept only where the benchmark shows
-  more tokens per second.
-- Prompt reuse. llama-server can reuse the work of a prompt prefix it has
-  seen (`--cache-reuse`). The service doesn't turn it on today.
-- A smaller working memory. The fit check already reads `--cache-type-k`
-  and `--cache-type-v` from a model's arguments. The plan is defaults per
-  model where an 8-bit cache keeps answers the same in the tests, and
-  the number of parallel slots (`-np`) sized from the room the fit check
-  finds.
+- Faster answers from llama.cpp. Built: for each model, a draft model
+  that the fit check counts, a KV cache type, prompt reuse
+  (`--cache-reuse`), and slots sized from the room the fit check finds.
+  Each is on by default only where [benchmarks.md](benchmarks.md) shows
+  a gain, and `[speed]` turns each off (specification, 1.3). The plan:
+  - the same runs on a Mac and on Windows, which get none of the
+    defaults until then;
+  - larger models with their drafts, on larger GPUs. Of the two models
+    measured with a draft, only qwen3-vl-8b answered sooner;
+  - a test of whether prompt reuse keeps a conversation's answers right.
+    It changed the wording of every later reply in the tests;
+  - an 8-bit cache for a model where it keeps the answers and a smaller
+    cache buys something, such as more slots. In the tests it was slower
+    on every model, and changed answers on two of three.
 - Output in a given shape. The service passes a chat request's body to
   llama-server unchanged, so llama-server's own `response_format` and
   `json_schema` handling applies. No test checks it for each model. The

@@ -1,0 +1,6 @@
+# A plan of speed-test.sh for the service built from this repository (BUILD_SERVICE=1): each [[serve]] switch once.
+defaults	qwen3-4b-gguf	
+draft	qwen3-4b-gguf	draft = "qwen3-0.6b"
+q8_0	qwen3-4b-gguf	kv_cache = "q8_0"
+reuse	qwen3-4b-gguf	cache_reuse = true
+off	qwen3-4b-gguf	draft = false ; kv_cache = "f16" ; cache_reuse = false ; parallel = 4

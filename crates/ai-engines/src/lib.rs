@@ -10,6 +10,7 @@
 
 pub mod activity;
 pub mod launch;
+pub mod speed;
 
 use std::collections::HashMap;
 use std::fmt;

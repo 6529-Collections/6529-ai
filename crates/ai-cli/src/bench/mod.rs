@@ -18,8 +18,10 @@
 //! service's API with the owner token, as the command line's other
 //! commands do.
 
+mod answers;
 mod report;
 mod stream;
+mod turns;
 mod wav;
 
 use std::path::{Path, PathBuf};
@@ -155,6 +157,12 @@ pub struct Options {
     /// Serve each model, one at a time, and stop serving it after.
     pub serve: bool,
     pub skip: Vec<String>,
+    /// The run's name for the service's settings, kept in the file.
+    pub label: Option<String>,
+    /// Turns of the conversation each chat model has; 0 skips the part.
+    pub turns: u32,
+    /// Asks each chat model the fixed questions of the answers part.
+    pub answers: bool,
 }
 
 impl Default for Options {
@@ -172,6 +180,9 @@ impl Default for Options {
             build_info: None,
             serve: true,
             skip: Vec::new(),
+            label: None,
+            turns: 0,
+            answers: false,
         }
     }
 }
@@ -222,6 +233,22 @@ pub fn parse(opts: &[&str]) -> Result<Options, String> {
                 o.wakes = Some(value()?.parse().ok().filter(|n| *n <= 20).ok_or("--wakes takes a number from 0 to 20")?)
             }
             "--build-info" => o.build_info = Some(PathBuf::from(value()?)),
+            "--label" => {
+                let v = value()?.trim();
+                if v.is_empty() || v.len() > 80 || v.contains('|') {
+                    return Err("--label takes a name of up to 80 characters, without |".into());
+                }
+                o.label = Some(v.to_string());
+            }
+            "--turns" => {
+                let most = turns::QUESTIONS.len() as u32;
+                o.turns = value()?
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= most)
+                    .ok_or(format!("--turns takes a number from 0 to {most}"))?
+            }
+            "--answers" => o.answers = true,
             "--no-serve" => o.serve = false,
             "--skip" => {
                 let v = value()?;
@@ -330,6 +357,9 @@ pub async fn run(api: &Service, o: &Options) -> Result<String, String> {
         },
         sessions: SessionSettings { cold: o.sessions, wakes: o.wakes.unwrap_or(o.sessions) },
         serve: o.serve,
+        label: o.label.clone(),
+        turns: o.turns,
+        answers: o.answers,
     };
     // The audio first, so a bad file stops the run before any model loads.
     let minute = if o.skips("speech") {
@@ -354,14 +384,24 @@ pub async fn run(api: &Service, o: &Options) -> Result<String, String> {
 
     if o.skips("chat") {
         run.skipped.push(Skipped { part: "chat".into(), why: "--skip chat".into() });
-    } else {
+    }
+    // The chat models serve the chat part, the turns and the answers.
+    if !o.skips("chat") || o.turns > 0 || o.answers {
         for model in &o.chat {
             let (rec, ours) = prepare(api, model, "chat", o.serve).await;
             let ok = rec.error.is_none();
             run.models.push(rec);
-            if ok {
+            if ok && !o.skips("chat") {
                 eprintln!("bench: chat with {model}");
                 run.chat.push(chat(api, model, o).await);
+            }
+            if ok && o.turns > 0 {
+                eprintln!("bench: {} turns with {model}", o.turns);
+                run.turns.push(turns::run(api, model, o.turns).await);
+            }
+            if ok && o.answers {
+                eprintln!("bench: answers from {model}");
+                run.answers.push(answers::run(api, model).await);
             }
             if ours {
                 unserve(api, model).await;
@@ -699,6 +739,12 @@ fn chat_body(model: &str, max_tokens: u32) -> Value {
 
 /// One streamed chat request, timed from the moment it is sent.
 async fn one_stream(client: reqwest::Client, url: String, token: String, body: Value) -> StreamSample {
+    stream_reply(client, url, token, body).await.0
+}
+
+/// One streamed chat request, timed from the moment it is sent, and the
+/// reply's text without its reasoning.
+async fn stream_reply(client: reqwest::Client, url: String, token: String, body: Value) -> (StreamSample, String) {
     let t0 = Instant::now();
     let mut sample = StreamSample::default();
     let deadline = t0 + REQUEST_TIMEOUT;
@@ -708,12 +754,12 @@ async fn one_stream(client: reqwest::Client, url: String, token: String, body: V
         Ok(Err(e)) => {
             sample.error = Some(e.to_string());
             sample.seconds = secs(t0.elapsed());
-            return sample;
+            return (sample, String::new());
         }
         Err(_) => {
             sample.error = Some("no answer in time".into());
             sample.seconds = secs(t0.elapsed());
-            return sample;
+            return (sample, String::new());
         }
     };
     if !resp.status().is_success() {
@@ -721,7 +767,7 @@ async fn one_stream(client: reqwest::Client, url: String, token: String, body: V
         let v: Value = resp.json().await.unwrap_or(Value::Null);
         sample.error = Some(format!("HTTP {status}: {}", message(&v)));
         sample.seconds = secs(t0.elapsed());
-        return sample;
+        return (sample, String::new());
     }
     let mut reader = stream::Reader::default();
     loop {
@@ -745,7 +791,8 @@ async fn one_stream(client: reqwest::Client, url: String, token: String, body: V
     sample.completion_tokens = reader.completion_tokens;
     sample.prompt_tokens = reader.prompt_tokens;
     sample.error = reader.error;
-    sample
+    sample.timings = reader.timings;
+    (sample, reader.content)
 }
 
 async fn chat(api: &Service, model: &str, o: &Options) -> ChatResult {
@@ -1011,6 +1058,17 @@ mod tests {
         assert!(parse(&["--skip", "everything"]).unwrap_err().contains("chat, image, speech, sessions"));
         assert!(parse(&["--out"]).unwrap_err().contains("needs a value"));
         assert!(parse(&["--fast"]).is_err());
+    }
+
+    #[test]
+    fn the_turns_and_answers_parts_run_when_asked_and_a_label_names_the_run() {
+        let o = parse(&[]).unwrap();
+        assert_eq!((o.turns, o.answers, o.label.as_deref()), (0, false, None));
+        let o = parse(&["--turns", "6", "--answers", "--label", "q8_0 cache"]).unwrap();
+        assert_eq!((o.turns, o.answers, o.label.as_deref()), (6, true, Some("q8_0 cache")));
+        assert!(parse(&["--turns", "7"]).is_err());
+        assert!(parse(&["--label", " "]).is_err());
+        assert!(parse(&["--label", "a|b"]).is_err(), "a pipe would split the tables' cells");
     }
 
     #[test]
