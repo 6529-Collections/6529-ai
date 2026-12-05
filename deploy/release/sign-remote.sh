@@ -69,8 +69,8 @@
 #   ALLOW_DIRTY      1 lets a build with changes not committed through, for
 #                    tests only
 #   GH_GAP           the least time between two calls to GitHub's API, in
-#                    seconds; 300 unless set, so a signing run is read about
-#                    every 5 minutes
+#                    seconds; 30 unless set, so a signing run is read about
+#                    every 30 seconds
 # It needs gh, signed in with the right to start SIGNING_REPO's workflows, the
 # AWS CLI, OpenSSL and Python 3.
 set -euo pipefail
@@ -101,7 +101,7 @@ R="$(native "$REPO")/deploy/release"
 # Every call to GitHub's API goes through ghc, which waits until GH_GAP
 # seconds have passed since the last one. The time is kept in a file, since
 # most calls run in a subshell.
-GH_GAP="${GH_GAP:-300}"
+GH_GAP="${GH_GAP:-30}"
 [[ "$GH_GAP" =~ ^[0-9]+$ ]] || { printf 'error: GH_GAP is a number of seconds\n' >&2; exit 1; }
 GH_STAMP=$(mktemp)
 printf '0' >"$GH_STAMP"
