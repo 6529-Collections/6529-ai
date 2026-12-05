@@ -936,14 +936,14 @@ and the page and the CLI can draft transactions there.
 
 - **The chain API is trusted for every record it serves.** The service
   reads provider records, serving keys and model entries through
-  `/v1/state` and decodes their bytes itself, but it doesn't check
-  their proofs (`/v1/proof`) against a block root it trusts. An API
-  that lies, or anyone between this computer and an API on plain HTTP,
-  can show any record: a provider at any address, any serving key, or
-  a model entry that was never registered. What still holds: a
-  requester takes a provider document only when one of the record's
-  active keys signed it and the account's authorization recovers to the
-  record's account, so a forged record without that key's secret gets
+  `/v1/state` and decodes their bytes itself. It doesn't check their
+  proofs (`/v1/proof`) against a block root it trusts. An API that lies,
+  or anyone between this computer and an API on plain HTTP, can show any
+  record: a provider at any address, any serving key, or a model entry
+  that was never registered. What still holds: a requester takes a
+  provider document only when one of the record's active keys signed it.
+  The account's authorization in the document must also recover to the
+  record's account. So a forged record without that key's secret gets
   connection attempts and no document. The config takes the API's URL
   only as HTTPS, or as plain HTTP to this computer's loopback.
 - **Every answer must name one network.** The service takes the
@@ -953,7 +953,7 @@ and the page and the CLI can draft transactions there.
   it restarts.
 - **An old block shows retired keys.** The service refuses a finalized
   block more than `max_lag_minutes` behind this computer's clock, 60
-  unless set, and lists no provider from the chain while its last good
+  unless set. It lists no provider from the chain while its last good
   read is older than that. A key retired by a grant stops at the next
   hour boundary, so a requester can count a stolen key for up to that
   lag plus an hour after the retiring grant's block. The check rests on
@@ -965,8 +965,8 @@ and the page and the CLI can draft transactions there.
   for the oldest record that names it, and reads at most the newest 256
   records.
 - **The wallet signs every transaction, and the service holds no wallet
-  key.** `POST /ai/v1/chain/draft` asks the node for a draft, encodes
-  the same transaction itself, and refuses the draft unless the node's
+  key.** `POST /ai/v1/chain/draft` asks the node for a draft and encodes
+  the same transaction itself. It refuses the draft unless the node's
   bytes and txId are its own. It also refuses a draft signed by any key
   but the account's wallet, with a sponsor or a tip, with a validity
   window over a day, or with a `maxFee` over `max_fee`, 0.1 unless set.
@@ -977,9 +977,9 @@ and the page and the CLI can draft transactions there.
 - **Nothing is drafted unless the chain's currency is $fake6529.** The
   service reads the currency from the node's `/v1/ops`, and the
   draft route refuses every action while it is anything else. That
-  check trusts the API too: an API that lies about the currency, and a
-  wallet that signs anyway, could spend whatever the account holds on a
-  chain that takes the signature. A transaction names its network in
+  check trusts the API too. If an API lies about the currency and the
+  wallet signs anyway, the transaction spends from what the account
+  holds on the chain that takes the signature. A transaction names its network in
   the txId, so a signature counts on one chain only.
 - **The test wallet keeps a secret in a file.** `6529-ai-cli chain
   register FILE` signs with the secp256k1 secret in FILE, for test

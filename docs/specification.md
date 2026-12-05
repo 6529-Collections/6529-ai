@@ -1683,6 +1683,9 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/account/draft` | Draft an authorization for this computer's network `{account, keys, revoke}`: each key a public key or a join code |
 | `POST /ai/v1/account/authorization`, `GET /ai/v1/account/authorization` | Keep the wallet's signature `{account, authVersion, signature}` when it recovers to the account; return the authorization signed last for this network, whole |
 | `POST /ai/v1/account/join-code` | This computer's join code for `{account}` on this computer's network |
+| `GET /ai/v1/chain`, `GET /ai/v1/chain/providers`, `GET /ai/v1/chain/models` | With `[chain]` on, the chain as read last: its network, rule version, finalized block and currency, which of module 0x10's operations it runs, and the provider records and model registry entries (3.2, 3.3). HTTP 503 `chain_off` while `[chain]` is off |
+| `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3) |
+| `POST /ai/v1/chain/submit` `{txId, signature}`, `GET /ai/v1/chain/tx/{txId}` | Send a draft the wallet signed, once the signature recovers to the account; where a transaction stands: pending, in a block or final, with its result code |
 
 A run of code takes at most 256 KiB of code and 300 seconds, and answers
 with up to 32 KiB of each output. The chat's session, made at its first
@@ -2059,12 +2062,19 @@ person's own MCP servers, for Chat. Both speak MCP 2026-07-28 and the
 
 ## 3. On-chain objects
 
-Not built: everything in section 3 needs the chain. It sets out the
-records and operations 6529 AI adds to the 6529 chain.
+Partly built: the client side of the first cut's three operations (3.3)
+and of the model registry's two (3.2), on a chain's test network, behind
+`[chain]`, which is off unless the config turns it on. The chain's side
+is the validator's. Everything else in section 3 is not built. It sets
+out the records and operations 6529 AI adds to the 6529 chain.
 
 ### 3.1 Conventions and reserved numbers
 
-Not built: this needs the chain.
+Partly built: `crates/ai-chain` encodes transactions as the chain's
+`SignedTx v1`, their bodies in the chain's canonical encoding and their
+txId as EIP-712 under the chain's domain, for the five operations of
+3.2 and 3.3 it drafts. Its tests rebuild the proposals' test vectors byte
+for byte. Nothing else here is built.
 
 **Numbers.** The chain's specification already reserves some numbers for
 6529 AI, under the names below. They are module 0x10, family group 0x12,
@@ -2230,8 +2240,26 @@ to the identity. The client labels free service as free.
 
 ### 3.2 Model registry entries
 
-Not built: the on-chain registry needs the chain: the entry below, its
-deposit, its MODEL number, and `modelId` as chain state. Built: an interim
+Partly built, behind `[chain]`. The service lists the chain's entries
+by MODEL number at `GET /ai/v1/chain/models`. It names each entry from
+the registry index when the index lists the same manifest. It drafts
+MODEL_REGISTER for a registry model, for the account's wallet to sign.
+The entry it builds follows the chain's proposal for the model list,
+which differs from the text below in two ways:
+- the entry holds no `version`, `number` or `deposit`;
+- `modelId` is `DerivedId(h, 0, 0x1201)` with `h` the keccak256 of the
+  body's CE, so it binds every field, not the manifest alone.
+
+The client takes `filesRoot` as the list tree of 3.1 over each file's
+SHA-256, in manifest order. Its leaves are `H("6529.AI.FileLeaf.v1",
+sha256)` and its root class `6529.AI.ModelFiles.v1`, names the chain
+doesn't check. It drafts no MODEL_WITHDRAW, no AuditRef and no base
+entry. `licenseId` comes from the model list's table: 1 to 5 for
+Apache-2.0, MIT, BSD-3-Clause, CC-BY-4.0 and CC-BY-NC-4.0, and 0 for any
+other license. Not built: a deposit, and `GET /ai/v1/registry` from the
+chain, which still reads the interim index.
+
+Built: an interim
 registry on IPFS, at the end of 3.2, whose manifests follow the
 manifest's definition below. A provider configures its index's CID and
 fetches any model it lists by CID. The service also reads models from a
@@ -2606,10 +2634,30 @@ public address, serve the model whatever the license's territories say.
 
 ### 3.3 Provider records and bonds
 
-Not built: this needs the chain. On the network without the chain no
-provider record exists. Each provider document carries the account's
-authorization in its place, and nothing checks a status, a bond or a
-posted SERVING_GRANT (4.6).
+Partly built: the first cut below, on a chain's test network, behind
+`[chain]`. Every `refresh_seconds` the service reads each provider
+record by PROVIDER number, with its ServingKey records, from a
+validator's chain API. A record joins the providers list when its status
+is ACTIVE and it lists a key active at the finalized block's time. Its
+entry carries the record's contact, account and active keys, so a
+document counts only when one of those keys signed it. The service
+drafts this computer's PROVIDER_REGISTER or PROVIDER_UPDATE from its
+onion address and the addresses its document gives. It drafts the own
+form of SERVING_GRANT that adds its serving key to the record's keys,
+with the key's proof. `6529-ai-cli chain draft` gives the typed data for
+the account's wallet, and the test wallet's `chain register` signs it on
+test machines. The limits:
+- the service checks no record's proof, so it trusts the chain API for
+  every record;
+- it filters no provider by TDH, NIC or REP;
+- it drafts no signed form, no pause and no grant that retires a key;
+- it still checks a document's authorization as the network without the
+  chain does.
+
+Not built: the bond and everything else below the first cut.
+On the network without the chain no provider record exists. Each
+provider document carries the account's authorization in its place, and
+nothing checks a status, a bond or a posted SERVING_GRANT (4.6).
 
 **Family 0x1202 Provider**, key the provider's principal ID, at most 480
 bytes, class D.
@@ -5589,6 +5637,12 @@ list, read, write and delete files in a folder the person picks for a
 chat, and run code in a session of the chat's own (9.1). The same tools
 reach apps on this computer over MCP, with an app key made for it, and
 Chat also uses the tools of the person's own MCP servers (2.7).
+
+With `[chain]` on, it reads a validator's chain API on a test network
+and lists the providers and model entries there. It drafts this
+computer's provider record, serving key grant and model entries for the
+account's wallet (3.2, 3.3), and nothing unless the chain's currency is
+$fake6529.
 
 With `[network]` on, it also runs the network without the chain (4.6):
 providers offer chat models on a named network, and requesters route chat

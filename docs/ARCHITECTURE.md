@@ -363,7 +363,7 @@ and no crate allows it.
 | `ai-keys` | This computer's Ed25519 serving key, and the account's authorization of serving keys: EIP-712 hashing, secp256k1 recovery of the signing wallet, drafts and signed authorizations in `account/`. Copied from the 6529 validator's code, with the changes `copied.tsv` lists |
 | `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain, and the service doesn't use it yet |
 | `ai-receipts` | Receipts in the form the chain's part B checks. The service doesn't use it yet |
-| `ai-chain` | The chain's side of 6529 AI's provider records and model registry: module 0x10's transactions in the chain's canonical encoding, their txId and signed bytes, the records' state keys and values, a client of a validator's chain API, and the drafts of this computer's provider record, serving key and model entries |
+| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, and the drafts of this computer's provider record, serving key and model entries |
 | `ai-api` | The HTTP server: the OpenAI-compatible `/v1` routes, the management API under `/ai/v1/`, the page's sign-in and the account routes, the chat page, the Host, key, Origin and CSRF checks, and the running state of each offer |
 | `ai-mcp` | The Model Context Protocol: JSON-RPC messages, a server's checks of each POST, a client over HTTP or as a command, and the stdio bridge of `6529-ai-cli mcp` |
 | `ai-web` | The chat page: HTML, CSS and JavaScript modules with no build step, compiled into the binary |
@@ -1806,7 +1806,7 @@ The examples are in [deploy/aws/](../deploy/aws/):
 | `[offers.internet_access]` | `enabled`, `listen`, and `policy` with `deny_hosts`, `deny_ports`, `allow_ports`, `refuse_non_public`, `max_kept_body_bytes`, `max_session_records_bytes` (256 MiB unless set), `max_session_kept_bytes` (1 GiB) and `allow_tls_recording` |
 | `[guard]` | `low_priority`, `pressure_url`, `poll_seconds` |
 | `[metrics]` | `enabled` turns `GET /metrics` on, for the owner token, the page's session and app keys with the `metrics` scope; `without_key` also answers a request with no key. Both off unless set |
-| `[chain]` | `enabled` (off unless set), `api`, the chain API's base URL, HTTPS or plain HTTP to loopback; `network_id`, the chain's NETWORK_ID, else the one the API's first answer names; `refresh_seconds`, 300 unless set; `max_lag_minutes`, 60; `max_fee`, the most fee one draft may name, "0.1" |
+| `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
 | `[network]` | `enabled`, `show_in_page` (on unless set), `name` (`6529-ai-test-1` unless set), `listen`, `announce`, `providers`, `offer` (models from `[[serve]]`, registry models served from the page, or `"*"` for all), `offers` (any of `vm`, `hosting`, `ipfs` and `internet-access`), `prove_account`, `dial_private_addrs` (off unless set) |
 | `[network]`, a provider's lists and limits | `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, and `max_concurrent`, `max_concurrent_each` and `requests_per_minute`, 8, 2 and 30 unless set. `session_uids`, `[1000]` unless set, and `checkpoint_mb_each`, 8,192 |
 
