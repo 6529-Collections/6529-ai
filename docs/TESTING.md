@@ -635,8 +635,11 @@ leaves the network off, where the config would run it, with the
 reason. `ai_net::sources` puts the sources together, each identical
 entry once, keeps a failing source's last entries, leaves out and counts
 an entry whose contact fails its checks, cuts a long problem, and lists
-at most 256. The config tests read a `show_in_page = false` under the comment
-earlier releases wrote as true, and one the owner wrote as false.
+at most 256. The config tests read the `[network]` section that every
+release from `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote as showing the
+network, with the network off, indented and between blank lines. A
+section with a comment changed, a comment line removed, a comment added
+or a value added stays hidden.
 `crates/ai-service/src/network.rs` offers `qwen3-4b-gguf` from
 `pins/registry/index.json` under its manifest's SHA-256, beside a catalog
 model, and leaves out an engine that takes no requests yet. With the

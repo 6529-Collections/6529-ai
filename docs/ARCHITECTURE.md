@@ -1812,9 +1812,10 @@ The examples are in [deploy/aws/](../deploy/aws/):
 address, or a table with `contact`, 1 to 3 addresses, and `account`.
 `show_in_page = false` in `[network]` hides the network from the page;
 its routes answer as before. The release's configs set it to `true`. A
-`false` under the comment that release.py wrote above it from 16
-November 2026 to `0.1.0-rc.9.1` reads as `true`, so an update that
-keeps such a config shows the network too.
+`[network]` section that matches, line for line, the one release.py
+wrote from `0.1.0-rc.1` to `0.1.0-rc.9.1` reads as `true`, so an update
+that keeps such a config shows the network too, still off. A section
+its owner changed keeps its `false`.
 `transport` in `[network]` is `tor` unless set in local mode, `direct`
 unless set in gateway mode, or `both`. `allow_direct` lets a computer on
 `tor` dial a provider whose contact gives no onion address.

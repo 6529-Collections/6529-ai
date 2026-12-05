@@ -165,9 +165,10 @@ them. Both put the service in local mode with:
   through Tor until the person picks another on the page, and lists the
   providers in `NETWORK_PROVIDERS`, or none, beside those the person
   adds on the page. An update keeps the config: the service reads the
-  `show_in_page = false` that earlier releases wrote, under their
-  comment, as `true`, as `SHIPPED_HIDDEN_NETWORK` in
-  `crates/ai-service/src/config.rs` says;
+  `[network]` section that earlier releases wrote, with its
+  `show_in_page = false`, as `true` while it matches line for line, as
+  `SHIPPED_HIDDEN_NETWORK` in `crates/ai-service/src/config.rs` lists
+  it;
 - IPFS, internet access, VMs and hosting off until the person turns
   them on in the page;
 - on Linux, `[offers.vm]` and `[offers.hosting]` with gVisor's `runsc`

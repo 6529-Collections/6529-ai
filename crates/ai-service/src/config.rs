@@ -98,13 +98,47 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
     "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
 ];
 
-/// The first line of the comment that `release.py config` wrote above
-/// `show_in_page = false` in the configs of the releases that hid the
-/// network from the page, from 16 November 2026 to 0.1.0-rc.9.1. An update
-/// keeps the config, so a config with this line shows the network, as this
-/// release's own configs do. A `show_in_page = false` without it is the
-/// owner's, and hides the network.
-pub const SHIPPED_HIDDEN_NETWORK: &str = "# The 6529 AI network: off, and left out of the page, so everything";
+/// The `[network]` sections, with the comment above them, that
+/// `release.py config` wrote into the configs that hid the network from the
+/// page. Every release from 0.1.0-rc.1 to 0.1.0-rc.9.1 wrote this one form,
+/// into `alone.toml` and `validator.toml` alike. An update keeps the config,
+/// so a config whose section is one of these, line for line once each line
+/// is trimmed, shows the network, as this release's own configs do; the
+/// network stays off. A section the owner changed hides it, as a
+/// `show_in_page = false` the owner wrote does.
+pub const SHIPPED_HIDDEN_NETWORK: [&str; 1] = [
+    "# The 6529 AI network: off, and left out of the page, so everything
+# runs on this computer. show_in_page = true puts it in the page, where
+# you can turn it on. This computer then uses models that the providers
+# listed here offer, and with no transport named it connects to them
+# through Tor.
+[network]
+enabled = false
+show_in_page = false",
+];
+
+/// `[network]` in `text` with the comment right above it, each line
+/// trimmed, blank lines dropped, up to the next table. The comment above
+/// the next table, at the section's end, is left out.
+fn network_section(text: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let at = lines.iter().position(|l| *l == "[network]")?;
+    let start = lines[..at].iter().rposition(|l| !l.starts_with('#')).map_or(0, |i| i + 1);
+    let end = lines[at + 1..].iter().position(|l| l.starts_with('[')).map_or(lines.len(), |i| at + 1 + i);
+    let mut section: Vec<&str> = lines[start..end].iter().copied().filter(|l| !l.is_empty()).collect();
+    while section.last().is_some_and(|l| l.starts_with('#')) {
+        section.pop();
+    }
+    Some(section)
+}
+
+/// Whether `text`'s `[network]` section is one an earlier release wrote,
+/// as [`SHIPPED_HIDDEN_NETWORK`] lists them.
+pub fn shipped_hidden_network(text: &str) -> bool {
+    network_section(text).is_some_and(|section| {
+        SHIPPED_HIDDEN_NETWORK.iter().any(|shipped| shipped.lines().map(str::trim).eq(section.iter().copied()))
+    })
+}
 
 /// The CID of the index this release's default config names, as
 /// `release.py config` writes it: pins/registry/index.json as one raw block.
@@ -318,7 +352,7 @@ impl Config {
     /// check what another system refuses.
     pub fn parse_for(text: &str, os: Os) -> Result<Config, String> {
         let mut cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
-        if !cfg.network.show_in_page && text.lines().any(|l| l.trim() == SHIPPED_HIDDEN_NETWORK) {
+        if !cfg.network.show_in_page && shipped_hidden_network(text) {
             cfg.network.show_in_page = true;
         }
         // A gateway sees its users' prompts anyway, so Tor would hide
@@ -694,13 +728,23 @@ parallel = 4
         assert!(Config::parse(LOCAL).unwrap().network.show_in_page);
         let hidden = Config::parse(&format!("{LOCAL}\n[network]\nshow_in_page = false\n")).unwrap();
         assert!(!hidden.network.show_in_page);
-        // An earlier release's config, kept by an update, shows it: its
-        // comment says release.py wrote the line.
-        let shipped =
-            format!("{LOCAL}\n{SHIPPED_HIDDEN_NETWORK}\n# runs on this computer.\n[network]\nshow_in_page = false\n");
-        assert!(Config::parse(&shipped).unwrap().network.show_in_page);
-        let quoted = format!("{LOCAL}\n# said: {SHIPPED_HIDDEN_NETWORK}\n[network]\nshow_in_page = false\n");
-        assert!(!Config::parse(&quoted).unwrap().network.show_in_page, "only the shipped line, whole");
+        // An earlier release's config, kept by an update, shows it, and the
+        // network stays off; a section its owner changed stays hidden.
+        for (i, shipped) in SHIPPED_HIDDEN_NETWORK.iter().enumerate() {
+            let kept = format!("{LOCAL}\n# Sessions.\n[guard]\n\n  {}\n\n# The next table's comment.\n", shipped.replace('\n', "\n  "));
+            let c = Config::parse(&kept).unwrap();
+            assert!(c.network.show_in_page && !c.network.enabled, "shipped form {i}, indented and with blank lines around it");
+            for (changed, why) in [
+                (shipped.replace("through Tor.", "through Tor, or not."), "a comment changed"),
+                (shipped.replace("# through Tor.\n", ""), "a comment line removed"),
+                (format!("{shipped}\nname = \"my-net\""), "a value added"),
+                (format!("{shipped}\n\nproviders = [\"/ip4/198.51.100.7/tcp/4529\"]"), "a value added after a blank line"),
+                (shipped.replace("[network]", "# Mine.\n[network]"), "a comment added"),
+            ] {
+                let c = Config::parse(&format!("{LOCAL}\n{changed}\n")).unwrap();
+                assert!(!c.network.show_in_page, "shipped form {i}, {why}: the owner's false hides it");
+            }
+        }
         assert!(!hidden.network.enabled);
         // The AWS test configs, which run the network, show it.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/aws");

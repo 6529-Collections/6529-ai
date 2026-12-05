@@ -1229,11 +1229,12 @@ because every other path touches prompts or money.
   show_in_page` is false: the page then leaves out the network's
   choice, its sections and the account's linking, and the network's
   routes answer as before. The release's configs set it to true.
-  From 16 November 2026 to `0.1.0-rc.9.1`, release.py wrote a comment
-  above `show_in_page = false`, `SHIPPED_HIDDEN_NETWORK` in
-  `crates/ai-service/src/config.rs`. A config with that line reads as
-  true, so an install updated from one of those releases shows the
-  network too. `POST /ai/v1/session/logout` ends the
+  `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote one `[network]` section with
+  `show_in_page = false` under a comment of their own, which
+  `SHIPPED_HIDDEN_NETWORK` in `crates/ai-service/src/config.rs` lists. A
+  config whose section matches it line for line, each line trimmed,
+  reads as true, so an install updated from one of those releases shows
+  the network, still off. A section its owner changed stays hidden. `POST /ai/v1/session/logout` ends the
   session. At most 64 sessions are kept, with at most 16 unused links.
   The sessions outlast a restart. The service keeps them in
   `ui/sessions.json` in the data folder, mode 0600 on Linux and macOS.
