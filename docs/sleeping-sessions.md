@@ -776,9 +776,9 @@ What the framework needs:
   Enclave (`errSecInteractionNotAllowed`), and the VM stopped. So the
   backend refuses a sleep and a wake while the screen is locked. A sleep
   the service starts itself, at a session's time limit, then becomes a
-  suspend, which keeps the workspace. The refusal has not run on a Mac at
-  a locked screen; its reading of `ioreg` is tested against what that
-  Mac printed.
+  suspend, which keeps the workspace. On the test Mac at a locked
+  screen, a build of this code refused a session's sleep, and the
+  session's process counted on.
 - Speed. Developers report saves at 30 to 40 MB/s by default, and 831
   MB/s after raising the process's priority [C]. A 2 GiB guest takes 61
   seconds at 35 MB/s, or under 3 seconds at 831 MB/s [D].

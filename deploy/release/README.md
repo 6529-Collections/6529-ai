@@ -1999,6 +1999,12 @@ macOS logged the user in at boot and locked the screen at once, as
 `autoLoginUserScreenLocked` in `/Library/Preferences/com.apple.loginwindow`
 asked. The test turned that off for its run and on again after it.
 
+After a reboot that left the user at a locked screen, a build of the
+branch with the refusal, run as that user with the app's config and its
+signed VM runner, started a session with a sleep policy. Its sleep got
+HTTP 400 with "this Mac's screen is locked", the session stayed
+running, and its process counted from 31 to 43 in the next second.
+
 ### The network over Tor between installed packages
 
 This test, on the 15 November release candidates, linked a provider
@@ -2118,8 +2124,8 @@ build above:
   `0.1.0-rc.7` tried one, and Apple's framework refused the key it saves
   a VM with (`errKCInteractionNotAllowed`). At an unlocked screen a
   session slept and woke ("A Mac session's sleep, 5 December 2026",
-  above), and the refusal at a locked screen that came after it hasn't
-  run on a Mac.
+  above). The refusal at a locked screen that came after it ran with a
+  build of its branch, not with a release.
 - The release tests of `0.1.0-rc.7`, `0.1.0-rc.9` and `0.1.0-rc.9.1`
   ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
   there with the release's package, and on a `c7i.metal-24xl` with

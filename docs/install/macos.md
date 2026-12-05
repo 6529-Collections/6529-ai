@@ -259,8 +259,9 @@ the service restarted, then woke in 10.2 seconds, with the same process
 counting on from where it stopped and the guest's clock 29 ms from the
 Mac's. A second wake of the same sleep was refused, and a second sleep
 took 0.41 seconds and its wake 0.30 seconds.
-Sessions haven't run on macOS 13 or 14, and the refusal at a locked
-screen hasn't run on a Mac. Every call to the Virtualization framework the
+At a locked screen on the same Mac, a build with the refusal refused a
+session's sleep, and the session's process counted on. Sessions haven't
+run on macOS 13 or 14. Every call to the Virtualization framework the
 runner makes is in macOS 12 and later.
 
 ### The Linux guest
