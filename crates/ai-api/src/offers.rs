@@ -737,6 +737,18 @@ pub struct HostOffer {
     pulls: Puller,
 }
 
+/// Why a Mac or Windows makes no image from a container image, and how
+/// one made on Linux reaches it.
+#[cfg(not(target_os = "linux"))]
+fn made_on_linux(backend: &HostBackend) -> String {
+    format!(
+        "this computer makes no image from a container image: that takes Linux, whose mkfs.ext4 makes a VM's \
+         image and whose file systems keep apart names that differ only in case. Pull it on Linux for this \
+         processor, then copy its oci-<digest>.ext4 and the .oci-<digest>.ext4.oci.json beside it into {}",
+        backend.images.display()
+    )
+}
+
 /// The longest one exec may run.
 const MAX_EXEC: Duration = Duration::from_secs(3600);
 const DEFAULT_EXEC: Duration = Duration::from_secs(600);
@@ -847,6 +859,10 @@ impl HostOffer {
                 None => missing.push((*offer, b.clone())),
             }
         }
+        #[cfg(not(target_os = "linux"))]
+        if let Some((_, b)) = missing.iter().find(|(_, b)| b.helper.is_none()) {
+            return Err(HostFail::Unavailable(made_on_linux(b)));
+        }
         if !missing.is_empty() {
             let most = missing.iter().map(|(_, b)| b.max.disk_bytes).max().unwrap_or(0);
             let fetched = self
@@ -906,7 +922,7 @@ impl HostOffer {
         let mut record = verified.record(reference);
         let images = backend.images.clone();
         let kind = ai_host::helper::image_kind(backend.backend.name());
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
         {
             let name = tokio::task::spawn_blocking(move || oci::import(&images, kind, &mut record, &files, &limits))
                 .await
@@ -915,14 +931,10 @@ impl HostOffer {
             log::info!("made the image {name} from {reference}");
             Ok(name)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(target_os = "linux"))]
         {
             let _ = (images, kind, &mut record, files);
-            Err(fail(format!(
-                "this computer's {} backend boots images made on Linux; make it there and copy it into {}",
-                backend.backend.name(),
-                backend.images.display()
-            )))
+            Err(fail(made_on_linux(backend)))
         }
     }
 

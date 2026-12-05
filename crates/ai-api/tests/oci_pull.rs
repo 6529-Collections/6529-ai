@@ -122,7 +122,9 @@ fn tar_of(entries: &[(&str, tar::EntryType, &str, u32)]) -> Vec<u8> {
 /// two plain tar layers, the second deleting a file of the first.
 struct Image {
     index_digest: String,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     manifest_digest: String,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     layers: Vec<(String, Vec<u8>)>,
 }
 
@@ -222,9 +224,10 @@ impl Backend for Recorder {
 struct Env {
     api: String,
     client: reqwest::Client,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     images: PathBuf,
     dir: PathBuf,
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     backend: Arc<Recorder>,
     _running: Running,
 }
@@ -241,7 +244,7 @@ impl Env {
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     async fn get(&self, path: &str) -> (u16, Value) {
         let r = self.client.get(format!("{}{path}", self.api)).bearer_auth(OWNER).send().await.unwrap();
         (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
@@ -276,6 +279,20 @@ async fn setup(tag: &str, loopback: bool) -> Env {
     Env { api: format!("http://127.0.0.1:{}", running.port), client, images, dir, backend, _running: running }
 }
 
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn a_mac_or_windows_makes_no_image_and_fetches_nothing() {
+    let served = Arc::new(Mutex::new(Served::default()));
+    let port = registry(served.clone()).await;
+    let img = image(&mut served.lock().unwrap());
+    let env = setup("not-linux", true).await;
+    let oci = format!("127.0.0.1:{port}/library/demo@{}", img.index_digest);
+    let (status, v) = env.post("/ai/v1/vm/images", json!({ "oci": oci })).await;
+    assert_eq!((status, v["error"]["code"].as_str()), (503, Some("offer_unavailable")), "{v}");
+    assert!(message(&v).contains("makes no image from a container image"), "{v}");
+    assert!(served.lock().unwrap().asked.is_empty(), "{:?}", served.lock().unwrap().asked);
+}
+
 fn message(v: &Value) -> String {
     v["error"]["message"].as_str().unwrap_or_default().to_string()
 }
@@ -296,6 +313,7 @@ async fn a_reference_with_a_tag_is_refused_before_anything_is_fetched() {
     assert!(served.lock().unwrap().asked.is_empty(), "the registry was asked: {:?}", served.lock().unwrap().asked);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_pulls_proxy_refuses_a_registry_on_this_computers_own_addresses() {
     let served = Arc::new(Mutex::new(Served::default()));
@@ -310,6 +328,7 @@ async fn the_pulls_proxy_refuses_a_registry_on_this_computers_own_addresses() {
     assert_eq!(std::fs::read_dir(&env.images).unwrap().count(), 0);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bytes_that_differ_from_their_digest_fail_the_pull() {
     let served = Arc::new(Mutex::new(Served::default()));
@@ -343,7 +362,7 @@ async fn bytes_that_differ_from_their_digest_fail_the_pull() {
     assert!(cached.iter().all(|n| *n == img.layers[0].0["sha256:".len()..]), "{cached:?}");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_image_is_pulled_by_digest_made_once_and_booted_by_a_session() {
     use std::os::unix::fs::PermissionsExt;
@@ -409,7 +428,7 @@ async fn an_image_is_pulled_by_digest_made_once_and_booted_by_a_session() {
     assert!(message(&v).contains("differs from the digest image.oci names"), "{v}");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_session_that_names_a_new_image_pulls_it_first() {
     let served = Arc::new(Mutex::new(Served::default()));
