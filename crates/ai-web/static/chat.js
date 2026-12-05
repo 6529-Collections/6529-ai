@@ -154,6 +154,8 @@ function newChat() {
 function deleteChat(chat) {
   if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return;
   if (chats.streaming && chats.streaming.chatId === chat.id) stopAnswer();
+  // A reply of it read aloud stops with it: its Stop reading goes too.
+  if (chat.messages.some((m) => isReading(m.id))) stopReading();
   // Its session for run_code, if it has one, ends with it.
   if (state.session.authenticated) callJson("/ai/v1/tools/run/stop", "POST", { chat: chat.id }).catch(() => {});
   chats.list = chats.list.filter((c) => c !== chat);

@@ -1316,13 +1316,15 @@ joins the 16-bit WAV replies with 200 ms of silence between pieces.
 `voice` is one of the voices llama-server lists in `GET /props`. One of
 OpenAI's voice names, such as `alloy`, or no voice, speaks with the
 model's first voice. Any other name gets HTTP 400 with the model's
-voices. `response_format` is `wav`, the default here, or `pcm`, the same
+voices. `response_format` is `wav`, the default for a llama.cpp model, or `pcm`, the same
 samples without the WAV header, with the sample rate in the content
 type. `mp3`, `opus`, `aac` and `flac` get HTTP 400, and so do a `speed`
 other than 1, `instructions` and `stream_format` `sse`. A refusal from
 the engine answers HTTP 502 `provider_refused` with the engine's words.
 The registry's `chatterbox-turbo` has one voice, `default`, and speaks
-at 24,000 samples a second.
+at 24,000 samples a second. A registry model's speech file is the file
+its manifest gives the role `projector`, unless `fileRoles` names an
+engine role for it.
 
 On the local surface, `GET /v1/models` lists the upstreams added in the
 page after the models here and before the network's. Each entry is

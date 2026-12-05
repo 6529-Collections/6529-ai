@@ -30,7 +30,6 @@ engine_role = "model"
 [[file]]
 path = "mmproj-chatterbox-turbo-F16.gguf"
 role = "projector"
-engine_role = "speech"
 
 [[file]]
 path = "README.md"

@@ -331,14 +331,6 @@ index before it,
 vLLM, and in the one before on PyTorch, which the registry doesn't
 serve.
 
-[pins/registry/](../pins/registry/) now holds a newer index,
-`bafkreiffwbzwtkvmw3azwgdneknrre6kw3z4pfa7v64z3kyxjktc4fkrni`, which this release's default
-config names. It differs in one entry, `chatterbox-turbo`, whose speech
-file has the engine role `speech`, so llama.cpp loads it. The origin
-holds neither that index nor that manifest yet. The configs under
-`deploy/aws/` name the index above, and serve every other model the
-same.
-
 A config whose `[registry]` names that CID, with a gateway or a Kubo
 that reaches the origin, serves any entry with no catalog entry. Name it
 in `[[serve]]`, or fetch and serve it from the Provider screen or with

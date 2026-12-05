@@ -207,13 +207,6 @@ does, list a stand-in gateway after the origin's, as the
 `registry-vllm-*.toml` configs do ("vLLM", below), or launch with the
 older `REGISTRY_INDEX`, which serves every other model the same.
 
-`pins/registry/` now holds a newer index still,
-`bafkreiffwbzwtkvmw3azwgdneknrre6kw3z4pfa7v64z3kyxjktc4fkrni`, in which `chatterbox-turbo`, a
-text-to-speech model, has the speech file llama.cpp needs. The origin
-doesn't hold it yet. To serve `chatterbox-turbo`, launch with that
-`REGISTRY_INDEX` and a stand-in gateway after the origin's:
-`REGISTRY_GATEWAYS="URL http://127.0.0.1:47811"`.
-
 `REGISTRY_GATEWAYS` is how the instance reaches the files: the HTTPS
 gateway of 6529's IPFS origin, whose name stays out of this repository.
 On 14 November 2026, while the origin was pinning models, it sent 1 to

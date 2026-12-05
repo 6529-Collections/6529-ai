@@ -786,7 +786,16 @@ impl Manifest {
         for f in &self.files {
             let mut found = urls(&f.cid).into_iter();
             let url = found.next().unwrap_or_default();
-            let role = runtime.file_roles.get(&f.path).cloned().unwrap_or_else(|| EXTRA_ROLE.to_string());
+            // A llama.cpp text-to-speech model's projector holds its voice
+            // encoder, code predictor and vocoder: llama-server's --mmproj.
+            // The manifests made before speech was served name no engine
+            // role for it.
+            let speech = engine == Engine::LlamaCpp && modality == Modality::TextToSpeech && f.role == "projector";
+            let role = match runtime.file_roles.get(&f.path) {
+                Some(r) => r.clone(),
+                None if speech => crate::catalog::SPEECH_ROLE.to_string(),
+                None => EXTRA_ROLE.to_string(),
+            };
             files.push(ModelFile {
                 name: f.path.clone(),
                 url,

@@ -40,7 +40,11 @@ test("a reply is read without its code, links' targets and markdown's marks", ()
     "Read more at today.",
   ].join("\n"));
   assert.equal(spokenText("```\nonly code"), "", "a code block left open runs to the end");
-  assert.equal(spokenText("snake_case stays"), "snake_case stays");
+  assert.equal(spokenText("a\n~~~python\nprint(1)\n~~~\nb"), "a\nb", "tildes fence code as backticks do");
+  assert.equal(spokenText("a\n````\ncode ``` still\n````\nb"), "a\nb", "a fence closes with as many marks");
+  assert.equal(spokenText("_important_, snake_case and __bold__"), "important, snake_case and bold");
+  assert.equal(spokenText("Use x < 5 and y > 2."), "Use x < 5 and y > 2.", "a comparison is no tag");
+  assert.equal(spokenText("<b>bold</b> <br/> text"), "bold text");
 });
 
 test("sentences end where the server's speech route ends them", () => {

@@ -18,10 +18,14 @@ export const PIECE_CHARS = 250;
  */
 export function spokenText(markdown) {
   return markdown
-    .replace(/```[\s\S]*?(```|$)/g, "\n")
+    // Code blocks, fenced as markdown.js fences them: three or more
+    // backticks or tildes, closed by a line of at least as many of the
+    // same, or by the end of the reply.
+    .replace(/^[ \t]*(`{3,}|~{3,})[^\n]*(\n[\s\S]*?)?(\n[ \t]*\1[`~]*[ \t]*(?=\n|$)|$(?![\s\S]))/gm, "\n")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>\n]+>/g, "")
+    // HTML tags, not a comparison such as "x < 5 and y > 2".
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(\s[^<>\n]*)?\/?>/g, "")
     .replace(/https?:\/\/\S+/g, "")
     .split("\n")
     .map((line) => line
@@ -30,6 +34,9 @@ export function spokenText(markdown) {
       .replace(/^\s*([-*_]\s*){3,}$/, "")
       .replace(/\s*\|\s*/g, ", ")
       .replace(/(\*\*|__|\*|~~|`)/g, "")
+      // Underscores that mark emphasis, at a word's edge: snake_case keeps its own.
+      .replace(/(^|\W)_(?=\S)/g, "$1")
+      .replace(/(\S)_(?=\W|$)/g, "$1")
       .replace(/^[,\s]+|[,\s]+$/g, "")
       .replace(/\s{2,}/g, " "))
     .filter((line) => line)

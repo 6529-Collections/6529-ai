@@ -125,11 +125,12 @@ impl SpeechRequest {
         }
     }
 
-    /// The body for an upstream: the client's, with the upstream's own
-    /// name for the model.
+    /// The body for an upstream: the client's, without `x6529`, which
+    /// OpenAI refuses, and with the upstream's own name for the model.
     pub fn upstream_body(body: &[u8], upstream_model: Option<&str>) -> Result<Vec<u8>, String> {
         let mut value: Map<String, Value> =
             serde_json::from_slice(body).map_err(|e| format!("the body is not a JSON object: {e}"))?;
+        value.remove("x6529");
         if let Some(name) = upstream_model {
             value.insert("model".into(), Value::String(name.into()));
         }
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn an_upstream_gets_the_body_with_its_own_model_name() {
-        let body = br#"{"model":"mine","input":"Hi.","response_format":"mp3"}"#;
+        let body = br#"{"model":"mine","input":"Hi.","response_format":"mp3","x6529":{"tier":"local"}}"#;
         let out: Value = serde_json::from_slice(&SpeechRequest::upstream_body(body, Some("tts-1")).unwrap()).unwrap();
         assert_eq!(out, json!({"model": "tts-1", "input": "Hi.", "response_format": "mp3"}));
     }

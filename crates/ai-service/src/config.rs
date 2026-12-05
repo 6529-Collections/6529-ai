@@ -86,7 +86,7 @@ impl Serve {
 /// see the models added after it.
 /// `a_new_registry_index_is_listed_as_shipped` fails until a new
 /// index.json's CID is added here.
-pub const SHIPPED_INDEXES: [&str; 6] = [
+pub const SHIPPED_INDEXES: [&str; 5] = [
     // On main from 14 November 2026.
     "bafkreidj344xboja6w2dkcolnxq3e73x4oijelfg4rsfunv5kbb7k6iqnq",
     "bafkreig6qcrimlc6go2gkqdlbjlldcckr4j7f3uuzd3z7w2zwhrcywbaoi",
@@ -96,8 +96,6 @@ pub const SHIPPED_INDEXES: [&str; 6] = [
     "bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy",
     // From 29 November, with the vLLM entries: 0.1.0-rc.8 and 0.1.0-rc.9.
     "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
-    // From 5 December, with chatterbox-turbo's speech file.
-    "bafkreiffwbzwtkvmw3azwgdneknrre6kw3z4pfa7v64z3kyxjktc4fkrni",
 ];
 
 /// The CID of the index this release's default config names, as
