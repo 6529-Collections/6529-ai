@@ -6207,7 +6207,7 @@ each upstream it names; that is no gate of the protocol.
 | 43 | **The chat page as an open read.** The service serves the page's static files without a key (2.1); every other path needs one | **Keep it.** The files carry no data, and every call the page makes still needs a key |
 | 44 | **Where builds run, and who signs.** No CI runs on every change yet. The validator measurement (11.1) also needs two machines: a Mac laptop with 16 GiB of unified memory and a desktop with 64 GiB | See below the table |
 | 45 | **Whisper's file format.** whisper.cpp reads only its own GGML format. Section 1.3 accepts only safetensors and GGUF, and 3.2's list of formats has no GGML. The service already serves Whisper from a GGML file | **Amend 1.3, and 3.2's list of formats, to accept GGML for whisper.cpp only,** with a check of each file's format header before it loads. Like GGUF, it holds tensors and settings and no code |
-| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources. Until MLX ships, Macs run llama.cpp with Metal | See below the table |
+| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources | **Settled.** See below the table |
 
 **Question 44.** GitHub-hosted runners build and test Windows, macOS and
 Linux on every change. The validator's signing step signs the binaries
@@ -6223,8 +6223,9 @@ its URL, size and license. MLX itself comes as its own
 wheels too, `mlx` and `mlx-metal`, because its Metal kernels build only
 with the Metal compiler of Xcode, and 6529's build Mac has the command
 line tools alone. Not built: MLX from its source, which needs Xcode on
-the build Mac. The Mac app carries the engine, and a native server in
-place of Python was measured and not built (`docs/install/macos.md`).
+the build Mac. The Mac app carries the engine. A server without Python
+isn't built; what it would save, Python's share of the package, the
+start and the memory, was measured (`docs/install/macos.md`).
 
 **Champions' wakes, memory and caches** (section 13):
 
