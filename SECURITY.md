@@ -1031,7 +1031,9 @@ and the page and the CLI can draft transactions there.
   NETWORK_ID that `network_id` gives, or else the one the API's first
   answer names, and refuses any later answer that names another. A
   service started against the wrong API keeps that API's network until
-  it restarts.
+  it restarts. It drafts nothing for a wallet until `network_id` is set,
+  so the wallet signs for the chain the operator named, never one the
+  API chose.
 - **An old block shows retired keys.** The service refuses a finalized
   block more than `max_lag_minutes` behind this computer's clock, 60
   unless set. It lists no provider from the chain while its last good
@@ -1049,8 +1051,11 @@ and the page and the CLI can draft transactions there.
   key.** `POST /ai/v1/chain/draft` asks the node for a draft and encodes
   the same transaction itself. It refuses the draft unless the node's
   bytes and txId are its own. It also refuses a draft signed by any key
-  but the account's wallet, with a sponsor or a tip, with a validity
-  window over a day, or with a `maxFee` over `max_fee`, 0.1 unless set.
+  but the account's wallet, or one with a sponsor, a tip, another nonce
+  lane or an Ethereum reference. It refuses a `maxFee` over `max_fee`,
+  0.1 unless set. It refuses a validity window over a day, or one not
+  open now by this computer's clock, within 10 minutes, so a node can't
+  keep signed bytes to post weeks later.
   The wallet then signs typed data whose digest is the txId. A wallet
   that shows typed data shows each field. It can't tell that the
   service picked the right contact addresses or key, so the person who

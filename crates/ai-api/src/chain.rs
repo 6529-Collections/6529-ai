@@ -633,13 +633,20 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
     let account = address(&b.account)?;
-    let (ops, currency, network) = {
+    let (ops, currency, s_network) = {
         let s = lock(&d.snap);
         (s.ops.clone(), s.currency, s.network)
     };
-    let Some(network) = network else {
-        return Err(refuse("the chain hasn't been read yet; try again in a minute"));
+    // The wallet signs for the network the operator named, never one the
+    // API chose.
+    let Some(network) = d.settings.network else {
+        return Err(refuse(
+            "[chain] network_id isn't set: name the chain's NETWORK_ID in the config before drafting for a wallet",
+        ));
     };
+    if s_network != Some(network) {
+        return Err(refuse("the chain hasn't been read yet; try again in a minute"));
+    }
     if currency != Some(register::fake6529()) {
         return Err(refuse(
             "the chain's currency isn't $fake6529, so this computer drafts nothing that would spend it",
@@ -708,7 +715,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
         other => return Err(bad_request(format!("action {other:?}: provider, grant or model"))),
     };
     let limits = register::Limits { max_fee: d.settings.max_fee, ..register::Limits::default() };
-    let prepared = register::prepare(&api, &account, body, limits).await.map_err(refuse)?;
+    let prepared = register::prepare(&api, &network, &account, body, limits).await.map_err(refuse)?;
     let reply = json!({
         "op": op,
         "txId": hx(&prepared.tx_id),

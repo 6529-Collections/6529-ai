@@ -111,6 +111,7 @@ name = "ai-chain"
 version = "0.1.0-rc.9.1"
 dependencies = [
  "ai-keys",
+ "futures",
  "log",
  "reqwest",
  "serde",

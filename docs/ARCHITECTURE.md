@@ -1837,7 +1837,8 @@ The examples are in [deploy/aws/](../deploy/aws/):
 | `[offers.internet_access]` | `enabled`, `listen`, and `policy` with `deny_hosts`, `deny_ports`, `allow_ports`, `refuse_non_public`, `max_kept_body_bytes`, `max_session_records_bytes` (256 MiB unless set), `max_session_kept_bytes` (1 GiB) and `allow_tls_recording` |
 | `[guard]` | `low_priority`, `pressure_url`, `poll_seconds` |
 | `[metrics]` | `enabled` turns `GET /metrics` on, for the owner token, the page's session and app keys with the `metrics` scope; `without_key` also answers a request with no key. Both off unless set |
-| `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
+| `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names; drafts
+for a wallet need it set. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
 | `[network]` | `enabled`, `show_in_page` (on unless set), `name` (`6529-ai-test-1` unless set), `listen`, `announce`, `providers`, `offer` (models from `[[serve]]`, registry models served from the page, or `"*"` for all), `offers` (any of `vm`, `hosting`, `ipfs` and `internet-access`), `prove_account`, `dial_private_addrs` (off unless set) |
 | `[network]`, a provider's lists and limits | `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, and `max_concurrent`, `max_concurrent_each` and `requests_per_minute`, 8, 2 and 30 unless set. `session_uids`, `[1000]` unless set, and `checkpoint_mb_each`, 8,192 |
 

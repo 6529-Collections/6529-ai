@@ -86,59 +86,125 @@ fn numbers(next: u64, most: u64) -> std::ops::RangeInclusive<u64> {
     first..=last
 }
 
+/// One record read in a listing: the API's failure stops the whole listing,
+/// and a record missing or malformed is that number's problem alone.
+type Item<T> = Result<Result<T, String>, ApiError>;
+
+/// How many records a listing reads at once.
+const READS_AT_ONCE: usize = 8;
+/// The most time one listing may take.
+pub const LISTING_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Reads number `n`'s object ID of `kind`, pinned to `height`.
-async fn id_of(api: &ChainApi, kind: u8, n: u64, height: u64) -> Result<B32, String> {
-    let v = state_at(api, &records::number_to_id_key(kind, n), height)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no NumberToId record".to_string())?;
-    Ok(decode(records::decode_number_to_id(&v), "NumberToId")?.0)
+async fn id_of(api: &ChainApi, kind: u8, n: u64, height: u64) -> Item<B32> {
+    let Some(v) = state_at(api, &records::number_to_id_key(kind, n), height).await? else {
+        return Ok(Err("no NumberToId record".into()));
+    };
+    Ok(decode(records::decode_number_to_id(&v), "NumberToId").map(|(id, _)| id))
 }
 
-async fn provider_at(api: &ChainApi, n: u64, height: u64) -> Result<ChainProvider, String> {
-    let id = id_of(api, records::KIND_PROVIDER, n, height).await?;
+async fn provider_at(api: &ChainApi, n: u64, height: u64) -> Item<ChainProvider> {
+    let id = match id_of(api, records::KIND_PROVIDER, n, height).await? {
+        Ok(id) => id,
+        Err(e) => return Ok(Err(e)),
+    };
     if id[..12] != [0; 12] {
-        return Err("a provider ID that isn't an address word".into());
+        return Ok(Err("a provider ID that isn't an address word".into()));
     }
     let mut a = [0u8; 20];
     a.copy_from_slice(&id[12..]);
-    let v = state_at(api, &records::provider_key(&id), height)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no Provider record".to_string())?;
-    let record = decode(Provider::decode(&v), "Provider")?;
+    let Some(v) = state_at(api, &records::provider_key(&id), height).await? else {
+        return Ok(Err("no Provider record".into()));
+    };
+    let record = match decode(Provider::decode(&v), "Provider") {
+        Ok(r) => r,
+        Err(e) => return Ok(Err(e)),
+    };
     let mut keys = Vec::new();
     for i in &record.keys {
-        let k = state_at(api, &records::serving_key_key(&id, *i), height)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("no ServingKey record for index {i}"))?;
-        keys.push((*i, decode(ServingKey::decode(&k), "ServingKey")?));
+        let Some(k) = state_at(api, &records::serving_key_key(&id, *i), height).await? else {
+            return Ok(Err(format!("no ServingKey record for index {i}")));
+        };
+        match decode(ServingKey::decode(&k), "ServingKey") {
+            Ok(k) => keys.push((*i, k)),
+            Err(e) => return Ok(Err(e)),
+        }
     }
-    Ok(ChainProvider { number: n, address: Address(a), record, keys })
+    Ok(Ok(ChainProvider { number: n, address: Address(a), record, keys }))
+}
+
+async fn model_at(api: &ChainApi, n: u64, height: u64) -> Item<ChainModel> {
+    let id = match id_of(api, records::KIND_MODEL, n, height).await? {
+        Ok(id) => id,
+        Err(e) => return Ok(Err(e)),
+    };
+    let Some(v) = state_at(api, &records::model_entry_key(&id), height).await? else {
+        return Ok(Err("no ModelEntry record".into()));
+    };
+    let entry = match decode(ModelEntry::decode(&v), "ModelEntry") {
+        Ok(e) => e,
+        Err(e) => return Ok(Err(e)),
+    };
+    if records::model_id(&entry.body) != id {
+        return Ok(Err("an entry whose fields don't hash to its ID".into()));
+    }
+    Ok(Ok(ChainModel { number: n, model_id: id, entry }))
+}
+
+/// Reads `kind`'s counter, then each number's record with `one`, at most
+/// [`READS_AT_ONCE`] at a time, newest number first, within
+/// [`LISTING_BUDGET`].
+async fn listing<T, F, Fut>(
+    api: &ChainApi,
+    kind: u8,
+    most: u64,
+    number_of: fn(&T) -> u64,
+    one: F,
+) -> Result<Listing<T>, ApiError>
+where
+    F: Fn(u64, u64) -> Fut,
+    Fut: std::future::Future<Output = Item<T>>,
+{
+    use futures::stream::{self, StreamExt, TryStreamExt};
+    let (read, v) = api.state(&records::number_counter_key(kind)).await?;
+    let next = match v {
+        None => 1,
+        Some(v) => records::decode_number_counter(&v).map_err(|e| ApiError::Shape(e.to_string()))?,
+    };
+    let height = read.height;
+    let all = stream::iter(numbers(next, most).rev())
+        .map(|n| {
+            let f = one(n, height);
+            async move { f.await.map(|r| (n, r)) }
+        })
+        .buffer_unordered(READS_AT_ONCE)
+        .try_collect::<Vec<_>>();
+    let done = tokio::time::timeout(LISTING_BUDGET, all)
+        .await
+        .map_err(|_| ApiError::Unreachable(format!("the listing took over {} s", LISTING_BUDGET.as_secs())))??;
+    let mut items = Vec::new();
+    let mut problems = Vec::new();
+    for (n, r) in done {
+        match r {
+            Ok(x) => items.push(x),
+            Err(e) => problems.push((n, e)),
+        }
+    }
+    items.sort_by_key(|x| std::cmp::Reverse(number_of(x)));
+    problems.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    Ok(Listing { read, count: next.saturating_sub(1), items, problems })
 }
 
 /// Lists the providers at the finalized block, the newest [`MAX_PROVIDERS`].
 ///
 /// # Errors
 ///
-/// The counter couldn't be read. A provider whose records don't read is
-/// left out and named in `problems`.
+/// The API failed, answered for another network, or the listing passed its
+/// time budget. A provider whose records are missing or malformed is left
+/// out and named in `problems`.
 pub async fn providers(api: &ChainApi) -> Result<Listing<ChainProvider>, ApiError> {
-    let (read, v) = api.state(&records::number_counter_key(records::KIND_PROVIDER)).await?;
-    let next = match v {
-        None => 1,
-        Some(v) => records::decode_number_counter(&v).map_err(|e| ApiError::Shape(e.to_string()))?,
-    };
-    let mut items = Vec::new();
-    let mut problems = Vec::new();
-    for n in numbers(next, MAX_PROVIDERS).rev() {
-        match provider_at(api, n, read.height).await {
-            Ok(p) => items.push(p),
-            Err(e) => problems.push((n, e)),
-        }
-    }
-    Ok(Listing { read, count: next.saturating_sub(1), items, problems })
+    listing(api, records::KIND_PROVIDER, MAX_PROVIDERS, |p: &ChainProvider| p.number, |n, h| provider_at(api, n, h))
+        .await
 }
 
 /// Lists the model registry at the finalized block, the newest
@@ -146,35 +212,9 @@ pub async fn providers(api: &ChainApi) -> Result<Listing<ChainProvider>, ApiErro
 ///
 /// # Errors
 ///
-/// The counter couldn't be read. An entry whose records don't read is
-/// left out and named in `problems`.
+/// As [`providers`].
 pub async fn models(api: &ChainApi) -> Result<Listing<ChainModel>, ApiError> {
-    let (read, v) = api.state(&records::number_counter_key(records::KIND_MODEL)).await?;
-    let next = match v {
-        None => 1,
-        Some(v) => records::decode_number_counter(&v).map_err(|e| ApiError::Shape(e.to_string()))?,
-    };
-    let mut items = Vec::new();
-    let mut problems = Vec::new();
-    for n in numbers(next, MAX_MODELS).rev() {
-        let got = async {
-            let id = id_of(api, records::KIND_MODEL, n, read.height).await?;
-            let v = state_at(api, &records::model_entry_key(&id), read.height)
-                .await
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "no ModelEntry record".to_string())?;
-            let entry = decode(ModelEntry::decode(&v), "ModelEntry")?;
-            if records::model_id(&entry.body) != id {
-                return Err("an entry whose fields don't hash to its ID".to_string());
-            }
-            Ok::<_, String>(ChainModel { number: n, model_id: id, entry })
-        };
-        match got.await {
-            Ok(m) => items.push(m),
-            Err(e) => problems.push((n, e)),
-        }
-    }
-    Ok(Listing { read, count: next.saturating_sub(1), items, problems })
+    listing(api, records::KIND_MODEL, MAX_MODELS, |m: &ChainModel| m.number, |n, h| model_at(api, n, h)).await
 }
 
 /// The provider record of `account` at the finalized block, with the keys

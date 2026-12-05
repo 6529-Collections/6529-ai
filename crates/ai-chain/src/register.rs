@@ -287,12 +287,29 @@ pub struct Limits {
     pub max_fee: u128,
     /// The longest validity window, ms.
     pub max_window_ms: u64,
+    /// This computer's time, Unix ms: the window must be open within
+    /// `max_skew_ms` of it, and close no later than a full window after it.
+    pub now_ms: u64,
+    pub max_skew_ms: u64,
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
 }
 
 impl Default for Limits {
-    /// 0.1 of the currency and a window of at most a day.
+    /// 0.1 of the currency, a window of at most a day, and 10 minutes
+    /// between the clocks, at this computer's time now.
     fn default() -> Limits {
-        Limits { max_fee: 100_000_000_000_000_000, max_window_ms: 24 * 3_600_000 }
+        Limits {
+            max_fee: 100_000_000_000_000_000,
+            max_window_ms: 24 * 3_600_000,
+            now_ms: unix_ms(),
+            max_skew_ms: 600_000,
+        }
     }
 }
 
@@ -321,14 +338,22 @@ impl Prepared {
     }
 }
 
-/// Asks the node to draft `body` for `account`'s wallet, and checks the
-/// draft against this computer's own encoding.
+/// Asks the node to draft `body` for `account`'s wallet on `network`, and
+/// checks the draft against this computer's own encoding. `network` is the
+/// operator's, never the node's: the wallet's signature counts on that
+/// chain alone.
 ///
 /// # Errors
 ///
 /// The node refused, or its draft differs from this computer's encoding,
 /// names another network or signer, or passes `limits`.
-pub async fn prepare(api: &ChainApi, account: &Address, body: Body, limits: Limits) -> Result<Prepared, String> {
+pub async fn prepare(
+    api: &ChainApi,
+    network: &B32,
+    account: &Address,
+    body: Body,
+    limits: Limits,
+) -> Result<Prepared, String> {
     let case = match &body {
         Body::ServingGrantPost { .. } => Some(1),
         Body::ServingGrantOwn { .. } => Some(2),
@@ -343,7 +368,7 @@ pub async fn prepare(api: &ChainApi, account: &Address, body: Body, limits: Limi
     let draft = api.draft(body.op_type(), case, account, &fields).await.map_err(|e| e.to_string())?;
     let u = parse_unsigned(&draft.unsigned)?;
     let tx = Tx { header: u.header.clone(), body };
-    check_header(&u, &tx, account, api.network(), limits)?;
+    check_header(&u, &tx, account, network, limits)?;
     if u.body != tx.body.ce() || u.op_type != tx.body.op_type() || u.op_version != tx.body.op_version() {
         return Err(format!("the node drafted another {} body than this computer's", tx.body.op_name()));
     }
@@ -357,12 +382,13 @@ pub async fn prepare(api: &ChainApi, account: &Address, body: Body, limits: Limi
     Ok(Prepared { network: u.network, typed_data: tx.typed_data(&u.network), tx, tx_id })
 }
 
-fn check_header(u: &Unsigned, tx: &Tx, account: &Address, network: Option<B32>, limits: Limits) -> Result<(), String> {
+fn check_header(u: &Unsigned, tx: &Tx, account: &Address, network: &B32, limits: Limits) -> Result<(), String> {
     let h = &tx.header;
-    if let Some(n) = network {
-        if n != u.network {
-            return Err("the node drafted for another network".into());
-        }
+    if *network != u.network {
+        return Err("the node drafted for another network".into());
+    }
+    if h.nonce_lane != 0 || h.eth_ref.is_some() {
+        return Err("the node's draft names another nonce lane or an Ethereum reference".into());
     }
     if h.principal != [0; 32] || h.key_type != tx::KEY_TYPE_WALLET || h.key_id != tx::address_word(account) {
         return Err("the node's draft isn't signed by the account's wallet".into());
@@ -375,6 +401,15 @@ fn check_header(u: &Unsigned, tx: &Tx, account: &Address, network: Option<B32>, 
     }
     if h.expires_at <= h.not_before || h.expires_at - h.not_before > limits.max_window_ms {
         return Err("the draft's validity window is empty or longer than this computer allows".into());
+    }
+    // A window that opens later than now, or closes long after it, would
+    // let whoever holds the signed bytes post them when it chooses.
+    let late = limits.now_ms.saturating_add(limits.max_skew_ms);
+    if h.not_before > late
+        || h.expires_at > late.saturating_add(limits.max_window_ms)
+        || h.expires_at <= limits.now_ms.saturating_sub(limits.max_skew_ms)
+    {
+        return Err("the draft's validity window isn't open now by this computer's clock".into());
     }
     Ok(())
 }

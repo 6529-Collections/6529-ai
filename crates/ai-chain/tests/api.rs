@@ -39,6 +39,8 @@ struct Chain {
     submitted: Vec<String>,
     /// The txId `/v1/submit` answers with.
     submit_id: String,
+    /// Records' reads, the counter's aside, answer a proxy's error page.
+    failing: bool,
 }
 
 fn stamp(c: &Chain) -> Value {
@@ -77,6 +79,9 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
             let v: Value = serde_json::from_str(body).unwrap();
             c.submitted.push(v["signed"].as_str().unwrap().to_string());
             (200, json!({ "read": read, "data": { "txId": c.submit_id, "accepted": true } }))
+        }
+        ("GET", p) if c.failing && p.starts_with("/v1/state/") && !p.starts_with("/v1/state/0x0003") => {
+            (502, json!(null))
         }
         ("GET", p) if p.starts_with("/v1/state/") => {
             let key = &p["/v1/state/".len()..];
@@ -128,7 +133,8 @@ async fn serve(chain: Arc<Mutex<Chain>>) -> String {
                 let mut first = head.lines().next().unwrap().split(' ');
                 let (method, path) = (first.next().unwrap().to_string(), first.next().unwrap().to_string());
                 let (status, v) = answer(&mut chain.lock().unwrap(), &method, &path, &body);
-                let text = v.to_string();
+                // A proxy's error page, not JSON.
+                let text = if status == 502 { "<html>502 Bad Gateway</html>".to_string() } else { v.to_string() };
                 let out = format!(
                     "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
                     text.len()
@@ -158,6 +164,7 @@ fn chain_of(f: &Value, ops: Vec<u16>) -> Chain {
         asked: Vec::new(),
         submitted: Vec::new(),
         submit_id: String::new(),
+        failing: false,
     }
 }
 
@@ -197,6 +204,12 @@ async fn the_providers_are_listed_from_the_first_cuts_final_state() {
     assert_eq!(got.unwrap(), *p1);
     let (_, none) = read::provider_of(&api, &Address([0x42; 20])).await.unwrap();
     assert!(none.is_none());
+
+    // An API that stops answering partway through stops the listing: the
+    // caller sees an error, not a short list.
+    chain.lock().unwrap().failing = true;
+    assert!(matches!(read::providers(&api).await, Err(ai_chain::api::ApiError::Refused { status: 502, .. })));
+    chain.lock().unwrap().failing = false;
 
     // An API that serves another network is refused.
     let wrong = client(&base, Some([9; 32]));
@@ -251,7 +264,9 @@ async fn a_draft_is_taken_only_when_it_is_this_computers_encoding() {
 
     chain.lock().unwrap().draft = Some(good.clone());
     chain.lock().unwrap().submit_id = t["txId"].as_str().unwrap().to_string();
-    let p = register::prepare(&api, &account, body.clone(), Limits::default()).await.unwrap();
+    // This computer's clock at the vector's drafting time.
+    let at = Limits { now_ms: tx.header.not_before + 1_000, ..Limits::default() };
+    let p = register::prepare(&api, &net, &account, body.clone(), at).await.unwrap();
     assert_eq!(p.tx_id, b32(&t["txId"]));
     assert_eq!(p.typed_data["primaryType"], "ProviderRegister");
     assert_eq!(p.typed_data["domain"]["salt"], ai_keys::hex32(&net));
@@ -274,16 +289,36 @@ async fn a_draft_is_taken_only_when_it_is_this_computers_encoding() {
     bad_unsigned[n - 6] ^= 1;
     chain.lock().unwrap().draft =
         Some(json!({ "txId": t["txId"], "unsigned": ai_keys::hex::encode0x(&bad_unsigned), "typedData": {} }));
-    assert!(register::prepare(&api, &account, body.clone(), Limits::default()).await.is_err());
+    assert!(register::prepare(&api, &net, &account, body.clone(), at).await.is_err());
 
     // The node's txId differs from the bytes: refused.
     chain.lock().unwrap().draft = Some(json!({ "txId": ai_keys::hex32(&[3; 32]),
         "unsigned": ai_keys::hex::encode0x(&tx.unsigned(&net)), "typedData": {} }));
-    assert!(register::prepare(&api, &account, body.clone(), Limits::default()).await.is_err());
+    assert!(register::prepare(&api, &net, &account, body.clone(), at).await.is_err());
 
     // A maxFee over this computer's limit: refused.
-    chain.lock().unwrap().draft = Some(good);
-    let low = Limits { max_fee: tx.header.max_fee - 1, ..Limits::default() };
-    let e = register::prepare(&api, &account, body, low).await.unwrap_err();
+    chain.lock().unwrap().draft = Some(good.clone());
+    let low = Limits { max_fee: tx.header.max_fee - 1, ..at };
+    let e = register::prepare(&api, &net, &account, body.clone(), low).await.unwrap_err();
     assert!(e.contains("maxFee"), "{e}");
+
+    // A window that opens a week after this computer's clock: refused, so a
+    // node can't hold signed bytes to post later.
+    chain.lock().unwrap().draft = Some(good.clone());
+    let early = Limits { now_ms: tx.header.not_before - 7 * 24 * 3_600_000, ..at };
+    let e = register::prepare(&api, &net, &account, body.clone(), early).await.unwrap_err();
+    assert!(e.contains("isn't open now"), "{e}");
+
+    // Another nonce lane: refused.
+    let mut lane = tx.clone();
+    lane.header.nonce_lane = 1;
+    chain.lock().unwrap().draft = Some(json!({ "txId": ai_keys::hex32(&lane.tx_id(&net)),
+        "unsigned": ai_keys::hex::encode0x(&lane.unsigned(&net)), "typedData": {} }));
+    let e = register::prepare(&api, &net, &account, body.clone(), at).await.unwrap_err();
+    assert!(e.contains("nonce lane"), "{e}");
+
+    // A draft for another network than the operator's: refused.
+    chain.lock().unwrap().draft = Some(good);
+    let e = register::prepare(&api, &[9; 32], &account, body, at).await.unwrap_err();
+    assert!(e.contains("another network"), "{e}");
 }

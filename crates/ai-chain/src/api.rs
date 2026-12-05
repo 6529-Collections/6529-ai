@@ -56,6 +56,12 @@ fn shape(what: impl Into<String>) -> ApiError {
     ApiError::Shape(what.into())
 }
 
+/// Text from an answer, as this computer shows and logs it: control
+/// characters dropped, at most `most` characters.
+pub fn clean(text: &str, most: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(most).collect()
+}
+
 /// The block an answer comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read {
@@ -74,8 +80,12 @@ pub struct Read {
 
 impl Read {
     fn parse(v: &Value) -> Result<Read, ApiError> {
+        let at = match v["at"].as_str() {
+            Some(a @ ("finalized" | "head")) => a.to_string(),
+            _ => return Err(shape("read.at: finalized or head")),
+        };
         Ok(Read {
-            at: v["at"].as_str().ok_or_else(|| shape("read.at"))?.to_string(),
+            at,
             height: u64_of(&v["height"], "read.height")?,
             root: word(&v["root"], "read.root")?,
             slot: u64_of(&v["slot"], "read.slot")?,
@@ -86,14 +96,25 @@ impl Read {
         })
     }
 
-    /// Refuses a block more than `max_lag_ms` behind `now_ms`. A record read
-    /// at an old block can show a retired key as active and a paused
-    /// provider as active, so a reader takes no new provider from it.
+    /// Refuses a block more than `max_lag_ms` behind `now_ms`, or as far
+    /// ahead of it. A record read at an old block can show a retired key as
+    /// active and a paused provider as active, so a reader takes no new
+    /// provider from it. A block from the future means this computer's clock
+    /// or the API is wrong.
     ///
     /// # Errors
     ///
-    /// The block's time and how far behind it is.
+    /// The block's time and how far behind or ahead it is.
     pub fn check_fresh(&self, now_ms: u64, max_lag_ms: u64) -> Result<(), String> {
+        let ahead = self.time_ms.saturating_sub(now_ms);
+        if ahead > max_lag_ms {
+            return Err(format!(
+                "the chain's {} block {} is {} minutes ahead of this computer's clock",
+                self.at,
+                self.height,
+                ahead / 60_000
+            ));
+        }
         let lag = now_ms.saturating_sub(self.time_ms);
         if lag > max_lag_ms {
             return Err(format!(
@@ -210,16 +231,24 @@ impl ChainApi {
             }
             body.extend_from_slice(&chunk);
         }
-        let v: Value = serde_json::from_slice(&body).map_err(|e| shape(format!("not JSON ({status}): {e}")))?;
-        Ok((status, v))
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(v) => Ok((status, v)),
+            // An error page that isn't JSON, such as a proxy's 502.
+            Err(_) if !(200..300).contains(&status) => Err(ApiError::Refused {
+                status,
+                code: "not_json".into(),
+                message: clean(&String::from_utf8_lossy(&body), 200),
+            }),
+            Err(e) => Err(shape(format!("not JSON ({status}): {e}"))),
+        }
     }
 
     fn refused(status: u16, v: &Value) -> ApiError {
         let e = &v["error"];
         ApiError::Refused {
             status,
-            code: e["code"].as_str().unwrap_or("unknown").to_string(),
-            message: e["message"].as_str().unwrap_or("").chars().take(300).collect(),
+            code: clean(e["code"].as_str().unwrap_or("unknown"), 64),
+            message: clean(e["message"].as_str().unwrap_or(""), 300),
         }
     }
 
@@ -263,6 +292,8 @@ impl ChainApi {
         if status != 200 {
             return Err(Self::refused(status, &v));
         }
+        // An answer the client acts on must say which network it is from.
+        self.check_network(&Read::parse(&v["read"])?)?;
         Ok(v["data"].clone())
     }
 
@@ -278,7 +309,7 @@ impl ChainApi {
             self.check_network(f)?;
         }
         Ok(Status {
-            node: d["node"].as_str().unwrap_or("").to_string(),
+            node: clean(d["node"].as_str().unwrap_or(""), 64),
             ready: d["ready"].as_bool().unwrap_or(false),
             rule_version: d["ruleVersion"].as_u64().and_then(|v| u32::try_from(v).ok()),
             finalized,
@@ -289,7 +320,8 @@ impl ChainApi {
     /// slot runs, by `opType`, and the chain's currency.
     pub async fn ops(&self) -> Result<(u32, Vec<u16>, B32), ApiError> {
         let (_, d) = self.get("ops").await?;
-        let rv = u64_of(&d["ruleVersion"], "ruleVersion")? as u32;
+        let rv =
+            u32::try_from(u64_of(&d["ruleVersion"], "ruleVersion")?).map_err(|_| shape("ruleVersion: over 32 bits"))?;
         let list = d["ops"].as_array().or_else(|| d["operations"].as_array()).ok_or_else(|| shape("ops: no list"))?;
         let mut ops = Vec::new();
         for o in list {
@@ -375,13 +407,14 @@ impl ChainApi {
         let r = &d["result"];
         let code_text = r["code"].as_str().ok_or_else(|| shape("tx.result.code"))?;
         let code = u16::from_str_radix(code_text.trim_start_matches("0x"), 16).map_err(|_| shape("tx.result.code"))?;
-        let name = r["name"].as_str().unwrap_or("").to_string();
+        let name = clean(r["name"].as_str().unwrap_or(""), 64);
         let detail = u64_of(&r["detail"], "tx.result.detail")?;
         let fee_paid = u128_of(&r["feePaid"], "tx.result.feePaid")?;
         Ok(match status {
             "final" => TxState::Final { height, code, name, detail, fee_paid },
             "failed" => TxState::Failed { height, code, name, detail, fee_paid },
-            _ => TxState::InBlock { height, code, name, detail, fee_paid },
+            "in_block" => TxState::InBlock { height, code, name, detail, fee_paid },
+            other => return Err(shape(format!("tx.status: {}", clean(other, 32)))),
         })
     }
 }
@@ -408,8 +441,9 @@ mod tests {
         let hour = 3_600_000;
         assert!(read(10 * hour).check_fresh(11 * hour, hour).is_ok());
         assert!(read(10 * hour).check_fresh(11 * hour + 1, hour).is_err());
-        // A block ahead of the clock is no lag.
+        // A block a little ahead of the clock is taken; far ahead isn't.
         assert!(read(12 * hour).check_fresh(11 * hour, hour).is_ok());
+        assert!(read(12 * hour + 1).check_fresh(11 * hour, hour).is_err());
     }
 
     #[test]
@@ -420,5 +454,9 @@ mod tests {
         });
         assert_eq!(Read::parse(&v).unwrap(), read(5));
         assert!(Read::parse(&json!({ "at": "finalized" })).is_err());
+        let mut odd = v.clone();
+        odd["at"] = json!("later");
+        assert!(Read::parse(&odd).is_err(), "at is finalized or head");
+        assert_eq!(clean("a\u{1b}[31mb\nc", 3), "a[3");
     }
 }
