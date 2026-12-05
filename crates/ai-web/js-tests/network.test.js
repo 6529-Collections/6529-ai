@@ -295,6 +295,8 @@ test("Chat says what came of a network reply's signed receipt", () => {
   assert.deepEqual(receiptWords({ tier: "network", receipt: null, unverified: "its receipt doesn't check" }), {
     text: "Receipt doesn't check", title: "its receipt doesn't check",
   });
+  assert.equal(receiptWords({ tier: "network", unverified: "its receipt doesn't check", receipt: { digest: "0x12" } })?.text,
+    "Receipt doesn't check", "a stream's receipt that doesn't check wins over a typed one kept");
   assert.equal(receiptWords({ tier: "network", continued: true }), null, "the chunk that says another provider went on");
   assert.equal(receiptWords(undefined), null, "a reply from this computer");
   assert.equal(receiptWords({ tier: "local" }), null);

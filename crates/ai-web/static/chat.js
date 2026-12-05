@@ -404,7 +404,11 @@ function updateReplyView(chat, node, msg) {
   if (msg.speed) meta.append(el("span", { textContent: `${msg.speed.toFixed(1)} tokens/s` }));
   if (msg.stopped) meta.append(el("span", { textContent: "Stopped" }));
   if (msg.continued) meta.append(el("span", { textContent: "Continued on another provider" }));
-  if (msg.receipt) meta.append(el("span", { textContent: msg.receipt.text, title: msg.receipt.title }));
+  if (msg.receipt) {
+    // The reason is on hover, and read out by a screen reader with the words.
+    const why = `${msg.receipt.text}. ${msg.receipt.title}`;
+    meta.append(el("span", { textContent: msg.receipt.text, title: msg.receipt.title, "aria-label": why }));
+  }
   if (answer) {
     const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
     copy.addEventListener("click", () => copyText(answer, copy));

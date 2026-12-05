@@ -9,7 +9,7 @@
 // the network asks first, in place. It reads GET /ai/v1/network every 10
 // seconds while it is open, and not while a change is being made here.
 
-import { callJson, isAbort } from "./api.js";
+import { callJson, errorText, isAbort } from "./api.js";
 import {
   RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, andList, count, formatUtc, latencyWords, listedText, networkOffers,
   newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, removeWords, servingText, shortHash, sourceWords, toggleOffer,
@@ -342,13 +342,14 @@ function requests(s) {
  * signed and took as a provider.
  * @param {NetStatus} s
  * @param {ReceiptView[] | null} list The newest receipts, or null when they didn't load.
+ * @param {string} why Why they didn't load, as the API said, when it said.
  */
-function receipts(s, list) {
+function receipts(s, list, why) {
   return card("Receipts",
     facts(receiptRows(s.receipts)),
     list && list.length
       ? el("div", { className: "mt12" }, el("b", { textContent: "Newest" }), facts(receiptListRows(list)))
-      : el("p", { className: "cap mt8", textContent: list ? "No receipt yet." : "The newest receipts didn't load." }),
+      : el("p", { className: "cap mt8", textContent: list ? "No receipt yet." : `The newest receipts didn't load.${why ? ` ${why}` : ""}` }),
     el("p", { className: "cap mt8", textContent: VOUCHERS_LINE }),
     howBox(RECEIPT_HOW, "What a receipt shows"));
 }
@@ -524,6 +525,11 @@ export const networkSection = {
   poll: true,
   busy: editing,
   async load(box, ctx) {
+    // The newest receipts load beside the network's state; the card says
+    // why when they don't.
+    const newest = callJson("/ai/v1/network/receipts?limit=10").then(
+      (/** @type {{ data: ReceiptView[] }} */ got) => ({ list: got.data, why: "", aborted: false }),
+      (/** @type {unknown} */ err) => ({ list: null, why: errorText(err, ""), aborted: isAbort(err) }));
     /** @type {NetworkReply} */
     const reply = await callJson("/ai/v1/network");
     const s = reply.enabled ? reply.status : null;
@@ -535,23 +541,13 @@ export const networkSection = {
         howBox("With the network on, chat, images and speech can use models other providers serve, and this computer can offer the models listed under offer.", "What it does")));
       return;
     }
-    // The newest receipts; the card says so when they don't load.
-    /** @type {ReceiptView[] | null} */
-    let list = null;
-    if (s) {
-      try {
-        /** @type {{ data: ReceiptView[] }} */
-        const got = await callJson("/ai/v1/network/receipts?limit=10");
-        list = got.data;
-      } catch (err) {
-        if (isAbort(err)) throw err;
-      }
-    }
+    const got = s ? await newest : { list: null, why: "", aborted: false };
+    if (got.aborted) return;
     box.dataset.network = "";
     box.replaceChildren(
       ...(c ? [networkCard(reply, ctx)] : []),
       ...[thisComputer(s, c, ctx), c && c.serve ? servingCard(c, ctx) : null].filter((x) => x !== null),
-      ...(s ? [models(s), requests(s), receipts(s, list), ...[served(s)].filter((x) => x !== null)] : []),
+      ...(s ? [models(s), requests(s), receipts(s, got.list, got.why), ...[served(s)].filter((x) => x !== null)] : []),
       providers(s, c, ctx),
       ...(s ? [peers(s)] : []),
     );

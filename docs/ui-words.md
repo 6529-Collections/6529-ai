@@ -198,7 +198,7 @@ lost.
 | Providers card, How? | "Where they come from": "Each comes from the config's [network], from this page, or later from the 6529 chain. Requests go to these providers only. Removing one here leaves the config as it is." |
 | Cards | "This computer", "What it serves" while it serves, "Models on the network", "Requests since the service started", "Receipts", "Served for others beside inference" while it makes one of those offers, "Providers", "Peers" |
 | Receipts card, counts | Rows of data from `receiptRows()`: "Kept here", then each count above 0, such as "Under their provider's leaf", "Served with no signed receipt" or "Vouchers taken" ("4, each for 0"), then "Pay key" |
-| Receipts card, newest | Under "Newest", the 10 newest receipts, each "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, under its provider's leaf"; with none, "No receipt yet."; when they don't load, "The newest receipts didn't load." |
+| Receipts card, newest | Under "Newest", the 10 newest receipts, each "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, under its provider's leaf"; with none, "No receipt yet."; when they don't load, "The newest receipts didn't load." and the API's reason |
 | Receipts card, vouchers | Always "Vouchers are signed for 0: no money moves." |
 | Receipts card, How? | "What a receipt shows": "Each provider signs a receipt for each request: the model it names, tokens in and out, and times. It doesn't prove the reply came from that model. Nothing is redeemed." |
 | Served card, How? | "Where to look": "The Sessions section shows each session started over the network with the account or peer it runs for, and the Internet access section reads a tunnel's records by its client ID." |
