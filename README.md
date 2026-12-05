@@ -61,9 +61,9 @@ through a proxy that refuses addresses that aren't public, checks every
 layer against the digest, and makes gVisor's root folder or
 Firecracker's image of it. A session can save checkpoints. It can also
 sleep with its memory and wake where it left off: on Linux, and on a Mac
-with macOS 14 or later while its screen is unlocked, which no test has
-run yet. Where the config allows it, a gVisor session can have a whole
-NVIDIA GPU, through gVisor's nvproxy.
+with macOS 14 or later while its screen is unlocked. Where the config
+allows it, a gVisor session can have a whole NVIDIA GPU, through
+gVisor's nvproxy.
 
 A session's one way out is the egress proxy. Getting out another way
 needs a bug in gVisor, in Firecracker or KVM, or in the VM runner and the
