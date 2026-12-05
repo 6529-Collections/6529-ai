@@ -25,6 +25,13 @@ pub struct Run {
     pub images: Vec<ImageResult>,
     pub speech: Vec<SpeechResult>,
     pub sessions: Option<SessionsResult>,
+    /// Conversations of several turns, for prompt reuse. Files from before
+    /// this part have none.
+    #[serde(default)]
+    pub turns: Vec<TurnsResult>,
+    /// The fixed questions' replies, to compare answers between settings.
+    #[serde(default)]
+    pub answers: Vec<AnswersResult>,
     /// Parts of the suite that didn't run, and why.
     pub skipped: Vec<Skipped>,
 }
@@ -89,6 +96,17 @@ pub struct Settings {
     /// Whether the bench served each model itself, one at a time, and
     /// stopped serving it after.
     pub serve: bool,
+    /// The run's own name for the service's settings, such as "q8_0
+    /// cache", which `--label` gives and the tables put beside the
+    /// computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Turns in each conversation of the turns part; 0 when it didn't run.
+    #[serde(default)]
+    pub turns: u32,
+    /// Whether the answers part ran.
+    #[serde(default)]
+    pub answers: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -200,6 +218,56 @@ pub struct StreamSample {
     pub tokens_per_s: Option<f64>,
     /// Seconds from sending the request to the reply's end.
     pub seconds: f64,
+    pub error: Option<String>,
+    /// What llama.cpp's `timings` said of the request, when the stream
+    /// carried them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timings: Option<Timings>,
+}
+
+/// The counts in llama-server's `timings` object.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Timings {
+    /// Prompt tokens taken from the cache.
+    pub cache_n: Option<u64>,
+    /// Prompt tokens the engine computed.
+    pub prompt_n: Option<u64>,
+    pub prompt_ms: Option<f64>,
+    /// Tokens a draft model proposed, and how many the model kept.
+    pub draft_n: Option<u64>,
+    pub draft_n_accepted: Option<u64>,
+}
+
+/// One chat model's conversations of the turns part.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TurnsResult {
+    pub model: String,
+    /// Each turn's reply, in order: the time to its first token and what
+    /// the engine reused of its prompt.
+    pub turns: Vec<Turn>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Turn {
+    pub sample: StreamSample,
+    /// The reply's text, as the next turn sends it back.
+    pub text: String,
+}
+
+/// One chat model's replies to the fixed questions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnswersResult {
+    pub model: String,
+    pub replies: Vec<Answer>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    /// The question's number in the bench's list.
+    pub id: u32,
+    pub text: String,
+    /// Whether the reply holds the expected answer.
+    pub right: bool,
     pub error: Option<String>,
 }
 
@@ -348,6 +416,14 @@ pub fn machine_name(m: &Machine) -> String {
     m.instance_type.clone().unwrap_or_else(|| format!("{} {}", m.os, m.arch))
 }
 
+/// A row's computer: its name, and the run's label when it has one.
+fn row_name(r: &Run) -> String {
+    match &r.settings.label {
+        Some(l) => format!("{}, {l}", machine_name(&r.machine)),
+        None => machine_name(&r.machine),
+    }
+}
+
 /// The engines' column: the GPU, or the CPU's cores.
 fn runs_on(m: &Machine) -> String {
     match m.gpus.first() {
@@ -366,7 +442,7 @@ pub fn tables(runs: &[Run]) -> String {
         let date = r.started.get(..10).unwrap_or(&r.started);
         out.push_str(&format!(
             "| {} | {} | {:.1} GB | {} | `{}` | {} |\n",
-            machine_name(&r.machine),
+            row_name(r),
             runs_on(&r.machine),
             r.machine.memory_bytes as f64 / 1e9,
             os,
@@ -384,7 +460,7 @@ pub fn tables(runs: &[Run]) -> String {
                 let s = &l.summary;
                 out.push_str(&format!(
                     "| {} | {} | {} | {} | {} | {} | {} |\n",
-                    machine_name(&r.machine),
+                    row_name(r),
                     c.model,
                     l.streams,
                     num(s.ttft_p50_s, 2),
@@ -435,6 +511,8 @@ pub fn tables(runs: &[Run]) -> String {
             med(s.wakes.iter().filter_map(|w| w.wake_s).collect()),
         ));
     }
+    out.push_str(&turns_table(runs));
+    out.push_str(&answers_table(runs));
     out.push_str(
         "\n| Computer | Model | Fit check | Its words | Ready, s | Ran |\n| --- | --- | --- | --- | --- | --- |\n",
     );
@@ -459,6 +537,96 @@ pub fn tables(runs: &[Run]) -> String {
     out
 }
 
+/// The turns part: for each run and model, the first turn's time to its
+/// first token, then the median of the later turns', and the prompt
+/// tokens of the later turns that the engine computed and that it took
+/// from its cache, as llama.cpp's timings count them.
+fn turns_table(runs: &[Run]) -> String {
+    let rows: Vec<String> = runs
+        .iter()
+        .flat_map(|r| r.turns.iter().map(move |c| (r, c)))
+        .map(|(r, c)| {
+            let first = c.turns.first().and_then(|t| t.sample.ttft_s);
+            let later: Vec<&Turn> = c.turns.iter().skip(1).collect();
+            let ttft: Vec<f64> = later.iter().filter_map(|t| t.sample.ttft_s).collect();
+            let sum = |f: fn(&Timings) -> Option<u64>| -> String {
+                let v: Vec<u64> = later.iter().filter_map(|t| t.sample.timings.as_ref().and_then(f)).collect();
+                if v.len() == later.len() && !v.is_empty() {
+                    v.iter().sum::<u64>().to_string()
+                } else {
+                    "-".into()
+                }
+            };
+            let errors = c.turns.iter().filter(|t| t.sample.error.is_some()).count();
+            format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {errors} |\n",
+                row_name(r),
+                c.model,
+                c.turns.len(),
+                num(first, 2),
+                num(quantile(&ttft, 0.5), 2),
+                sum(|t| t.prompt_n),
+                sum(|t| t.cache_n),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut t = String::from(
+        "\n| Computer | Model | Turns | First token, turn 1, s | First token, later turns, median s | \
+         Prompt tokens computed, later turns | Prompt tokens from the cache, later turns | Errors |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+    );
+    t.extend(rows);
+    t
+}
+
+/// The answers part: for each run and model, the replies that hold the
+/// expected answer, and how many replies match those of the first run in
+/// `runs` on the same computer with the same model, by text and by
+/// whether they are right.
+fn answers_table(runs: &[Run]) -> String {
+    let base = |r: &Run, model: &str| -> Option<(usize, usize)> {
+        let b = runs.iter().find(|b| {
+            machine_name(&b.machine) == machine_name(&r.machine) && b.answers.iter().any(|x| x.model == model)
+        })?;
+        Some((runs.iter().position(|x| std::ptr::eq(x, b))?, b.answers.iter().position(|x| x.model == model)?))
+    };
+    let mut rows = Vec::new();
+    for (i, r) in runs.iter().enumerate() {
+        for a in &r.answers {
+            let total = a.replies.len();
+            let right = a.replies.iter().filter(|x| x.right).count();
+            let errors = a.replies.iter().filter(|x| x.error.is_some()).count();
+            let (same_text, same_verdict) = match base(r, &a.model) {
+                Some((bi, ba)) if bi != i => {
+                    let b = &runs[bi].answers[ba];
+                    let pair = |x: &Answer| b.replies.iter().find(|y| y.id == x.id);
+                    let text = a.replies.iter().filter(|x| pair(x).is_some_and(|y| y.text == x.text)).count();
+                    let verdict = a.replies.iter().filter(|x| pair(x).is_some_and(|y| y.right == x.right)).count();
+                    (format!("{text} of {total}"), format!("{verdict} of {total}"))
+                }
+                _ => ("-".into(), "-".into()),
+            };
+            rows.push(format!(
+                "| {} | {} | {right} of {total} | {same_text} | {same_verdict} | {errors} |\n",
+                row_name(r),
+                a.model
+            ));
+        }
+    }
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut t = String::from(
+        "\n| Computer | Model | Right | Same text as the first run | Same verdict as the first run | Errors |\n\
+         | --- | --- | --- | --- | --- | --- |\n",
+    );
+    t.extend(rows);
+    t
+}
+
 /// A cell under 40 words, with no `|` to break the table.
 fn short(s: &str) -> String {
     let words: Vec<&str> = s.split_whitespace().collect();
@@ -481,6 +649,7 @@ mod tests {
             tokens_per_s: Some(tps),
             seconds: ttft + tokens as f64 / tps,
             error: None,
+            timings: None,
         }
     }
 
