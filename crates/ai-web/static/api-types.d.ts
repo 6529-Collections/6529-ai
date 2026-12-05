@@ -1650,7 +1650,7 @@ ready: boolean, why: string | null, };
 /**
  * What a model does, which decides the API routes it answers.
  */
-export type Modality = "chat" | "embeddings" | "image" | "speech-to-text";
+export type Modality = "chat" | "embeddings" | "image" | "speech-to-text" | "text-to-speech";
 
 export type Mode = "local" | "gateway";
 

@@ -18,5 +18,9 @@ export const AI_ICONS = {
   ],
   edit: [["path", { d: "M4.5 19.5h4l10-10-4-4-10 10v4zM13 7l4 4", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" }]],
   close: [["path", { d: "M6.5 6.5l11 11M17.5 6.5l-11 11", fill: "none", stroke: "currentColor", "stroke-width": "1.9", "stroke-linecap": "round" }]],
+  speaker: [
+    ["path", { d: "M4.5 9.5h3l4.5-4v13l-4.5-4h-3z", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linejoin": "round" }],
+    ["path", { d: "M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round" }],
+  ],
   clip: [["path", { d: "M19.5 11.5l-7.6 7.6a4.9 4.9 0 0 1-6.9-6.9l8.3-8.3a3.2 3.2 0 0 1 4.6 4.6l-8.3 8.3a1.6 1.6 0 0 1-2.3-2.3l7.6-7.6", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" }]],
 };

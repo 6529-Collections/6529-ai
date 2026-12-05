@@ -94,7 +94,11 @@ The integration tests are:
   HTTP server that answers like llama-server, whisper-server, sd-server
   and an OpenAI-compatible upstream. It checks routing and streaming,
   keys, the Host check, the identity check and the gateway, and that a
-  client's key never reaches an engine or an upstream.
+  client's key never reaches an engine or an upstream. Its fake
+  llama-server answers `/props` and `/tts`, so a speech request is
+  spoken in two pieces with the engine's key and voice, and joined with
+  its pause. It checks the speech route's refusals with their words, and
+  an upstream's speech under its own model name.
 - `crates/ai-api/tests/metrics.rs`: `GET /metrics` against a stand-in
   for llama-server that streams a chat in three chunks 30 ms apart. The
   route answers HTTP 404 until metrics are on, and on a gateway always.
@@ -1375,6 +1379,9 @@ typed data the service drafts and on each way a bad one differs, a draft
 for another network among them. It also covers join codes, which count
 on one network, pasted signatures, and the rule that a late answer from
 a wallet or the service never reaches a newer flow.
+`read-aloud.test.js` covers the words Read aloud says, without a
+reply's code blocks, link addresses and markdown marks, and the pieces
+it asks the server for, cut where the server's speech route cuts.
 `network.test.js` covers the Network section's serving row, how the
 chat's model list marks network models, a provider's other offers, and
 the words for another provider's proof of holding. `first-run.test.js`
@@ -1574,22 +1581,26 @@ It checks, in order:
    model that reads images.
 5. Speech to text on `samples/jfk.wav` from the whisper.cpp source
    archive that bootstrap.sh keeps.
-6. `/ai/v1/offers`, that no offer beside inference failed, and
+6. With a text-to-speech model served: two sentences of 16 words spoken. The
+   WAV must hold at least 3 seconds with an RMS level above -45 dBFS.
+   With a speech-to-text model served too, its transcript of the WAV
+   must hold at least 80% of the words.
+7. `/ai/v1/offers`, that no offer beside inference failed, and
    `6529-ai-cli offers`.
-7. With the IPFS offer on: HTTP 403 for a call to Kubo's RPC API
+8. With the IPFS offer on: HTTP 403 for a call to Kubo's RPC API
    without the secret. Then a small file added through that API with the
    secret from `/opt/6529-ai/keys/kubo-api.secret`, which goes to curl on
    its standard input, pinned through the service, listed, and proved.
    The proof's block must hash to the CID and equal the file.
-8. With the VM offer on and the busybox image in place: a gVisor session
+9. With the VM offer on and the busybox image in place: a gVisor session
    that fetches `http://example.com/` through the egress proxy, and the
    request in its egress records. A direct connection from the session
    to the site's address must fail. Then a checkpoint, and a stop whose
    record holds at least one egress record.
-9. With the internet access offer on: proxy credentials, a fetch of
+10. With the internet access offer on: proxy credentials, a fetch of
    `http://example.com/` with them, the records, and the end of that
    access.
-10. With `[network]` on: the network's name, this computer's peer ID,
+11. With `[network]` on: the network's name, this computer's peer ID,
     its peers, and whether it serves; a computer still waiting for an
     authorization fails. It waits up to `WAIT_NETWORK` minutes, 5 unless
     set, for a model only another computer serves. None counts as a
