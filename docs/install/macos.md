@@ -9,20 +9,20 @@ the service up to run in the background whenever you are logged in, with
 an icon in the menu bar that stops and starts it. It needs no
 administrator password.
 
-These steps install `0.1.0-rc.9`, the ninth release candidate, a test
-release. 6529 signed its disk image and Apple notarized it on 4
-December 2026. On an EC2 Mac with an Apple M1 and macOS 15.8.3,
-Gatekeeper accepted the downloaded disk image and the app in it as
-"Notarized Developer ID". Copied to Applications and set up from
-Terminal, the app ran the service as a LaunchAgent and the menu bar
+These steps install `0.1.0-rc.9.1`, a fix of the ninth release
+candidate, a test release. 6529 signed its disk image and Apple
+notarized it on 5 December 2026. On an EC2 Mac with an Apple M1 and
+macOS 15.8.3, Gatekeeper accepted the downloaded disk image and the app
+in it as "Notarized Developer ID". Copied to Applications and set up
+from Terminal, the app ran the service as a LaunchAgent and the menu bar
 icon, and a model served there answered a chat request. A session ran
-in a Linux VM from the guest 6529 publishes, and tools in Chat and MCP
-worked. A session's sleep and wake wasn't tested: the test Mac's screen
-was locked, and Apple's framework saves a VM with a key it keeps for
-the signed-in user. On a Mac with Xcode's command line tools, Update
-now over `0.1.0-rc.8` from 6529.io installed `0.1.0-rc.9` and kept the
-models and settings, and the page signed in once more. Without the
-tools it can't (Updates, below). An earlier build of the disk image,
+in a Linux VM from the guest 6529 publishes, and made and restored a
+checkpoint. A session's sleep and wake wasn't tested: the test Mac's
+screen was locked, and Apple's framework saves a VM with a key it keeps
+for the signed-in user. On a Mac with Xcode's command line tools, Update
+now over `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1`, and kept
+the models, the settings and the page's sign-in. Without the tools, a
+release before `0.1.0-rc.9` can't update itself (Updates, below). An earlier build of the disk image,
 opened by a script that clicks as a person would, asked its question in
 a dialog and opened the page signed in. Nobody has run it on an older
 macOS yet.
@@ -44,14 +44,14 @@ refuses to set up beside it and says so.
 
 ## Download and check the disk image
 
-Download `6529-ai-0.1.0-rc.9-macos-arm64.dmg` and `SHA256SUMS` from the same
+Download `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg` and `SHA256SUMS` from the same
 release. In Terminal, in the folder you saved them to:
 
 ```bash
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-It must print `6529-ai-0.1.0-rc.9-macos-arm64.dmg: OK`. If it prints
+It must print `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg: OK`. If it prints
 `FAILED`, delete the file and don't open it.
 
 6529 signs the disk image and the app with its Developer ID, and Apple
@@ -110,14 +110,14 @@ chat with a model on this computer. In short:
   a model and **Serve here**. The first model you serve turns inference
   on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
   then its engine starts on the GPU.
-- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9` that
+- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9.1` that
   is all: the page leaves the 6529 AI network out, and everything runs
   on this computer. With `show_in_page = true` under `[network]`, the
   page shows the network, and models other computers offer join the
   list once you turn it on, as [use-the-network.md](use-the-network.md)
   says. A network model's name ends in "(network)".
 - **Offer to others.** 6529 AI offers nothing to others until you turn
-  an offer on in the page, and in `0.1.0-rc.9` nothing goes on the
+  an offer on in the page, and in `0.1.0-rc.9.1` nothing goes on the
   network. [link-account.md](link-account.md) links this
   Mac to your 6529 account, which serving on the network needs.
 - **Sessions.** Under Machine, turn on VMs, then make a session under
@@ -235,7 +235,7 @@ proxy failed at once. Its checkpoint and suspend worked, and the proxy's
 records held both requests. On 29 November 2026 a session also ran
 from `0.1.0-rc.7`'s signed disk image on the same kind of Mac, and on
 30 November from `0.1.0-rc.8`'s, and on 4 December from
-`0.1.0-rc.9`'s. Sessions
+`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s. Sessions
 haven't run on macOS 13 or 14. Every call to the Virtualization framework the
 runner makes is in macOS 12 and later.
 
@@ -342,15 +342,15 @@ served, the updater goes back to the release before.
   through Tor, and this computer's file of each newer release. Nothing that
   names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9.1` by hand once,
 as above, over it; it updates itself from then on.
 
 On a Mac without Xcode's command line tools, `0.1.0-rc.5` to
 `0.1.0-rc.8` can't update themselves. Their updater checks the disk
 image with `xcrun stapler`, which comes only with the tools, and refuses
-the release for good: "0.1.0-rc.9 couldn't be installed: its disk image
+the release for good: "0.1.0-rc.9.1 couldn't be installed: its disk image
 carries no stapled notarization". The disk image is notarized and
-stapled. Install `0.1.0-rc.9` by hand, as above, over the old app; the
+stapled. Install `0.1.0-rc.9.1` by hand, as above, over the old app; the
 models and settings stay, and the page signs in once more. From
 `0.1.0-rc.9` on, the updater checks a disk image with Gatekeeper alone,
 which every Mac has, so later

@@ -6,7 +6,7 @@ and internet access. Each offer uses your computer in its own way, and
 you limit each one. Requests are free: payment for an offer is not
 built.
 
-In `0.1.0-rc.9`, the ninth release candidate, the page leaves the
+In `0.1.0-rc.9.1`, a fix of the ninth release candidate, the page leaves the
 network out: its configs set `show_in_page = false` under `[network]`,
 and everything runs on your own computer. These steps need a config
 that sets it to `true`.

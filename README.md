@@ -6,7 +6,7 @@ their computer's power, and anyone can use them, with no company in
 between. The 6529 chain is meant to tie the network together: who serves
 what, who paid whom, and who cheated.
 
-Today 6529 AI is a release candidate, 0.1.0-rc.9. It runs models on your
+Today 6529 AI is a release candidate, 0.1.0-rc.9.1. It runs models on your
 own computer, gives AI agents sandboxes to work in, and lets computers
 serve each other directly. The parts that need the 6529 chain are designed
 and not built.
@@ -108,7 +108,7 @@ This is the network's first step, and it has limits today:
 
 - Requests are free. Payment, and every part that needs the 6529 chain,
   isn't built.
-- The page in 0.1.0-rc.9 leaves the network out.
+- The page in 0.1.0-rc.9.1 leaves the network out.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. The chain's receipts and audits
   are meant to change that.
@@ -151,8 +151,8 @@ screenshot came from a test instance set up by
 [deploy/aws/bootstrap.sh](deploy/aws/bootstrap.sh) with no account
 linked.
 
-**Status:** `0.1.0-rc.9`, the ninth release candidate, is a test
-release, published on 4 December 2026. It has had no security audit.
+**Status:** `0.1.0-rc.9.1`, a fix of the ninth release candidate, is a
+test release, published on 5 December 2026. It has had no security audit.
 The VM and hosting offers run other people's code on your machine, so
 read [SECURITY.md](SECURITY.md#known-limits) before you offer a machine
 to anyone.
@@ -162,41 +162,35 @@ to anyone.
 [6529.io/ai](https://6529.io/ai) has the packages and their notes, from
 6529's signed release list, which carries each file's size and SHA-256.
 
-| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.9` ran |
+| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.9.1` ran |
 | --- | --- | --- | --- | --- |
 | macOS 13.3 or later, Apple silicon | `.dmg`, 101 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
 | Windows 10 1809, Windows Server 2019 or later, x64 | Setup `.exe`, 100 MB, signed | The CPU, or the GPU through Vulkan, which no test has run | A Linux VM, through OpenVMM | EC2 `c8i.xlarge`, Windows Server 2025 with nested virtualization, no GPU |
 | Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 91 to 143 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, an NVIDIA L4 and a T4G |
 
-On 4 December 2026 a fresh install of `0.1.0-rc.9` on each of these
+On 5 December 2026 a fresh install of `0.1.0-rc.9.1` on each of these
 fetched `qwen3-0.6b` from the registry. Its first chat answer came 10
 to 21 seconds after the request to serve it, its download included,
-except on the T4G, where it took 94 seconds. A session ran on each
-system, the Mac's from the signed disk image, and the update from
-`0.1.0-rc.8` installed on Linux, the Mac and Windows. No package has
+except on the T4G, where it took 93 and 95 seconds. A session ran on
+each system, the Mac's from the signed disk image, and the update from
+`0.1.0-rc.9` installed on Linux, the Mac and Windows. No package has
 run on Windows 10 or 11, on a GPU on Windows, on a Mac older than macOS
 15.8, or on a Linux other than Ubuntu, and no Mac session has slept.
 [deploy/release/README.md](deploy/release/README.md#the-packages-tests)
 has every test of every package. The guides for each system are in
 [docs/install/](docs/install/getting-started.md).
 
-`0.1.0-rc.9` fixes code that earlier releases shipped, and the three
-known problems of `0.1.0-rc.8`. [CHANGELOG.md](CHANGELOG.md) lists each
-fix. Where each ran in its release test:
+`0.1.0-rc.9.1` fixes how an update reads the model registry, and moves
+six libraries to newer releases. [CHANGELOG.md](CHANGELOG.md) lists each
+change. Where each ran in its release test:
 
-| Fix | Systems | Where it ran |
+| Change | Systems | Where it ran |
 | --- | --- | --- |
-| The page signs in with no cookie, and once more after the update | Every system | Every package; the amd64 `.deb` also in headless Chromium |
-| A checkpoint holds its workspace's files alone, and only its app key restores it | Every system | The amd64 `.deb` in gVisor, and the disk image in a Linux VM |
-| One session at a time per ID, whatever its case | Every system | The `.deb` on x86_64 and on 64-bit ARM, the disk image and the installer |
-| Ending a client's internet access closes its connections | Every system | The amd64 `.deb` |
-| The folder tool writes through a temporary file it makes new | Every system | The amd64 `.deb`, the disk image and the installer |
-| Setup refuses an install folder that users other than the administrators can change | Windows | The signed installer on Windows Server 2025 |
-| The Mac updater checks a disk image with Gatekeeper alone | macOS | The signed disk image, with no developer tools and no network |
-| llama-server's context, and the fit check beside vLLM | Linux with NVIDIA GPUs | AWS `g6.xlarge`, an NVIDIA L4, with a CUDA `.deb` of this release's code |
-| The service drops the sessions a restarted sandbox helper ended | Linux | The `.deb` on x86_64 and on 64-bit ARM |
-| `apt purge` with a chat's folder left | Linux | The amd64 `.deb` |
-| The network's fixes | Every system | Two amd64 `.deb`s of this release's code in one AWS subnet, connected direct, and the network's own tests |
+| An update reads its own release's registry index | Every system | The update from `0.1.0-rc.9` on Linux, the Mac and Windows, with `0.1.0-rc.7`'s index in the config |
+| Checkpoints read with tar 0.4.46 | Every system | Both `.deb`s in gVisor, the disk image and the installer in a Linux VM, and the update from `0.1.0-rc.9` on each system |
+| A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; Firecracker under its jailer on a `c8i.2xlarge` with nested virtualization |
+| sha2 0.11.1, every SHA-256 unchanged | Every system | Known-answer tests on sha2 0.10.9 and 0.11.1; checkpoints of `0.1.0-rc.9` restored here with the same SHA-256 |
+| toml, safelog, libp2p and ed25519-zebra | Every system | Every package's install test, the network's own tests in CI, and `ai-keys`', `ai-receipts`' and `ai-pay`'s tests |
 
 ## Limits
 
