@@ -369,6 +369,12 @@ async fn run(cfg: Config) -> Result<(), String> {
             engines_refused,
             fit: Fit::new(&machine),
             pytorch: cfg.pytorch(),
+            speed: cfg.speed,
+            device: ai_engines::speed::Device::of(
+                machine.os == ai_types::Os::Macos,
+                machine.os == ai_types::Os::Windows,
+                machine.gpus.iter().filter(|g| g.vendor == ai_types::GpuVendor::Nvidia).count(),
+            ),
         },
     );
 

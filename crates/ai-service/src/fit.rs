@@ -30,6 +30,7 @@
 
 use std::sync::Mutex;
 
+use ai_engines::speed::SLOT_ROOM_PERCENT;
 use ai_models::gb;
 use ai_types::{MachineProfile, ModelBudget, Os, RunsOn, GPU_SHARE_PERCENT};
 
@@ -268,6 +269,39 @@ impl Fit {
         Ok(())
     }
 
+    /// Counts `name` with the largest of `needs` that fits beside the models
+    /// started, and takes at most [`SLOT_ROOM_PERCENT`] of the room the
+    /// smallest leaves, so another model still finds room. `needs` holds a
+    /// slot count and what the model needs with it, largest first. Returns
+    /// the slot count chosen: the smallest's without a budget, and 0 when
+    /// `needs` is empty, which counts nothing.
+    pub fn admit_largest(
+        &self,
+        name: &str,
+        needs: &[(u32, Need)],
+        failed: impl Fn(&str) -> bool,
+    ) -> Result<u32, TooBig> {
+        let Some(&(least_slots, least)) = needs.last() else { return Ok(0) };
+        let mut started = lock(&self.started);
+        let pick = match self.budget {
+            None => (least_slots, least),
+            Some(budget) => {
+                self.fits(&started, name, least, &budget, &failed)?;
+                let room = self.left(&budget, self.held_bytes()).room_bytes;
+                let others: u64 = started.iter().filter(|(n, _)| n != name && !failed(n)).map(|(_, b)| b.all()).sum();
+                let spare = room.saturating_sub(others + least.all()) / 100 * SLOT_ROOM_PERCENT;
+                needs
+                    .iter()
+                    .copied()
+                    .find(|(_, need)| need.files == least.files && need.all() <= least.all() + spare)
+                    .unwrap_or((least_slots, least))
+            }
+        };
+        started.retain(|(n, _)| n != name);
+        started.push((name.to_string(), pick.1));
+        Ok(pick.0)
+    }
+
     /// Stops counting `name`, once it stops or fails before its engine.
     pub fn release(&self, name: &str) {
         lock(&self.started).retain(|(n, _)| n != name);
@@ -361,6 +395,46 @@ pub(crate) mod tests {
         assert_eq!(fit.usage(NONE_FAILED).unwrap().files_used, 2_000);
         // Without a budget the check counts nothing, and says so.
         assert!(Fit::new(&MachineProfile::default()).usage(NONE_FAILED).is_none());
+    }
+
+    /// What a model needs with `n` slots: 1 GB of files, 1 GB of working
+    /// memory for 4 slots and 0.5 GB for each 2 more.
+    fn with_slots(n: u32) -> (u32, Need) {
+        (n, Need { files: 1_000_000_000, working: 1_000_000_000 + u64::from(n - 4) * 250_000_000 })
+    }
+
+    #[test]
+    fn slots_take_at_most_half_the_room_the_smallest_count_leaves() {
+        let needs: Vec<(u32, Need)> = [32, 16, 8, 4].map(with_slots).to_vec();
+        let budget = l4().model_budget().unwrap();
+        // Alone on an L4: 4 slots leave about 22 GB, half of it 11 GB, and 32
+        // slots take 7 GB more than 4.
+        let fit = Fit::new(&l4());
+        assert_eq!(fit.admit_largest("a", &needs, NONE_FAILED), Ok(32));
+        assert_eq!(fit.usage(NONE_FAILED).unwrap().all_used, needs[0].1.all());
+        // Beside a model that leaves 4 slots 4 GB, half of it is 2 GB: 8 slots.
+        let fit = Fit::new(&l4());
+        let big = budget.room_bytes - 2_000_000_000 - 4_000_000_000;
+        fit.admit("big", Need { files: 1_000_000_000, working: big - 1_000_000_000 }, false, NONE_FAILED).unwrap();
+        assert_eq!(fit.admit_largest("a", &needs, NONE_FAILED), Ok(8));
+        // A failed model holds nothing, so its room counts again.
+        assert_eq!(fit.admit_largest("a", &needs, |n| n == "big"), Ok(32));
+        // When even 4 slots don't fit, nothing is counted and the reason
+        // is the fit check's own.
+        let fit = Fit::new(&l4());
+        fit.admit(
+            "full",
+            Need { files: 1_000_000_000, working: budget.room_bytes - 1_500_000_000 },
+            false,
+            NONE_FAILED,
+        )
+        .unwrap();
+        assert!(fit.admit_largest("a", &needs, NONE_FAILED).unwrap_err().working);
+        assert_eq!(fit.usage(NONE_FAILED).unwrap().models.len(), 1);
+        // Without a budget, the smallest count; with no counts, nothing.
+        let unknown = Fit::new(&MachineProfile::default());
+        assert_eq!(unknown.admit_largest("a", &needs, NONE_FAILED), Ok(4));
+        assert_eq!(Fit::new(&l4()).admit_largest("a", &[], NONE_FAILED), Ok(0));
     }
 
     #[test]

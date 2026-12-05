@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use ai_api::registry::{check_gateway, check_peer, IndexRef, RegistrySettings};
+use ai_engines::speed::{Choice, Switches, CACHE_REUSE_TOKENS, CACHE_TYPES};
 use ai_engines::EngineBins;
 use ai_models::territory::check_country;
 use ai_models::{is_loopback_http, Catalog};
@@ -62,6 +63,23 @@ pub struct Serve {
     /// `gpus` is never checked: the config placed it.
     #[serde(default)]
     pub start_anyway: bool,
+    /// A llama.cpp chat model's draft model, a catalog ID or a registry
+    /// name; false for none, over the default the benchmark kept.
+    pub draft: Option<Toggle>,
+    /// A llama.cpp chat model's KV cache type, such as "q8_0"; "f16" for
+    /// llama.cpp's own, over the default the benchmark kept.
+    pub kv_cache: Option<String>,
+    /// llama-server's prompt reuse: true or false, or the shortest run of
+    /// tokens it moves within its cache.
+    pub cache_reuse: Option<Toggle<u32>>,
+}
+
+/// A switch that is on or off, or names a value of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Toggle<T = String> {
+    On(bool),
+    Value(T),
 }
 
 impl Serve {
@@ -75,8 +93,73 @@ impl Serve {
             args: Vec::new(),
             url: None,
             start_anyway: false,
+            draft: None,
+            kv_cache: None,
+            cache_reuse: None,
         }
     }
+
+    /// The config's choices for this model's llama-server: its own entry's
+    /// over `[speed]`'s. An entry that sets `parallel` gets its own slots.
+    pub fn switches(&self, speed: &SpeedConfig) -> Switches {
+        fn default_or_off<T>(on: bool) -> Choice<T> {
+            if on {
+                Choice::Default
+            } else {
+                Choice::Off
+            }
+        }
+        Switches {
+            draft: match &self.draft {
+                Some(Toggle::Value(name)) => Choice::Set(name.clone()),
+                Some(Toggle::On(false)) => Choice::Off,
+                Some(Toggle::On(true)) | None => default_or_off(speed.draft),
+            },
+            kv_cache: match self.kv_cache.as_deref() {
+                Some("f16") => Choice::Off,
+                Some(t) => Choice::Set(t.to_string()),
+                None => default_or_off(speed.kv_cache),
+            },
+            cache_reuse: match self.cache_reuse {
+                Some(Toggle::Value(n)) => Choice::Set(n),
+                Some(Toggle::On(true)) => Choice::Set(CACHE_REUSE_TOKENS),
+                Some(Toggle::On(false)) => Choice::Off,
+                None => default_or_off(speed.cache_reuse),
+            },
+            size_slots: if self.parallel.is_some() { Choice::Off } else { default_or_off(speed.slots) },
+        }
+    }
+}
+
+/// `[speed]`: llama.cpp's settings that answer sooner, each on where the
+/// benchmark kept it for a model and a kind of computer
+/// (docs/benchmarks.md). False turns one off for every model; a
+/// `[[serve]]` entry can still set it for its own model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedConfig {
+    /// Draft models.
+    #[serde(default = "yes")]
+    pub draft: bool,
+    /// The KV cache types the benchmark kept, such as an 8-bit one.
+    #[serde(default = "yes")]
+    pub kv_cache: bool,
+    /// llama-server's prompt reuse (`--cache-reuse`).
+    #[serde(default = "yes")]
+    pub cache_reuse: bool,
+    /// Slots sized from the room the fit check finds.
+    #[serde(default = "yes")]
+    pub slots: bool,
+}
+
+impl Default for SpeedConfig {
+    fn default() -> SpeedConfig {
+        SpeedConfig { draft: true, kv_cache: true, cache_reuse: true, slots: true }
+    }
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Every registry index an earlier release's default config named: each
@@ -217,6 +300,10 @@ pub struct Config {
     /// `GET /metrics` on the local port: off unless `enabled`.
     #[serde(default)]
     pub metrics: MetricsConfig,
+    /// llama.cpp's settings that answer sooner: each on where the
+    /// benchmark kept it, unless turned off here.
+    #[serde(default)]
+    pub speed: SpeedConfig,
 }
 
 /// `[metrics]`: the service's counters for Prometheus, at `GET /metrics`
@@ -361,6 +448,20 @@ impl Config {
             }
             if s.context == Some(0) || s.parallel == Some(0) {
                 return Err(format!("{}: context and parallel must be above zero", s.model));
+            }
+            if let Some(t) = &s.kv_cache {
+                if !CACHE_TYPES.contains(&t.as_str()) {
+                    return Err(format!("{}: kv_cache is one of {}, not {t:?}", s.model, CACHE_TYPES.join(", ")));
+                }
+            }
+            match &s.draft {
+                Some(Toggle::Value(d)) if d.is_empty() || *d == s.model => {
+                    return Err(format!("{}: draft names another model, or is false", s.model));
+                }
+                _ => {}
+            }
+            if s.cache_reuse == Some(Toggle::Value(0)) {
+                return Err(format!("{}: cache_reuse is true, false, or a number of tokens above zero", s.model));
             }
             if let Some(u) = &s.url {
                 if !is_loopback_http(u) {
@@ -515,6 +616,56 @@ parallel = 4
         let one = Config::parse(&LOCAL.replace("port = 8000", "port = 8000\ndownload_connections = 1")).unwrap();
         assert_eq!(one.download_connections, 1);
         assert_eq!(c.metrics, MetricsConfig::default(), "metrics are off unless the config turns them on");
+    }
+
+    #[test]
+    fn speed_settings_are_on_by_default_and_each_turns_off_for_all_or_for_one_model() {
+        let c = Config::parse(LOCAL).unwrap();
+        assert_eq!(c.speed, SpeedConfig::default());
+        assert!(c.speed.draft && c.speed.kv_cache && c.speed.cache_reuse && c.speed.slots);
+        // The entry sets parallel, so its slots are its own.
+        let s = c.serve[0].switches(&c.speed);
+        assert_eq!((s.draft, s.kv_cache, s.cache_reuse), (Choice::Default, Choice::Default, Choice::Default));
+        assert_eq!(s.size_slots, Choice::Off);
+
+        let off = Config::parse(&format!(
+            "{LOCAL}\n[speed]\ndraft = false\nkv_cache = false\ncache_reuse = false\nslots = false\n"
+        ))
+        .unwrap();
+        let s = Serve::named("x").switches(&off.speed);
+        assert_eq!(
+            (s.draft, s.kv_cache, s.cache_reuse, s.size_slots),
+            (Choice::Off, Choice::Off, Choice::Off, Choice::Off)
+        );
+        assert!(Config::parse(&format!("{LOCAL}\n[speed]\nfast = true\n")).is_err());
+
+        // An entry's own choice wins over [speed].
+        let own = Config::parse(
+            &LOCAL.replace("parallel = 4", "draft = \"qwen3-0.6b\"\nkv_cache = \"q8_0\"\ncache_reuse = 128\n"),
+        )
+        .unwrap();
+        let s = own.serve[0].switches(&off.speed);
+        assert_eq!(s.draft, Choice::Set("qwen3-0.6b".into()));
+        assert_eq!(s.kv_cache, Choice::Set("q8_0".into()));
+        assert_eq!(s.cache_reuse, Choice::Set(128));
+        assert_eq!(s.size_slots, Choice::Off, "[speed] slots = false still holds");
+        let none =
+            Config::parse(&LOCAL.replace("parallel = 4", "draft = false\nkv_cache = \"f16\"\ncache_reuse = true\n"))
+                .unwrap();
+        let s = none.serve[0].switches(&SpeedConfig::default());
+        assert_eq!((s.draft, s.kv_cache), (Choice::Off, Choice::Off), "f16 is llama.cpp's own cache");
+        assert_eq!(s.cache_reuse, Choice::Set(CACHE_REUSE_TOKENS));
+        assert_eq!(s.size_slots, Choice::Default);
+    }
+
+    #[test]
+    fn speed_mistakes_in_an_entry_are_refused() {
+        let bad = |line: &str| Config::parse(&LOCAL.replace("parallel = 4", line)).unwrap_err();
+        assert!(bad("kv_cache = \"q9\"").contains("kv_cache is one of"), "{}", bad("kv_cache = \"q9\""));
+        assert!(bad("draft = \"qwen\"").contains("draft names another model"));
+        assert!(bad("draft = \"\"").contains("draft names another model"));
+        assert!(bad("cache_reuse = 0").contains("cache_reuse is true, false"));
+        assert!(Config::parse(&LOCAL.replace("parallel = 4", "draft = 3")).is_err());
     }
 
     #[test]

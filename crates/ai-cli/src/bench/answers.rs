@@ -127,7 +127,10 @@ pub fn questions() -> Vec<(u32, String, String)> {
                 p.kilograms.to_string(),
             )
         } else {
-            (format!("On which shelf does the parcel from {} sit? Reply with the letter only.", p.place), p.shelf.to_string())
+            (
+                format!("On which shelf does the parcel from {} sit? Reply with the letter only.", p.place),
+                p.shelf.to_string(),
+            )
         };
         let prompt = format!("Here is a register of parcels.\n\n{text}\n\n{q}");
         out.push((SHORT.len() as u32 + k + 1, prompt, a.to_lowercase()));
@@ -184,10 +187,7 @@ pub async fn run(api: &Service, model: &str) -> AnswersResult {
         out.replies.push(a);
     }
     let right = out.replies.iter().filter(|a| a.right).count();
-    eprintln!(
-        "bench: {model}, answers: {right} of {} right, {reused} prompt tokens from the cache",
-        out.replies.len()
-    );
+    eprintln!("bench: {model}, answers: {right} of {} right, {reused} prompt tokens from the cache", out.replies.len());
     out
 }
 

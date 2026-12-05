@@ -20,13 +20,15 @@ use std::time::{Duration, Instant};
 
 use ai_api::registry::{Lookup, Registry};
 use ai_api::Offers;
+use ai_engines::launch::{draft_files, Draft};
+use ai_engines::speed::{self, Device, SLOT_STEPS};
 use ai_engines::{default_threads, launch_for, EngineBins, EngineState, Engines, Launch, Secret, ServeOptions, Slot};
 use ai_models::{gb, gguf, Catalog, CatalogEntry, Fetcher, Progress, Shape};
-use ai_types::Engine;
+use ai_types::{Engine, Modality};
 use tokio::sync::{oneshot, watch, Semaphore};
 use tokio::task::JoinHandle;
 
-use crate::config::Serve;
+use crate::config::{Serve, SpeedConfig};
 use crate::fit::{Fit, Need, TooBig};
 use crate::guard;
 use crate::served::Served;
@@ -65,6 +67,12 @@ pub struct Inference {
     nvidia_gpus: Vec<u64>,
     engines_refused: Option<String>,
     fit: Arc<Fit>,
+    /// Where draft models come from.
+    drafts: Arc<Drafts>,
+    /// The config's switches for llama.cpp's speed, and the device whose
+    /// defaults apply.
+    speed: SpeedConfig,
+    device: Device,
     /// Whether the engines run as on a Mac, where the service gives a chat
     /// model its context: this program's own system, but in a test.
     mac: bool,
@@ -131,6 +139,11 @@ pub struct Setup {
     /// The fit check, with this computer's budget for models.
     pub fit: Fit,
     pub pytorch: PyTorchSettings,
+    /// The config's `[speed]`.
+    pub speed: SpeedConfig,
+    /// Where llama.cpp computes on this computer, as the benchmark's
+    /// defaults tell computers apart.
+    pub device: Device,
 }
 
 impl Inference {
@@ -145,6 +158,13 @@ impl Inference {
             }
         }
         serves.sort_by_key(|(_, e)| e.total_bytes());
+        let drafts = Drafts {
+            catalog: s.catalog.models.iter().map(|m| (m.model.id.clone(), m.clone())).collect(),
+            registry: s.registry.clone(),
+            fetcher: s.fetcher.clone(),
+            offers: s.offers.clone(),
+            downloads: s.downloads.clone(),
+        };
         Inference {
             engines: s.engines,
             serves,
@@ -164,6 +184,9 @@ impl Inference {
             nvidia_gpus: s.nvidia_gpus,
             engines_refused: s.engines_refused,
             fit: Arc::new(s.fit),
+            drafts: Arc::new(drafts),
+            speed: s.speed,
+            device: s.device,
             mac: cfg!(target_os = "macos"),
             pytorch: s.pytorch,
         }
@@ -258,8 +281,8 @@ impl Inference {
         // A model served elsewhere, or by an engine that can't start here,
         // takes no memory here.
         let here = serve.url.is_none() && m.engine != Engine::Upstream && self.launcher().missing(m.engine).is_none();
+        let force = serve.gpus.is_some() || serve.start_anyway || self.anyway(&m.id);
         if here {
-            let force = serve.gpus.is_some() || serve.start_anyway || self.anyway(&m.id);
             let shape = ai_models::model_shape(m, &self.fetcher.model_dir(&m.id));
             let need = self.launcher().need(entry, serve, shape.as_ref());
             if let Err(too_big) = self.fit.admit(&m.id, need, force, |n| failed(&self.engines, n)) {
@@ -289,6 +312,7 @@ impl Inference {
             fetcher: self.fetcher.clone(),
             downloads: self.downloads.clone(),
             launcher: self.launcher(),
+            force,
         };
         running.tasks.insert(m.id.clone(), tokio::spawn(job.run()));
         Ok(())
@@ -311,6 +335,11 @@ impl Inference {
             mac: self.mac,
             offers: self.offers.clone(),
             pytorch: self.pytorch.clone(),
+            drafts: self.drafts.clone(),
+            speed: self.speed,
+            device: self.device,
+            fit: self.fit.clone(),
+            engines: self.engines.clone(),
         }
     }
 
@@ -521,6 +550,95 @@ struct Launcher {
     /// For a pytorch model, whose session the VM offer runs.
     offers: Arc<Offers>,
     pytorch: PyTorchSettings,
+    drafts: Arc<Drafts>,
+    speed: SpeedConfig,
+    device: Device,
+    /// The fit check, which counts a model again with its draft and its
+    /// slots before its engine starts.
+    fit: Arc<Fit>,
+    engines: Engines,
+}
+
+/// Where a draft model's files come from: the catalog, else the registry.
+struct Drafts {
+    catalog: HashMap<String, CatalogEntry>,
+    registry: Option<Arc<Registry>>,
+    fetcher: Arc<Fetcher>,
+    offers: Arc<Offers>,
+    downloads: Arc<Semaphore>,
+}
+
+impl Drafts {
+    /// The draft model `name`'s files, fetched when missing and checked as
+    /// a served model's are. `sha256` is the SHA-256 its `model` file must
+    /// have, for a draft the benchmark kept: a registry index of the
+    /// config's own can give the name to another model.
+    async fn get(
+        &self,
+        name: &str,
+        sha256: Option<&str>,
+        report: &(dyn Fn(&Progress) + Send + Sync),
+    ) -> Result<Draft, String> {
+        let (entry, dir) = match (self.catalog.get(name), &self.registry) {
+            (Some(e), _) => {
+                let _permit = self.downloads.acquire().await.map_err(|e| e.to_string())?;
+                let dir = self.fetcher.ensure(&e.model, report).await.map_err(|e| e.to_string())?;
+                (e.clone(), dir)
+            }
+            (None, Some(registry)) => registry.fetch(name, self.offers.ipfs(), report).await?,
+            (None, None) => return Err(format!("{name} is not in the catalog, and the config names no registry")),
+        };
+        if entry.model.engine != Engine::LlamaCpp {
+            return Err(format!("{name} isn't a llama.cpp model"));
+        }
+        let file = entry.file("model").ok_or_else(|| format!("{name} has no \"model\" file"))?;
+        if let Some(want) = sha256 {
+            if !file.sha256.eq_ignore_ascii_case(want) {
+                return Err(format!("{name}'s model file is not the one the benchmark ran: SHA-256 {}", file.sha256));
+            }
+        }
+        check_gguf(&entry, &dir).await?;
+        let shape = read_shape(&entry, dir.clone()).await.and_then(|s| s.gguf().copied());
+        Ok(Draft { name: name.to_string(), model: dir.join(&file.name), bytes: entry.total_bytes(), shape })
+    }
+}
+
+/// What the service passes llama-server for speed, settled once the
+/// model's files are here ([`Launcher::tune`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tuning {
+    draft: Option<Draft>,
+    kv_cache: Option<String>,
+    cache_reuse: Option<u32>,
+    slots: Option<u32>,
+}
+
+impl Tuning {
+    fn apply(&self, opts: &mut ServeOptions) {
+        opts.draft = self.draft.clone();
+        opts.kv_cache = self.kv_cache.clone();
+        opts.cache_reuse = self.cache_reuse;
+        opts.slots = self.slots;
+    }
+
+    /// The settings in the words of the log, such as "the draft model
+    /// qwen3-0.6b, a q8_0 KV cache, 8 slots".
+    fn words(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(d) = &self.draft {
+            parts.push(format!("the draft model {}", d.name));
+        }
+        if let Some(t) = &self.kv_cache {
+            parts.push(format!("a {t} KV cache"));
+        }
+        if let Some(n) = self.cache_reuse {
+            parts.push(format!("prompt reuse from {n} tokens"));
+        }
+        if let Some(n) = self.slots {
+            parts.push(format!("{n} slots"));
+        }
+        parts.join(", ")
+    }
 }
 
 /// Each NVIDIA GPU's memory in `machine`, in the probe's order, which is
@@ -559,22 +677,88 @@ impl Launcher {
             gpu_bytes: (self.gpu_bytes > 0).then_some(self.gpu_bytes),
             nvidia_gpus: self.nvidia_gpus.clone(),
             session_bytes: Some(self.pytorch.session_bytes),
+            ..ServeOptions::default()
         }
     }
 
     /// What `entry` takes when `serve` serves it: its files, and what its
     /// engine holds beside them with those flags (`ai_engines::launch::working`).
     /// `shape` is from a llama.cpp model's headers or a vLLM model's
-    /// config.json, once they are here.
+    /// config.json, once they are here. Before its engine starts, the
+    /// service counts it again with its speed settings ([`Launcher::tune`]).
     fn need(&self, entry: &CatalogEntry, serve: &Serve, shape: Option<&Shape>) -> Need {
-        let opts = self.options(serve, &entry.model.id);
+        self.need_tuned(entry, serve, shape, &Tuning::default())
+    }
+
+    /// What `entry` takes with the speed settings `t`: a draft model's files
+    /// with its own, and the draft's cache, the cache's type and the slots
+    /// in its working memory.
+    fn need_tuned(&self, entry: &CatalogEntry, serve: &Serve, shape: Option<&Shape>, t: &Tuning) -> Need {
+        let mut opts = self.options(serve, &entry.model.id);
+        t.apply(&mut opts);
         let working = ai_engines::launch::working_on(entry, &opts, shape, self.mac);
-        Need { files: entry.total_bytes(), working: working.bytes }
+        Need { files: entry.total_bytes() + draft_files(&opts), working: working.bytes }
+    }
+
+    /// Settles what the service passes llama-server for speed for a chat
+    /// model whose files are in `dir` (`ai_engines::speed`), and counts the
+    /// model again with it. A draft model that is missing, can't be
+    /// fetched or doesn't fit is left out, and the model starts without it.
+    /// Slots are sized from the room unless the model starts anyway
+    /// (`force`), which the check doesn't hold to the room.
+    async fn tune(&self, slot: &Slot, entry: &CatalogEntry, serve: &Serve, dir: &Path, force: bool) -> Tuning {
+        let m = &entry.model;
+        if m.engine != Engine::LlamaCpp || m.modality != Modality::Chat {
+            return Tuning::default();
+        }
+        let id = &m.id;
+        let sha = entry.file("model").map(|f| f.sha256.as_str());
+        let want = speed::resolve(sha, self.device, &serve.switches(&self.speed));
+        let mut t = Tuning { kv_cache: want.kv_cache, cache_reuse: want.cache_reuse, ..Tuning::default() };
+        let shape = read_shape(entry, dir.to_path_buf()).await;
+        let failed = |n: &str| failed(&self.engines, n);
+        if let Some(name) = &want.draft {
+            slot.preparing(format!("checking its draft model, {name}"));
+            match self.drafts.get(name, want.draft_sha256.as_deref(), &reporter(slot, id)).await {
+                Ok(d) => t.draft = Some(d),
+                Err(e) => log::warn!("{id}: starting without the draft model {name}: {e}"),
+            }
+        }
+        if let Some(d) = &t.draft {
+            let need = self.need_tuned(entry, serve, shape.as_ref(), &t);
+            if let Err(too_big) = self.fit.admit(id, need, force, failed) {
+                log::warn!("{id}: starting without the draft model {}: {}", d.name, too_big.words());
+                t.draft = None;
+            }
+        }
+        let sized = want.size_slots && !force && serve.gpus.is_none();
+        let needs: Vec<(u32, Need)> = if sized {
+            SLOT_STEPS
+                .iter()
+                .map(|&n| (n, self.need_tuned(entry, serve, shape.as_ref(), &Tuning { slots: Some(n), ..t.clone() })))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        match self.fit.admit_largest(id, &needs, failed) {
+            Ok(n) if n > 4 => t.slots = Some(n),
+            // Four slots, or none sized: counted as it starts.
+            _ => {
+                let need = self.need_tuned(entry, serve, shape.as_ref(), &t);
+                let _ = self.fit.admit(id, need, true, failed);
+            }
+        }
+        let words = t.words();
+        if !words.is_empty() {
+            log::info!("{id}: llama-server with {words}");
+        }
+        t
     }
 
     /// Starts the engine for `entry` from the files in `dir`, once a
     /// llama.cpp model's GGUF headers agree with the pinned llama.cpp.
-    async fn run(self, slot: Slot, entry: CatalogEntry, serve: Serve, dir: PathBuf) {
+    /// `force` says the model starts whether it fits or not.
+    async fn run(self, slot: Slot, entry: CatalogEntry, serve: Serve, dir: PathBuf, force: bool) {
         let id = entry.model.id.clone();
         if entry.model.engine == Engine::PyTorch {
             return self.run_pytorch(slot, entry, dir).await;
@@ -587,7 +771,9 @@ impl Launcher {
             }
             log::info!("{id}: tensor layout matches llama.cpp {}", gguf::LLAMA_CPP_TAG);
         }
-        let opts = self.options(&serve, &id);
+        let tuning = self.tune(&slot, &entry, &serve, &dir, force).await;
+        let mut opts = self.options(&serve, &id);
+        tuning.apply(&mut opts);
         let mut dir = dir;
         if entry.model.engine == Engine::Vllm {
             let work = opts.work_dir.clone().unwrap_or_else(|| self.run_dir.join(&id));
@@ -702,11 +888,13 @@ struct Job {
     fetcher: Arc<Fetcher>,
     downloads: Arc<Semaphore>,
     launcher: Launcher,
+    /// Start it whether it fits or not.
+    force: bool,
 }
 
 impl Job {
     async fn run(self) {
-        let Job { slot, entry, serve, fetcher, downloads, launcher } = self;
+        let Job { slot, entry, serve, fetcher, downloads, launcher, force } = self;
         let id = entry.model.id.clone();
         if let Some(url) = serve.url {
             log::info!("{id}: using the engine at {url}");
@@ -747,7 +935,7 @@ impl Job {
             }
         };
         log::info!("{id}: files checked");
-        launcher.run(slot, entry, serve, dir).await;
+        launcher.run(slot, entry, serve, dir, force).await;
     }
 }
 
@@ -840,7 +1028,7 @@ impl RegistryJob {
                         return hold(&offers, &held, &name, &too_big, &how);
                     }
                 }
-                launcher.run(slot, entry, serve, dir).await;
+                launcher.run(slot, entry, serve, dir, force).await;
             }
             Err(e) => slot.fail(e),
         }
@@ -888,6 +1076,7 @@ async fn restart_on_pressure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Toggle;
     use ai_engines::{EngineState, SupervisorOptions};
 
     /// A GGUF file of one tensor of ggml type 43, which llama.cpp b12110
@@ -929,19 +1118,8 @@ mod tests {
         let slot = engines.add("m", entry.model.modality, entry.model.engine, Vec::new()).unwrap();
         // The program doesn't exist: the check must refuse before it runs.
         let bins = EngineBins { llama_server: Some(dir.join("llama-server")), ..EngineBins::default() };
-        let launcher = Launcher {
-            bins,
-            run_dir: dir.clone(),
-            halving: None,
-            memory_bytes: 0,
-            gpu_bytes: 0,
-            nvidia_gpus: vec![],
-            engines_refused: None,
-            mac: false,
-            offers: ai_api::Offers::new(),
-            pytorch: PyTorchSettings::default(),
-        };
-        launcher.run(slot, entry, Serve::named("m"), dir.clone()).await;
+        let launcher = test_launcher(bins, dir.clone(), engines.clone());
+        launcher.run(slot, entry, Serve::named("m"), dir.clone(), false).await;
 
         let status = engines.find("m").unwrap().status();
         assert_eq!(status.state, EngineState::Failed);
@@ -949,6 +1127,127 @@ mod tests {
         assert!(detail.starts_with("m.gguf: tensor per_layer_token_embd.weight has ggml type 43"), "{detail}");
         assert!(detail.contains("32 bytes follow it"), "{detail}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A GGUF file with one tensor of 4 by 8 floats, which the check of
+    /// the pinned llama.cpp's layout passes.
+    fn small_gguf() -> Vec<u8> {
+        let name = "token_embd.weight";
+        let mut f = b"GGUF".to_vec();
+        f.extend(3u32.to_le_bytes());
+        f.extend(1u64.to_le_bytes());
+        f.extend(0u64.to_le_bytes());
+        f.extend((name.len() as u64).to_le_bytes());
+        f.extend(name.as_bytes());
+        f.extend(2u32.to_le_bytes());
+        f.extend(4u64.to_le_bytes());
+        f.extend(8u64.to_le_bytes());
+        f.extend(0u32.to_le_bytes());
+        f.extend(0u64.to_le_bytes());
+        f.resize(f.len().next_multiple_of(32), 0);
+        f.resize(f.len() + 4 * 8 * 4, 0);
+        f
+    }
+
+    #[tokio::test]
+    async fn a_draft_from_the_catalog_is_fetched_counted_and_left_out_when_it_doesnt_fit() {
+        use sha2::{Digest, Sha256};
+        let dir = std::env::temp_dir().join(format!("ai-service-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gguf = small_gguf();
+        let sha: String = Sha256::digest(&gguf).iter().map(|b| format!("{b:02x}")).collect();
+        let entry = |id: &str| {
+            format!(
+                "[[model]]\nid = \"{id}\"\nengine = \"llama-cpp\"\nmodality = \"chat\"\nlicense = \"MIT\"\n\
+                 [[model.file]]\nname = \"{id}.gguf\"\nrole = \"model\"\nurl = \"https://example.com/{id}.gguf\"\n\
+                 sha256 = \"{sha}\"\nbytes = {}\n",
+                gguf.len()
+            )
+        };
+        let catalog = Catalog::parse(&(entry("m") + &entry("d"))).unwrap();
+        let fetcher = Arc::new(Fetcher::new(dir.join("models"), 0).unwrap());
+        for id in ["m", "d"] {
+            let d = fetcher.model_dir(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(format!("{id}.gguf")), &gguf).unwrap();
+        }
+        let engines = Engines::new(SupervisorOptions::default()).unwrap();
+        let mut launcher = test_launcher(EngineBins::default(), dir.join("run"), engines.clone());
+        launcher.drafts = Arc::new(Drafts {
+            catalog: catalog.models.iter().map(|m| (m.model.id.clone(), m.clone())).collect(),
+            registry: None,
+            fetcher: fetcher.clone(),
+            offers: launcher.offers.clone(),
+            downloads: Arc::new(Semaphore::new(1)),
+        });
+        let m = catalog.get("m").unwrap().clone();
+        let slot = engines.add("m", m.model.modality, m.model.engine, Vec::new()).unwrap();
+        let serve = Serve { draft: Some(Toggle::Value("d".into())), ..Serve::named("m") };
+        let mdir = fetcher.model_dir("m");
+
+        // Without a budget the draft is kept, and goes on the command line
+        // with the kind of decoding that uses it.
+        let t = launcher.tune(&slot, &m, &serve, &mdir, false).await;
+        let d = t.draft.clone().expect("the draft");
+        assert_eq!(d.model, fetcher.model_dir("d").join("d.gguf"));
+        assert_eq!(d.bytes, gguf.len() as u64);
+        let mut opts = launcher.options(&serve, "m");
+        t.apply(&mut opts);
+        let bins = EngineBins { llama_server: Some("llama-server".into()), ..EngineBins::default() };
+        let l = launch_for(&m, &mdir, &opts, &bins, 1).unwrap();
+        assert!(l.args.windows(2).any(|w| w[0] == "--spec-type" && w[1] == "draft-simple"), "{:?}", l.args);
+        assert_eq!(t.words(), "the draft model d");
+
+        // On an 8 GB Mac, beside a model that leaves room for the model and
+        // not for its draft, the draft is left out and the model counts
+        // alone.
+        let fit = Arc::new(Fit::new(&crate::fit::tests::mac(8)));
+        let room = crate::fit::tests::mac(8).model_budget().unwrap().room_bytes;
+        let alone = launcher.need(&m, &serve, None);
+        let other = Need { files: 0, working: room - alone.files - alone.working - 1 };
+        fit.admit("other", other, false, |_| false).unwrap();
+        fit.admit("m", alone, false, |_| false).unwrap();
+        let tight = Launcher { fit: fit.clone(), ..launcher.clone() };
+        let t = tight.tune(&slot, &m, &serve, &mdir, false).await;
+        assert_eq!(t.draft, None);
+        assert_eq!(fit.usage(|_| false).unwrap().all_used, room - 1);
+
+        // draft = false, and a draft nobody has: the model starts without one.
+        let off = Serve { draft: Some(Toggle::On(false)), ..Serve::named("m") };
+        assert_eq!(launcher.tune(&slot, &m, &off, &mdir, false).await, Tuning::default());
+        let gone = Serve { draft: Some(Toggle::Value("nobody".into())), ..Serve::named("m") };
+        assert_eq!(launcher.tune(&slot, &m, &gone, &mdir, false).await, Tuning::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A launcher with no GPU, no draft source but an empty catalog, and
+    /// a fit check without a budget.
+    fn test_launcher(bins: EngineBins, run_dir: PathBuf, engines: Engines) -> Launcher {
+        let offers = ai_api::Offers::new();
+        let drafts = Drafts {
+            catalog: HashMap::new(),
+            registry: None,
+            fetcher: Arc::new(Fetcher::new(run_dir.join("models"), 0).unwrap()),
+            offers: offers.clone(),
+            downloads: Arc::new(Semaphore::new(1)),
+        };
+        Launcher {
+            bins,
+            run_dir,
+            halving: None,
+            memory_bytes: 0,
+            gpu_bytes: 0,
+            nvidia_gpus: vec![],
+            engines_refused: None,
+            mac: false,
+            offers,
+            pytorch: PyTorchSettings::default(),
+            drafts: Arc::new(drafts),
+            speed: SpeedConfig::default(),
+            device: Device::Other,
+            fit: Arc::new(Fit::new(&ai_types::MachineProfile::default())),
+            engines,
+        }
     }
 
     /// What `ai_probe::engines_cant_run` says on a Raspberry Pi 4.
@@ -963,17 +1262,11 @@ mod tests {
             sd_server: Some(PathBuf::from("sd-server")),
             vllm: Some(PathBuf::from("vllm")),
         };
+        let engines = Engines::new(SupervisorOptions::default()).unwrap();
         let launcher = Launcher {
-            bins,
-            run_dir: PathBuf::from("run"),
-            halving: None,
-            memory_bytes: 0,
-            gpu_bytes: 0,
             nvidia_gpus: vec![48 << 30],
             engines_refused: Some(PI_4.into()),
-            mac: false,
-            offers: ai_api::Offers::new(),
-            pytorch: PyTorchSettings::default(),
+            ..test_launcher(bins, std::env::temp_dir().join("ai-service-pi4-run"), engines)
         };
         for engine in [Engine::LlamaCpp, Engine::WhisperCpp, Engine::StableDiffusionCpp, Engine::Vllm] {
             assert_eq!(launcher.missing(engine).as_deref(), Some(PI_4), "{engine:?}");
@@ -1035,6 +1328,8 @@ mod tests {
                 engines_refused: Some(PI_4.into()),
                 fit: Fit::new(&ai_types::MachineProfile::default()),
                 pytorch: PyTorchSettings::default(),
+                speed: SpeedConfig::default(),
+                device: Device::Other,
             },
         );
         let running = inference.start().unwrap();
@@ -1093,6 +1388,8 @@ mod tests {
                 engines_refused: None,
                 fit: Fit::new(&crate::fit::tests::mac(8)),
                 pytorch: PyTorchSettings::default(),
+                speed: SpeedConfig::default(),
+                device: Device::Other,
             },
         );
         let running = inference.start().unwrap();
