@@ -32,7 +32,8 @@ macOS yet.
 - A Mac with Apple silicon, M1 or later. Macs with Intel processors
   can't run it.
 - macOS 13.3 or later.
-- 0.2 GB of disk for 6529 AI, and room for the models you serve: from
+- 0.2 GB of disk for 6529 AI, 0.7 GB with MLX (below), and room for
+  the models you serve: from
   0.6 GB for a small one to over 100 GB for the largest. A model must
   fit in the Mac's memory beside everything else that runs.
 - Speech to text needs `ffmpeg`, which the app doesn't carry: `brew
@@ -280,6 +281,7 @@ IPFS peer that asks, until its next garbage collection.
 | --- | --- |
 | The service, its engines, Kubo and the command line | `/Applications/6529 AI.app/Contents/Resources/6529-ai` |
 | The VM runner | `bin/6529-ai-vm` in that folder |
+| The MLX engine: its Python, MLX, mlx-lm and `serve.py` | `engines/mlx` in that folder |
 | The Linux guest, once downloaded | `guest/` in the data folder |
 | Sessions' images and workspaces | `host/images` and `host/sessions` in the data folder |
 | The config | `~/Library/Application Support/6529-ai/6529-ai.toml` |
@@ -360,6 +362,50 @@ against.
 The updater runs as you, so it can replace the app only where your account
 may: an administrator's account with the app in Applications can. On a
 standard account the page says updates install by hand.
+
+## MLX
+
+The app built from this repository carries MLX, Apple's machine learning
+library, and serves a model whose engine is `mlx` with it, on macOS 14
+or later; `0.1.0-rc.9.1` doesn't carry it. In the registry that is
+`qwen3-4b-mlx-4bit`, Qwen3-4B in Qwen's 4-bit MLX build, 2.2 GB: choose
+it under Models and **Serve here**. On macOS 13 the page says the model
+can't be served here, and why. Nobody has run it on macOS 13 yet.
+`qwen3-4b-gguf`, the same model in llama.cpp's Q4_K_M build, stays in
+the Start section's short list, and MLX's build doesn't show there.
+
+On the test M1 with 16 GB, one chat wrote 22.2 tokens a second on MLX
+and 22.5 on llama.cpp. MLX wrote 24% more in all with 4 requests at
+once, each with `max_tokens`, and its engine was ready in 12.0 s,
+against 21.1 s. A request without `max_tokens`, as Chat sends one, takes
+MLX's whole context and runs alone. llama.cpp read
+a prompt of 11,908 tokens in 80.9 s, and MLX in 98.4 s. MLX grows each
+request's cache as it needs it, so with long chats it uses more memory.
+Its footprint reached 7.35 GB with a prompt of 15,708 tokens. llama.cpp's
+stayed at 2.43 GB, with its 2.5 GB file mapped beside it.
+[benchmarks.md](../benchmarks.md) has the runs.
+
+MLX's server, from mlx-lm, is a Python program. The app carries a Python
+runtime for it, in `engines/mlx`, with MLX and mlx-lm and the 37 other
+packages they need, each pinned by SHA-256. A server without Python, on
+MLX's C++ or Swift library, isn't built; what it would save is Python's
+share, measured here. Such a server carries MLX's library and its Metal
+kernels too, 54 MB of the 162 MB that the engine adds to the disk image.
+On the M1 Python took 4.5 s of an engine's cold start, about 10 s, and
+140 MB of the memory beside qwen3-4b-mlx-4bit's 2.2 GB. A server of its
+own would need code for each of the 122 model architectures mlx-lm runs,
+their chat templates and their tool calls. With MLX the disk image grew
+from 101 MB to 263 MB before signing.
+
+The service starts the engine as it starts llama.cpp: a program of its
+own, on 127.0.0.1 at a port it draws, with a key it makes at each start.
+`serve.py`, in front of mlx-lm's server, refuses a request without the
+key, one that names another model, an adapter or a draft model, and an
+image given by URL. So another program on this Mac can't use the engine,
+or make it read a file or fetch a URL, without the key. A program
+running as you can read the key from the engine's environment, as it can
+llama.cpp's. Python starts with `-I -B`: it reads no `PYTHON*` variable
+and no package of yours, and writes nothing into the app.
 
 ## If a model answers slowly
 

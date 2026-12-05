@@ -81,7 +81,7 @@
    "images",
    "speech to text"
   ],
-  "text": "The app runs a registry entry when its engine is llama.cpp, whisper.cpp or stable-diffusion.cpp and one of its API routes serves what the entry makes: chat, embeddings, images or speech to text. The other entries are pinned on IPFS for engines and routes the app doesn't have yet: PyTorch and MLX files, and models that make speech, video, music, labels, relevance scores, 3D objects or robot actions.",
+  "text": "The app runs a registry entry when its engine is llama.cpp, whisper.cpp or stable-diffusion.cpp and one of its API routes serves what the entry makes: chat, embeddings, images or speech to text. The Mac app also runs entries whose engine is MLX, on Apple silicon with macOS 14 or later. The other entries are pinned on IPFS for engines and routes the app doesn't have yet: PyTorch files, and models that make speech, video, music, labels, relevance scores, 3D objects or robot actions.",
   "source": "crates/ai-models/src/registry.rs (IndexEntry::serving) and docs/models.md"
  },
  "memoryEstimate": {
@@ -2201,7 +2201,7 @@
    "benchmarks": [],
    "parts": null,
    "notes": "The pinned repository is Qwen's own 4-bit MLX build. Its card names no base_model, so the original is Qwen/Qwen3-4B by name and by the same model overview; that card is cached from the qwen3-4b-gguf chain. No card prints benchmark scores.",
-   "runsTodayNote": "MLX is not built: the app refuses to start a model whose engine is MLX. The same model runs today as qwen3-4b-gguf."
+   "runsTodayNote": "The Mac app runs it with its MLX engine, on Apple silicon with macOS 14 or later. The Windows and Linux apps run the same model as qwen3-4b-gguf."
   },
   "qwen3.5-0.8b": {
    "name": "Qwen3.5-0.8B",

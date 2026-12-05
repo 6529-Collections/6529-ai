@@ -17,6 +17,7 @@
 export const MODEL_KINDS = [
   { kind: "image", label: "Images", hints: ["image", "images", "image-generation", "text-to-image"], names: ["z-image"] },
   { kind: "speech", label: "Speech to text", hints: ["speech-to-text", "speech", "audio", "transcription", "asr"], names: ["whisper"] },
+  { kind: "voice", label: "Text to speech", hints: ["text-to-speech", "tts"], names: ["chatterbox"] },
   { kind: "embeddings", label: "Embeddings", hints: ["embeddings", "embedding"], names: [] },
   // Anything that matches nothing above is a chat model.
   { kind: "chat", label: "Chat", hints: ["chat", "text", "completion", "llm", "vlm"], names: [] },

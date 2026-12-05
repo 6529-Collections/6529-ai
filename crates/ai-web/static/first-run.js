@@ -88,18 +88,28 @@ export function servesChat(m) {
 }
 
 /**
+ * One model in two registry entries, the first kept in the short list
+ * where both can be served, the second left out: the one that answered
+ * one chat faster on an Apple M1 (docs/benchmarks.md). Only a Mac serves
+ * an MLX entry, so elsewhere the other entry shows alone.
+ */
+export const TWINS = [["qwen3-4b-gguf", "qwen3-4b-mlx-4bit"]];
+
+/**
  * The Start section's short list: the chat models served here or on disk
  * first, then the general chat models that fit, biggest first. It leaves
- * out models made for one task and models whose refusals were removed;
- * Models lists every one.
+ * out models made for one task, models whose refusals were removed, and
+ * the slower of TWINS when both serve here; Models lists every one.
  * @param {RegistryModelReply[]} models
  * @param {number} budget Bytes, from fitBudget.
  * @param {number} [most]
  */
 export function startModels(models, budget, most = 5) {
   const here = models.filter((m) => servesChat(m) && (m.served || m.onDisk || (m.fetch && m.fetch.state === "fetching")));
+  const serves = (/** @type {string} */ name) => models.some((m) => m.name === name && servesChat(m));
+  const slower = new Set(TWINS.filter(([kept, other]) => serves(kept) && serves(other)).map(([, other]) => other));
   const fits = models
-    .filter((m) => servesChat(m) && !here.includes(m) && m.totalBytes <= budget && !REFUSALS_REMOVED.test(m.name) && !ONE_TASK.test(m.name))
+    .filter((m) => servesChat(m) && !here.includes(m) && !slower.has(m.name) && m.totalBytes <= budget && !REFUSALS_REMOVED.test(m.name) && !ONE_TASK.test(m.name))
     .sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name));
   return [...here, ...fits].slice(0, Math.max(most, here.length));
 }

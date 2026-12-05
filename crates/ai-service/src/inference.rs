@@ -279,7 +279,10 @@ impl Inference {
         // Engines on GPUs barely use the CPU, and restarting one reloads
         // a large model from disk, the opposite of backing off. vLLM runs
         // on GPUs alone.
-        if serve.gpus.is_none() && serve.url.is_none() && !matches!(m.engine, Engine::Upstream | Engine::Vllm) {
+        if serve.gpus.is_none()
+            && serve.url.is_none()
+            && !matches!(m.engine, Engine::Upstream | Engine::Vllm | Engine::Mlx)
+        {
             lock(&running.cpu).push(m.id.clone());
         }
         let job = Job {
@@ -541,9 +544,9 @@ async fn read_shape(entry: &CatalogEntry, dir: PathBuf) -> Option<Shape> {
 }
 
 /// Whether a model's files tell its engine's working memory: a llama.cpp
-/// model's GGUF headers, a vLLM model's config.json.
+/// model's GGUF headers, a vLLM or MLX model's config.json.
 fn has_shape(engine: Engine) -> bool {
-    matches!(engine, Engine::LlamaCpp | Engine::Vllm)
+    matches!(engine, Engine::LlamaCpp | Engine::Vllm | Engine::Mlx)
 }
 
 impl Launcher {
@@ -589,10 +592,10 @@ impl Launcher {
         }
         let opts = self.options(&serve, &id);
         let mut dir = dir;
-        if entry.model.engine == Engine::Vllm {
+        if matches!(entry.model.engine, Engine::Vllm | Engine::Mlx) {
             let work = opts.work_dir.clone().unwrap_or_else(|| self.run_dir.join(&id));
             let (e, d) = (entry.clone(), dir.clone());
-            let folder = tokio::task::spawn_blocking(move || ai_engines::launch::vllm_folder(&e, &d, &work)).await;
+            let folder = tokio::task::spawn_blocking(move || ai_engines::launch::hf_folder(&e, &d, &work)).await;
             match folder.map_err(|e| e.to_string()).and_then(|r| r) {
                 Ok(folder) => dir = folder,
                 Err(e) => {
@@ -638,7 +641,10 @@ impl Launcher {
     /// they are built for. An engine there would stop with SIGILL at its
     /// first model and restart forever.
     fn refused(&self, engine: Engine) -> Option<String> {
-        let local = matches!(engine, Engine::LlamaCpp | Engine::WhisperCpp | Engine::StableDiffusionCpp | Engine::Vllm);
+        let local = matches!(
+            engine,
+            Engine::LlamaCpp | Engine::WhisperCpp | Engine::StableDiffusionCpp | Engine::Vllm | Engine::Mlx
+        );
         self.engines_refused.clone().filter(|_| local)
     }
 
@@ -657,7 +663,12 @@ impl Launcher {
                 }
                 (&self.bins.vllm, "vllm")
             }
-            Engine::Mlx => return Some("its engine, MLX, is not built".into()),
+            Engine::Mlx => {
+                if let Some(why) = ai_engines::launch::mlx_missing() {
+                    return Some(why);
+                }
+                (&self.bins.mlx, "mlx")
+            }
             // Its session needs the VM offer, which its first request checks.
             Engine::Upstream | Engine::PyTorch => return None,
         };
@@ -850,8 +861,8 @@ impl RegistryJob {
 /// While the validator is under pressure, an engine starts on half the
 /// CPU threads it would use otherwise (spec 1.7).
 fn halve_threads(launch: &mut Launch, entry: &CatalogEntry, h: &guard::Halving) {
-    // vLLM computes on its GPUs, and takes no --threads.
-    if !*h.backing_off.borrow() || entry.model.engine == Engine::Vllm {
+    // vLLM and MLX compute on the GPU, and take no --threads.
+    if !*h.backing_off.borrow() || matches!(entry.model.engine, Engine::Vllm | Engine::Mlx) {
         return;
     }
     let full =
@@ -873,8 +884,9 @@ async fn restart_on_pressure(
         let ids = lock(&models).clone();
         for id in &ids {
             // A registry model's engine is known only once its manifest
-            // is read; vLLM's runs on GPUs, and its threads don't follow.
-            if engines.find(id).is_some_and(|h| h.engine == Engine::Vllm) {
+            // is read; vLLM's and MLX's run on the GPU, and their threads
+            // don't follow.
+            if engines.find(id).is_some_and(|h| matches!(h.engine, Engine::Vllm | Engine::Mlx)) {
                 continue;
             }
             if engines.restart(id) {
@@ -962,6 +974,7 @@ mod tests {
             whisper_server: Some(PathBuf::from("whisper-server")),
             sd_server: Some(PathBuf::from("sd-server")),
             vllm: Some(PathBuf::from("vllm")),
+            mlx: Some(PathBuf::from("mlx")),
         };
         let launcher = Launcher {
             bins,
@@ -975,7 +988,7 @@ mod tests {
             offers: ai_api::Offers::new(),
             pytorch: PyTorchSettings::default(),
         };
-        for engine in [Engine::LlamaCpp, Engine::WhisperCpp, Engine::StableDiffusionCpp, Engine::Vllm] {
+        for engine in [Engine::LlamaCpp, Engine::WhisperCpp, Engine::StableDiffusionCpp, Engine::Vllm, Engine::Mlx] {
             assert_eq!(launcher.missing(engine).as_deref(), Some(PI_4), "{engine:?}");
         }
         // A closed provider's API needs no engine here.
@@ -991,6 +1004,15 @@ mod tests {
         }
         let no_gpu = Launcher { nvidia_gpus: vec![], ..able.clone() };
         assert_eq!(no_gpu.missing(Engine::Vllm).as_deref(), Some(ai_engines::launch::VLLM_HERE));
+        // MLX needs a Mac with Apple silicon, then its folder.
+        let mlx = able.missing(Engine::Mlx);
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(mlx, None);
+            let no_mlx = Launcher { bins: EngineBins { mlx: None, ..able.bins.clone() }, ..able.clone() };
+            assert_eq!(no_mlx.missing(Engine::Mlx).as_deref(), Some("it needs [engines] mlx in the config"));
+        } else {
+            assert_eq!(mlx.as_deref(), Some(ai_engines::launch::MLX_HERE));
+        }
         let no_program = Launcher { bins: EngineBins { vllm: None, ..able.bins.clone() }, ..able };
         if cfg!(target_os = "linux") {
             assert_eq!(no_program.missing(Engine::Vllm).as_deref(), Some("it needs [engines] vllm in the config"));

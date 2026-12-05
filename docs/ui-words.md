@@ -345,6 +345,20 @@ and `chat.js`.
 The tools' words to the model are in `TOOLS_PROMPT` in `tools.js`, and
 each result's quoting in `crates/ai-api/src/tools/quote.rs`.
 
+## Read aloud
+
+While this computer serves a text-to-speech model, each finished reply
+in Chat has a button beside Copy that reads its answer aloud. The words
+are in `chat.js`, and the reading in `read-aloud.js`. A reply's code
+blocks and link addresses aren't read.
+
+| Place | Words |
+| --- | --- |
+| A reply's button | "Read aloud", with the speaker icon |
+| The same, while that reply is read | "Stop reading" |
+| Models on this server, in the key dialog | "Text to speech", then the model's name |
+| An error | The API's message in the strip, as it sent it, such as "the speech engine refused: failed to process TTS prompt" |
+
 ## LoRAs on Image
 
 Signed in, the Image screen has a LoRA picker and a strength slider in

@@ -613,8 +613,9 @@ mac-test.toml turns the IPFS offer on, so bootstrap-mac.sh also installs
 Kubo from the `kubo-darwin-arm64` row of
 [pins/binaries.tsv](../../pins/binaries.tsv), and the service fetches
 the model's files through Kubo before it tries the gateway. That hasn't
-run on AWS yet: the Mac in the network run above ran before it. MLX is
-not built: the service has no MLX engine. The Mac stops after
+run on AWS yet: the Mac in the network run above ran before it.
+bootstrap-mac.sh doesn't set up MLX; `deploy/release/build.sh
+macos-arm64` does, for the app. The Mac stops after
 `MAX_MINUTES`. Terminate it and release the host when the test is done:
 
 ```bash

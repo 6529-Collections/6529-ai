@@ -20,6 +20,7 @@ hashes match.
 | [binaries.tsv](binaries.tsv) | Release archives of Kubo, for IPFS, gVisor's runsc and Firecracker, for VMs and hosting, and NVIDIA's CUDA libraries for the CUDA package, used as their projects build them. Also the two archives OpenVMM's build reads: its vendored crates and protoc |
 | [test-inputs.tsv](test-inputs.tsv) | Files a test downloads, which no build or package uses: two Apache-2.0 SDXL LoRAs for the LoRA test on AWS, by URL at a pinned revision, SHA-256, size and license, as models.tsv lists model files |
 | [vllm.tsv](vllm.tsv) | The wheels of vLLM 0.34.0 for CPython 3.12 on Linux, x86_64 and aarch64: each one's project, version, processor, URL, SHA-256, size and license, and a note for the content check |
+| [mlx.tsv](mlx.tsv) | The 39 wheels of MLX 0.32.5 and mlx-lm 0.32.2's dependencies for CPython 3.12 on macOS 14 or later with Apple silicon, 84.6 MB: each one's project, version, URL, SHA-256, size and license |
 | [guest.tsv](guest.tsv) | The Linux guest's inputs: the Linux source, Firecracker's guest kernel configs and the Debian snapshot's signed release files. Also what is built from them, the archives 6529 publishes, and their IPFS folder |
 | [registry/](registry/) | The interim model registry built from ipfs.tsv: `meta/` holds a metadata file per registry entry, `manifests/` and `index.json` what the build makes from them, and `left-out.tsv` the models kept out, with the reason |
 
@@ -34,6 +35,11 @@ bootstrap.sh takes the row named for the machine's architecture.
 `kubo-darwin-arm64` is Kubo's release for macOS on Apple silicon, which
 bootstrap-mac.sh installs, and `kubo-windows-amd64` its release for
 Windows on x64. Firecracker is pinned for x86_64 only.
+`python-darwin-arm64` is python-build-standalone's CPython 3.12 for
+macOS on Apple silicon, the Python of the Mac app's MLX engine. Its
+project publishes a SHA-256 alone, in the release's `SHA256SUMS`, so
+its row has no SHA-512. The project builds it without GDBM, which is
+under the GPL, and with libedit in place of GNU readline.
 
 OpenVMM, the virtual machine monitor for sessions on Windows, is built
 from source on Windows: the `openvmm` row of engines.tsv. The crates
@@ -123,10 +129,13 @@ pinned for the releases that name it.
   [deploy/aws/bootstrap.sh](../deploy/aws/bootstrap.sh) builds each
   engine from its pinned source, unpacked into a folder of its own
   outside the cache.
-- MLX is not built. engines.tsv pins the sources of MLX and mlx-lm, and
-  models.tsv one MLX model, but no script builds or loads them. The
-  service refuses to serve a model whose engine is MLX, with "its
-  engine, MLX, is not built".
+- MLX comes as wheels. engines.tsv pins the sources of MLX and mlx-lm,
+  and the tags there decide the versions. mlx-lm is copied from its
+  source archive. MLX's own wheels, `mlx` and `mlx-metal`, and mlx-lm's
+  other dependencies are in mlx.tsv, each wheel by its URL, SHA-256,
+  size and license, from `scripts/pin_mlx.py`. Its Python is
+  binaries.tsv's `python-darwin-arm64`, whose SHA-256 matched the
+  `SHA256SUMS` of its release.
 - IPFS CIDs are in `ipfs.tsv`. Each file was streamed from its pinned URL
   into 6529's IPFS origin and pinned only when its SHA-256 and size
   matched (`deploy/ipfs/pin-from-urls.sh`). Anyone can reproduce the CIDs

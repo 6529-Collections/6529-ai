@@ -2750,10 +2750,11 @@ These have run only against stand-ins in the tests, or not at all:
   and a Python other than 3.12, which `pins/vllm.tsv` pins wheels for.
   The service reads no CUDA out-of-memory line from vLLM's output as a
   GPU fault, so it doesn't restart vLLM for one.
-- MLX for Apple Silicon. Its sources are pinned in `pins/`, and the
-  service refuses a catalog model with `engine = "mlx"`.
-  `deploy/aws/bootstrap-mac.sh` builds the other engines with Metal, and
-  ran on an EC2 Mac with an Apple M2.
+- MLX built from its source: the Mac app carries MLX's own wheels,
+  because its Metal kernels build only with Xcode's Metal compiler. MLX
+  for images and for models that read images, and MLX in
+  `deploy/aws/bootstrap-mac.sh`, which builds the other engines with
+  Metal and ran on an EC2 Mac with an Apple M2.
 - Unpinning through the API, and challenges sent on a schedule.
 - Encrypting a checkpoint before it goes to IPFS, which the
   specification's section 13.7 asks for a sealed champion's work
