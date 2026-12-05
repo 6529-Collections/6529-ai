@@ -13,7 +13,6 @@ use ai_keys::{Address, B32};
 use serde_json::Value;
 
 use crate::api::ChainApi;
-use crate::ce::Reader;
 use crate::read::ChainProvider;
 use crate::records::{self, Provider};
 use crate::tx::{self, secs, Body, ModelRegister, Tx, TxHeader};
@@ -263,8 +262,7 @@ pub fn parse_unsigned(bytes: &[u8]) -> Result<Unsigned, String> {
     network.copy_from_slice(&bytes[4..36]);
     let rest = &bytes[36..];
     // The header has options, so its length comes from reading it.
-    let header_len = header_len(rest)?;
-    let header = TxHeader::decode(&rest[..header_len]).map_err(|e| e.to_string())?;
+    let (header, header_len) = TxHeader::decode_prefix(rest).map_err(|e| e.to_string())?;
     let after = &rest[header_len..];
     if after.len() < 8 || after[after.len() - 4..] != [0, 0, 0, 0] {
         return Err("the bytes carry signatures, or no body".into());
@@ -276,30 +274,6 @@ pub fn parse_unsigned(bytes: &[u8]) -> Result<Unsigned, String> {
         op_version: u16::from_be_bytes([after[2], after[3]]),
         body: after[4..after.len() - 4].to_vec(),
     })
-}
-
-fn header_len(b: &[u8]) -> Result<usize, String> {
-    let mut r = Reader::new(b);
-    let e = |e: crate::ce::DecodeError| e.to_string();
-    r.u32("ruleVersion").map_err(e)?;
-    r.b32("principal").map_err(e)?;
-    r.u8("keyType").map_err(e)?;
-    r.b32("keyId").map_err(e)?;
-    r.opt32("authRef").map_err(e)?;
-    r.u32("nonceLane").map_err(e)?;
-    r.u64("nonce").map_err(e)?;
-    r.u64("notBefore").map_err(e)?;
-    r.u64("expiresAt").map_err(e)?;
-    if r.u8("ethRef").map_err(e)? == 1 {
-        r.u64("ethRef").map_err(e)?;
-        r.b32("ethRef").map_err(e)?;
-    }
-    r.u8("feeMode").map_err(e)?;
-    r.opt32("sponsorRef").map_err(e)?;
-    r.u128("maxFee").map_err(e)?;
-    r.u64("maxWork").map_err(e)?;
-    r.u128("tipPerRU").map_err(e)?;
-    Ok(b.len() - r.left())
 }
 
 /// The limits a draft's header must keep before this computer offers it

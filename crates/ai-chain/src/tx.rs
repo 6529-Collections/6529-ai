@@ -156,6 +156,17 @@ impl TxHeader {
         Ok(h)
     }
 
+    /// Reads a header at the start of `bytes`, and how many bytes it took.
+    ///
+    /// # Errors
+    ///
+    /// Bytes that don't start with one header's CE.
+    pub fn decode_prefix(bytes: &[u8]) -> Result<(TxHeader, usize), crate::ce::DecodeError> {
+        let mut r = crate::ce::Reader::new(bytes);
+        let h = Self::read(&mut r)?;
+        Ok((h, bytes.len() - r.left()))
+    }
+
     fn read(r: &mut crate::ce::Reader<'_>) -> Result<TxHeader, crate::ce::DecodeError> {
         Ok(TxHeader {
             rule_version: r.u32("ruleVersion")?,
