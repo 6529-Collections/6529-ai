@@ -1,7 +1,7 @@
-//! The 6529 chain's test network, read and written through a validator's
-//! chain API: the providers and the model registry from chain state, and
-//! the transactions that put this computer's provider record, its serving
-//! key and its models there. Off unless the config's `[chain]` turns it
+//! The 6529 chain, while it runs on $fake6529, read and written through a
+//! validator's chain API: the providers and the model registry from chain
+//! state, and the transactions that put this computer's provider record,
+//! its serving key and its models there. Off unless the config's `[chain]` turns it
 //! on; then [`ChainDesk`] reads the chain every few minutes.
 //!
 //! | Route | Does |

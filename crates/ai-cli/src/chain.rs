@@ -1,4 +1,4 @@
-//! `chain`: the 6529 chain's test network as this computer reads it, and
+//! `chain`: the 6529 chain as this computer reads it, and
 //! the transactions that put this computer on it.
 //!
 //! - `chain`, `chain providers` and `chain models` print what the service

@@ -2063,8 +2063,9 @@ person's own MCP servers, for Chat. Both speak MCP 2026-07-28 and the
 ## 3. On-chain objects
 
 Partly built: the client side of the first cut's three operations (3.3)
-and of the model registry's two (3.2), on a chain's test network, behind
-`[chain]`, which is off unless the config turns it on. The chain's side
+and of the model registry's two (3.2). It works on the 6529 chain while
+the chain runs on $fake6529, behind `[chain]`, which is off unless the
+config turns it on. The chain's side
 is the validator's. Everything else in section 3 is not built. It sets
 out the records and operations 6529 AI adds to the 6529 chain.
 
@@ -2634,7 +2635,8 @@ public address, serve the model whatever the license's territories say.
 
 ### 3.3 Provider records and bonds
 
-Partly built: the first cut below, on a chain's test network, behind
+Partly built: the first cut below, on the 6529 chain while it runs on
+$fake6529, behind
 `[chain]`. Every `refresh_seconds` the service reads each provider
 record by PROVIDER number, with its ServingKey records, from a
 validator's chain API. A record joins the providers list when its status
@@ -5638,7 +5640,7 @@ chat, and run code in a session of the chat's own (9.1). The same tools
 reach apps on this computer over MCP, with an app key made for it, and
 Chat also uses the tools of the person's own MCP servers (2.7).
 
-With `[chain]` on, it reads a validator's chain API on a test network
+With `[chain]` on, it reads a validator's chain API on the 6529 chain
 and lists the providers and model entries there. It drafts this
 computer's provider record, serving key grant and model entries for the
 account's wallet (3.2, 3.3), and nothing unless the chain's currency is

@@ -77,7 +77,7 @@ Commands:
                                the entry others list it with in providers,
                                the providers it lists, its peers, and the
                                models they offer
-  chain                        the 6529 chain's test network as the service
+  chain                        the 6529 chain as the service
                                read it last: its rule version and what it
                                runs; [chain] in the config turns it on
   chain providers              the provider records on the chain

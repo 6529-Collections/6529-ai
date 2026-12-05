@@ -217,7 +217,7 @@ pub struct Config {
     /// `GET /metrics` on the local port: off unless `enabled`.
     #[serde(default)]
     pub metrics: MetricsConfig,
-    /// The 6529 chain's test network: off unless `enabled`.
+    /// The 6529 chain, while it runs on $fake6529: off unless `enabled`.
     #[serde(default)]
     pub chain: crate::chain::ChainConfig,
 }

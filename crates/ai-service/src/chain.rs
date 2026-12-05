@@ -1,5 +1,5 @@
-//! `[chain]` in the config: the 6529 chain's test network, read through a
-//! validator's chain API. Off unless `enabled`.
+//! `[chain]` in the config: the 6529 chain, while it runs on $fake6529,
+//! read through a validator's chain API. Off unless `enabled`.
 //!
 //! With it on, the service reads the chain every `refresh_seconds`: the
 //! node's network and rule version, the provider records and the model

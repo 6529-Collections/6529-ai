@@ -150,7 +150,7 @@ stops. Known limits, below, gives each limit in full.
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
-| The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain's test network) |
+| The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain) |
 
 ## Known limits
 
@@ -928,9 +928,11 @@ MCP is off until the person turns it on in Settings
 - **Gateway mode serves network models too.** A gateway's API keys reach
   the network through the gateway's computer.
 
-### The 6529 chain's test network
+### The 6529 chain
 
-`[chain]` is off unless the config turns it on. With it on, the service
+`[chain]` is off unless the config turns it on. The chain runs on
+$fake6529 until $6529 replaces it, and it is one network: no separate
+test network exists. With it on, the service
 reads a validator's chain API every `refresh_seconds`, 300 unless set,
 and the page and the CLI can draft transactions there.
 
