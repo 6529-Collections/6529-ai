@@ -187,7 +187,8 @@ fn serve_check(entry: &IndexEntry, offers: &Offers) -> Result<String, String> {
         Engine::WhisperCpp => ("whisper.cpp", "whisper_server"),
         Engine::StableDiffusionCpp => ("stable-diffusion.cpp", "sd_server"),
         Engine::Vllm => ("vllm", "vllm"),
-        Engine::Mlx | Engine::Upstream | Engine::PyTorch => {
+        Engine::Mlx => ("mlx", "mlx"),
+        Engine::Upstream | Engine::PyTorch => {
             return Err(format!("this service doesn't start {engine:?} for a registry model"))
         }
     };
@@ -197,6 +198,11 @@ fn serve_check(entry: &IndexEntry, offers: &Offers) -> Result<String, String> {
     if offers.engines().is_some_and(|list| !list.contains(&engine)) {
         if engine == Engine::Vllm {
             return Err(ai_engines::launch::VLLM_HERE.into());
+        }
+        if engine == Engine::Mlx {
+            return Err(ai_engines::launch::mlx_missing().unwrap_or_else(|| {
+                "this install has no MLX engine; it needs [engines] mlx in the config".to_string()
+            }));
         }
         return Err(format!("this install has no {name} program; it needs [engines] {key} in the config"));
     }
@@ -272,7 +278,37 @@ fn detail(model: RegistryModelReply, m: &Manifest) -> RegistryDetailReply {
 
 #[cfg(test)]
 mod tests {
-    use super::{param, unescape};
+    use super::{param, serve_check, unescape};
+    use crate::offers::Offers;
+    use ai_models::registry::IndexEntry;
+    use ai_types::Engine;
+
+    fn entry(engines: &str) -> IndexEntry {
+        serde_json::from_value(serde_json::json!({
+            "name": "qwen3-4b-mlx-4bit", "kind": "model", "filesCid": "b", "cidProfile": 2,
+            "manifestCid": "b", "manifestSha256": "0".repeat(64), "inputs": ["text"], "outputs": ["text"],
+            "engines": [engines], "licenseClass": "permissive", "conditions": 1, "totalBytes": 1,
+        }))
+        .unwrap()
+    }
+
+    /// An MLX model serves where the service runs MLX: a Mac with Apple
+    /// silicon and macOS 14 or later, which names it among its engines.
+    /// Anywhere else the check refuses it, and the serve route answers
+    /// HTTP 409 with these words.
+    #[test]
+    fn an_mlx_model_serves_only_where_the_service_runs_mlx() {
+        let offers = Offers::new();
+        offers.set_engines(vec![Engine::LlamaCpp, Engine::Mlx]);
+        assert_eq!(serve_check(&entry("mlx"), &offers).as_deref(), Ok("mlx"));
+        offers.set_engines(vec![Engine::LlamaCpp]);
+        let why = serve_check(&entry("mlx"), &offers).unwrap_err();
+        match ai_engines::launch::mlx_missing() {
+            Some(here) => assert_eq!(why, here),
+            None => assert_eq!(why, "this install has no MLX engine; it needs [engines] mlx in the config"),
+        }
+        assert_eq!(serve_check(&entry("llama.cpp"), &offers).as_deref(), Ok("llama.cpp"));
+    }
 
     #[test]
     fn names_are_unescaped() {

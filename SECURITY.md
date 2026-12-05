@@ -129,9 +129,9 @@ machine and on the network.
 
 Out of scope, but tell us if 6529 AI makes them worse:
 
-- bugs in llama.cpp, whisper.cpp, stable-diffusion.cpp, Kubo, gVisor,
-  Firecracker, OpenVMM or Windows' hypervisor themselves (report those
-  upstream);
+- bugs in llama.cpp, whisper.cpp, stable-diffusion.cpp, MLX, mlx-lm,
+  Kubo, gVisor, Firecracker, OpenVMM or Windows' hypervisor themselves
+  (report those upstream);
 - what a model says;
 - attacks that need control of the provider's machine or account;
 - flooding the service, and social engineering.
@@ -439,7 +439,17 @@ welcome.
   before the refusal.
 - **whisper-server and sd-server take no key.** A local program that finds
   their loopback ports can use them directly, around an app key's model
-  limits. Only llama-server checks a key.
+  limits. llama-server, vLLM and the MLX engine check a key, which a
+  program running as the service's user can read from the engine's
+  environment.
+- **The MLX engine runs wheels its projects built.** The Mac app's MLX
+  engine is mlx-lm's server in a Python runtime, with 39 wheels from PyPI,
+  MLX's own among them, pinned by SHA-256 in `pins/mlx.tsv`. Only mlx-lm
+  comes from its pinned source, so a wheel that was bad when it was
+  pinned runs with the service's user's rights. `serve.py` refuses a
+  request that names another model, an adapter or a draft model, or an
+  image by URL. A program with the key can't make the engine read
+  another file or fetch a URL that way; it can still send any prompt.
 - **Gateway mode has no TLS and no rate limit.** The public listener
   speaks plain HTTP. API keys, prompts and replies cross the network in
   the clear unless a TLS proxy sits in front of it.

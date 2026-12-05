@@ -69,6 +69,18 @@ Today the code does this:
   the Linux CUDA packages, installs the wheels `pins/vllm.tsv` pins by
   SHA-256, about 4.2 GB, and adds it to the config. The fit check counts
   the part of each GPU vLLM takes.
+- MLX 0.32.5 with mlx-lm 0.32.2 for chat models in MLX's format on a
+  Mac with Apple silicon and macOS 14 or later: `engine = "mlx"` in a
+  catalog or a registry entry, such as `qwen3-4b-mlx-4bit`. The Mac app
+  carries it in `engines/mlx`, a Python runtime with the wheels
+  `pins/mlx.tsv` pins by SHA-256, and its disk image grows from 101 MB
+  to 263 MB. `serve.py` puts a key, a check of each request and a context
+  its requests share in front of mlx-lm's server. The fit check counts
+  twice its cache for the context. Windows, Linux and macOS 13 refuse an
+  MLX model before anything is fetched. On an M1 one chat wrote 22.2
+  tokens a second on MLX and 22.5 on llama.cpp, and 4 at once with
+  `max_tokens` 24% more on MLX, so the page's short list keeps
+  `qwen3-4b-gguf`.
 - Closed models with your own key, for this computer alone. Settings,
   Models from other companies, adds OpenAI, Anthropic, Google or another
   OpenAI-compatible API after one request for its model list accepts

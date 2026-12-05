@@ -41,9 +41,9 @@ import urllib.request
 HF = "https://huggingface.co"
 USER_AGENT = "6529-ai-models-page/1 (metadata only)"
 
-# The engines the service starts for a registry entry
-# (crates/ai-models/src/registry.rs, engine_of). MLX maps to an engine the
-# service refuses to start, so its entries list and fetch but don't serve.
+# The engines the service starts for a registry entry on every system
+# (crates/ai-models/src/registry.rs, engine_of). MLX runs in the Mac app
+# alone, so its entries count as not running today, with the reason.
 SERVICE_ENGINES = ("llama.cpp", "whisper.cpp", "stable-diffusion.cpp")
 ENGINE_NAMES = {"pytorch": "PyTorch", "mlx": "MLX", "vllm": "vLLM", "sglang": "SGLang"}
 # registry.rs's ENGINE_ABORTS: models the pinned engine stops on as it
@@ -298,7 +298,8 @@ def serving(ix):
     if engine is None:
         names = and_list(ENGINE_NAMES.get(e, e) for e in ix["engines"])
         if ix["engines"] == ["mlx"]:
-            return None, None, "Its engine, MLX, is not built: the app refuses to start an MLX model."
+            return None, None, ("Its engine, MLX, runs in the Mac app alone, on Apple silicon with macOS 14 or "
+                                "later; the Windows and Linux apps refuse it.")
         return None, None, f"Its engine, {names}, is not in the app."
     route = route_of(ix["inputs"], ix["outputs"])
     if route is None:
