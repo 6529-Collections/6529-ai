@@ -81,6 +81,9 @@ pub const LOG_KEEP: usize = 500;
 pub const TICK: Duration = Duration::from_secs(60);
 /// The paths a requester asks for in one tick at most.
 pub const PATHS_EACH_TICK: usize = 32;
+/// The hour books a provider keeps open at most: its current serving key's
+/// and those of keys it served with since it started.
+pub const MAX_BOOKS: usize = 16;
 
 /// The request fields that set how the engine samples, other than
 /// temperature and seed, which `samplerHash` covers.
@@ -454,8 +457,7 @@ pub(crate) struct Receipts {
     /// A folder of the host's own, deleted when it stops, when there is no
     /// data folder.
     temp: Option<PathBuf>,
-    /// The current key's book first, then books of earlier keys whose
-    /// hours haven't all got their leaves.
+    /// The hour books opened since the start, the one used last first.
     books: Mutex<Vec<KeyBook>>,
     pub held: Held,
     log: Mutex<VecDeque<Served>>,
@@ -533,9 +535,17 @@ impl Receipts {
     }
 
     /// Signs the leaves of the hours that ended, and deletes hours past
-    /// [`KEEP_MS`]. Books of earlier keys go once all their hours have
-    /// leaves.
-    fn close_hours(&self, now: u64, prune: bool) {
+    /// [`KEEP_MS`]. `current` is the serving key that serves now, with its
+    /// account's address word and its place: its book is opened when it
+    /// isn't, so after a restart the hours signed before it get their
+    /// leaves and their paths before the next receipt is signed. The books
+    /// opened since the start stay open for paths, [`MAX_BOOKS`] at most.
+    fn close_hours(&self, now: u64, prune: bool, current: Option<(Arc<ServingKey>, B32, u16, B32)>) {
+        if let Some((key, provider, key_index, net)) = current {
+            if let Err(e) = self.book(&key, provider, key_index, &net) {
+                log::error!("receipts: the hour book: {e}");
+            }
+        }
         let books: Vec<(Arc<ServingKey>, Arc<HourBook>)> =
             lock(&self.books).iter().map(|b| (b.key.clone(), b.book.clone())).collect();
         for (key, book) in &books {
@@ -546,9 +556,7 @@ impl Receipts {
                 book.prune(now, KEEP_MS);
             }
         }
-        let mut kept = lock(&self.books);
-        let mut first = true;
-        kept.retain(|b| std::mem::take(&mut first) || !b.book.open_hours().is_empty());
+        lock(&self.books).truncate(MAX_BOOKS);
     }
 
     fn remember(&self, s: Served) {
@@ -802,8 +810,13 @@ pub(crate) async fn keep(inner: Arc<Inner>, mut stop: tokio::sync::watch::Receiv
 
 /// One tick of [`keep`], as at `now`, Unix milliseconds.
 pub(crate) async fn once(inner: &Arc<Inner>, now: u64, prune: bool) {
+    let key = lock(&inner.provider).as_ref().map(|s| s.key.clone());
+    let current = key.and_then(|k| {
+        let (account, key_index) = lock(&inner.book).key_place(&k.public())?;
+        Some((k, address_word(&account), key_index, *inner.net.id()))
+    });
     let i = inner.clone();
-    let _ = tokio::task::spawn_blocking(move || i.receipts.close_hours(now, prune)).await;
+    let _ = tokio::task::spawn_blocking(move || i.receipts.close_hours(now, prune, current)).await;
     for h in inner.receipts.held.due(now).into_iter().take(PATHS_EACH_TICK) {
         let answer = ask_path(inner, &h).await;
         let status = inner.receipts.held.answered(&h.digest, answer, now);
@@ -831,6 +844,32 @@ mod tests {
         assert_eq!(h2, h3, "only the sampler fields count");
         let (_, _, _, h4) = sampler(&json!({"top_p": null}));
         assert_eq!(h, h4, "a null field counts as left out");
+    }
+
+    /// A provider that stops after signing a receipt, and starts again
+    /// with the same data folder, signs that hour's leaf once it ends and
+    /// answers the receipt's path, with no receipt signed since.
+    #[test]
+    fn after_a_restart_the_hours_signed_before_get_their_leaves_and_paths() {
+        let dir = std::env::temp_dir().join(format!("ai-net-receipts-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (net, peer) = ([7u8; 32], libp2p::identity::Keypair::generate_ed25519().public().to_peer_id());
+        let key = Arc::new(ServingKey::from_secret([5; 32]));
+        let provider = address_word(&Address([0x42; 20]));
+        let now = now_ms();
+        let digest = {
+            let r = Receipts::open(Some(&dir), net, &peer).unwrap();
+            let book = r.book(&key, provider, 1, &net).unwrap();
+            book.sign(&key, AiReceipt { n_out: 3, ..AiReceipt::default() }, now).unwrap().receipt.digest(&net)
+        };
+        let r = Receipts::open(Some(&dir), net, &peer).unwrap();
+        assert!(lock(&r.books).is_empty(), "no book is open after the start");
+        let later = now + 2 * HOUR_MS;
+        r.close_hours(later, false, Some((key.clone(), provider, 1, net)));
+        let book = lock(&r.books).first().map(|b| b.book.clone()).unwrap();
+        let path = book.path(ai_receipts::typed::hour_of(now), &digest).unwrap();
+        assert_eq!((path.index, path.leaf.leaf.count), (0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A receipt as a provider signs it in its hour book, and what the
