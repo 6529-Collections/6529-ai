@@ -387,11 +387,31 @@ mod unpack {
         let one = layer(&d, 1, &[E::Link("d", &o)]);
         let two = layer(&d, 2, &[E::File("d/.wh.file", "")]);
         fails(&d, &[one, two], "under the symlink");
+        // An opaque marker in a link a layer below made clears nothing,
+        // since the link is no folder, and writes nothing through it.
         let d = dirs("link-opaque");
         let o = out(&d);
         let one = layer(&d, 1, &[E::Link("d", &o)]);
         let two = layer(&d, 2, &[E::File("d/.wh..wh..opq", "")]);
+        layers::unpack(&[one, two], &d.root, false, &limits()).unwrap();
+        assert!(fs::symlink_metadata(d.root.join("d")).unwrap().file_type().is_symlink());
+        untouched(&d);
+        // An entry under it in the same layer still fails.
+        let d = dirs("link-opaque-entry");
+        let o = out(&d);
+        let one = layer(&d, 1, &[E::Link("d", &o)]);
+        let two = layer(&d, 2, &[E::File("d/.wh..wh..opq", ""), E::File("d/evil", "x")]);
         fails(&d, &[one, two], "under the symlink");
+    }
+
+    #[test]
+    fn an_opaque_folder_replaces_a_lower_file() {
+        let d = dirs("opaque-over-file");
+        let one = layer(&d, 1, &[E::File("d", "a file")]);
+        let two = layer(&d, 2, &[E::Dir("d/"), E::File("d/.wh..wh..opq", ""), E::File("d/x", "x")]);
+        layers::unpack(&[one, two], &d.root, false, &limits()).unwrap();
+        assert_eq!(fs::read_to_string(d.root.join("d/x")).unwrap(), "x");
+        untouched(&d);
     }
 
     #[test]
