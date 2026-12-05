@@ -39,14 +39,13 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ApiError::Unreachable(m) => write!(f, "the chain API didn't answer: {m}"),
-            ApiError::Refused { status, code, message } => write!(f, "the chain API refused ({status} {code}): {message}"),
+            ApiError::Refused { status, code, message } => {
+                write!(f, "the chain API refused ({status} {code}): {message}")
+            }
             ApiError::Shape(m) => write!(f, "the chain API's answer can't be read: {m}"),
-            ApiError::OtherNetwork { want, got } => write!(
-                f,
-                "the chain API serves network {}, not {}",
-                ai_keys::hex32(got),
-                ai_keys::hex32(want)
-            ),
+            ApiError::OtherNetwork { want, got } => {
+                write!(f, "the chain API serves network {}, not {}", ai_keys::hex32(got), ai_keys::hex32(want))
+            }
         }
     }
 }
@@ -111,9 +110,7 @@ impl Read {
 
 /// A number given as a JSON number or a decimal string.
 pub fn u64_of(v: &Value, what: &str) -> Result<u64, ApiError> {
-    v.as_u64()
-        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-        .ok_or_else(|| shape(format!("{what}: not a number")))
+    v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).ok_or_else(|| shape(format!("{what}: not a number")))
 }
 
 /// A u128 given as a decimal string or a JSON number.
@@ -133,9 +130,7 @@ pub fn word(v: &Value, what: &str) -> Result<B32, ApiError> {
 
 /// `0x` hex of any length.
 pub fn hex_bytes(v: &Value, what: &str) -> Result<Vec<u8>, ApiError> {
-    v.as_str()
-        .and_then(|s| ai_keys::hex::decode(s).ok())
-        .ok_or_else(|| shape(format!("{what}: not 0x hex")))
+    v.as_str().and_then(|s| ai_keys::hex::decode(s).ok()).ok_or_else(|| shape(format!("{what}: not 0x hex")))
 }
 
 /// What `/v1/status` says of the node.
@@ -379,8 +374,7 @@ impl ChainApi {
         let height = u64_of(&d["height"], "tx.height")?;
         let r = &d["result"];
         let code_text = r["code"].as_str().ok_or_else(|| shape("tx.result.code"))?;
-        let code =
-            u16::from_str_radix(code_text.trim_start_matches("0x"), 16).map_err(|_| shape("tx.result.code"))?;
+        let code = u16::from_str_radix(code_text.trim_start_matches("0x"), 16).map_err(|_| shape("tx.result.code"))?;
         let name = r["name"].as_str().unwrap_or("").to_string();
         let detail = u64_of(&r["detail"], "tx.result.detail")?;
         let fee_paid = u128_of(&r["feePaid"], "tx.result.feePaid")?;

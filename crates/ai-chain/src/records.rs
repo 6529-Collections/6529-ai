@@ -99,7 +99,9 @@ fn open<'a>(value: &'a [u8], family: u16, what: &str) -> Result<Reader<'a>, Deco
     let f = r.u16(what)?;
     let v = r.u16(what)?;
     if f != family || v != 1 {
-        return Err(DecodeError(format!("{what}: header names family {f:#06x} version {v}, not {family:#06x} version 1")));
+        return Err(DecodeError(format!(
+            "{what}: header names family {f:#06x} version {v}, not {family:#06x} version 1"
+        )));
     }
     Ok(r)
 }
@@ -295,7 +297,13 @@ impl ModelEntry {
                 (0..n).map(|_| read_audit_ref(&mut r)).collect::<Result<_, _>>()?
             },
         };
-        let e = ModelEntry { registrant, status, body, registered_at: r.u64("registeredAt")?, withdrawn_at: r.u64("withdrawnAt")? };
+        let e = ModelEntry {
+            registrant,
+            status,
+            body,
+            registered_at: r.u64("registeredAt")?,
+            withdrawn_at: r.u64("withdrawnAt")?,
+        };
         r.end("ModelEntry")?;
         Ok(e)
     }

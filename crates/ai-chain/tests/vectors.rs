@@ -223,7 +223,10 @@ fn check_records(f: &Value) -> usize {
                 assert_eq!(p.status as u64, num(&x["status"]));
                 assert_eq!(p.contact, list(&x["contact"]));
                 assert_eq!(p.grant_version, num(&x["grantVersion"]));
-                assert_eq!(p.keys.iter().map(|k| *k as u64).collect::<Vec<_>>(), x["keys"].as_array().unwrap().iter().map(num).collect::<Vec<_>>());
+                assert_eq!(
+                    p.keys.iter().map(|k| *k as u64).collect::<Vec<_>>(),
+                    x["keys"].as_array().unwrap().iter().map(num).collect::<Vec<_>>()
+                );
             }
             "ServingKey" => {
                 let k = ServingKey::decode(&value).unwrap();
@@ -238,9 +241,14 @@ fn check_records(f: &Value) -> usize {
                 assert_eq!(i as u64, num(&x["keyIndex"]));
             }
             "NumberCounter" => assert_eq!(records::decode_number_counter(&value).unwrap(), num(&x["next"])),
-            "NumberToId" => assert_eq!(records::decode_number_to_id(&value).unwrap(), (b32(&x["id"]), num(&x["assignedHeight"]))),
+            "NumberToId" => {
+                assert_eq!(records::decode_number_to_id(&value).unwrap(), (b32(&x["id"]), num(&x["assignedHeight"])))
+            }
             "IdToNumber" => {
-                assert_eq!(records::decode_id_to_number(&value).unwrap(), (num(&x["number"]), num(&x["assignedHeight"])))
+                assert_eq!(
+                    records::decode_id_to_number(&value).unwrap(),
+                    (num(&x["number"]), num(&x["assignedHeight"]))
+                )
             }
             "ModelEntry" => {
                 let e = ModelEntry::decode(&value).unwrap();

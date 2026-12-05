@@ -89,7 +89,8 @@ pub(crate) fn models_text(v: &Value) -> String {
     }
     let mut out = String::new();
     for m in v["models"].as_array().into_iter().flatten() {
-        let name = m["name"].as_str().map(String::from).unwrap_or_else(|| format!("manifest {}", s(&m["manifestSha256"])));
+        let name =
+            m["name"].as_str().map(String::from).unwrap_or_else(|| format!("manifest {}", s(&m["manifestSha256"])));
         out.push_str(&format!("{:>4}  {}  {}  {}\n", s(&m["number"]), s(&m["status"]), name, s(&m["modelId"])));
     }
     if out.is_empty() {
@@ -101,7 +102,11 @@ pub(crate) fn models_text(v: &Value) -> String {
 /// `chain draft ACTION --account A [--model NAME]`: the draft's typed data.
 pub(crate) async fn draft(api: &Api, action: &str, account: &str, model: Option<&str>) -> Result<String, String> {
     let d = api
-        .call(reqwest::Method::POST, "/ai/v1/chain/draft", Some(json!({ "action": action, "account": account, "model": model })))
+        .call(
+            reqwest::Method::POST,
+            "/ai/v1/chain/draft",
+            Some(json!({ "action": action, "account": account, "model": model })),
+        )
         .await?;
     Ok(format!(
         "{} {}, maxFee {} base units of $fake6529\n{}\n",
@@ -123,7 +128,13 @@ pub(crate) async fn submit(api: &Api, tx_id: &str, signature: &str) -> Result<St
 /// Drafts `action`, signs it with `secret`, sends it and waits until it is
 /// final. `None` when the chain already holds what the draft would set.
 #[cfg_attr(not(feature = "test-wallet"), allow(dead_code))]
-async fn step(api: &Api, secret: &[u8; 32], account: &str, action: &str, model: Option<&str>) -> Result<Option<String>, String> {
+async fn step(
+    api: &Api,
+    secret: &[u8; 32],
+    account: &str,
+    action: &str,
+    model: Option<&str>,
+) -> Result<Option<String>, String> {
     let body = json!({ "action": action, "account": account, "model": model });
     let d = match api.call(reqwest::Method::POST, "/ai/v1/chain/draft", Some(body)).await {
         Ok(d) => d,
@@ -139,11 +150,22 @@ async fn step(api: &Api, secret: &[u8; 32], account: &str, action: &str, model: 
     loop {
         let t = api.call(reqwest::Method::GET, &format!("/ai/v1/chain/tx/{id}"), None).await?;
         match t["status"].as_str() {
-            Some("final") if t["ok"] == true => return Ok(Some(format!("{} {} final at height {}", s(&d["op"]), id, s(&t["height"])))),
-            Some("final" | "failed") => {
-                return Err(format!("{} {} failed: {} {} detail {}", s(&d["op"]), id, s(&t["code"]), s(&t["name"]), s(&t["detail"])))
+            Some("final") if t["ok"] == true => {
+                return Ok(Some(format!("{} {} final at height {}", s(&d["op"]), id, s(&t["height"]))))
             }
-            _ if start.elapsed() > WAIT => return Err(format!("{} {} isn't final after {} s", s(&d["op"]), id, WAIT.as_secs())),
+            Some("final" | "failed") => {
+                return Err(format!(
+                    "{} {} failed: {} {} detail {}",
+                    s(&d["op"]),
+                    id,
+                    s(&t["code"]),
+                    s(&t["name"]),
+                    s(&t["detail"])
+                ))
+            }
+            _ if start.elapsed() > WAIT => {
+                return Err(format!("{} {} isn't final after {} s", s(&d["op"]), id, WAIT.as_secs()))
+            }
             _ => tokio::time::sleep(POLL).await,
         }
     }

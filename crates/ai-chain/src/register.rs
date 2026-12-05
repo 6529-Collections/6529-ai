@@ -171,8 +171,7 @@ pub fn grant_body(
         return Err(format!("the record lists {} keys, the most a grant lists", keys.len()));
     }
     keys.push(*key);
-    let auth_version =
-        current.record.grant_version.checked_add(1).ok_or("the record's grant version can't rise")?;
+    let auth_version = current.record.grant_version.checked_add(1).ok_or("the record's grant version can't rise")?;
     let post_before = now_ms.saturating_add(GRANT_POST_MS);
     Ok(Some(Body::ServingGrantOwn {
         account: *account,
@@ -494,7 +493,15 @@ mod tests {
         };
         let body = grant_body(&account, &p, &[2; 32], None, &[9; 64], 1_000).unwrap().unwrap();
         match body {
-            Body::ServingGrantOwn { auth_version: 5, keys, key_proofs, key_count: 2, post_before, post_before_seconds, .. } => {
+            Body::ServingGrantOwn {
+                auth_version: 5,
+                keys,
+                key_proofs,
+                key_count: 2,
+                post_before,
+                post_before_seconds,
+                ..
+            } => {
                 assert_eq!(keys, vec![[1; 32], [2; 32]]);
                 assert_eq!(key_proofs, vec![vec![9; 64]]);
                 assert_eq!(post_before, 1_000 + GRANT_POST_MS);
@@ -519,9 +526,6 @@ mod tests {
     #[test]
     fn the_fake6529_asset_is_the_chains() {
         // The chain's specification, 1.6: assetId($fake6529).
-        assert_eq!(
-            ai_keys::hex32(&fake6529()),
-            "0x805b35235135136ad5839eac3681ad25542413fad4eb1b6d19e9f491d047872e"
-        );
+        assert_eq!(ai_keys::hex32(&fake6529()), "0x805b35235135136ad5839eac3681ad25542413fad4eb1b6d19e9f491d047872e");
     }
 }

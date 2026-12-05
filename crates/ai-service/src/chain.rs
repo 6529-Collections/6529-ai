@@ -135,11 +135,7 @@ pub fn start(cfg: &ChainConfig, state: &Arc<ApiState>) -> Result<Option<tokio::t
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("[chain]: no HTTP client: {e}"))?;
-    log::info!(
-        "chain: reading the chain API at {} every {} s",
-        settings.api,
-        settings.refresh.as_secs()
-    );
+    log::info!("chain: reading the chain API at {} every {} s", settings.api, settings.refresh.as_secs());
     let desk = ChainDesk::new(settings, http);
     state.set_chain(Some(desk.clone()));
     Ok(Some(desk.spawn_reads()))

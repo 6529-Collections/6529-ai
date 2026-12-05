@@ -391,7 +391,8 @@ pub(crate) async fn models(ctx: &Ctx) -> Reply {
     let view = |m: &ChainModel| {
         let b = &m.entry.body;
         let sha = hex_of(&b.manifest_sha256);
-        let name = index.as_ref().and_then(|i| i.models.iter().find(|e| e.manifest_sha256 == sha)).map(|e| e.name.clone());
+        let name =
+            index.as_ref().and_then(|i| i.models.iter().find(|e| e.manifest_sha256 == sha)).map(|e| e.name.clone());
         json!({
             "number": m.number,
             "modelId": hx(&m.model_id),
@@ -467,7 +468,10 @@ fn offers_bits(models: bool, offers: &[String]) -> u8 {
 /// address, then the addresses its document gives, of the five forms a
 /// record takes, at most 3.
 fn this_provider(ctx: &Ctx) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
-    let net = ctx.state.network().ok_or_else(|| refuse("the network is off here, so this computer has no address to register"))?;
+    let net = ctx
+        .state
+        .network()
+        .ok_or_else(|| refuse("the network is off here, so this computer has no address to register"))?;
     let st = net.status();
     let models = !st.serving.models.is_empty();
     let offers = offers_bits(models, &st.serving.offers);
@@ -494,7 +498,10 @@ fn this_provider(ctx: &Ctx) -> Result<ThisProvider, hyper::Response<crate::reply
 /// # Errors
 ///
 /// A field the chain would refuse, or a CID that doesn't parse.
-pub fn model_body(e: &ai_models::registry::IndexEntry, m: &ai_models::registry::Manifest) -> Result<ModelRegister, String> {
+pub fn model_body(
+    e: &ai_models::registry::IndexEntry,
+    m: &ai_models::registry::Manifest,
+) -> Result<ModelRegister, String> {
     use ai_models::registry::{mask, ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
     let cid = |s: &str| ai_models::registry::check_cid(s).map(|c| c.to_bytes());
     let pos = |table: &[&str], v: &str| table.iter().position(|t| *t == v).map(|i| i + 1);
@@ -571,7 +578,8 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
                 return Err(refuse("the chain's rule version doesn't run provider records yet"));
             }
             let (read, current) = read::provider_of(&api, &account).await.map_err(unreachable)?;
-            let current = current.ok_or_else(|| refuse("the account has no provider record yet: draft `provider` first"))?;
+            let current =
+                current.ok_or_else(|| refuse("the account has no provider record yet: draft `provider` first"))?;
             let key = ctx
                 .state
                 .account
@@ -595,11 +603,10 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
                 return Err(refuse("the chain's rule version doesn't run the model registry yet"));
             }
             let name = b.model.as_deref().ok_or_else(|| bad_request("a model draft names its registry model"))?;
-            let registry = ctx.state.offers.registry().ok_or_else(|| refuse("this computer reads no model registry"))?;
-            let (entry, manifest) = registry
-                .manifest(name, None)
-                .await
-                .map_err(|e| refuse(format!("the registry model {name}: {e:?}")))?;
+            let registry =
+                ctx.state.offers.registry().ok_or_else(|| refuse("this computer reads no model registry"))?;
+            let (entry, manifest) =
+                registry.manifest(name, None).await.map_err(|e| refuse(format!("the registry model {name}: {e:?}")))?;
             let body = model_body(&entry, &manifest).map_err(|e| refuse(format!("the registry model {name}: {e}")))?;
             let id = records::model_id(&body);
             let (_, have) = api.state(&records::model_entry_key(&id)).await.map_err(unreachable)?;
@@ -676,9 +683,13 @@ pub(crate) async fn tx(ctx: &Ctx, id: &str) -> Reply {
     };
     let v = match state {
         TxState::Pending => json!({ "txId": hx(&id), "status": "pending" }),
-        TxState::InBlock { height, code, name, detail, fee_paid } => row("in_block", height, code, &name, detail, fee_paid),
+        TxState::InBlock { height, code, name, detail, fee_paid } => {
+            row("in_block", height, code, &name, detail, fee_paid)
+        }
         TxState::Final { height, code, name, detail, fee_paid } => row("final", height, code, &name, detail, fee_paid),
-        TxState::Failed { height, code, name, detail, fee_paid } => row("failed", height, code, &name, detail, fee_paid),
+        TxState::Failed { height, code, name, detail, fee_paid } => {
+            row("failed", height, code, &name, detail, fee_paid)
+        }
     };
     Ok(json(StatusCode::OK, &v))
 }

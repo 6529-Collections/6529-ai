@@ -93,7 +93,14 @@ impl TxHeader {
     /// The header of a transaction an address account's wallet signs:
     /// principal zero, keyType 1, its address word as `keyId`, no
     /// `authRef`, nonce lane 0, the signer paying its own fee and no tip.
-    pub fn wallet(rule_version: u32, account: &Address, nonce: u64, window: (u64, u64), max_fee: u128, max_work: u64) -> TxHeader {
+    pub fn wallet(
+        rule_version: u32,
+        account: &Address,
+        nonce: u64,
+        window: (u64, u64),
+        max_fee: u128,
+        max_work: u64,
+    ) -> TxHeader {
         TxHeader {
             rule_version,
             principal: [0; 32],
@@ -545,22 +552,20 @@ impl Body {
     /// or 2, as a uint16 before the fields.
     pub fn ce(&self) -> Vec<u8> {
         match self {
-            Body::ProviderRegister { offers, classes, doc_cid, doc_hash, contact } => Writer::new()
-                .u8(*offers)
-                .u8(*classes)
-                .bytes(doc_cid)
-                .fixed(doc_hash)
-                .list_bytes(contact)
-                .finish(),
-            Body::ProviderUpdate { expected_version, offers, classes, doc_cid, doc_hash, pause, contact } => Writer::new()
-                .u32(*expected_version)
-                .u8(*offers)
-                .u8(*classes)
-                .bytes(doc_cid)
-                .fixed(doc_hash)
-                .u8(*pause)
-                .list_bytes(contact)
-                .finish(),
+            Body::ProviderRegister { offers, classes, doc_cid, doc_hash, contact } => {
+                Writer::new().u8(*offers).u8(*classes).bytes(doc_cid).fixed(doc_hash).list_bytes(contact).finish()
+            }
+            Body::ProviderUpdate { expected_version, offers, classes, doc_cid, doc_hash, pause, contact } => {
+                Writer::new()
+                    .u32(*expected_version)
+                    .u8(*offers)
+                    .u8(*classes)
+                    .bytes(doc_cid)
+                    .fixed(doc_hash)
+                    .u8(*pause)
+                    .list_bytes(contact)
+                    .finish()
+            }
             Body::ServingGrantPost {
                 account,
                 auth_version,
@@ -583,18 +588,24 @@ impl Body {
                 .fixed(anchor_mix)
                 .bytes(signature)
                 .finish(),
-            Body::ServingGrantOwn { account, auth_version, keys, key_proofs, key_count, post_before, post_before_seconds } => {
-                Writer::new()
-                    .u16(2)
-                    .fixed(&account.0)
-                    .u64(*auth_version)
-                    .list32(keys)
-                    .list_bytes(key_proofs)
-                    .u8(*key_count)
-                    .u64(*post_before)
-                    .u64(*post_before_seconds)
-                    .finish()
-            }
+            Body::ServingGrantOwn {
+                account,
+                auth_version,
+                keys,
+                key_proofs,
+                key_count,
+                post_before,
+                post_before_seconds,
+            } => Writer::new()
+                .u16(2)
+                .fixed(&account.0)
+                .u64(*auth_version)
+                .list32(keys)
+                .list_bytes(key_proofs)
+                .u8(*key_count)
+                .u64(*post_before)
+                .u64(*post_before_seconds)
+                .finish(),
             Body::ModelRegister(m) => {
                 let mut w = Writer::new()
                     .u8(m.kind)
@@ -626,7 +637,13 @@ impl Body {
         let u = |v: u64| word_uint(v.into());
         match self {
             Body::ProviderRegister { offers, classes, doc_cid, doc_hash, contact } => {
-                vec![u((*offers).into()), u((*classes).into()), word_dynamic(doc_cid), *doc_hash, word_bytes_list(contact)]
+                vec![
+                    u((*offers).into()),
+                    u((*classes).into()),
+                    word_dynamic(doc_cid),
+                    *doc_hash,
+                    word_bytes_list(contact),
+                ]
             }
             Body::ProviderUpdate { expected_version, offers, classes, doc_cid, doc_hash, pause, contact } => vec![
                 u((*expected_version).into()),
@@ -658,7 +675,15 @@ impl Body {
                 *anchor_mix,
                 word_dynamic(signature),
             ],
-            Body::ServingGrantOwn { account, auth_version, keys, key_proofs, key_count, post_before, post_before_seconds } => {
+            Body::ServingGrantOwn {
+                account,
+                auth_version,
+                keys,
+                key_proofs,
+                key_count,
+                post_before,
+                post_before_seconds,
+            } => {
                 vec![
                     word_address(account),
                     u(*auth_version),
@@ -721,7 +746,15 @@ impl Body {
                 "keyProofs": hex_list(key_proofs), "keyCount": key_count, "postBefore": post_before.to_string(),
                 "anchorEpoch": anchor_epoch.to_string(), "anchorMix": hx(anchor_mix), "signature": hx(signature),
             }),
-            Body::ServingGrantOwn { account, auth_version, keys, key_proofs, key_count, post_before, post_before_seconds } => {
+            Body::ServingGrantOwn {
+                account,
+                auth_version,
+                keys,
+                key_proofs,
+                key_count,
+                post_before,
+                post_before_seconds,
+            } => {
                 json!({
                     "account": account.to_string(), "authVersion": auth_version.to_string(), "keys": hex_list(keys),
                     "keyProofs": hex_list(key_proofs), "keyCount": key_count, "postBefore": post_before.to_string(),

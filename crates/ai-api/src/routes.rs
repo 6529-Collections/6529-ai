@@ -21,8 +21,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::account;
-use crate::chain;
 use crate::auth::{bearer, constant_time_eq, host_ok, origin_ok, Caller};
+use crate::chain;
 use crate::cors;
 use crate::discovery::{identity_hmac, parse_challenge, API_VERSION};
 use crate::login::{self, SessionRef};

@@ -55,11 +55,17 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
         return (409, json!({ "read": read, "error": { "code": "height_gone", "message": query } }));
     }
     match (method, path) {
-        ("GET", "/v1/status") => (200, json!({ "data": { "node": "stand-in", "ready": true, "ruleVersion": 12,
-                                                      "finalized": read, "head": read } })),
-        ("GET", "/v1/ops") => (200, json!({ "read": read, "data": {
+        ("GET", "/v1/status") => (
+            200,
+            json!({ "data": { "node": "stand-in", "ready": true, "ruleVersion": 12,
+                                                      "finalized": read, "head": read } }),
+        ),
+        ("GET", "/v1/ops") => (
+            200,
+            json!({ "read": read, "data": {
             "ruleVersion": 12, "currencyAsset": ai_keys::hex32(&c.currency),
-            "ops": c.ops.iter().map(|o| json!({ "opType": o })).collect::<Vec<_>>() } })),
+            "ops": c.ops.iter().map(|o| json!({ "opType": o })).collect::<Vec<_>>() } }),
+        ),
         ("POST", "/v1/draft") => {
             c.asked.push(serde_json::from_str(body).unwrap());
             match c.draft.take() {
@@ -103,7 +109,11 @@ async fn serve(chain: Arc<Mutex<Chain>>) -> String {
                         let head = String::from_utf8_lossy(&buf[..i]).to_string();
                         let len = head
                             .lines()
-                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
                             .unwrap_or(0);
                         while buf.len() < i + 4 + len {
                             let n = s.read(&mut tmp).await.unwrap_or(0);
