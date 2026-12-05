@@ -41,8 +41,9 @@ use crate::workspace::{self, Checkpoint};
 use crate::{hostnet, privileged, BoxFuture};
 
 /// Raised when the requests or their answers change, so a service and a
-/// helper from different releases refuse each other plainly.
-pub const PROTOCOL: u32 = 2;
+/// helper from different releases refuse each other plainly. 3 added the
+/// container image requests.
+pub const PROTOCOL: u32 = 3;
 
 /// The socket the Linux packages' helper listens on.
 pub const DEFAULT_SOCKET: &str = "/run/6529-ai-sandbox/sandbox.sock";
@@ -125,6 +126,24 @@ pub enum Request {
     },
     /// The sessions asleep in the helper's folders, which it takes up.
     Asleep,
+    /// The name of the image `offer`'s backend boots that the helper made
+    /// from the container image `digest` names, or null.
+    OciImage {
+        offer: Offer,
+        digest: String,
+    },
+    /// Makes an image for `offer`'s backend from a container image. After
+    /// the line come the document `reference`'s digest names,
+    /// `named_bytes` long; when that is an index, the manifest it lists for
+    /// this processor, `manifest_bytes` long; then each layer the manifest
+    /// lists, in order, at its size. The helper checks every digest itself.
+    ImportOci {
+        offer: Offer,
+        reference: String,
+        named_bytes: u64,
+        #[serde(default)]
+        manifest_bytes: Option<u64>,
+    },
 }
 
 /// The helper's answer: `ok` with what the request asked for, and `bytes`
@@ -249,6 +268,12 @@ pub struct ImageInfo {
     pub bytes: u64,
     /// Whether it is this computer's own programs, read-only.
     pub host: bool,
+    /// For an image made from a container image, the reference it was
+    /// made from, with its digest. `digest` is then that digest, and
+    /// `bytes` the bytes of the files its layers wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub oci: Option<String>,
 }
 
 // --- Framing. -----------------------------------------------------------------------
@@ -376,6 +401,8 @@ pub struct Helper {
     version: String,
     /// [`Hello::instance`]: this process's ID and the time it made this.
     instance: String,
+    /// One container image import at a time.
+    imports: tokio::sync::Mutex<()>,
 }
 
 impl Helper {
@@ -388,6 +415,7 @@ impl Helper {
             net_lock: tokio::sync::Mutex::new(()),
             version: version.into(),
             instance: format!("{}-{nanos}", std::process::id()),
+            imports: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -514,7 +542,73 @@ impl Helper {
             }
             Request::Wake { id, generation } => Answer::json(&self.wake(&id, generation).await?),
             Request::Asleep => Answer::json(&self.adopt_asleep().await),
+            Request::OciImage { offer, digest } => {
+                let o = self.offer(offer)?;
+                let digest = crate::oci::Digest::parse(&digest).map_err(invalid)?;
+                let found = crate::oci::find(&o.images, &digest, image_kind(o.backend.name())).map(|(name, _)| name);
+                Answer::json(&found)
+            }
+            Request::ImportOci { offer, reference, named_bytes, manifest_bytes } => {
+                Answer::json(&self.import_oci(offer, &reference, named_bytes, manifest_bytes, r).await?)
+            }
         }
+    }
+
+    fn offer(&self, offer: Offer) -> Result<&HelperOffer, HostError> {
+        self.cfg.offers.get(&offer).ok_or_else(|| {
+            HostError::NotSupported(format!("the sandbox helper's config runs no {} offer", crate::offer_name(offer)))
+        })
+    }
+
+    /// Receives a container image, checks it, and makes the image `offer`'s
+    /// backend boots in that offer's images folder, as root, so its files
+    /// keep their owners. The limits are the helper's own: its offer's
+    /// largest workspace. One import runs at a time.
+    async fn import_oci<R: AsyncRead + Unpin>(
+        &self,
+        offer: Offer,
+        reference: &str,
+        named_bytes: u64,
+        manifest_bytes: Option<u64>,
+        r: &mut R,
+    ) -> Result<String, HostError> {
+        use crate::oci;
+        let o = self.offer(offer)?;
+        let reference = oci::Reference::parse(reference).map_err(invalid)?;
+        for n in std::iter::once(named_bytes).chain(manifest_bytes) {
+            if n > oci::MAX_DOCUMENT_BYTES {
+                return Err(invalid(format!(
+                    "an image manifest of {n} bytes; the most is {}",
+                    oci::MAX_DOCUMENT_BYTES
+                )));
+            }
+        }
+        let named = read_exact_vec(r, named_bytes).await?;
+        let manifest = match manifest_bytes {
+            Some(n) => Some(read_exact_vec(r, n).await?),
+            None => None,
+        };
+        let limits = oci::ImportLimits::from_disk(o.max.disk_bytes);
+        let verified = oci::verify(&reference, &named, manifest.as_deref(), &limits).map_err(invalid)?;
+        let _one = self.imports.lock().await;
+        let dir = self.cfg.work.join("oci").join(reference.digest.hex());
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir).await?;
+        let result = async {
+            let mut files = Vec::new();
+            for (i, (layer, compression)) in verified.manifest.layers.iter().zip(&verified.compressions).enumerate() {
+                let path = dir.join(i.to_string());
+                let got = copy_exact(r, layer.size, &path).await?;
+                if format!("sha256:{got}") != layer.digest {
+                    return Err(invalid(format!("layer {} came with another SHA-256 than its digest", i + 1)));
+                }
+                files.push(oci::LayerFile { path, compression: *compression });
+            }
+            import_now(o, &reference, &verified, files, limits).await
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        result
     }
 
     /// Takes up the sessions asleep in each offer's backend, those a run
@@ -687,7 +781,18 @@ impl Helper {
         spec.validate()?;
         check_limits(&spec.limits, &o.max)?;
         check_gpu(&spec, o, offer)?;
-        spec.image.path = image_path(&o.images, &spec.image.path, image_kind(o.backend.name()))?;
+        let kind = image_kind(o.backend.name());
+        if spec.image.oci.is_some() {
+            // An image from a container image boots by the digest it was
+            // made from, which its record names, whatever path the service
+            // sent.
+            let digest = crate::oci::Digest::parse(&spec.image.digest).map_err(invalid)?;
+            let (name, _) = crate::oci::find(&o.images, &digest, kind).ok_or_else(|| {
+                invalid(format!("the sandbox helper has made no image from {digest}; import it first"))
+            })?;
+            spec.image.path = name;
+        }
+        spec.image.path = image_path(&o.images, &spec.image.path, kind)?;
         {
             let mut state = lock(&self.state);
             let (range, proxy) = state.net.ok_or_else(|| invalid("the sessions' network is down; NetUp first"))?;
@@ -746,6 +851,57 @@ impl Helper {
             let _ = tokio::fs::remove_file(path).await;
         }
         result
+    }
+}
+
+/// Makes the image of `kind` from checked layers, in a blocking task.
+async fn import_now(
+    o: &HelperOffer,
+    reference: &crate::oci::Reference,
+    verified: &crate::oci::Verified,
+    files: Vec<crate::oci::LayerFile>,
+    limits: crate::oci::ImportLimits,
+) -> Result<String, HostError> {
+    let mut record = verified.record(reference);
+    let (images, kind) = (o.images.clone(), image_kind(o.backend.name()));
+    #[cfg(unix)]
+    {
+        let made = tokio::task::spawn_blocking(move || crate::oci::import(&images, kind, &mut record, &files, &limits))
+            .await
+            .map_err(|e| HostError::Io(io::Error::other(e)))??;
+        log::info!("made the image {made} from {reference}");
+        Ok(made)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (images, kind, &mut record, files, limits);
+        Err(HostError::NotSupported(format!("the image {reference} can't be made here: that needs Linux")))
+    }
+}
+
+/// Readers read one after another, as one stream.
+struct Concat {
+    sources: Vec<Box<dyn AsyncRead + Unpin + Send>>,
+    at: usize,
+}
+
+impl AsyncRead for Concat {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        loop {
+            let at = self.at;
+            let Some(source) = self.sources.get_mut(at) else { return std::task::Poll::Ready(Ok(())) };
+            let before = buf.filled().len();
+            match std::pin::Pin::new(source).poll_read(cx, buf) {
+                std::task::Poll::Ready(Ok(())) if buf.filled().len() == before && buf.remaining() > 0 => {
+                    self.at += 1;
+                }
+                other => return other,
+            }
+        }
     }
 }
 
@@ -906,6 +1062,17 @@ fn list_images_now(dir: &Path, kind: &str) -> Result<Vec<ImageInfo>, HostError> 
         let path = dir.join(&name);
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
         let host = meta.is_dir() && path.join(HOST_IMAGE_MARK).is_file();
+        // An image made from a container image: its record names the
+        // digest it was made from, and its files aren't hashed again.
+        let made = match (kind, meta.is_dir(), meta.is_file()) {
+            ("folder", true, _) | ("ext4", _, true) => crate::oci::read_record(dir, &name),
+            _ => None,
+        };
+        if let Some(record) = made {
+            let (digest, bytes, oci) = (record.digest, record.bytes, Some(record.reference));
+            out.push(ImageInfo { name, kind: kind.to_string(), digest, bytes, host: false, oci });
+            continue;
+        }
         let (digest, bytes) = match (kind, meta.is_dir(), meta.is_file()) {
             ("folder", true, _) if host => (host_digest(), 0),
             ("folder", true, _) => {
@@ -916,7 +1083,7 @@ fn list_images_now(dir: &Path, kind: &str) -> Result<Vec<ImageInfo>, HostError> 
             ("ext4", _, true) => ext4_digest(&path, &meta)?,
             _ => continue,
         };
-        out.push(ImageInfo { name, kind: kind.to_string(), digest, bytes, host });
+        out.push(ImageInfo { name, kind: kind.to_string(), digest, bytes, host, oci: None });
     }
     Ok(out)
 }
@@ -1214,6 +1381,42 @@ impl HelperClient {
 
     pub async fn images(&self) -> Result<Vec<ImageInfo>, HostError> {
         self.call_json(&Request::Images).await
+    }
+
+    /// The image the helper made for `offer` from the container image
+    /// `digest` names, if it made one.
+    pub async fn oci_image(&self, offer: Offer, digest: &crate::oci::Digest) -> Result<Option<String>, HostError> {
+        self.call_json(&Request::OciImage { offer, digest: digest.to_string() }).await
+    }
+
+    /// Sends a container image to the helper, which checks it and makes the
+    /// image `offer`'s backend boots: `named`, what the reference's digest
+    /// names; `manifest`, when that is an index; and the layers' files, in
+    /// the manifest's order. Returns the image's name.
+    pub async fn import_oci(
+        &self,
+        offer: Offer,
+        reference: &crate::oci::Reference,
+        named: Vec<u8>,
+        manifest: Option<Vec<u8>>,
+        layers: &[PathBuf],
+    ) -> Result<String, HostError> {
+        let req = Request::ImportOci {
+            offer,
+            reference: reference.to_string(),
+            named_bytes: named.len() as u64,
+            manifest_bytes: manifest.as_ref().map(|m| m.len() as u64),
+        };
+        let mut sources: Vec<Box<dyn AsyncRead + Unpin + Send>> = vec![Box::new(io::Cursor::new(named))];
+        if let Some(m) = manifest {
+            sources.push(Box::new(io::Cursor::new(m)));
+        }
+        for path in layers {
+            sources.push(Box::new(tokio::fs::File::open(path).await?));
+        }
+        let mut all = Concat { sources, at: 0 };
+        let (body, _, _) = self.call(&req, Some(&mut all)).await?;
+        serde_json::from_value(body).map_err(|e| HostError::Protocol(format!("the sandbox helper's answer: {e}")))
     }
 
     /// A backend for `offer` that runs its sessions in the helper.

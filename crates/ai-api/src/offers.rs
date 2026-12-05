@@ -33,7 +33,9 @@ use tokio::sync::watch;
 use crate::asleep::{self, AsleepSession};
 use crate::checkpoints::{self, SuspendedSession};
 use crate::gpus::{GpuAsk, GpuRefusal, GpuRoom, Gpus};
+use crate::oci_pull::{PullSetup, Puller};
 use crate::registry::Registry;
+use ai_host::oci;
 
 /// What the VM and hosting offers' API and the page say on a Mac and on
 /// Windows, where no sandbox runs.
@@ -581,6 +583,8 @@ pub enum HostFail {
     /// A wake of a generation that woke already, or of a session that
     /// runs.
     Woken(String),
+    /// A container image's pull or import failed.
+    Pull(String),
     Host(HostError),
 }
 
@@ -728,6 +732,9 @@ pub struct HostOffer {
     proxy: std::net::SocketAddrV4,
     /// The GPUs the offers give sessions, and who holds each.
     gpus: Gpus,
+    /// Container image pulls, with their cache in `oci/` beside
+    /// `checkpoints`.
+    pulls: Puller,
 }
 
 /// The longest one exec may run.
@@ -772,6 +779,7 @@ impl HostOffer {
                 log::warn!("session {} sleeps in slot {}, which another sleeping session holds", s.id, s.net.index);
             }
         }
+        let oci_dir = checkpoints.with_file_name("oci");
         HostOffer {
             backends: RwLock::new(backends),
             suspended: checkpoints.with_file_name("suspended"),
@@ -788,6 +796,133 @@ impl HostOffer {
             reserved: Mutex::new(BTreeMap::new()),
             proxy,
             gpus: Gpus::default(),
+            pulls: Puller::new(oci_dir, PullSetup::default()),
+        }
+    }
+
+    /// Pulls container images as `setup` says: tests let a stand-in
+    /// registry answer on loopback.
+    pub fn with_pulls(mut self, setup: PullSetup) -> HostOffer {
+        self.pulls = Puller::new(self.checkpoints.with_file_name("oci"), setup);
+        self
+    }
+
+    /// The image `backend` boots that was made from the container image
+    /// `digest` names, if there is one.
+    async fn oci_image(
+        &self,
+        offer: Offer,
+        backend: &HostBackend,
+        digest: &oci::Digest,
+    ) -> Result<Option<String>, HostFail> {
+        match &backend.helper {
+            Some(helper) => Ok(helper.oci_image(offer, digest).await?),
+            None => {
+                let kind = ai_host::helper::image_kind(backend.backend.name());
+                Ok(oci::find(&backend.images, digest, kind).map(|(name, _)| name))
+            }
+        }
+    }
+
+    /// Pulls the container image `reference` names and makes the image each
+    /// running session offer boots from it, where that offer has none yet:
+    /// a root folder for gVisor, an ext4 file for the VM backends. The
+    /// sandbox helper makes its offers' images itself, from what the pull
+    /// sends it, and checks every digest again. Returns the images.
+    pub async fn pull(&self, reference: &str) -> Result<Vec<ai_host::helper::ImageInfo>, HostFail> {
+        let reference = oci::Reference::parse(reference).map_err(HostFail::Invalid)?;
+        let backends: Vec<(Offer, HostBackend)> =
+            self.backends.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(o, b)| (*o, b.clone())).collect();
+        if backends.is_empty() {
+            return Err(HostFail::Unavailable(
+                "images are made for the VM and hosting offers, and neither is running".into(),
+            ));
+        }
+        let _one = self.pulls.lock().await;
+        let mut made = Vec::new();
+        let mut missing = Vec::new();
+        for (offer, b) in &backends {
+            match self.oci_image(*offer, b, &reference.digest).await? {
+                Some(name) => made.push((*offer, b.clone(), name)),
+                None => missing.push((*offer, b.clone())),
+            }
+        }
+        if !missing.is_empty() {
+            let most = missing.iter().map(|(_, b)| b.max.disk_bytes).max().unwrap_or(0);
+            let fetched = self
+                .pulls
+                .fetch(&reference, &oci::ImportLimits::from_disk(most))
+                .await
+                .map_err(|e| HostFail::Pull(format!("the pull of {reference} failed: {e}")))?;
+            for (offer, b) in missing {
+                let name = self.import(offer, &b, &reference, &fetched).await?;
+                made.push((offer, b, name));
+            }
+            self.pulls.prune(&fetched.layers);
+        }
+        let mut out: Vec<ai_host::helper::ImageInfo> = Vec::new();
+        for (_, b, name) in made {
+            let kind = ai_host::helper::image_kind(b.backend.name());
+            if out.iter().any(|i| i.name == name) {
+                continue;
+            }
+            let bytes = oci::read_record(&b.images, &name).map(|r| r.bytes).unwrap_or(0);
+            out.push(ai_host::helper::ImageInfo {
+                name,
+                kind: kind.to_string(),
+                digest: reference.digest.to_string(),
+                bytes,
+                host: false,
+                oci: Some(reference.to_string()),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Makes `backend`'s image from a fetched container image, through the
+    /// sandbox helper or in this process.
+    async fn import(
+        &self,
+        offer: Offer,
+        backend: &HostBackend,
+        reference: &oci::Reference,
+        fetched: &crate::oci_pull::Fetched,
+    ) -> Result<String, HostFail> {
+        let fail = |e: String| HostFail::Pull(format!("the image from {reference} wasn't made: {e}"));
+        if let Some(helper) = &backend.helper {
+            return helper
+                .import_oci(offer, reference, fetched.named.clone(), fetched.manifest.clone(), &fetched.layers)
+                .await
+                .map_err(|e| fail(e.to_string()));
+        }
+        let limits = oci::ImportLimits::from_disk(backend.max.disk_bytes);
+        let verified = oci::verify(reference, &fetched.named, fetched.manifest.as_deref(), &limits).map_err(fail)?;
+        let files: Vec<oci::LayerFile> = fetched
+            .layers
+            .iter()
+            .zip(&verified.compressions)
+            .map(|(path, c)| oci::LayerFile { path: path.clone(), compression: *c })
+            .collect();
+        let mut record = verified.record(reference);
+        let images = backend.images.clone();
+        let kind = ai_host::helper::image_kind(backend.backend.name());
+        #[cfg(unix)]
+        {
+            let name = tokio::task::spawn_blocking(move || oci::import(&images, kind, &mut record, &files, &limits))
+                .await
+                .map_err(|e| fail(e.to_string()))?
+                .map_err(|e| fail(e.to_string()))?;
+            log::info!("made the image {name} from {reference}");
+            Ok(name)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (images, kind, &mut record, files);
+            Err(fail(format!(
+                "this computer's {} backend boots images made on Linux; make it there and copy it into {}",
+                backend.backend.name(),
+                backend.images.display()
+            )))
         }
     }
 
@@ -1295,6 +1430,32 @@ impl HostOffer {
             }
         }
         let limits = self.limits(req.limits, &backend.max)?;
+        let mut req = req;
+        if let Some(text) = req.image.oci.clone() {
+            let reference = oci::Reference::parse(&text).map_err(HostFail::Invalid)?;
+            if !req.image.digest.is_empty() && req.image.digest != reference.digest.to_string() {
+                return Err(HostFail::Invalid(format!(
+                    "image.digest {} differs from the digest image.oci names, {}",
+                    req.image.digest, reference.digest
+                )));
+            }
+            let name = match self.oci_image(offer, &backend, &reference.digest).await? {
+                Some(name) => name,
+                None if remote.is_some() => {
+                    return Err(HostFail::Invalid(format!(
+                        "this computer has no image from {reference}, and a session from the network can't start                          a pull; its owner can pull it with POST /ai/v1/vm/images"
+                    )))
+                }
+                None => {
+                    self.pull(&text).await?;
+                    self.oci_image(offer, &backend, &reference.digest).await?.ok_or_else(|| {
+                        HostFail::Pull(format!("the pull of {reference} made no image for this offer"))
+                    })?
+                }
+            };
+            req.image.digest = reference.digest.to_string();
+            req.image.path = name;
+        }
         let path = HostOffer::image_path(&backend.images, &req.image.path)?;
         let id = match req.id.clone() {
             Some(id) => id,
@@ -1480,7 +1641,7 @@ impl HostOffer {
         let mut spec = SessionSpec {
             id: id.clone(),
             kind: req.kind,
-            image: ImageSpec { digest: req.image.digest, path },
+            image: ImageSpec { digest: req.image.digest, path, oci: req.image.oci },
             process: req.process,
             limits,
             egress: Default::default(),
@@ -2764,7 +2925,8 @@ pub fn describe(e: &HostFail) -> String {
         | HostFail::Ipfs(m)
         | HostFail::OverLimit(m)
         | HostFail::Asleep(m)
-        | HostFail::Woken(m) => m.clone(),
+        | HostFail::Woken(m)
+        | HostFail::Pull(m) => m.clone(),
         HostFail::Host(e) => e.to_string(),
     }
 }
