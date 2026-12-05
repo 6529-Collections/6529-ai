@@ -146,6 +146,6 @@ words, so no real model answered. A model the gateway lacked showed
 on macOS or Linux, or with a real llama-server on Windows.
 
 `chatterbox-turbo` and `/v1/audio/speech` ran with a real llama-server
-on Linux and on Windows, on AWS, served from a config through the API,
+on Linux, on Windows and on a Mac, on AWS, served from a config through the API,
 not from the page. Nobody has pressed **Read aloud** in a browser; the page's
 JavaScript tests cover the words it reads and the pieces it asks for.
