@@ -378,6 +378,30 @@ def programs(stage):
             yield from sorted(f for f in d.rglob("*") if f.is_file())
 
 
+# The Mac's MLX engine: a Python runtime with its wheels, whose programs
+# load each other by paths relative to themselves, which start with an at
+# sign (rpath, loader_path, executable_path). It needs
+# macOS 14, newer than the rest of the app; the service refuses MLX on an
+# older Mac.
+MLX_ENGINE = "engines/mlx"
+
+
+def macho(path):
+    with open(path, "rb") as f:
+        return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+
+
+def relative_load_ok(lib, program, stage):
+    """Whether a relative load path, one that starts with an at sign,
+    names a library inside the MLX engine's own folder: by its file name,
+    as anything in the folder may name another through its rpath."""
+    root = stage / MLX_ENGINE
+    if root not in program.parents:
+        return False
+    name = lib.rsplit("/", 1)[-1]
+    return any(f.name == name for f in root.rglob(name))
+
+
 def glibc_needed(path):
     found = re.findall(rb"GLIBC_2\.(\d+)", path.read_bytes())
     return max((int(x) for x in found), default=0)
@@ -409,16 +433,24 @@ def cmd_deps(a):
             glibc = max(glibc, glibc_needed(f))
         notes["min_glibc"] = f"2.{glibc}"
     elif os_name == "macos":
-        minos = []
+        minos, mlx_minos = [], []
         for f in programs(stage):
+            if not macho(f):
+                continue
             out = subprocess.run(["otool", "-L", str(f)], capture_output=True, text=True).stdout
             for line in out.splitlines()[1:]:
                 lib = line.strip().split(" (")[0]
-                if not (lib.startswith("/usr/lib/") or lib.startswith("/System/Library/")):
-                    bad.append(f"{f.relative_to(stage)} loads {lib}")
+                if lib.startswith("/usr/lib/") or lib.startswith("/System/Library/"):
+                    continue
+                if lib.startswith("@") and relative_load_ok(lib, f, stage):
+                    continue
+                bad.append(f"{f.relative_to(stage)} loads {lib}")
             load = subprocess.run(["otool", "-l", str(f)], capture_output=True, text=True).stdout
-            minos += [tuple(int(x) for x in m.split(".")) for m in re.findall(r"minos (\d+(?:\.\d+)*)", load)]
+            found = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"minos (\d+(?:\.\d+)*)", load)]
+            (mlx_minos if stage / MLX_ENGINE in f.parents else minos).extend(found)
         notes["min_macos"] = ".".join(str(x) for x in max(minos)) if minos else "unknown"
+        if mlx_minos:
+            notes["min_macos_mlx"] = ".".join(str(x) for x in max(mlx_minos))
     else:
         tool = dumpbin()
         for f in programs(stage):

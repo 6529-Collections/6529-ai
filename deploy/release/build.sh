@@ -10,7 +10,10 @@
 #     and cuBLAS libraries from NVIDIA's archives pinned there;
 #   - on Linux, gVisor's runsc and the helpers it runs from pins/binaries.tsv,
 #     for VM and hosting sessions;
-#   - on macOS, the VM runner 6529-ai-vm (deploy/release/macos/vm);
+#   - on macOS, the VM runner 6529-ai-vm (deploy/release/macos/vm), and
+#     the MLX engine: a Python runtime from pins/binaries.tsv with the
+#     wheels pins/mlx.tsv pins, mlx-lm from its source in
+#     pins/engines.tsv, and deploy/release/macos/mlx/serve.py;
 #   - on Windows, OpenVMM built from its source in pins/engines.tsv;
 #   - the license texts, the two default configs and build-info.json.
 #
@@ -147,7 +150,7 @@ EOF
   # folders no build reads; tar reports them and goes on.
   tar -xzf "$archive" -C "$src" --strip-components=1 --no-same-owner 2>"$src.tar.log" || [ "$OS" = windows ]
   # Those reports aside, the source must be there.
-  [ -f "$src/CMakeLists.txt" ] || [ -f "$src/Cargo.toml" ] \
+  [ -f "$src/CMakeLists.txt" ] || [ -f "$src/Cargo.toml" ] || [ -f "$src/pyproject.toml" ] \
     || die "$name: unpacking $(basename "$archive") failed; see $src.tar.log"
   if [ "$name" = stable-diffusion.cpp ]; then
     # GitHub's archives leave submodules out; ggml has its own pin.
@@ -397,6 +400,76 @@ install_vm() {
     || die "the VM runner: build failed; see $WORK/vm-runner.log"
 }
 
+# --- MLX, for chat models on Apple silicon, on macOS. -----------------------------
+# engines/mlx is a folder the service runs as one engine: the Python
+# runtime of pins/binaries.tsv's row python-darwin-arm64, the wheels of
+# pins/mlx.tsv installed into it by their files and SHA-256s, mlx-lm
+# copied from its source archive in pins/engines.tsv, and serve.py, which
+# puts the service's checks in front of mlx-lm's server. MLX comes as its
+# own wheels, mlx and mlx-metal: its Metal kernels build only with
+# Xcode's Metal compiler, which the command line tools lack. Nothing in
+# the folder is fetched or compiled when it runs: the .pyc files are
+# written here, checked by hash of nothing (unchecked-hash), and the
+# service starts Python with -B, so it writes none into the signed app.
+# The wheels' licenses are listed in pins/mlx.tsv; their own license files
+# stay in each one's .dist-info, and licenses/mlx holds Python's, mlx-lm's
+# and the table.
+MLX_PY=python3.12
+install_mlx() {
+  local release url mirror sha bytes archive dest="$STAGE/engines/mlx" lib req name ver lic f tag
+  read -r release url mirror sha bytes <<EOF
+$(binary_pin python-darwin-arm64)
+EOF
+  [ -n "${sha:-}" ] || die "pins/binaries.tsv has no row python-darwin-arm64"
+  archive="$CACHE/python-darwin-arm64/python-$release.tar.gz"
+  fetch "$archive" "$sha" "$bytes" "$url"
+  rm -rf "$dest"
+  install -d "$dest"
+  tar -xzf "$archive" -C "$dest" --strip-components=1 --no-same-owner
+  lib="$dest/lib/$MLX_PY"
+  [ -x "$dest/bin/$MLX_PY" ] && [ -d "$lib" ] || die "python: no bin/$MLX_PY in $(basename "$archive")"
+  # The wheels, each checked against its row before pip sees it; pip then
+  # checks each one's hash again and fetches nothing.
+  install -d "$CACHE/mlx-wheels"
+  req="$WORK/mlx-requirements.txt"
+  : >"$req"
+  while IFS=$'\t' read -r name ver url sha bytes lic; do
+    [ "$name" = name ] && continue
+    f="$CACHE/mlx-wheels/$(basename "$url")"
+    fetch "$f" "$sha" "$bytes" "$url"
+    printf '%s --hash=sha256:%s\n' "$f" "$sha" >>"$req"
+  done <"$REPO/pins/mlx.tsv"
+  log "mlx: installing $(($(wc -l <"$REPO/pins/mlx.tsv") - 1)) wheels into $MLX_PY"
+  "$dest/bin/$MLX_PY" -I -m pip install --no-deps --require-hashes --no-index --no-input --no-cache-dir \
+    --disable-pip-version-check --no-compile --quiet -r "$req" >"$WORK/mlx-pip.log" 2>&1 \
+    || die "mlx: pip failed; see $WORK/mlx-pip.log"
+  engine_source mlx-lm
+  [ -f "$WORK/src/mlx-lm/mlx_lm/server.py" ] || die "mlx-lm: no mlx_lm/server.py in its source"
+  cp -R "$WORK/src/mlx-lm/mlx_lm" "$lib/site-packages/mlx_lm"
+  tag=$(awk -F'\t' '$1 == "mlx-lm" {print $4}' "$REPO/pins/engines.tsv")
+  printf '__version__ = "%s"\n' "${tag#v}" >"$lib/site-packages/mlx_lm/_version.py"
+  # What the engine never runs: pip, the GUI toolkit, the tests, the
+  # wheels' own programs, whose first lines name this build's folder, and
+  # the headers and CMake files for building against MLX.
+  "$dest/bin/$MLX_PY" -I -m pip uninstall --yes --quiet pip >/dev/null 2>&1 || die "mlx: pip uninstall failed"
+  rm -rf "$lib/test" "$lib/idlelib" "$lib/tkinter" "$lib/turtledemo" "$lib/ensurepip" "$lib/lib2to3" \
+    "$lib/lib-dynload/"_tkinter* "$dest"/lib/tcl9* "$dest"/lib/tk9* "$dest"/lib/itcl* "$dest"/lib/thread* \
+    "$dest"/lib/libtcl9* "$dest"/lib/libtk9* "$dest/share" "$lib/site-packages/mlx/include" \
+    "$lib/site-packages/mlx/lib/cmake" "$lib/site-packages/mlx/share"
+  find "$lib" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} +
+  find "$dest/bin" -mindepth 1 ! -name python3 ! -name "$MLX_PY" -exec rm -f {} +
+  find "$lib" -name __pycache__ -type d -prune -exec rm -rf {} +
+  "$dest/bin/$MLX_PY" -I -m compileall -q -j "$JOBS" --invalidation-mode unchecked-hash "$lib" \
+    >"$WORK/mlx-compile.log" 2>&1 || die "mlx: compileall failed; see $WORK/mlx-compile.log"
+  install -m 644 "$REPO/deploy/release/macos/mlx/serve.py" "$dest/serve.py"
+  "$dest/bin/python3" -I -B -c 'import mlx.core, mlx_lm.server' \
+    || die "mlx: the engine's Python can't import mlx_lm.server"
+  install -d "$STAGE/licenses/mlx"
+  cp "$lib/LICENSE.txt" "$STAGE/licenses/mlx/LICENSE-python.txt"
+  cp "$WORK/src/mlx-lm/LICENSE" "$STAGE/licenses/mlx/LICENSE-mlx-lm.txt"
+  cp "$REPO/pins/mlx.tsv" "$STAGE/licenses/mlx/wheels.tsv"
+}
+
 # --- OpenVMM, for VM and hosting sessions, on Windows. -----------------------------
 # OpenVMM is built from its pinned source with the crates of its release's
 # vendor archive, offline, so the build fetches nothing. It needs Rust 1.97
@@ -513,7 +586,7 @@ main() {
   build_engines
   build_service
   install_kubo
-  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm ;; windows-*) install_windows_vm ;; esac
+  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm && install_mlx ;; windows-*) install_windows_vm ;; esac
   case "$TARGET" in *-cuda) install_cuda_libs ;; esac
   stage_licenses
   stage_configs

@@ -33,6 +33,10 @@ pub struct Bins {
     /// The `vllm` program of the Python environment `vllm-install.sh`
     /// makes, for chat models in safetensors on NVIDIA GPUs.
     pub vllm: Option<PathBuf>,
+    /// The MLX engine's folder, for chat models in MLX's safetensors on a
+    /// Mac: the app's own `engines/mlx` beside the service's program when
+    /// left out.
+    pub mlx: Option<PathBuf>,
     /// The image, by its name in the VM offer's images folder, that a
     /// pytorch model's session boots: "pytorch" when left out.
     pub pytorch_image: Option<String>,
@@ -289,9 +293,15 @@ impl Config {
             resolve(f);
         }
         let engines = &mut cfg.engines;
-        for bin in [&mut engines.llama_server, &mut engines.whisper_server, &mut engines.sd_server, &mut engines.vllm]
-            .into_iter()
-            .flatten()
+        for bin in [
+            &mut engines.llama_server,
+            &mut engines.whisper_server,
+            &mut engines.sd_server,
+            &mut engines.vllm,
+            &mut engines.mlx,
+        ]
+        .into_iter()
+        .flatten()
         {
             resolve(bin);
         }
@@ -395,6 +405,7 @@ impl Config {
     /// A model the catalog lacks comes from the registry, whose index the
     /// service reads once it runs; its engine program is checked then.
     pub fn check(&self, catalog: &Catalog) -> Result<(), String> {
+        let mlx = self.bins().mlx;
         for s in &self.serve {
             let Some(entry) = catalog.get(&s.model) else {
                 if self.registry.is_none() {
@@ -420,7 +431,10 @@ impl Config {
                 Engine::StableDiffusionCpp => (&self.engines.sd_server, "sd_server"),
                 Engine::Vllm => (&self.engines.vllm, "vllm"),
                 Engine::Mlx => {
-                    return Err(format!("{}: its engine, MLX, is not built; take it out of [[serve]]", s.model))
+                    if let Some(why) = ai_engines::launch::mlx_missing() {
+                        return Err(format!("{}: {why}; take it out of [[serve]]", s.model));
+                    }
+                    (&mlx, "mlx")
                 }
                 Engine::Upstream | Engine::PyTorch => continue,
             };
@@ -467,8 +481,21 @@ impl Config {
             whisper_server: self.engines.whisper_server.clone(),
             sd_server: self.engines.sd_server.clone(),
             vllm: self.engines.vllm.clone(),
+            mlx: self.engines.mlx.clone().or_else(app_mlx),
         }
     }
+}
+
+/// The MLX engine the Mac app carries: `engines/mlx` beside the folder of
+/// the service's program, `Contents/Resources/6529-ai/bin`, when it holds
+/// the engine's Python and serve.py. None elsewhere.
+fn app_mlx() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let bin = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let dir = bin.parent()?.join("engines").join("mlx");
+    (dir.join("serve.py").is_file() && dir.join("bin").join("python3").exists()).then_some(dir)
 }
 
 #[cfg(test)]

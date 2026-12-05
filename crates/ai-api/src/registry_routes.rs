@@ -187,7 +187,8 @@ fn serve_check(entry: &IndexEntry, offers: &Offers) -> Result<String, String> {
         Engine::WhisperCpp => ("whisper.cpp", "whisper_server"),
         Engine::StableDiffusionCpp => ("stable-diffusion.cpp", "sd_server"),
         Engine::Vllm => ("vllm", "vllm"),
-        Engine::Mlx | Engine::Upstream | Engine::PyTorch => {
+        Engine::Mlx => ("mlx", "mlx"),
+        Engine::Upstream | Engine::PyTorch => {
             return Err(format!("this service doesn't start {engine:?} for a registry model"))
         }
     };
@@ -197,6 +198,11 @@ fn serve_check(entry: &IndexEntry, offers: &Offers) -> Result<String, String> {
     if offers.engines().is_some_and(|list| !list.contains(&engine)) {
         if engine == Engine::Vllm {
             return Err(ai_engines::launch::VLLM_HERE.into());
+        }
+        if engine == Engine::Mlx {
+            return Err(ai_engines::launch::mlx_missing().unwrap_or_else(|| {
+                "this install has no MLX engine; it needs [engines] mlx in the config".to_string()
+            }));
         }
         return Err(format!("this install has no {name} program; it needs [engines] {key} in the config"));
     }

@@ -19,6 +19,10 @@ pub struct EngineBins {
     /// The `vllm` program of the Python environment `vllm-install.sh`
     /// makes.
     pub vllm: Option<PathBuf>,
+    /// The MLX engine's folder, on a Mac: a Python runtime, `bin/python3`,
+    /// with MLX and mlx-lm, and `serve.py`, which runs mlx-lm's server
+    /// behind the service's checks (deploy/release/macos/mlx).
+    pub mlx: Option<PathBuf>,
 }
 
 /// Every engine's CUDA counts GPUs in PCI bus order, as nvidia-smi does.
@@ -369,11 +373,12 @@ pub fn working_on(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&Shap
         Engine::StableDiffusionCpp => Working { bytes: IMAGE_WORKING_BYTES, context: None },
         Engine::WhisperCpp => Working { bytes: SPEECH_WORKING_BYTES, context: None },
         Engine::Vllm => vllm_working(entry, opts, shape.and_then(Shape::hf)),
+        Engine::Mlx => mlx_working(entry, opts, shape.and_then(Shape::hf)),
         Engine::PyTorch => {
             let session = opts.session_bytes.unwrap_or(PYTORCH_SESSION_BYTES);
             Working { bytes: session.saturating_sub(entry.total_bytes()), context: None }
         }
-        Engine::Mlx | Engine::Upstream => Working { bytes: 0, context: None },
+        Engine::Upstream => Working { bytes: 0, context: None },
     }
 }
 
@@ -514,23 +519,100 @@ pub fn vllm_working(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&Hf
     Working { bytes: total.saturating_sub(files).max(least), context: plan.context }
 }
 
+/// Why an MLX model doesn't start on a computer without what MLX needs.
+pub const MLX_HERE: &str = "its engine, MLX, runs on a Mac with Apple silicon and macOS 14 or later";
+
+/// The requests the MLX engine serves at once when the config sets no
+/// `parallel`: 4, as many as llama-server's slots by default. They share
+/// the context (deploy/release/macos/mlx/serve.py).
+pub const MLX_PARALLEL: u32 = 4;
+
+/// The tokens by which mlx-lm grows a request's KV cache: 256, the `step`
+/// of its KVCache class at the pinned version.
+const MLX_CACHE_STEP: u64 = 256;
+
+/// What the MLX engine holds beside a model's files and its caches: Python,
+/// MLX and mlx-lm with the libraries they load, and the buffers MLX
+/// computes a batch in. Measured on an M1 with qwen3-4b-mlx-4bit; see
+/// [`mlx_working`].
+pub const MLX_RUNTIME_BYTES: u64 = 1 << 30;
+
+/// Why MLX can't run here, or None on a Mac with Apple silicon and macOS
+/// 14 or later. MLX's build refuses an older macOS, and the wheels the
+/// package carries need 14. A macOS whose version can't be read is let
+/// through: the engine then fails at its start with its own words.
+pub fn mlx_missing() -> Option<String> {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Some(MLX_HERE.into());
+    }
+    let plist = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+    match macos_major(&plist) {
+        Some(v) if v < 14 => Some(format!("{MLX_HERE}, and this Mac has macOS {v}")),
+        _ => None,
+    }
+}
+
+/// The major version in a SystemVersion.plist's ProductVersion.
+fn macos_major(plist: &str) -> Option<u32> {
+    const KEY: &str = "<key>ProductVersion</key>";
+    let after = &plist[plist.find(KEY)? + KEY.len()..];
+    let value = after.trim_start().strip_prefix("<string>")?;
+    value.split(['.', '<']).next()?.trim().parse().ok()
+}
+
+/// The context MLX serves `entry` with: the config's, else what a Mac's
+/// memory gives a chat model ([`default_context`]).
+fn mlx_context(entry: &CatalogEntry, opts: &ServeOptions) -> u32 {
+    opts.context.or_else(|| default_context(entry.model.modality, true, opts)).unwrap_or(CHAT_CONTEXT)
+}
+
+/// The bytes the KV caches of the requests MLX serves at once may take:
+/// `context` tokens, which they share (serve.py's budget), and each
+/// request's cache grown to a whole step of [`MLX_CACHE_STEP`] tokens.
+/// Each token takes its keys and values in 16-bit values from `shape`, the
+/// model's `config.json`, once it is here; without it,
+/// [`KV_PER_TOKEN_ESTIMATE`]. The service passes this as
+/// `--prompt-cache-bytes` too.
+fn mlx_cache_bytes(shape: Option<&HfShape>, context: u32, parallel: u32) -> u64 {
+    let tokens = u64::from(context) + u64::from(parallel.max(1)) * MLX_CACHE_STEP;
+    match shape {
+        Some(s) => s.kv_bytes(tokens, KV_VALUE_BYTES),
+        None => tokens * KV_PER_TOKEN_ESTIMATE,
+    }
+}
+
+/// What the MLX engine holds beside a model's files: the caches of the
+/// requests it serves at once ([`mlx_cache_bytes`]), as much again for the
+/// caches of earlier prompts it keeps to reuse (`--prompt-cache-bytes`
+/// bounds them), and [`MLX_RUNTIME_BYTES`].
+///
+/// mlx-lm trims the kept caches to what the running requests leave of
+/// `--prompt-cache-bytes` when a request starts. Requests that end add
+/// theirs until the next start, so kept and running caches together reach
+/// twice the bound at most.
+pub fn mlx_working(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&HfShape>) -> Working {
+    let context = mlx_context(entry, opts);
+    let cache = mlx_cache_bytes(shape, context, opts.parallel.unwrap_or(MLX_PARALLEL));
+    Working { bytes: 2 * cache + MLX_RUNTIME_BYTES, context: Some(context) }
+}
+
 fn path_arg(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// The folder vLLM reads `entry` from, whose files are in `model_dir`.
-/// vLLM finds a model's files by their names in its repository:
+/// The folder vLLM or MLX reads `entry` from, whose files are in
+/// `model_dir`. Both find a model's files by their names in its repository:
 /// `config.json`, the safetensors shards its index names, the
 /// tokenizer's. When the model's `config.json` carries a prefix in the
 /// flat folder ([`ai_models::vllm_prefix`]), every file that shares it,
 /// whatever its role, is linked into `work_dir/model` by its name without
-/// it, and vLLM reads that folder: together they are the repository's
-/// folder, and its index can name a shard of no role, such as
+/// it, and the engine reads that folder: together they are the
+/// repository's folder, and its index can name a shard of no role, such as
 /// Qwen3.8-27B's `model-mtp.safetensors`. Otherwise it reads `model_dir`
 /// itself.
-pub fn vllm_folder(entry: &CatalogEntry, model_dir: &Path, work_dir: &Path) -> Result<PathBuf, String> {
+pub fn hf_folder(entry: &CatalogEntry, model_dir: &Path, work_dir: &Path) -> Result<PathBuf, String> {
     let files = &entry.model.files;
-    let prefix = ai_models::vllm_prefix(files).ok_or("the model has no config.json")?;
+    let prefix = ai_models::hf_prefix(files).ok_or("the model has no config.json")?;
     if prefix.is_empty() {
         return Ok(model_dir.to_path_buf());
     }
@@ -553,10 +635,10 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, at)
 }
 
-/// vLLM runs on Linux alone.
+/// vLLM runs on Linux alone, and MLX on a Mac.
 #[cfg(not(unix))]
 fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "vLLM runs on Linux"))
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "vLLM runs on Linux, and MLX on a Mac"))
 }
 
 /// The environment every vLLM run gets. vLLM and the Hugging Face
@@ -575,13 +657,26 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
 /// release, 13.5, is newer than their CUDA headers', 13.0, and FlashInfer's
 /// build stops on that.
 fn vllm_env(work_dir: Option<&Path>, program: &Path) -> Vec<(String, String)> {
+    let mut env = vec![("VLLM_NO_USAGE_STATS".to_string(), "1".to_string())];
+    env.extend(python_env(work_dir));
+    if let Some(bin) = program.parent().filter(|b| !b.as_os_str().is_empty()) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let path = if path.is_empty() { path_arg(bin) } else { format!("{}:{path}", path_arg(bin)) };
+        env.push(("PATH".into(), path));
+    }
+    env
+}
+
+/// The environment of an engine in Python, vLLM's and MLX's: no usage
+/// reports, no look at the Hugging Face hub, no package from the user's own
+/// site folder, and the home and cache folders in the engine's working
+/// folder.
+fn python_env(work_dir: Option<&Path>) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = [
-        ("VLLM_NO_USAGE_STATS", "1"),
         ("DO_NOT_TRACK", "1"),
         ("HF_HUB_OFFLINE", "1"),
         ("TRANSFORMERS_OFFLINE", "1"),
         ("HF_HUB_DISABLE_TELEMETRY", "1"),
-        // No package from a user's own site folder.
         ("PYTHONNOUSERSITE", "1"),
     ]
     .iter()
@@ -591,11 +686,6 @@ fn vllm_env(work_dir: Option<&Path>, program: &Path) -> Vec<(String, String)> {
         env.push(("HOME".into(), path_arg(dir)));
         env.push(("XDG_CACHE_HOME".into(), path_arg(&dir.join(".cache"))));
         env.push(("XDG_CONFIG_HOME".into(), path_arg(&dir.join(".config"))));
-    }
-    if let Some(bin) = program.parent().filter(|b| !b.as_os_str().is_empty()) {
-        let path = std::env::var("PATH").unwrap_or_default();
-        let path = if path.is_empty() { path_arg(bin) } else { format!("{}:{path}", path_arg(bin)) };
-        env.push(("PATH".into(), path));
     }
     env
 }
@@ -686,7 +776,25 @@ pub fn launch_for(
             }
             (need_bin(&bins.vllm, "vllm")?, args)
         }
-        Engine::Mlx => return Err(format!("model {id}: its engine, MLX, is not built")),
+        Engine::Mlx => {
+            if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                return Err(format!("model {id}: {MLX_HERE}"));
+            }
+            let root = need_bin(&bins.mlx, "the MLX engine")?;
+            let context = mlx_context(entry, opts);
+            let parallel = opts.parallel.unwrap_or(MLX_PARALLEL).max(1);
+            let shape = ai_models::hf::model_shape(&entry.model, model_dir);
+            let cache = mlx_cache_bytes(shape.as_ref(), context, parallel);
+            // -I: no PYTHON* variable, user site or script folder on the
+            // path. -B: no .pyc written into the app, whose signature
+            // covers every file in it.
+            let mut args: Vec<String> = vec!["-I".into(), "-B".into(), path_arg(&root.join("serve.py"))];
+            args.extend(["--model".into(), path_arg(model_dir), "--served-model-name".into(), id.clone()]);
+            args.extend(["--host".into(), "127.0.0.1".into(), "--port".into(), port_arg]);
+            args.extend(["--context".into(), context.to_string(), "--parallel".into(), parallel.to_string()]);
+            args.extend(["--prompt-cache-bytes".into(), cache.to_string()]);
+            (root.join("bin").join("python3"), args)
+        }
         Engine::Upstream => return Err(format!("model {id} is served upstream and starts no program")),
         Engine::PyTorch => return Err(format!("model {id} runs in a session of the VM offer and starts no program")),
     };
@@ -697,8 +805,10 @@ pub fn launch_for(
     // nvidia-smi, the probe and the GPU grants give that index, on a
     // computer with GPUs of different models too.
     let mut env = vec![(CUDA_DEVICE_ORDER.0.to_string(), CUDA_DEVICE_ORDER.1.to_string())];
-    if entry.model.engine == Engine::Vllm {
-        env.extend(vllm_env(opts.work_dir.as_deref(), &program));
+    match entry.model.engine {
+        Engine::Vllm => env.extend(vllm_env(opts.work_dir.as_deref(), &program)),
+        Engine::Mlx => env.extend(python_env(opts.work_dir.as_deref())),
+        _ => {}
     }
     if let Some(gpus) = &opts.gpus {
         env.push(("CUDA_VISIBLE_DEVICES".to_string(), gpus.clone()));
@@ -751,6 +861,7 @@ mod tests {
             whisper_server: Some("/bin/whisper-server".into()),
             sd_server: Some("/bin/sd-server".into()),
             vllm: Some("/venv/bin/vllm".into()),
+            mlx: Some("/app/engines/mlx".into()),
         }
     }
 
@@ -928,6 +1039,145 @@ mod tests {
         let roomy = ServeOptions { gpu_bytes: Some(MAC_36), ..ServeOptions::default() };
         let l = launch_for(e, Path::new("/m"), &roomy, &bins(), 9).unwrap();
         assert!(!l.args.contains(&"--backend".to_string()), "{:?}", l.args);
+    }
+
+    /// Qwen3-4B for MLX in 4 bits: its files as the registry lists them.
+    fn mlx_catalog() -> Catalog {
+        let file = |name: &str, role: &str, bytes: u64| {
+            format!(
+                "[[model.file]]\nname = \"{name}\"\nrole = \"{role}\"\nurl = \"https://x/{name}\"\nsha256 = \"{}\"\nbytes = {bytes}\n",
+                "a".repeat(64)
+            )
+        };
+        let text = [
+            "[[model]]\nid = \"qwen3-4b-mlx-4bit\"\nengine = \"mlx\"\nmodality = \"chat\"\nlicense = \"Apache-2.0\"\n"
+                .into(),
+            file("model.safetensors", "model", 2_137_326_367),
+            file("model.safetensors.index.json", "config", 63_924),
+            file("config.json", "config", 988),
+            file("tokenizer.json", "tokenizer", 11_422_654),
+            file("LICENSE", "extra", 11_343),
+        ]
+        .concat();
+        Catalog::parse(&text).unwrap()
+    }
+
+    /// Qwen3-4B's shape, as its config.json gives it: 36 layers of 8 key
+    /// and value heads of 128 values, 144 KiB a token in 16 bits.
+    fn qwen3_4b() -> HfShape {
+        ai_models::hf::shape_of(
+            br#"{"head_dim":128,"hidden_size":2560,"max_position_embeddings":40960,"num_attention_heads":32,
+            "num_hidden_layers":36,"num_key_value_heads":8}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn mlx_serves_the_folder_behind_serve_py_with_the_context_its_requests_share() {
+        let c = mlx_catalog();
+        let e = c.get("qwen3-4b-mlx-4bit").unwrap();
+        let opts = ServeOptions {
+            memory_bytes: Some(16 * GIB),
+            work_dir: Some("/run/qwen3-4b-mlx-4bit".into()),
+            args: vec!["--chat-template-args".into(), "{}".into()],
+            ..ServeOptions::default()
+        };
+        let launched = launch_for(e, Path::new("/m/q"), &opts, &bins(), 40123);
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            let err = launched.unwrap_err();
+            assert!(err.ends_with(MLX_HERE), "{err}");
+            return;
+        }
+        let l = launched.unwrap();
+        let root = Path::new("/app/engines/mlx");
+        assert_eq!(l.program, root.join("bin").join("python3"));
+        // No config.json is here yet, so the estimate stands in for the
+        // cache's size.
+        let cache = (16_384 + 4 * 256) * KV_PER_TOKEN_ESTIMATE;
+        let want: Vec<String> = [
+            "-I",
+            "-B",
+            &path_arg(&root.join("serve.py")),
+            "--model",
+            &path_arg(Path::new("/m/q")),
+            "--served-model-name",
+            "qwen3-4b-mlx-4bit",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "40123",
+            "--context",
+            "16384",
+            "--parallel",
+            "4",
+            "--prompt-cache-bytes",
+            &cache.to_string(),
+            "--chat-template-args",
+            "{}",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(l.args, want);
+        let env: HashMap<&str, &str> = l.env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        for (k, v) in [("HF_HUB_OFFLINE", "1"), ("TRANSFORMERS_OFFLINE", "1"), ("DO_NOT_TRACK", "1")] {
+            assert_eq!(env.get(k), Some(&v), "{k}");
+        }
+        assert_eq!(env.get("HOME").copied(), Some("/run/qwen3-4b-mlx-4bit"));
+        // Its key goes in MLX_API_KEY when it starts (lib.rs), never here.
+        assert!(!env.contains_key("MLX_API_KEY"));
+        assert!(!env.contains_key("VLLM_NO_USAGE_STATS"));
+        // The config's context and parallel requests.
+        let set = ServeOptions { context: Some(32_768), parallel: Some(8), ..opts };
+        let l = launch_for(e, Path::new("/m/q"), &set, &bins(), 1).unwrap();
+        let at = |flag: &str| l.args.iter().position(|a| a == flag).map(|i| l.args[i + 1].as_str());
+        assert_eq!((at("--context"), at("--parallel")), (Some("32768"), Some("8")));
+        let none = launch_for(e, Path::new("/m"), &ServeOptions::default(), &EngineBins::default(), 1).unwrap_err();
+        assert!(none.contains("the MLX engine"), "{none}");
+    }
+
+    #[test]
+    fn mlx_holds_twice_its_shared_cache_and_its_runtime_beside_the_files() {
+        let c = mlx_catalog();
+        let e = c.get("qwen3-4b-mlx-4bit").unwrap();
+        let shape = Shape::Hf(qwen3_4b());
+        // A 16 GB Mac: 16,384 tokens shared by 4 requests, each grown to a
+        // step of 256 tokens, at 144 KiB a token.
+        let mac16 = ServeOptions { memory_bytes: Some(16 * GIB), ..ServeOptions::default() };
+        let w = working_on(e, &mac16, Some(&shape), true);
+        let cache = (16_384 + 4 * 256) * (144 << 10);
+        assert_eq!(w, Working { bytes: 2 * cache + MLX_RUNTIME_BYTES, context: Some(16_384) });
+        // An 8 GB Mac gives it 4,096 tokens, as it gives llama.cpp.
+        let mac8 = ServeOptions { memory_bytes: Some(8 * GIB), ..ServeOptions::default() };
+        let w = working_on(e, &mac8, Some(&shape), true);
+        assert_eq!(w.context, Some(4096));
+        assert_eq!(w.bytes, 2 * (4096 + 4 * 256) * (144 << 10) + MLX_RUNTIME_BYTES);
+        // One request at a time grows one cache past the context.
+        let one = ServeOptions { parallel: Some(1), context: Some(8192), ..mac16 };
+        assert_eq!(working_on(e, &one, Some(&shape), true).bytes, 2 * (8192 + 256) * (144 << 10) + MLX_RUNTIME_BYTES);
+        // Before its config.json is here, 128 KiB a token.
+        assert_eq!(
+            working_on(e, &ServeOptions::default(), None, true).bytes,
+            2 * (16_384 + 4 * 256) * KV_PER_TOKEN_ESTIMATE + MLX_RUNTIME_BYTES
+        );
+    }
+
+    #[test]
+    fn mlx_needs_macos_14_by_the_systems_own_version_file() {
+        let plist = |v: &str| {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>BuildID</key>\n\t<string>x</string>\n\t<key>ProductVersion</key>\n\t<string>{v}</string>\n</dict>\n</plist>\n"
+            )
+        };
+        assert_eq!(macos_major(&plist("15.8.3")), Some(15));
+        assert_eq!(macos_major(&plist("14.0")), Some(14));
+        assert_eq!(macos_major(&plist("13.3.1")), Some(13));
+        assert_eq!(macos_major(&plist("26")), Some(26));
+        assert_eq!(macos_major(&plist("x")), None);
+        assert_eq!(macos_major("<dict></dict>"), None);
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(mlx_missing().as_deref(), Some(MLX_HERE));
+        }
     }
 
     #[test]
@@ -1302,7 +1552,7 @@ mod tests {
         // A link left by an earlier run goes.
         std::fs::create_dir_all(work.join("model")).unwrap();
         std::fs::write(work.join("model").join("stale.json"), "").unwrap();
-        let view = vllm_folder(e, &models, &work).unwrap();
+        let view = hf_folder(e, &models, &work).unwrap();
         assert_eq!(view, work.join("model"));
         let mut names: Vec<String> =
             std::fs::read_dir(&view).unwrap().map(|d| d.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -1313,7 +1563,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(view.join("config.json")).unwrap(), "safetensors__config.json");
         // A model whose config.json has no prefix is read where it is.
         let plain = vllm_catalog();
-        assert_eq!(vllm_folder(plain.get("qwen3-8b").unwrap(), &models, &work).unwrap(), models);
+        assert_eq!(hf_folder(plain.get("qwen3-8b").unwrap(), &models, &work).unwrap(), models);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -587,8 +587,7 @@ impl IndexEntry {
         let engine = self
             .engines
             .iter()
-            .filter_map(|e| engine_of(e))
-            .find(|e| *e != Engine::Mlx)
+            .find_map(|e| engine_of(e))
             .ok_or_else(|| format!("it runs on {}, which this service doesn't run", self.engines.join(", ")))?;
         let modality = modality_of(&self.inputs, &self.outputs).ok_or_else(|| match self.outputs.as_slice() {
             [] => "this service has no route for what it makes".to_string(),
@@ -783,10 +782,11 @@ impl Manifest {
         }
         check_roles(engine, modality, &files).map_err(|e| format!("{name}: {e}"))?;
         check_args(engine, &runtime.args).map_err(|e| format!("{name}: {e}"))?;
-        if engine == Engine::Vllm && self.runtime.requires_model_code {
+        if matches!(engine, Engine::Vllm | Engine::Mlx) && self.runtime.requires_model_code {
             return Err(format!(
-                "{name} needs code from its own folder to run, and the service never starts vLLM with \
-                 --trust-remote-code"
+                "{name} needs code from its own folder to run, and the service never starts {} with \
+                 --trust-remote-code",
+                engine_name(engine)
             ));
         }
         // llama.cpp's projector role also carries audio encoders, so only a
@@ -826,9 +826,9 @@ fn modality_of(inputs: &[String], outputs: &[String]) -> Option<Modality> {
     }
 }
 
-/// The service's engine for a registry engine name. MLX maps to an engine
-/// the service refuses to start, so its models list and fetch but don't
-/// serve.
+/// The service's engine for a registry engine name. MLX runs on a Mac
+/// alone; elsewhere the service refuses to start it, and its models list
+/// and fetch but don't serve.
 fn engine_of(name: &str) -> Option<Engine> {
     match name {
         "llama.cpp" => Some(Engine::LlamaCpp),
@@ -1233,8 +1233,14 @@ mod tests {
         let g = catalog_entry("qwen3-4b-gguf");
         assert_eq!(g.model.files[1].role, EXTRA_ROLE);
         assert_eq!(g.model.license, "Apache-2.0");
-        // An MLX model reads as one; the service then refuses to start it.
-        assert_eq!(catalog_entry("qwen3-4b-mlx-4bit").model.engine, Engine::Mlx);
+        // An MLX model reads as one, its weights and config as mlx-lm
+        // finds them.
+        let x = catalog_entry("qwen3-4b-mlx-4bit");
+        assert_eq!((x.model.engine, x.model.modality), (Engine::Mlx, Modality::Chat));
+        let role = |n: &str| x.model.files.iter().find(|f| f.name == n).map(|f| f.role.as_str());
+        assert_eq!(role("model.safetensors"), Some("model"));
+        assert_eq!(role("config.json"), Some("config"));
+        assert_eq!(role("LICENSE"), Some(EXTRA_ROLE));
 
         // A converted file: whisper.cpp's model from the safetensors beside
         // it, with the conversion's inputs among the folder's files.
@@ -1490,7 +1496,9 @@ mod tests {
             "it runs on pytorch, which this service doesn't run"
         );
         assert_eq!(serving("acestep-5hz-lm-4b-q8_0"), Ok((Engine::LlamaCpp, Modality::Chat)));
-        assert_eq!(serving("qwen3-4b-mlx-4bit").unwrap_err(), "it runs on mlx, which this service doesn't run");
+        // The index alone can't tell this computer: the API's check refuses
+        // an MLX model off a Mac.
+        assert_eq!(serving("qwen3-4b-mlx-4bit"), Ok((Engine::Mlx, Modality::Chat)));
         assert_eq!(serving("chatterbox").unwrap_err(), "this service has no route for speech");
         assert_eq!(serving("yolos-tiny").unwrap_err(), "it runs on pytorch, which this service doesn't run");
         // A model the pinned engine aborts on says why, not "Restarting".
