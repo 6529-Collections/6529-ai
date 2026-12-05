@@ -12,8 +12,8 @@
 //! the session's own memory, which no other guest has, so there what
 //! doesn't take only becomes a note.
 
-/// The steps, as system calls in the guest. [`crate::linux`] has the real
-/// ones; the tests have stand-ins.
+/// The steps, as system calls in the guest. `crate::linux`, on Linux, has
+/// the real ones; the tests have stand-ins.
 pub trait Refresh {
     fn set_clock(&self, unix_ms: u64) -> Result<(), String>;
     /// Writes the host's bytes to the kernel's input pool.
