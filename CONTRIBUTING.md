@@ -2,9 +2,8 @@
 
 6529 AI runs other people's AI agents on a provider's machine, and sends
 their traffic out to the internet. A mistake here can give a stranger a
-shell on someone's computer, so changes are held to a high bar: every
-claim tested, the failure paths included, and nothing secret or
-identifying committed.
+shell on someone's computer. So every claim in a change is tested, the
+failure paths included, and nothing secret or identifying is committed.
 
 Security problems go to [SECURITY.md](SECURITY.md), never to a public
 issue or pull request.
@@ -23,7 +22,7 @@ Report bugs and proposed changes as
   AI or automated audit of the code, alone or in bulk.
 - Do not post keys, tokens, seed phrases, private messages or other
   people's personal data.
-- Not on GitHub? Post in the
+- Without a GitHub account, post in the
   [6529 Tech Feedback wave](https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc) <!-- scrub-check: allow(link-6529): the public 6529 Tech Feedback wave, the route for people without GitHub -->
   on 6529.io. The wave is public, so a security problem never goes
   there; use the private routes in [SECURITY.md](SECURITY.md).
@@ -31,7 +30,7 @@ Report bugs and proposed changes as
 ## Before you start
 
 For now, maintainers accept pull requests from outside the team only for
-issues labelled
+issues labeled
 [`help wanted`](https://github.com/6529-Collections/6529-ai/labels/help%20wanted),
 bug fixes included. Comment on the issue to claim it before you start,
 and check that nobody else has claimed it.
@@ -44,10 +43,10 @@ and check that nobody else has claimed it.
    records or sends. Such a change needs the specification to change
    first, so the issue names the section, the change and the reason.
 
-On a claimed issue, a bug fix that brings the code back in line with the
-specification needs only the fix, and a test that fails without it. Where the code and
-the specification disagree, say in the pull request which one you think
-is wrong.
+On a claimed issue, a bug fix that brings the code back in line with
+the specification needs only the fix, and a test that fails without it.
+Where the code and the specification disagree, say in the pull request
+which one you think is wrong.
 
 ## A pull request
 
@@ -56,7 +55,7 @@ is wrong.
   what you couldn't test, and the security impact.
 - Every check below passes.
 - Every commit is signed off (Sign your work, below).
-- A commit's first line names the area, then what changed, in under 72
+- A commit's first line names the area, then what changed, in at most 72
   characters: `ai-host: give VM sessions a range free of the host's
   network`. The body says why.
 
@@ -82,10 +81,10 @@ python3 -I deploy/release/icons/make_icons.py --check
 cargo deny --locked check
 ```
 
-On Windows, run `python` for `python3`. `cargo deny` is cargo-deny 0.20.2:
-`cargo install cargo-deny --version =0.20.2 --locked`. The nightly
-workflow (`.github/workflows/nightly.yml`) runs the slower tests that
-need Linux and root; TESTING.md says which.
+On Windows, use `python` in place of `python3`. `cargo deny` is
+cargo-deny 0.20.2: `cargo install cargo-deny --version =0.20.2
+--locked`. The nightly workflow (`.github/workflows/nightly.yml`) runs
+the slower tests that need Linux and root; TESTING.md says which.
 
 The Writing workflow (`.github/workflows/writing.yml`) runs 6529 Writer
 on the lines a pull request changes, in the voices that
@@ -126,15 +125,14 @@ needs their own sign-off first.
 
 ## How a change is merged
 
-- `main` takes changes only through pull requests. Nobody pushes to it
-  directly, and its history is never rewritten.
-- `main` has two rule sets. The first, `main: required checks, no
-  bypass`, requires the CI checks and the DCO app's check to pass on a
-  branch that is up to date with `main`. It has no bypass, so nobody can
-  merge before every check passes, maintainers and administrators
-  included.
-- The second, `main: maintainer review and merge`, needs one approval
-  from a member of the `6529seize-maintainers` team and every review
+- `main` takes changes only through pull requests. Two rule sets block
+  direct pushes, force-pushes and deleting it.
+- The first, `main: required checks, no bypass`, requires the CI checks
+  and the DCO app's check to pass on a branch that is up to date with
+  `main`. It has no bypass, so nobody can merge before every check
+  passes, maintainers and administrators included.
+- The second, `main: maintainer review and merge`, needs one approval from
+  a member of the `6529seize-maintainers` team and every review
   conversation resolved. A push after the approval needs a new one. Only
   maintainers merge, with a squash merge.
 - GitHub does not let the author of a pull request approve it, so the
@@ -144,32 +142,37 @@ needs their own sign-off first.
   else need a maintainer's approval.
 - For a question about a change, open an issue or comment on the pull
   request; the maintainers read both.
-- Release tags (`v*`) are created by maintainers and never moved or
-  deleted. A release's packages name their commit in `build-info.json`,
-  and 6529's signed release list names each file's SHA-256
+- Only maintainers create release tags (`v*`), by the rule set `release
+  tags: only maintainers create`. The rule set `release tags: never
+  moved or deleted`, which has no bypass, blocks moving or deleting
+  them. A release's packages name their commit in `build-info.json`, and
+  6529's signed release list names each file's SHA-256
   ([docs/updates.md](docs/updates.md)).
+- Repository administrators can edit or delete any of these four rule
+  sets.
 
 ## Rules for code
 
-- **No unsafe code.** The workspace sets `unsafe_code = "forbid"`. Where
+- No unsafe code. The workspace sets `unsafe_code = "forbid"`. Where
   an operating system API would need it, use a safe wrapper crate or a
   system tool.
-- **Engines stay separate programs.** The service starts llama.cpp,
+- Engines stay separate programs. The service starts llama.cpp,
   whisper.cpp and stable-diffusion.cpp as child processes and talks to
   them over loopback. It links none of their code.
-- **Everything that needs root is in `ai-host`'s `privileged` module.**
+- Everything that needs root is in `ai-host`'s `privileged` module.
   Its functions return the commands they would run and run nothing, so
   an operator can read every command before granting it.
-- **Dependencies are pinned with `=`** in each `Cargo.toml`, and
+- Dependencies are pinned with `=` in each `Cargo.toml`, and
   `Cargo.lock` is committed. A new dependency must pass `cargo deny
   --locked check` (`deny.toml`: crates.io only, reviewed licenses, no
   open advisory). Say in the pull request why it's needed.
-- **Downloads are pinned by hash.** Engine sources, release archives and
+- Downloads are pinned by hash. Engine sources, release archives and
   model files are recorded under `pins/` or in a catalog with their
   SHA-256 and size, and nothing is used until both match. Model weights
   never go into git.
-- **Tests for everything,** the failure paths included. A test that needs
-  Linux, root or a network says so in its name or its `#[ignore]` reason.
+- A change to code comes with tests for it, the failure paths included.
+  A test that needs Linux, root or a network says so in its name or its
+  `#[ignore]` reason.
 
 ## What never goes into the repository
 
@@ -182,9 +185,9 @@ The content check (`scripts/scrub_check.py`) runs in CI and refuses:
 - 6529's infrastructure: host names other than the public website, cloud
   account and resource IDs, bucket names, and regions tied to a
   deployment;
-- IP addresses outside the documentation ranges (`192.0.2.0/24`,
-  `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), loopback and
-  the private ranges.
+- IP addresses, except addresses in the documentation ranges
+  (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`),
+  loopback addresses and addresses in the private ranges.
 
 Also keep out paths from your own machine, and notes about how the work
 was organized: who did what, how often it was reviewed, scores.
