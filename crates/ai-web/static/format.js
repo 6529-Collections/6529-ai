@@ -1222,6 +1222,33 @@ export function widenWarning(before, after) {
 }
 
 /**
+ * The models picked after one check box changes: from the picks so far,
+ * or every model while none were picked one by one.
+ * @param {Set<string> | null | undefined} draft The picks so far; null for every model; undefined while untouched.
+ * @param {string[] | null} offer What is offered now; null for every model.
+ * @param {string[]} models The models served here.
+ * @param {string} name The model whose box changed.
+ * @param {boolean} on Whether its box is checked now.
+ */
+export function toggleOffer(draft, offer, models, name, on) {
+  const set = new Set(draft instanceof Set ? draft : draft === null || offer === null ? models : offer);
+  if (on) set.add(name);
+  else set.delete(name);
+  return set;
+}
+
+/**
+ * Where a provider stays when the page removes it, said before it does.
+ * @param {import("./api-types").Source} source
+ */
+export function removeWords(source) {
+  const rest = "No new request goes to it; one under way finishes.";
+  if (source === "page") return `${rest} It goes from this computer's list.`;
+  if (source === "chain") return `${rest} The 6529 chain keeps it; this computer leaves it out.`;
+  return `${rest} The config keeps it; this computer leaves it out.`;
+}
+
+/**
  * The models a change of what it offers adds, by name.
  * @param {string[] | null} before Null offers every model served here.
  * @param {string[] | null} after

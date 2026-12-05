@@ -171,6 +171,22 @@ impl Providers {
         lock(&self.removed).clone()
     }
 
+    /// The sources whose last entries give one with the key `key`, as
+    /// [`entry_key`] makes it, the removed ones included.
+    pub fn given_by(&self, key: &str) -> Vec<Source> {
+        let _ = self.current();
+        let last = lock(&self.last);
+        let mut out: Vec<Source> = self
+            .sources
+            .iter()
+            .zip(last.iter())
+            .filter(|(_, entries)| entries.iter().any(|e| entry_key(e) == key))
+            .map(|(s, _)| s.source())
+            .collect();
+        out.dedup();
+        out
+    }
+
     /// Leaves out the entries whose keys `keys` holds, from now on.
     pub fn set_removed(&self, keys: BTreeSet<String>) {
         *lock(&self.removed) = keys;
@@ -302,6 +318,8 @@ mod tests {
         );
         assert_eq!(got.sources.iter().map(|s| s.entries).collect::<Vec<_>>(), [2, 2, 1]);
 
+        assert_eq!(p.given_by(&entry_key(&b)), [Source::Config, Source::Page]);
+        assert!(p.given_by("/ip4/198.51.100.9/tcp/4529").is_empty());
         p.set_removed([entry_key(&b)].into());
         let got = p.current();
         assert_eq!(got.entries, vec![(a.clone(), Source::Config), (c.clone(), Source::Page)]);

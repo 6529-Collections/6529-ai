@@ -12,7 +12,8 @@
 import { callJson, isAbort } from "./api.js";
 import {
   RESTART, accountList, addWarning, andList, count, formatUtc, latencyWords, listedText, networkOffers, newlyOffered,
-  offerWords, providerBody, servingText, shortHash, sourceWords, transportText, transportWarning, whomWords, widenWarning, widens,
+  offerWords, providerBody, removeWords, servingText, shortHash, sourceWords, toggleOffer, transportText, transportWarning, whomWords,
+  widenWarning, widens,
 } from "./format.js";
 import { loadModels } from "./key.js";
 import { btn, el } from "./page.js";
@@ -31,7 +32,7 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  * @typedef {import("./provider.js").SectionContext} SectionContext
  * @typedef {"anyone" | "accounts" | "listed"} WhomWay
  * @typedef {{ kind: "add", body: ProviderBody }
- *   | { kind: "remove", key: string, title: string, source: string }
+ *   | { kind: "remove", key: string, title: string, source: import("./api-types").Source }
  *   | { kind: "settings", title: string, words: string, go: string, keep: string, body: NetworkSettings }} Confirm
  */
 
@@ -258,10 +259,7 @@ function servingCard(c, ctx) {
   const boxes = c.models.map((m, i) => {
     const box = el("input", { type: "checkbox", id: `offer-${i}`, checked: picked === null || picked.has(m), disabled: picked === null });
     box.addEventListener("change", () => {
-      const set = new Set(picked === null ? c.models : picked);
-      if (box.checked) set.add(m);
-      else set.delete(m);
-      draft.offer = set;
+      draft.offer = toggleOffer(draft.offer, c.offer, c.models, m, box.checked);
     });
     return el("label", { className: "ai-check", htmlFor: box.id }, box, el("span", { className: "mono", textContent: m }));
   });
@@ -406,9 +404,7 @@ function providerRow(p, l, on, ctx) {
   });
   const q = draft.confirm && draft.confirm.kind === "remove" && draft.confirm.key === p.key ? draft.confirm : null;
   const confirm = q
-    ? ask(`Stop using ${q.title}?`,
-      q.source === "page" ? "No new request goes to it; one under way finishes. It goes from this computer's list." : "No new request goes to it; one under way finishes. The config keeps it; this computer leaves it out.",
-      "Remove", "Keep it",
+    ? ask(`Stop using ${q.title}?`, removeWords(q.source), "Remove", "Keep it",
       () => change("providers", () => callJson("/ai/v1/network/providers/remove", "POST", { key: q.key }), ctx), ctx, true)
     : null;
   return el("div", {},

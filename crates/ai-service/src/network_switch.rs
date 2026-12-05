@@ -234,7 +234,7 @@ impl Switch {
         Ok(())
     }
 
-    /// Whether a source other than the page lists `key`, or the page does.
+    /// Whether any source's entry on the list has `key`.
     fn listed(&self, key: &str) -> bool {
         self.parts.providers.current().entries.iter().any(|(e, _)| entry_key(e) == key)
     }
@@ -508,13 +508,14 @@ impl NetworkSwitch for Switch {
             let before = file.providers.len();
             // An entry that doesn't parse stays: the list leaves it out.
             file.providers.retain(|p| page_entry(p).map(|e| entry_key(&e) != key).unwrap_or(true));
-            if file.providers.len() < before {
-                return Ok(());
-            }
-            if !self.listed(key) {
+            let from_page = file.providers.len() < before;
+            // Another source that gives it too, such as the config, is left
+            // out on this computer, so removing it stops its use.
+            let elsewhere = self.parts.providers.given_by(key).into_iter().any(|s| s != Source::Page);
+            if !from_page && !elsewhere {
                 return Err(format!("no provider on the list has the key {key}"));
             }
-            if !file.removed.iter().any(|k| k == key) {
+            if elsewhere && !file.removed.iter().any(|k| k == key) {
                 file.removed.push(key.to_string());
             }
             Ok(())
@@ -704,11 +705,13 @@ mod tests {
         assert!(listed().is_empty(), "the running host has the change when the call returns: {:?}", listed());
         let v = s.choice();
         assert_eq!((v.added, v.removed.len()), (0, 1));
-        assert_eq!((v.removed[0].key.as_str(), v.removed[0].source), (from_config, Source::Config));
-        // Adding the removed one's contact puts it back.
+        // A provider the page added that the config lists too: removing it
+        // leaves the config's out as well, so it isn't used.
         s.add_provider(ProviderBody { contact: vec![from_config.into()], account: None }).unwrap();
-        assert!(s.choice().removed.is_empty());
+        assert!(s.choice().removed.is_empty(), "adding the removed one's contact puts it back");
         s.remove_provider(from_config).unwrap();
+        assert_eq!(s.choice().removed.len(), 1);
+        assert_eq!((v.removed[0].key.as_str(), v.removed[0].source), (from_config, Source::Config));
 
         // Settings: the page's transport wins, and it restarts the network.
         s.settings(NetworkSettings { transport: Some("tor".into()), ..NetworkSettings::default() }).await.unwrap_err();

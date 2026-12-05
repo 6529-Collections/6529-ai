@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   RESTART, accountList, addWarning, count, holdBody, holdText, latencyWords, listedText, networkOffers, newlyOffered, offerWords,
-  providerBody, servingText, sourceWords, transportText, transportWarning, whomWords, widenWarning, widens,
+  providerBody, removeWords, servingText, sourceWords, toggleOffer, transportText, transportWarning, whomWords, widenWarning, widens,
 } from "../static/format.js";
 import { NETWORK_NOTE, modelLabel, onNetwork } from "../static/models.js";
 
@@ -213,6 +213,24 @@ test("a change that shows this computer to more of the network is said before it
   assert.deepEqual(newlyOffered(null, ["a"], ["a", "b"]), []);
   assert.deepEqual(newlyOffered([], ["a", "b"], ["a", "b"]), ["a", "b"]);
   assert.match(RESTART, /requests under way end/);
+});
+
+test("unchecking two models in a row keeps both changes", () => {
+  const models = ["a", "b", "c"];
+  let picks = toggleOffer(undefined, null, models, "a", false);
+  picks = toggleOffer(picks, null, models, "b", false);
+  assert.deepEqual([...picks], ["c"]);
+  picks = toggleOffer(picks, null, models, "a", true);
+  assert.deepEqual([...picks].sort(), ["a", "c"]);
+  // From what is offered now, while nothing was touched.
+  assert.deepEqual([...toggleOffer(undefined, ["b"], models, "c", true)].sort(), ["b", "c"]);
+  assert.deepEqual(newlyOffered(["b"], [...toggleOffer(undefined, ["b"], models, "c", true)], models), ["c"]);
+});
+
+test("the question before a removal says where the provider stays", () => {
+  assert.match(removeWords("page"), /finishes\. It goes from this computer's list\.$/);
+  assert.match(removeWords("config"), /The config keeps it/);
+  assert.match(removeWords("chain"), /The 6529 chain keeps it/);
 });
 
 test("Chat marks a model another computer serves, and says what its provider reads", () => {

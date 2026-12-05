@@ -106,7 +106,8 @@ OpenAI-compatible API at `/v1`, with an app key that you make on
 
 ## Next
 
-These two need the network in the page, which `0.1.0-rc.9.1` leaves out:
+These two use the network, which stays off until you turn it on in the
+page:
 
 - [use-the-network.md](use-the-network.md): use models other providers
   serve.
