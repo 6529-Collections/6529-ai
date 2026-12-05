@@ -98,6 +98,7 @@ pub enum RouteKind {
     Embeddings,
     Images,
     Transcriptions,
+    Speech,
     Models,
     /// Any other path under `/v1`.
     OtherV1,
@@ -119,6 +120,7 @@ impl RouteKind {
             "/v1/embeddings" => RouteKind::Embeddings,
             "/v1/images/generations" => RouteKind::Images,
             "/v1/audio/transcriptions" => RouteKind::Transcriptions,
+            "/v1/audio/speech" => RouteKind::Speech,
             p if p == "/v1/models" || p.starts_with("/v1/models/") => RouteKind::Models,
             p if p == "/v1" || p.starts_with("/v1/") => RouteKind::OtherV1,
             p if p.starts_with("/ai/") => RouteKind::Management,
@@ -133,6 +135,7 @@ impl RouteKind {
             RouteKind::Embeddings => "embeddings",
             RouteKind::Images => "images",
             RouteKind::Transcriptions => "transcriptions",
+            RouteKind::Speech => "speech",
             RouteKind::Models => "models",
             RouteKind::OtherV1 => "other",
             RouteKind::Management => "management",
@@ -853,6 +856,7 @@ mod tests {
     fn routes_are_named_from_a_fixed_list() {
         assert_eq!(RouteKind::of(&Method::POST, "/v1/chat/completions"), Some(RouteKind::Chat));
         assert_eq!(RouteKind::of(&Method::GET, "/v1/models/qwen3-0.6b"), Some(RouteKind::Models));
+        assert_eq!(RouteKind::of(&Method::POST, "/v1/audio/speech"), Some(RouteKind::Speech));
         assert_eq!(RouteKind::of(&Method::POST, "/v1/whatever/else"), Some(RouteKind::OtherV1));
         assert_eq!(RouteKind::of(&Method::GET, "/ai/v1/status"), Some(RouteKind::Management));
         assert_eq!(RouteKind::of(&Method::OPTIONS, "/v1/chat/completions"), None);

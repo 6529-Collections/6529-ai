@@ -144,6 +144,7 @@ impl GpuFault {
             Modality::Embeddings => "embedding model",
             Modality::Image => "image model",
             Modality::SpeechToText => "speech model",
+            Modality::TextToSpeech => "text-to-speech model",
         };
         match self {
             GpuFault::OutOfMemory => {

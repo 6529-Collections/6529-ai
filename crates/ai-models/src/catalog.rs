@@ -332,10 +332,23 @@ pub(crate) fn check_roles(engine: Engine, modality: Modality, files: &[ModelFile
             if count("vision") > 1 {
                 return Err("at most one \"vision\" file".into());
             }
-            if !matches!(modality, Modality::Chat | Modality::Embeddings) {
-                return Err("llama.cpp serves chat and embeddings".into());
+            match modality {
+                Modality::Chat | Modality::Embeddings if count(SPEECH_ROLE) > 0 => {
+                    return Err("only a text-to-speech model has a \"speech\" file".into());
+                }
+                Modality::Chat | Modality::Embeddings => {}
+                // llama-server makes speech with the --mmproj file, which
+                // holds the voice encoder, the code predictor and the vocoder.
+                Modality::TextToSpeech if count(SPEECH_ROLE) != 1 || count("vision") > 0 => {
+                    return Err(
+                        "a llama.cpp text-to-speech model needs exactly one \"speech\" file and no \"vision\" file"
+                            .into(),
+                    );
+                }
+                Modality::TextToSpeech => {}
+                _ => return Err("llama.cpp serves chat, embeddings and text to speech".into()),
             }
-            &["model", "shard", "vision", EXTRA_ROLE]
+            &["model", "shard", "vision", SPEECH_ROLE, EXTRA_ROLE]
         }
         Engine::WhisperCpp => {
             if count("model") != 1 || modality != Modality::SpeechToText {
@@ -448,6 +461,10 @@ pub fn hf_prefix(files: &[ModelFile]) -> Option<&str> {
         .filter(|f| f.role == "config")
         .find_map(|f| f.name.strip_suffix("config.json").filter(|p| p.is_empty() || p.ends_with("__")))
 }
+
+/// The role of a llama.cpp text-to-speech model's speech file, which
+/// llama-server loads with `--mmproj`.
+pub const SPEECH_ROLE: &str = "speech";
 
 /// The capabilities a catalog may name.
 pub const CAPABILITIES: &[&str] = &["vision", "tools"];
@@ -566,6 +583,30 @@ mod tests {
         for files in bad {
             assert!(Catalog::parse(&llama(&files)).is_err(), "accepted: {files}");
         }
+    }
+
+    #[test]
+    fn a_llama_cpp_text_to_speech_model_has_one_speech_file() {
+        let speech = |files: &str| llama(files).replace("modality = \"chat\"", "modality = \"text-to-speech\"");
+        let c = Catalog::parse(&speech(&format!("{}{}", file("t.gguf", "model"), file("p.gguf", "speech")))).unwrap();
+        let m = c.get("m").unwrap();
+        assert_eq!(m.model.modality, Modality::TextToSpeech);
+        assert_eq!(m.file(SPEECH_ROLE).unwrap().name, "p.gguf");
+        assert!(m.capabilities.is_empty(), "a speech file gives no vision");
+        let refused = |text: String| Catalog::parse(&text).unwrap_err().to_string();
+        let e = refused(speech(&file("t.gguf", "model")));
+        assert!(e.contains("needs exactly one \"speech\" file and no \"vision\" file"), "{e}");
+        let e = refused(speech(&format!("{}{}", file("t.gguf", "model"), file("p.gguf", "vision"))));
+        assert!(e.contains("needs exactly one \"speech\" file"), "{e}");
+        let two = format!("{}{}{}", file("t.gguf", "model"), file("p.gguf", "speech"), file("q.gguf", "speech"));
+        assert!(refused(speech(&two)).contains("needs exactly one \"speech\" file"));
+        // Only a text-to-speech model takes one, and whisper.cpp serves none.
+        let e = refused(llama(&format!("{}{}", file("a.gguf", "model"), file("p.gguf", "speech"))));
+        assert!(e.contains("only a text-to-speech model has a \"speech\" file"), "{e}");
+        let whisper = speech(&file("w.bin", "model")).replace("llama-cpp", "whisper-cpp");
+        assert!(refused(whisper).contains("a whisper.cpp model is speech-to-text"));
+        let image = llama(&file("a.gguf", "model")).replace("modality = \"chat\"", "modality = \"image\"");
+        assert!(refused(image).contains("llama.cpp serves chat, embeddings and text to speech"));
     }
 
     /// The fetcher keeps a partial file, a segments sidecar, its temporary

@@ -588,19 +588,20 @@ pub fn check_file(path: &Path) -> Result<Header, String> {
 
 /// Checks the GGUF files that llama.cpp loads for `model`, whose files are
 /// in `dir`: each file's layout on its own, and the file with role "model"
-/// and those with role "shard" as one split set. Another engine's model
-/// passes unread.
+/// and those with role "shard" as one split set. A "vision" or "speech"
+/// file, which llama-server loads with `--mmproj`, is checked on its own.
+/// Another engine's model passes unread.
 pub fn check_model(model: &ModelDescriptor, dir: &Path) -> Result<(), String> {
     if model.engine != Engine::LlamaCpp {
         return Ok(());
     }
     let mut set = Vec::new();
     let mut total = 0;
-    let roles = ["model", "shard", "vision"];
+    let roles = ["model", "shard", "vision", crate::catalog::SPEECH_ROLE];
     for role in roles {
         for f in model.files.iter().filter(|f| f.role == role) {
             let h = check_file(&dir.join(&f.name)).map_err(|e| format!("{}: {e}", f.name))?;
-            if role != "vision" {
+            if role == "model" || role == "shard" {
                 count_tensors(&mut total, &h).map_err(|e| format!("{}: {e}", model.id))?;
                 set.push((f, h));
             }
@@ -1199,6 +1200,15 @@ mod tests {
         std::fs::write(dir.join("mmproj.gguf"), gguf(&[], &[("v", &[8], 0, 0)], 32, 64)).unwrap();
         let e = check_model(&model(files(&names[1..])), &dir).unwrap_err();
         assert!(e.starts_with("mmproj.gguf: tensor v has ggml type 0"), "{e}");
+
+        // So is a text-to-speech model's speech file, which counts in no split.
+        let mut speech = files(&names[1..]);
+        speech[1].role = "speech".into();
+        let e = check_model(&model(speech.clone()), &dir).unwrap_err();
+        assert!(e.starts_with("mmproj.gguf: tensor v has ggml type 0"), "{e}");
+        let (tensors, data) = packed(&[("a.dec.weight", &[32], 1)], 32);
+        std::fs::write(dir.join("mmproj.gguf"), gguf(&[], &tensors, 32, data)).unwrap();
+        check_model(&model(speech), &dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

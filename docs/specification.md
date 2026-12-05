@@ -362,7 +362,7 @@ built:
 | `ai-net` | The network without the chain: its own libp2p host over direct QUIC and TCP, provider documents and offers, and the quote, infer, session, hold and egress protocols with failover (4.1-4.6). Not built: the Arti client and onion services |
 | `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder. Not built: the OS keystore, and voucher and ticket keys |
 | `ai-store` | SQLite storage for app keys and API keys |
-| `ai-web` | The chat page the API serves: chat, images and speech |
+| `ai-web` | The chat page the API serves: chat, images, speech to text, and chat replies read aloud |
 | `ai-guard` | Below-normal CPU priority, and the back-off while a validator on the same computer reports pressure (1.7) |
 | `ai-service` | The service binary, `6529-ai`: reads the config, fetches missing model files, starts the engines and the offers, and serves the API |
 | `ai-cli` | The command-line binary, `6529-ai-cli` |
@@ -516,7 +516,7 @@ The adapter contract (not built):
 
 | Engine | Built | Modalities | Platforms | Launch | Deterministic mode | Class |
 | --- | --- | --- | --- | --- | --- | --- |
-| llama.cpp (`llama-server`) | Yes | Text, vision, embeddings | CPU, CUDA, Metal, Vulkan | `--host 127.0.0.1 --port P --alias <model> -m <file> --flash-attn auto`, then `--jinja`, or `--embeddings` for an embedding model. A key in `LLAMA_API_KEY` | None upstream; the CUDA deterministic change is a draft [C]. Replays use one slot and no prompt cache | Float |
+| llama.cpp (`llama-server`) | Yes | Text, vision, embeddings, text to speech | CPU, CUDA, Metal, Vulkan | `--host 127.0.0.1 --port P --alias <model> -m <file>`, `--mmproj <file>` for a vision or speech file, `--flash-attn auto`, then `--jinja`, or `--embeddings` for an embedding model. A text-to-speech model gets `-c 4096 -np 1` unless the config says. A key in `LLAMA_API_KEY` | None upstream; the CUDA deterministic change is a draft [C]. Replays use one slot and no prompt cache | Float |
 | whisper.cpp (`whisper-server`) | Yes | Speech to text | Every OS | `--host 127.0.0.1 --port P -m <file> --convert` | Single thread for replay | Float |
 | stable-diffusion.cpp (`sd-server`) | Yes | Images | CPU, CUDA, Metal, Vulkan | `--listen-ip 127.0.0.1 --listen-port P`, then each file by its role; no plugins | Same stack only | Float |
 | PyTorch, a model's own Python code | Partly: catalog image models that take no prompt | Images | Linux in gVisor tested; CPU | No child process: a loopback engine in the service, with a key of its own, that runs each request in the model's session of the VM offer, whose policy allows no host | The model's own; the runner seeds Python's, NumPy's and PyTorch's random numbers | Float |
@@ -1325,6 +1325,7 @@ models are not built.
 | `POST /v1/completions` | Yes | As above, plain prompt |
 | `POST /v1/embeddings` | Yes | |
 | `POST /v1/audio/transcriptions` | Yes | Multipart. For whisper.cpp, the service passes `file`, `language`, `prompt` and `temperature` to the engine's `/inference`. It takes `response_format` `json` (the default), `text`, `srt`, `vtt` or `verbose_json` |
+| `POST /v1/audio/speech` | Yes | JSON: `model`, `input` of at most 4,096 characters, `voice` and `response_format`. llama.cpp's `/tts` speaks it piece by piece, as below. An upstream gets it under its own model name. Not on the network |
 | `POST /v1/images/generations` | Yes | stable-diffusion.cpp, or a pytorch model (below). `x6529.lora` applies LoRAs kept on this computer (below) |
 | `POST /v1/responses` | No | With the open network: stateless only (`store: false`); `previous_response_id` is refused on the network |
 
@@ -1337,6 +1338,24 @@ steps, the seconds, its session, its image and its PyTorch version.
 `pytorch_timeout_secs` is stopped, its session is ended, and the request
 gets HTTP 504 with `timeout`. Session IDs starting `pt-` are the
 engines': the VM offer refuses one from an app key or another computer.
+
+Speech from a llama.cpp model is built. The service splits `input` into
+pieces of at most 250 characters, each ending at the end of a sentence
+where one comes in time, else after a word. It sends llama-server's
+`/tts` one piece at a time, with `n_predict` 1,000 audio frames, and
+joins the 16-bit WAV replies with 200 ms of silence between pieces.
+`voice` is one of the voices llama-server lists in `GET /props`. One of
+OpenAI's voice names, such as `alloy`, or no voice, speaks with the
+model's first voice. Any other name gets HTTP 400 with the model's
+voices. `response_format` is `wav`, the default for a llama.cpp model, or `pcm`, the same
+samples without the WAV header, with the sample rate in the content
+type. `mp3`, `opus`, `aac` and `flac` get HTTP 400, and so do a `speed`
+other than 1, `instructions` and `stream_format` `sse`. A refusal from
+the engine answers HTTP 502 `provider_refused` with the engine's words.
+The registry's `chatterbox-turbo` has one voice, `default`, and speaks
+at 24,000 samples a second. A registry model's speech file is the file
+its manifest gives the role `projector`, unless `fileRoles` names an
+engine role for it.
 
 On the local surface, `GET /v1/models` lists the upstreams added in the
 page after the models here and before the network's. Each entry is
@@ -1360,8 +1379,9 @@ page's own tools run through the management API instead (2.4, 9.1). A
 request body over 64 MiB is refused with HTTP 413.
 
 **On the network** (partly built), every endpoint above but
-`/v1/responses` goes to a provider when no engine here serves the model
-for that route (4.6). Built: the request goes to the provider's engine as
+`/v1/responses` and `/v1/audio/speech` goes to a provider when no engine
+here serves the model for that route (4.6). A provider offers no
+text-to-speech model. Built: the request goes to the provider's engine as
 the caller sent it, so the fields that engine supports are the fields
 that work. A chat or completion goes with `stream` and
 `stream_options.include_usage` set; an embedding, an image or a
@@ -1506,7 +1526,11 @@ counted from the flags the service passes that engine
   takes more when the GPU's free memory allows: without `-c`, on an L4,
   `qwen3-0.6b` got its 40,960 tokens and a KV cache of 4,480 MiB. The compute buffers count 1.4 times a batch's logits: 512 tokens,
   or what `-ub` names, times the vocabulary times 4 bytes. A vision
-  projector's work isn't counted.
+  projector's work isn't counted. A text-to-speech model gets 4,096
+  tokens. Its speech file counts 1 GiB more, for its voice encoder, code
+  predictor and vocoder. On a c7i.4xlarge, `chatterbox-turbo` with
+  `-c 4096 -np 1` held 2,599 MiB resident once it had spoken, its files
+  989 MiB.
 - vLLM: its part of the GPUs it runs on, less its files. At its start
   vLLM takes `--gpu-memory-utilization` of each GPU of its group, 0.90
   unless the model's or the config's flags give another, and keeps its
@@ -1616,7 +1640,9 @@ run, with HTTP 409 and `cannot_serve`. The message is "`<name>` can't be
 served here: " and the first of these reasons that holds:
 
 1. The engine `pins/engines.tsv` pins stops with an error as it starts
-   this model. `ENGINE_ABORTS` in `ai-models` lists these models.
+   this model, or can't speak for it on the speech route.
+   `ENGINE_ABORTS` and `SPEECH_REFUSALS` in `ai-models` list these
+   models.
 2. None of the model's engines is one this service starts, or the
    service has no route for what the model makes.
 3. The processor lacks the instructions the engines are built for (1.3).
@@ -1835,7 +1861,7 @@ HTTP 403. It answers `GET` only.
 | `ai6529_egress_bytes_total` | counter | | Bytes the internet access offer's proxy carried for sessions, both ways, since it started |
 
 `route` is one of `chat`, `completions`, `embeddings`, `images`,
-`transcriptions`, `models`, `other` for any other path under `/v1`, and
+`transcriptions`, `speech`, `models`, `other` for any other path under `/v1`, and
 `management` for paths under `/ai/`. `model` is the request's model ID
 when an engine here, a closed model or the network serves that model.
 For any other name, and for a request with no model, it is empty.
@@ -5652,8 +5678,8 @@ the interim registry built from them.
   - **The API** refuses a foreign Host header, answers the identity
     challenge without a key, and serves the page without a key while the
     API needs one. It makes, uses and revokes keys. It routes chat,
-    completions, embeddings, images and speech to their engines, each with
-    the engine's own key. It gives an upstream its own key and model name,
+    completions, embeddings, images, speech to text and text to speech
+    to their engines, each with the engine's own key. It gives an upstream its own key and model name,
     and never the client's key. It passes streams through event by event.
     Errors carry 2.5's codes. As a gateway it takes only issued keys and
     hides the management API.
@@ -5760,7 +5786,8 @@ the interim registry built from them.
 - **The AWS end-to-end test,** on a CPU instance
   (`deploy/aws/smoke-test.sh`). It sends real requests through the API:
   the chat page, status, chat with each model, code, an image and a
-  question about it, speech to text, and a request without a key. It pins
+  question about it, speech to text, and a request without a key. It
+  checks speech from text by its length, its level and its transcript. It pins
   a file through Kubo and proves it. It runs a gVisor work session that
   fetches a page through the recording proxy, and finds the request in
   the session's records. It checks that a direct connection from the

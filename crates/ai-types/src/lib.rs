@@ -16,7 +16,8 @@ pub use fit::{ModelBudget, RunsOn, CPU_ROOM_PERCENT, CPU_SUGGEST_BYTES, GPU_SHAR
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Offer {
-    /// Running models for others: chat, embeddings, images, speech.
+    /// Running models for others: chat, embeddings, images, speech to text
+    /// and text to speech.
     Inference,
     /// Work sessions for agents' harnesses, such as Codex, in gVisor.
     /// Firecracker sessions are not built.
@@ -267,6 +268,9 @@ pub enum Modality {
     Image,
     /// `/v1/audio/transcriptions`.
     SpeechToText,
+    /// `/v1/audio/speech`: text in, spoken audio out, from a llama.cpp
+    /// model with a speech file.
+    TextToSpeech,
 }
 
 /// One file of a model, pinned by hash.
