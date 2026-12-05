@@ -6,8 +6,8 @@ newest first. Versions follow Semantic Versioning from the first release.
 ## Unreleased: 0.1.0
 
 There is no release yet. The first one is 0.1.0. Nine of its release
-candidates, `0.1.0-rc.1` to `0.1.0-rc.9`, are published as test
-releases. The commits this page names up to `0.1.0-rc.7` come from the
+candidates, `0.1.0-rc.1` to `0.1.0-rc.9`, and `0.1.0-rc.9.1`, a fix of
+the ninth, are published as test releases. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
 The repository, for its public start:
@@ -1644,3 +1644,52 @@ Today the code does this:
   | `6529-ai_0.1.0-rc.9_arm64.deb` | 90,960,424 | `765c1420e9fd73ead70d382c59cbf09524696cd56b7eb630e4221a47bb235161` |
   | `6529-ai-0.1.0-rc.9-linux-arm64-cuda.tar.gz` | 1,228,357,937 | `970add9a2d56e0419707a4f5babb202f8f2d84bbfd749ae2481f01a98e3c33bf` |
   | `6529-ai-cuda_0.1.0-rc.9_arm64.deb` | 1,033,547,032 | `b17e6af8a11e16beddf6c1b3dca893dd00eab335ee5dcd18520f5489ed09772a` |
+- **`0.1.0-rc.9.1`** fixes how an update reads the model registry, and
+  moves six libraries to newer releases. An update keeps the config,
+  whose `[registry] index` named the index of the release first
+  installed; the service now reads its own release's index in place of
+  any index an earlier release's config named (`SHIPPED_INDEXES`), and
+  keeps an index someone chose. Checkpoints, and the guest agent's
+  restore in a VM, read tars with tar 0.4.46, for GHSA-3pv8-6f4r-ffg2:
+  0.4.45 applied a pax header's keys to a GNU long name after it. Every
+  crate computes SHA-256 with sha2 0.11.1, and known-answer tests show
+  each hash unchanged. toml 1.2.3, safelog 0.10.2, libp2p 0.57.1 and
+  ed25519-zebra 5.0.1 come from Dependabot. The workspace version is
+  `0.1.0-rc.9.1`, which the updater, `release.py` and dpkg order after
+  `0.1.0-rc.9` and before `0.1.0-rc.10`. Over `0.1.0-rc.3` and later it
+  installs by itself, in the cases of `0.1.0-rc.9`'s notes. Its packages
+  pin a new Linux guest, built from `19e0b1d`, the commit that set the
+  version.
+- **`0.1.0-rc.9.1` is published** in the releases bucket on 5 December
+  2026. 6529.io serves `feed/releases.bundle.json` at sequence
+  1796436334, signed with the release key, with `0.1.0-rc.9.1` first on
+  the channel `test` and the nine release candidates before it
+  unchanged. Its ten packages were built on 5 December from commit
+  `ca91cbbe6dd6b2f4d31a0db10edb48bf80b3b998`, the head of #12, while its
+  checks ran; main's squash merge of it, `5e987f4`, has the same tree,
+  `414025d`. No change was left uncommitted and no test feed was used.
+  `release.py manifest` wrote `manifest.json` and `SHA256SUMS` with
+  neither `--allow-dirty` nor `--allow-mixed`. They pin the Linux guest
+  built from `19e0b1d`, whose folder 6529 publishes as
+  `bafybeih3yii3ls22s2hcj3xmrl4wtiobaqhp6kugjvima6h4vd4u7ctvci`. 6529's
+  signing workflow signed the Windows installer, its uninstaller and the
+  programs it installs, and signed and notarized the macOS disk image
+  and the app in it. Each package went onto a computer with no 6529 AI
+  on it and served `qwen3-0.6b`. On Linux, the Mac and Windows,
+  `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1` with Update now and
+  kept the models, the settings and the page's sign-in.
+  deploy/release/README.md, under The packages' tests, says what each
+  test showed. The SHA-256s:
+
+  | Package | Bytes | SHA-256 |
+  | --- | --- | --- |
+  | `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg` | 100,867,389 | `ed3a87758cff20eb9ee09936a65a8a4ed529b1bf92b1840eb69a94450b51b85f` |
+  | `6529-ai-0.1.0-rc.9.1-windows-x64-setup.exe` | 100,151,240 | `6159b155c13e50bd892528f24ba37ace61ab5925cbeea11a50c9bb8aad3f4828` |
+  | `6529-ai-0.1.0-rc.9.1-linux-x86_64-cpu.tar.gz` | 143,448,854 | `bae0111695aff7b6b4eada674c6728bc6675b9aca6d9a13a5036b1d64a4d7c88` |
+  | `6529-ai_0.1.0-rc.9.1_amd64.deb` | 110,687,228 | `c36d81744690040a9c729764eda739472c2b29d1196d151c8f94227066cc80d9` |
+  | `6529-ai-0.1.0-rc.9.1-linux-x86_64-cuda.tar.gz` | 1,256,802,422 | `9d1a0ba6b43e34857582445d6b2238655bb10a291522087fbff33cd9768f5127` |
+  | `6529-ai-cuda_0.1.0-rc.9.1_amd64.deb` | 1,052,693,352 | `470f48cfbf5d11b5205237fd00421c01709ed930a7de800b2cecc4234eabe40b` |
+  | `6529-ai-0.1.0-rc.9.1-linux-arm64-cpu.tar.gz` | 121,817,880 | `720615913db709487d16a5f875b75bb9a530c6e85d719985d3cc77a488aa3e01` |
+  | `6529-ai_0.1.0-rc.9.1_arm64.deb` | 90,973,072 | `973f9e569c90176864015a0d30ce476baf9c9149249d14c66ef6c06d751d3c21` |
+  | `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz` | 1,228,414,646 | `c541fb133382cdcc3d69ff4a94e0d7d60b71fb885290bab14fa0df045c7de5e8` |
+  | `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb` | 1,033,794,868 | `7cdaa235857d64006767046d591528d61df61f3f76e86e6570343d281cff5adf` |

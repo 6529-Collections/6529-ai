@@ -74,7 +74,21 @@ crate's tests. One unit test in `ai-service` runs `release.py config`
 for each release target and parses the two configs it writes, so
 `cargo test` needs Python 3 on the PATH, as `python3` or `python`.
 
-Each crate's unit tests sit beside its code. The integration tests are:
+Each crate's unit tests sit beside its code. Some of them check what a
+new release of a library changes:
+
+- Tars whose entries carry pax headers, one before a GNU long name, go
+  through `ai-host`'s checkpoint check, restore and stream restore, and
+  through `ai-api`'s guest unpack. Each must read exactly the entries
+  the tar holds.
+- Known-answer tests, with answers from Python's hashlib, pin each
+  SHA-256 that `ai-host`, `ai-releases`, `ai-cli`, `ai-service`,
+  `ai-egress`, `ai-net` and `ai-storage` keep or compare.
+- `ai-service`'s config tests check that a config naming a registry
+  index an earlier release shipped reads this release's index. One fails
+  when `pins/registry/index.json` changes until its CID joins the list.
+
+The integration tests are:
 
 - `crates/ai-api/tests/api.rs`: the API against fake engines, a small
   HTTP server that answers like llama-server, whisper-server, sd-server
@@ -1935,8 +1949,13 @@ the config, `served.json`, `update.json` and the sign-ins are byte for
 byte as before, the app key still chats and the browser is still signed
 in. For `0.1.0-rc.9`, whose page keeps its sign-in in the browser's
 storage, the test checks instead that the old sign-in no longer works
-and a new one does. deploy/release/README.md, under each "Where VERSION
-ran", gives the times.
+and a new one does. For `0.1.0-rc.9.1` the test also sets the config's
+registry index to `0.1.0-rc.7`'s before the update, and checks that the
+new release reads its own. It makes a checkpoint on the old release,
+restores it on the new one, and checks that a checkpoint of it has the
+same SHA-256. A checkpoint with pax headers is refused by the old release
+and restored by the new one. deploy/release/README.md, under each "Where
+VERSION ran", gives the times.
 
 ## The Linux guest's download, end to end
 

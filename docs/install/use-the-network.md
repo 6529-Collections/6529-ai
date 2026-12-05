@@ -5,7 +5,7 @@ each other. With it on, the chat page and the API on this computer can
 use a model that another provider serves, for free. You turn it on and
 off on the Provider screen, which says what each choice sends where.
 
-In `0.1.0-rc.9`, the ninth release candidate, the page leaves the
+In `0.1.0-rc.9.1`, a fix of the ninth release candidate, the page leaves the
 network out: its configs set `show_in_page = false` under `[network]`,
 and everything runs on your own computer. These steps need a config
 that sets it to `true`.
