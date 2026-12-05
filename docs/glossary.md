@@ -50,7 +50,7 @@ The terms 6529 AI's code and pages use, and what each one means.
 | Upstream | A closed model provider's API that the service passes requests through to, with the provider's key |
 | Closed model | A model a company runs behind its own API, such as OpenAI's. Settings, Models from other companies, adds one with the person's own key, for this computer alone. The API names it `<id>/<model>`, such as `openai/gpt-4o` |
 | Session | One sandbox that the VM or hosting offer runs for an agent: a gVisor sandbox or a Firecracker microVM on Linux, or a Linux VM of its own on a Mac or, through OpenVMM, on Windows |
-| Image | What a session boots: a root file system folder for gVisor, or an ext4 file for Firecracker, in the images folder. `this-computer` is the image of this computer's own programs: its `/usr`, read-only, under an `/etc` of its own |
+| Image | What a session boots: a root file system folder for gVisor, or an ext4 file for Firecracker, in the images folder. `this-computer` is the image of this computer's own programs: its `/usr`, read-only, under an `/etc` of its own. `oci-<digest>` is one made from a container image |
 | Guest image | The kernel and ext4 root file system a VM session boots, with `ai6529-init` as its init: for x86_64 in Firecracker and OpenVMM, and for 64-bit ARM on Apple's Virtualization framework. deploy/guest/build.sh builds them |
 | Linux guest | The guest image as 6529 publishes it, apart from the app: one archive for each processor, on IPFS beside its source. The page's words for it. A Mac and Windows download it the first time sessions are turned on |
 | OpenVMM | Microsoft's virtual machine monitor, a program that runs a Linux VM for each session on Windows, through Windows Hypervisor Platform |

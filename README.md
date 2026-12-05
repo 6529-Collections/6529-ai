@@ -50,7 +50,11 @@ Agents get sessions of their own to work in, on all three systems:
 
 On Linux, Firecracker runs under its jailer where the host allows it: in a
 chroot, as a user of its own. Later sessions of an image start from a
-snapshot of a booted guest. A session can save checkpoints, and on Linux
+snapshot of a booted guest. A session there can start from a container
+image named by its digest, such as one of Docker Hub's. 6529 AI pulls it
+through a proxy that refuses addresses that aren't public, checks every
+layer against the digest, and makes gVisor's root folder or
+Firecracker's image of it. A session can save checkpoints, and on Linux
 it can sleep with its memory and wake where it left off. Where the config
 allows it, a gVisor session can have a whole NVIDIA GPU, through gVisor's
 nvproxy.

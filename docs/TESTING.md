@@ -16,6 +16,7 @@ it runs on and its command. The Rust tests need the build in
 | The AWS smoke test | An AWS instance set up by bootstrap.sh | `sudo /opt/6529-ai-repo/deploy/aws/smoke-test.sh` |
 | The benchmark | A computer with 6529 AI running and a registry its config names | `6529-ai-cli bench --audio jfk.wav` |
 | Sleeping sessions through the API | Linux as root, with KVM, Firecracker and a guest built by deploy/guest/build.sh; `BEFORE=` an older build to test an update | `sudo BIN=... FIRECRACKER=... KERNEL=... IMAGE=... deploy/aws/sleep-test.sh` |
+| Sessions from container images through the API | Linux as root, with KVM, runsc, Firecracker, the Linux guest, e2fsprogs, jq, curl and the internet; `HELPER=1` through the sandbox helper | `sudo BIN=... RUNSC=... FIRECRACKER=... KERNEL=... IMAGE=... IMAGES=... deploy/aws/oci-test.sh` |
 | GPU sessions through the API | Linux as root, with an NVIDIA GPU whose driver runsc supports, runsc, and the test images unpacked | `sudo BIN=... RUNSC=... IMAGES=... deploy/aws/gpu-test.sh` |
 | PyTorch models through the API | Linux as root, with gVisor's runsc, mmdebstrap, jq and curl | `sudo BIN=... RUNSC=... deploy/aws/pytorch-test.sh` |
 | The content check | Any system with Python 3.10 or later | `python -I scripts/scrub_check.py --strict` |
@@ -285,6 +286,17 @@ tested".
   session with a GPU can't sleep, and its GPU is free when it stops. A
   start on a backend other than gVisor is refused, and frees the GPU it
   was granted.
+- `crates/ai-api/tests/oci_pull.rs`: container image pulls from a
+  stand-in registry on loopback, which answers with a `Bearer` challenge
+  and serves an index for two processors and two layers, the second with
+  a whiteout. On every system, a reference with a tag is refused before
+  any request. On Linux, the pull's proxy refuses the registry under its
+  default rules, and a changed manifest, a changed layer and a layer cut
+  short each fail the pull with nothing made. Then a pull makes the
+  image, a second one fetches nothing, the list shows the digest, and a
+  session named by the container image alone boots it, once pulled and
+  once pulled at its start. On a Mac and Windows the pull is refused
+  before any request.
 - `crates/ai-api/tests/suspend.rs`: checkpoints, suspend and resume
   against stand-ins. A Kubo RPC stand-in adds, pins and returns files
   from a map of blocks. A backend keeps each workspace in a folder and
@@ -675,6 +687,30 @@ umask, made again over itself and never over another folder.
 `crates/ai-host/src/gvisor.rs` checks that only that image gets the
 computer's files, each read-only.
 
+`crates/ai-host/src/oci/tests.rs` checks container images on any
+system: references, with every tag refused, index and manifest reading,
+the platform chosen from an index, a manifest's limits and media types,
+and each entry's header against the rules. On Unix it unpacks crafted
+layers, and checks that nothing lands outside the root:
+- a path with `..`, and an absolute path, fail the image;
+- a symlink out of the root, then a file under it in the same layer or a
+  later one, fails, and so do a whiteout and an opaque folder under it;
+- a folder or a file over a symlink replaces the link, and its target
+  stays as it was;
+- a hard link with `..`, with an absolute path, through a symlink, to
+  nothing, to a folder or to the root fails;
+- a device or a pipe fails before the layer writes anything;
+- 80 MiB of zeros, under 1 MiB as gzip, stop at 64.5 MiB, the limit of
+  a 256 KiB workspace's checkpoint;
+- whiteouts and opaque folders delete from the layers below and keep
+  what their own layer wrote, a setuid bit is dropped, and gzip and
+  multi-frame zstd layers unpack.
+
+`ai6529-init`'s path is followed inside the root through a relative and
+an absolute link, a link that climbs out stops at the root, and a loop
+of links fails. A failed import leaves nothing in the images folder, and
+a second import of the same digest keeps the first.
+
 `crates/ai-guest/src/serve.rs` runs the guest agent's side of the
 protocol on any system, over loopback TCP in place of vsock, against the
 host's own client from `ai-host`. A command's output and exit code come
@@ -976,6 +1012,34 @@ sudo BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
 sudo HELPER=1 BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
   KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 deploy/aws/sleep-test.sh
 ```
+
+### Sessions from container images
+
+[deploy/aws/oci-test.sh](../deploy/aws/oci-test.sh) runs a 6529-ai of its
+own with the VM offer on gVisor and the hosting offer on Firecracker, and
+pulls each image in `IMAGES`, references with digests, from its
+registry. It prints one line per check:
+- a reference with a tag is refused;
+- each pull makes a root folder and an ext4 file, and a second pull
+  answers from what is there;
+- a session on each backend, named by the container image alone, starts
+  with its record naming the digest, and runs the image's own
+  `/etc/os-release` as user 1000;
+- it writes its workspace, and finds no setuid or setgid file.
+
+```bash
+sudo BIN=target/release/6529-ai RUNSC=/usr/local/bin/runsc FIRECRACKER=/usr/local/bin/firecracker \
+  KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 IMAGES="docker.io/library/alpine@sha256:..." \
+  deploy/aws/oci-test.sh
+```
+
+On 5 December 2026, on a `c7i.metal-24xl` with Ubuntu 24.04, gVisor
+20261109.0, Firecracker 1.18.0 and the Linux guest that pins/guest.tsv
+names, it passed all 26 checks without the sandbox helper and with it.
+The images were Docker Hub's Alpine 3.21 and Debian 12's slim image, by
+the digests their tags named that day. A pull and both images took 3.0
+to 6.9 seconds, a gVisor session started in 4.4 to 4.5 seconds, and a
+Firecracker one in 0.8 to 1.0 seconds.
 
 ### GPU sessions
 

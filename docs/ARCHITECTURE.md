@@ -1738,6 +1738,9 @@ config.
 | `keys/upstream-<id>.key` | That company's API key, in plain text. On Unix 0600, like the serving key; on Windows the data folder's ACL, which the service sets again first | The company is added; deleted when it is removed |
 | `host/ai6529.nft` | The sessions' firewall | The VM or hosting offer starts |
 | `host/images/` | Images sessions can boot. `images_dir` names another folder | You put them there |
+| `host/images/oci-<hex>`, `oci-<hex>.ext4` and `.oci-<hex>*.oci.json` | An image made from a container image, for gVisor and for Firecracker, and the record of its reference, digests and layers | A pull of a container image, with no sandbox helper |
+| `host/oci/blobs/sha256/<hex>` | A container image's layers, by SHA-256, at most 16 GiB | A pull |
+| `host/oci/egress/` | The pulls' proxy's records of each request | A pull |
 | `host/sessions/<id>/` | A session's workspace image and staging folder. For gVisor also its mount point, OCI bundle and `runsc.pid`, and under TLS recording `trust/`. For Firecracker `console.log`, and without the jailer its sockets. `workspaces_dir` names another folder | A session runs |
 | `host/sessions/.templates/<key>/` | A Firecracker template: `template.vmstate`, `template.memory`, `key.json` and the template's `console.log` | The first session of a key starts with `firecracker_snapshots` on |
 | `host/sessions/.jail/` | The jailer's chroots, one per running VM, and in `files/` copies of images and kernels from another file system | A VM runs under the jailer |
