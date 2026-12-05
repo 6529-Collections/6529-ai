@@ -568,9 +568,16 @@ origin gets CORS headers. The requests it serves at once, `parallel` or
 4 of them, share `context`'s tokens. Each counts its prompt and its
 `max_tokens`. mlx-lm pads a batch to its longest request, so N requests
 take N times the longest. A request waits while the others
-leave it too little, and one that alone needs more is refused. A
+leave it too little, for 10 minutes at most, and one that alone needs
+more is refused. A request without `max_tokens` can write until the
+context is full, so it takes the whole context and runs alone. A
 request without its own sampling gets llama-server's defaults: a
-temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. The service
+temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. A catalog or
+config entry's `args` can pass mlx-lm's flags for the chat template,
+sampling, `--max-tokens` and `--prompt-cache-size`, by their whole
+names. `serve.py` refuses any other: mlx-lm's parser would take a
+flag's prefix, such as `--trust`, as the flag. The service's own flags
+come after them. The service
 starts MLX only on a Mac with Apple silicon and macOS 14 or later.
 Elsewhere an MLX model fails before anything is fetched and counts no
 memory. A `[[serve]]` entry for one in the catalog stops the service at

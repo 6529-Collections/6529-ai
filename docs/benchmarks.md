@@ -215,7 +215,9 @@ tokens. The file is
 | macos aarch64 | qwen3-4b-mlx-4bit | fits | - | 12.0 | yes |
 
 One stream wrote 22.5 tokens a second on llama.cpp and 22.2 on MLX.
-With 4 requests running at once MLX wrote 59.2 tokens a second in all,
+The suite's requests set `max_tokens`, so MLX ran 4 of them at once; one
+without it takes MLX's whole context and runs alone. With 4 requests
+running at once MLX wrote 59.2 tokens a second in all,
 24% more than llama.cpp's 47.7, and at 8 streams its first token came in
 0.33 s, against 0.73 s. Both files were on the Mac, so "Ready" is the
 engine's start alone.

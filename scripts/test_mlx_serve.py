@@ -72,18 +72,36 @@ class Bodies(unittest.TestCase):
 
 
 class Flags(unittest.TestCase):
-    def test_the_services_flags_are_its_own_and_the_rest_go_to_mlx_lm(self):
+    def test_the_services_flags_are_its_own_and_mlx_lms_go_as_flag_and_value(self):
         own, rest = serve.split_flags(["--model", "/m", "--port=9", "--served-model-name", SERVED,
-                                       "--context", "4096", "--temp", "0.6", "--chat-template-args", "{}"])
-        self.assertEqual(own, {"--model": "/m", "--port": "9", "--served-model-name": SERVED, "--context": "4096"})
-        self.assertEqual(rest, ["--temp", "0.6", "--chat-template-args", "{}"])
+                                       "--context", "4096", "--prompt-cache-bytes", "100", "--temp", "0.6",
+                                       "--chat-template-args", "{}", "--use-default-chat-template"])
+        self.assertEqual(own, {"--model": "/m", "--port": "9", "--served-model-name": SERVED, "--context": "4096",
+                               "--prompt-cache-bytes": "100"})
+        self.assertEqual(rest, ["--temp=0.6", "--chat-template-args={}", "--use-default-chat-template"])
+        # A value that looks like a flag stays a value.
+        self.assertEqual(serve.split_flags(["--chat-template", "--trust-remote-code"])[1],
+                         ["--chat-template=--trust-remote-code"])
 
-    def test_a_flag_that_loads_other_files_or_moves_the_engine_is_refused(self):
-        for argv in (["--model", "/m", "--model", "/etc"], ["--port", "1", "--port=2"], ["--host", "0.0.0.0", "--host=::"],
-                     ["--adapter-path", "/a"], ["--draft-model=/d"], ["--trust-remote-code"],
-                     ["--allowed-origins", "*"], ["--pipeline"], ["--context"]):
+    def test_a_flag_that_loads_other_files_or_moves_the_engine_is_refused_by_any_prefix(self):
+        for argv in (["--model", "/m", "--model", "/etc"], ["--port", "1", "--port=2"],
+                     ["--adapter-path", "/a"], ["--adapter", "/a"], ["--draft-model=/d"], ["--draft", "/d"],
+                     ["--trust-remote-code"], ["--trust"], ["--trust-remote"], ["--allowed-origins", "*"],
+                     ["--allowed", "*"], ["--pipeline"], ["--pipe"], ["--ho", "0.0.0.0"], ["--hos=::"],
+                     ["--mod", "/other"], ["--po", "80"], ["--decode-concurrency", "64"], ["--prefill-step-size", "1"],
+                     ["--kv-bits", "4"], ["--max", "9"], ["-h"], ["stray"], ["--context"],
+                     ["--use-default-chat-template=1"], ["--temp"]):
             with self.assertRaises(SystemExit, msg=str(argv)):
                 serve.split_flags(argv)
+
+    def test_the_services_flags_come_last_so_the_parser_keeps_them(self):
+        own = {"--model": "/m", "--port": "9", "--prompt-cache-bytes": "100"}
+        argv = serve.mlx_lm_argv(own, ["--temp=0.6", "--max-tokens=512"], 4096, 4)
+        self.assertEqual(argv[-6:], ["--model", "/m", "--host", "127.0.0.1", "--port", "9"])
+        self.assertLess(argv.index("--temp"), argv.index("--temp=0.6"), "an entry's sampling wins")
+        self.assertLess(argv.index("--max-tokens"), argv.index("--max-tokens=512"))
+        self.assertGreater(argv.index("--prompt-cache-bytes"), argv.index("--temp=0.6"))
+        self.assertGreater(argv.index("--decode-concurrency"), argv.index("--max-tokens=512"))
 
 
 class Context(unittest.TestCase):
@@ -113,6 +131,7 @@ class Context(unittest.TestCase):
         first = b.take(800)
         with self.assertRaises(serve.Refused) as e:
             b.take(300, timeout=0.05)
+        self.assertEqual(serve.Budget(1000, 4).take.__defaults__, (serve.WAIT_SECONDS,), "no request waits forever")
         self.assertEqual(e.exception.status, 503)
         got = []
         t = threading.Thread(target=lambda: got.append(b.take(300)))

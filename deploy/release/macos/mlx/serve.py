@@ -5,7 +5,7 @@ The service starts it with the Python runtime in the app's engines/mlx:
 
     engines/mlx/bin/python3 -I -B engines/mlx/serve.py --model DIR \\
         --served-model-name ID --host 127.0.0.1 --port P --context N \\
-        --parallel N [mlx-lm's own server flags]
+        --parallel N --prompt-cache-bytes B [mlx-lm's flags of PASSED_FLAGS]
 
 mlx-lm's server, as its own program, loads whatever a request names: the
 "model", "adapters" and "draft_model" fields take a local path or a
@@ -27,16 +27,20 @@ loopback port. Here:
   whole context is refused. mlx-lm pads the requests it serves together
   to the longest, so N requests hold N times the longest one's cache,
   and that product stays within --context. A request without
-  max_tokens may write until the context is full.
+  max_tokens may write until the context is full, so it takes the whole
+  context and runs alone. A request waits at most WAIT_SECONDS;
+- a request's body may have MAX_BODY_BYTES at most;
 - --prompt-cache-bytes, which the service sets from the fit check,
   bounds the caches mlx-lm keeps of earlier prompts, before each request;
 - MLX keeps at most 512 MiB of freed buffers to use again;
 - a request without its own sampling gets llama-server's defaults.
 
-The checks run in this file; mlx-lm's own code does the rest. Its
-argument parser reads the flags this file doesn't take, so a model's
-catalog or config entry can pass mlx-lm's own, such as
---chat-template-args.
+The checks run in this file; mlx-lm's own code does the rest. A model's
+catalog or config entry can pass the mlx-lm flags PASSED_FLAGS names,
+such as --chat-template-args, and no other: mlx-lm's argument parser
+takes a unique prefix of a flag as the flag, so "--trust" would be
+--trust-remote-code and "--ho" --host. The service's own flags come last
+on mlx-lm's command line, where its parser takes the last value given.
 """
 
 from __future__ import annotations
@@ -56,12 +60,36 @@ FREED_BUFFERS_BYTES = 512 << 20
 POST_PATHS = ("/v1/chat/completions", "/v1/completions")
 # The name mlx-lm gives the model of its --model flag.
 DEFAULT_MODEL = "default_model"
-# The flags this file takes, each at most once; the rest go to mlx-lm's
-# server.
-OWN_FLAGS = ("--model", "--host", "--port", "--served-model-name", "--context", "--parallel")
-# mlx-lm's flags that would load other files, open the engine to browsers
-# or run it across computers. A catalog or config entry may not pass them.
-REFUSED_FLAGS = ("--adapter-path", "--draft-model", "--trust-remote-code", "--allowed-origins", "--pipeline")
+# The largest request body: 32 MiB, room for a prompt of the longest
+# context and an inline image.
+MAX_BODY_BYTES = 32 << 20
+# How long a request waits for room in the context: 10 minutes.
+WAIT_SECONDS = 600
+# The flags the service gives this file, each at most once.
+OWN_FLAGS = (
+    "--model",
+    "--host",
+    "--port",
+    "--served-model-name",
+    "--context",
+    "--parallel",
+    "--prompt-cache-bytes",
+)
+# mlx-lm's flags a catalog or config entry may pass, by their whole names,
+# and whether each takes a value. Each sets how a reply is written; none
+# loads a file, moves the engine or changes what the fit check counts.
+PASSED_FLAGS = {
+    "--chat-template": True,
+    "--chat-template-args": True,
+    "--use-default-chat-template": False,
+    "--temp": True,
+    "--top-p": True,
+    "--top-k": True,
+    "--min-p": True,
+    "--max-tokens": True,
+    "--prompt-cache-size": True,
+    "--log-level": True,
+}
 
 
 class Refused(Exception):
@@ -128,29 +156,54 @@ def prepare(body: dict, served: str) -> dict:
 
 
 def split_flags(argv: list[str]) -> tuple[dict[str, str], list[str]]:
-    """This file's flags, and the rest for mlx-lm. Refuses one of
-    OWN_FLAGS given twice, and any of REFUSED_FLAGS."""
+    """This file's flags, and those for mlx-lm, each written as
+    --flag=value so that mlx-lm's parser takes the value as it is. Refuses
+    one of OWN_FLAGS given twice, any flag PASSED_FLAGS doesn't name, a
+    prefix of one included, and a value with no flag before it."""
     own: dict[str, str] = {}
     rest: list[str] = []
     i = 0
     while i < len(argv):
         a = argv[i]
+        if not a.startswith("--"):
+            raise SystemExit(f"{a!r} follows no flag")
         name, eq, value = a.partition("=")
+        takes = name in OWN_FLAGS or PASSED_FLAGS.get(name, False)
+        if name not in OWN_FLAGS and name not in PASSED_FLAGS:
+            raise SystemExit(f"{name} is not a flag this engine passes to mlx-lm")
+        if name in own:
+            raise SystemExit(f"{name} is given twice: the service sets it")
+        if takes and not eq:
+            i += 1
+            if i >= len(argv):
+                raise SystemExit(f"{name} needs a value")
+            value = argv[i]
+        elif not takes and eq:
+            raise SystemExit(f"{name} takes no value")
         if name in OWN_FLAGS:
-            if name in own:
-                raise SystemExit(f"{name} is given twice: the service sets it")
-            if not eq:
-                i += 1
-                if i >= len(argv):
-                    raise SystemExit(f"{name} needs a value")
-                value = argv[i]
             own[name] = value
-        elif name in REFUSED_FLAGS:
-            raise SystemExit(f"{name} is not allowed here")
         else:
-            rest.append(a)
+            rest.append(f"{name}={value}" if takes else name)
         i += 1
     return own, rest
+
+
+def mlx_lm_argv(own: dict[str, str], rest: list[str], context: int, parallel: int) -> list[str]:
+    """mlx-lm's command line. Its parser takes the last value of a flag
+    given twice: the defaults come first, so an entry's flags can change
+    them, and the service's own last, so nothing changes those.
+
+    A request without max_tokens may write until the context is full, and
+    clamp() cuts it to what the prompt leaves. A request without its own
+    sampling gets llama-server's defaults (common.h of the pinned
+    llama.cpp), so a chat samples alike on either engine; mlx-lm's own
+    default is greedy."""
+    defaults = ["--max-tokens", str(context), "--temp", "0.8", "--top-k", "40", "--top-p", "0.95", "--min-p", "0.05"]
+    fixed = ["--decode-concurrency", str(parallel), "--prompt-concurrency", str(min(parallel, 8))]
+    if "--prompt-cache-bytes" in own:
+        fixed += ["--prompt-cache-bytes", own["--prompt-cache-bytes"]]
+    place = ["--model", own["--model"], "--host", own.get("--host", "127.0.0.1"), "--port", own["--port"]]
+    return ["mlx_lm.server", *defaults, *rest, *fixed, *place]
 
 
 class Budget:
@@ -169,7 +222,7 @@ class Budget:
         largest = max([tokens, *self.held.values()])
         return len(self.held) < self.parallel and (len(self.held) + 1) * largest <= self.context
 
-    def take(self, tokens: int, timeout: float | None = None) -> int:
+    def take(self, tokens: int, timeout: float | None = WAIT_SECONDS) -> int:
         """Reserves `tokens`, waiting until they fit; returns the ticket."""
         if tokens > self.context:
             raise Refused(400, f"the request needs {tokens} tokens, and the context is {self.context}")
@@ -257,7 +310,6 @@ def main(argv: list[str]) -> None:
             super().__init__(cli_args)
             self._model_map[served] = cli_args.model
             self._adapter_map[served] = None
-            self.default_key = None
 
         def load(self, model_path, adapter_path=None, draft_model_path=None):
             if model_path not in (served, DEFAULT_MODEL) or adapter_path is not None or \
@@ -324,14 +376,17 @@ def main(argv: list[str]) -> None:
                 length = -1
             if length < 0:
                 return self._refuse(411, "Content-Length is required")
+            if length > MAX_BODY_BYTES:
+                self.close_connection = True
+                return self._refuse(413, f"the body has {length} bytes, more than {MAX_BODY_BYTES}")
             raw = self.rfile.read(length)
             try:
                 body = json.loads(raw.decode())
                 check_body(body, served)
             except Refused as e:
                 return self._refuse(e.status, str(e))
-            except (ValueError, UnicodeDecodeError) as e:
-                return self._refuse(400, f"the body is not JSON: {e}")
+            except (ValueError, UnicodeDecodeError, RecursionError) as e:
+                return self._refuse(400, f"the body is not JSON this engine reads: {type(e).__name__}")
             body = prepare(body, served)
             self._raw_body = body
             raw = json.dumps(body).encode()
@@ -363,16 +418,7 @@ def main(argv: list[str]) -> None:
     # mlx-lm's main() parses the flags and calls these by their names.
     up.ModelProvider = Provider
     up.run = run
-    # A request without max_tokens may write until the context is full;
-    # clamp() cuts it to what the prompt leaves. A request without its own
-    # sampling gets llama-server's defaults (common.h of the pinned
-    # llama.cpp), so a chat samples alike on either engine; mlx-lm's own
-    # default is greedy.
-    defaults = ["--max-tokens", str(context), "--decode-concurrency", str(parallel),
-                "--prompt-concurrency", str(min(parallel, 8)),
-                "--temp", "0.8", "--top-k", "40", "--top-p", "0.95", "--min-p", "0.05"]
-    place = ["--model", own["--model"], "--host", own.get("--host", "127.0.0.1"), "--port", own["--port"]]
-    sys.argv = ["mlx_lm.server", *place, *defaults, *rest]
+    sys.argv = mlx_lm_argv(own, rest, context, parallel)
     logging.getLogger().handlers.clear()
     up.main()
 

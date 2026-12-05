@@ -378,7 +378,9 @@ the Start section's short list, and MLX's build doesn't show there.
 
 On the test M1 with 16 GB, one chat wrote 22.2 tokens a second on MLX
 and 22.5 on llama.cpp. MLX wrote 24% more in all with 4 requests at
-once, and its engine was ready in 12.0 s, against 21.1 s. llama.cpp read
+once, each with `max_tokens`, and its engine was ready in 12.0 s,
+against 21.1 s. A request without `max_tokens`, as Chat sends one, takes
+MLX's whole context and runs alone. llama.cpp read
 a prompt of 11,908 tokens in 80.9 s, and MLX in 98.4 s. MLX grows each
 request's cache as it needs it, so with long chats it uses more memory.
 Its footprint reached 7.35 GB with a prompt of 15,708 tokens. llama.cpp's

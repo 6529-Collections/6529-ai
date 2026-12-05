@@ -78,8 +78,9 @@ Today the code does this:
   its requests share in front of mlx-lm's server. The fit check counts
   twice its cache for the context. Windows, Linux and macOS 13 refuse an
   MLX model before anything is fetched. On an M1 one chat wrote 22.2
-  tokens a second on MLX and 22.5 on llama.cpp, and 4 at once 24% more
-  on MLX, so the page's short list keeps `qwen3-4b-gguf`.
+  tokens a second on MLX and 22.5 on llama.cpp, and 4 at once with
+  `max_tokens` 24% more on MLX, so the page's short list keeps
+  `qwen3-4b-gguf`.
 - Closed models with your own key, for this computer alone. Settings,
   Models from other companies, adds OpenAI, Anthropic, Google or another
   OpenAI-compatible API after one request for its model list accepts

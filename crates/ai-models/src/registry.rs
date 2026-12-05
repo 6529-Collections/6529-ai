@@ -584,10 +584,7 @@ impl IndexEntry {
         if let Some((_, why)) = ENGINE_ABORTS.iter().find(|(name, _)| *name == self.name) {
             return Err((*why).to_string());
         }
-        let engine = self
-            .engines
-            .iter()
-            .find_map(|e| engine_of(e))
+        let engine = prefer_not_mlx(self.engines.iter().filter_map(|e| engine_of(e)))
             .ok_or_else(|| format!("it runs on {}, which this service doesn't run", self.engines.join(", ")))?;
         let modality = modality_of(&self.inputs, &self.outputs).ok_or_else(|| match self.outputs.as_slice() {
             [] => "this service has no route for what it makes".to_string(),
@@ -755,8 +752,9 @@ impl Manifest {
     /// that engine's roles, and `urls` for each file's CID. `name` becomes
     /// the model's ID.
     pub fn to_catalog_entry(&self, name: &str, urls: impl Fn(&str) -> Vec<String>) -> Result<CatalogEntry, String> {
+        let known = self.runtime.engines.iter().filter_map(|r| engine_of(&r.engine).map(|e| (r, e)));
         let (runtime, engine) =
-            self.runtime.engines.iter().find_map(|r| engine_of(&r.engine).map(|e| (r, e))).ok_or_else(|| {
+            known.clone().find(|(_, e)| *e != Engine::Mlx).or_else(|| known.clone().next()).ok_or_else(|| {
                 format!("{name} runs on {}, and this service runs none of them", self.engines.join(", "))
             })?;
         let modality = self.modality().ok_or_else(|| {
@@ -824,6 +822,13 @@ fn modality_of(inputs: &[String], outputs: &[String]) -> Option<Modality> {
     } else {
         None
     }
+}
+
+/// The engine an entry runs on when it names several: the first that isn't
+/// MLX, which runs on a Mac alone and was no faster there for one chat
+/// (docs/benchmarks.md), else MLX.
+fn prefer_not_mlx(engines: impl Iterator<Item = Engine> + Clone) -> Option<Engine> {
+    engines.clone().find(|e| *e != Engine::Mlx).or_else(|| engines.clone().next())
 }
 
 /// The service's engine for a registry engine name. MLX runs on a Mac
@@ -1481,6 +1486,18 @@ mod tests {
         assert!(e.contains("the SHA-256 of no file in the table"), "{e}");
         assert!(with("b12110", license).unwrap_err().contains("40 hex digits"));
         assert!(with(&"c".repeat(40), "LICENSE").unwrap_err().contains("conversion.inputs"));
+    }
+
+    #[test]
+    fn an_entry_on_mlx_and_another_engine_runs_on_the_other() {
+        let both = [Engine::Mlx, Engine::LlamaCpp];
+        assert_eq!(prefer_not_mlx(both.into_iter()), Some(Engine::LlamaCpp));
+        assert_eq!(prefer_not_mlx([Engine::Mlx].into_iter()), Some(Engine::Mlx));
+        assert_eq!(prefer_not_mlx([].into_iter()), None);
+        let b = built();
+        let mut entry = b.index.get("qwen3-4b-mlx-4bit").unwrap().clone();
+        entry.engines = vec!["mlx".into(), "llama.cpp".into()];
+        assert_eq!(entry.serving(), Ok((Engine::LlamaCpp, Modality::Chat)));
     }
 
     #[test]
