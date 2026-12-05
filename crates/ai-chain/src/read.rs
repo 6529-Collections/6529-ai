@@ -75,7 +75,11 @@ fn decode<T>(r: Result<T, crate::ce::DecodeError>, what: &str) -> Result<T, Stri
 
 async fn state_at(api: &ChainApi, key: &[u8], height: u64) -> Result<Option<Vec<u8>>, ApiError> {
     let path_key = ai_keys::hex::encode0x(key);
-    let (_, v) = api.state_path(&format!("state/{path_key}?height={height}")).await?;
+    let (read, v) = api.state_path(&format!("state/{path_key}?height={height}")).await?;
+    // Records from two blocks would make one listing no block's.
+    if read.height != height {
+        return Err(ApiError::Shape(format!("a read pinned to block {height} answered for block {}", read.height)));
+    }
     Ok(v)
 }
 

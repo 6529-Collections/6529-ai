@@ -60,9 +60,30 @@ pub(crate) fn status_text(v: &Value) -> String {
     out
 }
 
+/// Why a listing has nothing: the last read's failure, no read yet, or a
+/// rule version without `what`.
+fn not_listed(v: &Value, what: &str) -> String {
+    if let Some(p) = v["problem"].as_str() {
+        return format!("the chain wasn't read: {p}\n");
+    }
+    if v["ruleVersion"].is_null() {
+        return "the chain hasn't been read yet\n".into();
+    }
+    format!("the chain's rule version {} doesn't run {what} yet\n", s(&v["ruleVersion"]))
+}
+
+/// The records a listing counts but couldn't read, one line each.
+fn unread_text(v: &Value) -> String {
+    let mut out = String::new();
+    for u in v["unread"].as_array().into_iter().flatten() {
+        out.push_str(&format!("{:>4}  can't be read: {}\n", s(&u["number"]), s(&u["problem"])));
+    }
+    out
+}
+
 pub(crate) fn providers_text(v: &Value) -> String {
     if v["runs"] != Value::Bool(true) {
-        return "the chain's rule version doesn't run provider records yet\n".into();
+        return not_listed(v, "provider records");
     }
     let mut out = String::new();
     for p in v["providers"].as_array().into_iter().flatten() {
@@ -77,6 +98,7 @@ pub(crate) fn providers_text(v: &Value) -> String {
             p["skipped"].as_str().map(|w| format!("  (skipped: {w})")).unwrap_or_default(),
         ));
     }
+    out.push_str(&unread_text(v));
     if out.is_empty() {
         out.push_str("no provider records\n");
     }
@@ -85,7 +107,7 @@ pub(crate) fn providers_text(v: &Value) -> String {
 
 pub(crate) fn models_text(v: &Value) -> String {
     if v["runs"] != Value::Bool(true) {
-        return "the chain's rule version doesn't run the model registry yet\n".into();
+        return not_listed(v, "the model registry");
     }
     let mut out = String::new();
     for m in v["models"].as_array().into_iter().flatten() {
@@ -93,6 +115,7 @@ pub(crate) fn models_text(v: &Value) -> String {
             m["name"].as_str().map(String::from).unwrap_or_else(|| format!("manifest {}", s(&m["manifestSha256"])));
         out.push_str(&format!("{:>4}  {}  {}  {}\n", s(&m["number"]), s(&m["status"]), name, s(&m["modelId"])));
     }
+    out.push_str(&unread_text(v));
     if out.is_empty() {
         out.push_str("no model entries\n");
     }
@@ -136,19 +159,25 @@ async fn step(
     model: Option<&str>,
 ) -> Result<Option<String>, String> {
     let body = json!({ "action": action, "account": account, "model": model });
-    let d = match api.call(reqwest::Method::POST, "/ai/v1/chain/draft", Some(body)).await {
+    let d = match api.call_coded(reqwest::Method::POST, "/ai/v1/chain/draft", Some(body)).await {
         Ok(d) => d,
-        // The record already holds it: nothing to send.
-        Err(e) if e.contains("already") => return Ok(None),
-        Err(e) => return Err(e),
+        // The chain holds it already: nothing to send.
+        Err((code, _)) if code == "chain_holds_it" => return Ok(None),
+        Err((_, e)) => return Err(e),
     };
     let id = d["txId"].as_str().ok_or("the draft has no txId")?.to_string();
     let digest = ai_keys::hex::decode_fixed::<32>(&id).map_err(|e| format!("the draft's txId: {e}"))?;
     let sig = ai_keys::eip712::sign(secret, &digest).map_err(|e| format!("signing the draft: {e}"))?;
     submit(api, &id, &ai_keys::hex::encode0x(&sig)).await?;
     let start = std::time::Instant::now();
+    let late = || format!("{} {} isn't final after {} s", s(&d["op"]), id, WAIT.as_secs());
     loop {
-        let t = api.call(reqwest::Method::GET, &format!("/ai/v1/chain/tx/{id}"), None).await?;
+        // Each ask is bound by the time left, so a service that stops
+        // answering doesn't hold the command past WAIT.
+        let left = WAIT.saturating_sub(start.elapsed());
+        let t = tokio::time::timeout(left, api.call(reqwest::Method::GET, &format!("/ai/v1/chain/tx/{id}"), None))
+            .await
+            .map_err(|_| late())??;
         match t["status"].as_str() {
             Some("final") if t["ok"] == true => {
                 return Ok(Some(format!("{} {} final at height {}", s(&d["op"]), id, s(&t["height"]))))
@@ -163,9 +192,7 @@ async fn step(
                     s(&t["detail"])
                 ))
             }
-            _ if start.elapsed() > WAIT => {
-                return Err(format!("{} {} isn't final after {} s", s(&d["op"]), id, WAIT.as_secs()))
-            }
+            _ if start.elapsed() > WAIT => return Err(late()),
             _ => tokio::time::sleep(POLL).await,
         }
     }
@@ -220,6 +247,19 @@ mod tests {
         let m = json!({ "runs": true, "models": [{ "number": 2, "status": "listed", "name": null,
             "manifestSha256": "ab", "modelId": "0x1" }] });
         assert!(models_text(&m).contains("listed  manifest ab"));
-        assert!(models_text(&json!({ "runs": false })).contains("doesn't run"));
+        let lacks = json!({ "runs": false, "ruleVersion": 11, "problem": null });
+        assert!(models_text(&lacks).contains("rule version 11 doesn't run the model registry"));
+        assert!(models_text(&json!({ "runs": false })).contains("hasn't been read yet"));
+        let failed = json!({ "runs": false, "ruleVersion": 11, "problem": "the chain API didn't answer" });
+        assert!(providers_text(&failed).contains("wasn't read: the chain API didn't answer"));
+    }
+
+    #[test]
+    fn records_that_cant_be_read_are_listed() {
+        let p = json!({ "runs": true, "providers": [], "unread": [{ "number": 3, "problem": "no Provider record" }] });
+        let t = providers_text(&p);
+        assert!(t.contains("3  can't be read: no Provider record"), "{t}");
+        assert!(!t.contains("no provider records"), "{t}");
+        assert!(providers_text(&json!({ "runs": true, "providers": [] })).contains("no provider records"));
     }
 }

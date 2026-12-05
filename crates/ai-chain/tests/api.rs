@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use ai_chain::api::ChainApi;
+use ai_chain::api::{ApiError, ChainApi, TxState};
 use ai_chain::read;
 use ai_chain::register::{self, Limits};
 use ai_chain::tx::{Body, Tx, TxHeader};
@@ -41,6 +41,12 @@ struct Chain {
     submit_id: String,
     /// Records' reads, the counter's aside, answer a proxy's error page.
     failing: bool,
+    /// Records' reads, the counter's aside, answer for the block before.
+    records_behind: bool,
+    /// `/v1/status` answers 503.
+    status_down: bool,
+    /// What `/v1/tx/...` answers; a 404 when `None`.
+    tx: Option<Value>,
 }
 
 fn stamp(c: &Chain) -> Value {
@@ -57,6 +63,13 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
         return (409, json!({ "read": read, "error": { "code": "height_gone", "message": query } }));
     }
     match (method, path) {
+        ("GET", "/v1/status") if c.status_down => {
+            (503, json!({ "error": { "code": "not_ready", "message": "the node is catching up" } }))
+        }
+        ("GET", p) if p.starts_with("/v1/tx/") => match &c.tx {
+            Some(d) => (200, json!({ "read": read, "data": d })),
+            None => (404, json!({ "read": read, "error": { "code": "not_found", "message": path } })),
+        },
         ("GET", "/v1/status") => (
             200,
             json!({ "data": { "node": "stand-in", "ready": true, "ruleVersion": 12,
@@ -86,6 +99,10 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
         ("GET", p) if p.starts_with("/v1/state/") => {
             let key = &p["/v1/state/".len()..];
             let value = c.state.get(key).cloned();
+            let mut read = read;
+            if c.records_behind && !key.starts_with("0x0003") {
+                read["height"] = json!(c.height - 1);
+            }
             (200, json!({ "read": read, "data": { "key": key, "value": value } }))
         }
         _ => (404, json!({ "read": read, "error": { "code": "not_found", "message": path } })),
@@ -165,6 +182,9 @@ fn chain_of(f: &Value, ops: Vec<u16>) -> Chain {
         submitted: Vec::new(),
         submit_id: String::new(),
         failing: false,
+        records_behind: false,
+        status_down: false,
+        tx: None,
     }
 }
 
@@ -208,12 +228,30 @@ async fn the_providers_are_listed_from_the_first_cuts_final_state() {
     // An API that stops answering partway through stops the listing: the
     // caller sees an error, not a short list.
     chain.lock().unwrap().failing = true;
-    assert!(matches!(read::providers(&api).await, Err(ai_chain::api::ApiError::Refused { status: 502, .. })));
+    assert!(matches!(read::providers(&api).await, Err(ApiError::Refused { status: 502, .. })));
     chain.lock().unwrap().failing = false;
+
+    // So does a record read that answers for another block than the one
+    // the listing is pinned to.
+    chain.lock().unwrap().records_behind = true;
+    assert!(matches!(read::providers(&api).await, Err(ApiError::Shape(_))));
+    chain.lock().unwrap().records_behind = false;
+
+    // A node that refuses its status says why.
+    chain.lock().unwrap().status_down = true;
+    assert!(matches!(api.status().await, Err(ApiError::Refused { status: 503, .. })));
+    chain.lock().unwrap().status_down = false;
+
+    // A transaction the node doesn't know yet is pending; an answer without
+    // a status can't be read, rather than reading as pending.
+    assert!(matches!(api.tx(&[5; 32]).await, Ok(TxState::Pending)));
+    chain.lock().unwrap().tx = Some(json!({}));
+    assert!(matches!(api.tx(&[5; 32]).await, Err(ApiError::Shape(_))));
+    chain.lock().unwrap().tx = None;
 
     // An API that serves another network is refused.
     let wrong = client(&base, Some([9; 32]));
-    assert!(matches!(wrong.status().await, Err(ai_chain::api::ApiError::OtherNetwork { .. })));
+    assert!(matches!(wrong.status().await, Err(ApiError::OtherNetwork { .. })));
 }
 
 #[tokio::test]

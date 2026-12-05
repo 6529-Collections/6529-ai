@@ -530,16 +530,28 @@ impl Api {
     }
 
     async fn call(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call_coded(method, path, body).await.map_err(|(_, m)| m)
+    }
+
+    /// As [`Api::call`], with the service's error code beside the message;
+    /// the code is empty when the service didn't answer one.
+    async fn call_coded(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, (String, String)> {
         let mut rb = self.client.request(method, format!("{}{path}", self.info.url)).bearer_auth(&self.info.token);
         if let Some(b) = body {
             rb = rb.json(&b);
         }
-        let r = rb.send().await.map_err(|e| format!("request failed: {e}"))?;
+        let r = rb.send().await.map_err(|e| (String::new(), format!("request failed: {e}")))?;
         let status = r.status();
-        let v: Value = r.json().await.map_err(|e| format!("the reply is not JSON: {e}"))?;
+        let v: Value = r.json().await.map_err(|e| (String::new(), format!("the reply is not JSON: {e}")))?;
         if !status.is_success() {
             let msg = v["error"]["message"].as_str().unwrap_or("no message");
-            return Err(format!("{msg} (HTTP {})", status.as_u16()));
+            let code = v["error"]["code"].as_str().unwrap_or("").to_string();
+            return Err((code, format!("{msg} (HTTP {})", status.as_u16())));
         }
         Ok(v)
     }

@@ -206,15 +206,42 @@ impl ChainDesk {
     }
 
     /// Reads the chain now and then every `refresh`, until the task is
-    /// aborted.
+    /// aborted. Between reads it wakes when the last good read turns too
+    /// old, or a block ahead of this computer's clock turns current, and
+    /// announces the list then.
     pub fn spawn_reads(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let me = self.clone();
         tokio::spawn(async move {
             loop {
                 me.read_once().await;
-                tokio::time::sleep(me.settings.refresh).await;
+                let next_read = tokio::time::Instant::now() + me.settings.refresh;
+                while let Some(at) = me.freshness_turns_at(now_ms()) {
+                    let wake = tokio::time::Instant::now() + Duration::from_millis(at.saturating_sub(now_ms()));
+                    if wake >= next_read {
+                        break;
+                    }
+                    tokio::time::sleep_until(wake).await;
+                    me.announce(now_ms());
+                }
+                tokio::time::sleep_until(next_read).await;
             }
         })
+    }
+
+    /// When, after `now`, the last good read's block next turns from
+    /// current to too old, or from ahead of the clock to current; `None`
+    /// when no read is held or it is too old already.
+    fn freshness_turns_at(&self, now: u64) -> Option<u64> {
+        let s = lock(&self.snap);
+        let t = s.providers.as_ref()?.read.time_ms;
+        let lag = self.max_lag_ms();
+        if t.saturating_sub(now) > lag {
+            Some(t - lag)
+        } else if now.saturating_sub(t) <= lag {
+            Some(t.saturating_add(lag).saturating_add(1))
+        } else {
+            None
+        }
     }
 
     /// Changes whenever [`ChainDesk::provider_entries`] would answer
@@ -270,8 +297,8 @@ impl ChainDesk {
             out.push(entry);
         }
         match &s.problem {
-            Some(p) if !out.is_empty() => Err(p.clone()),
-            _ => Ok(out),
+            Some(p) => Err(p.clone()),
+            None => Ok(out),
         }
     }
 }
@@ -381,7 +408,10 @@ pub(crate) fn providers(ctx: &Ctx) -> Reply {
     let d = desk(ctx)?;
     let s = lock(&d.snap);
     let Some(l) = &s.providers else {
-        return Ok(json(StatusCode::OK, &json!({ "runs": false, "providers": [], "problem": s.problem })));
+        return Ok(json(
+            StatusCode::OK,
+            &json!({ "runs": false, "providers": [], "problem": s.problem, "ruleVersion": s.rule_version }),
+        ));
     };
     let now = l.read.time_ms;
     Ok(json(
@@ -463,7 +493,10 @@ pub(crate) async fn models(ctx: &Ctx) -> Reply {
     };
     let s = lock(&d.snap);
     let Some(l) = &s.models else {
-        return Ok(json(StatusCode::OK, &json!({ "runs": false, "models": [], "problem": s.problem })));
+        return Ok(json(
+            StatusCode::OK,
+            &json!({ "runs": false, "models": [], "problem": s.problem, "ruleVersion": s.rule_version }),
+        ));
     };
     use ai_models::registry::{ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
     let view = |m: &ChainModel| {
@@ -534,6 +567,12 @@ fn address(s: &str) -> Result<Address, hyper::Response<crate::reply::Body>> {
 
 fn refuse(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
     error(StatusCode::CONFLICT, "chain_refused", e)
+}
+
+/// A draft refused because the chain holds what it would set already: a
+/// caller's sign that there is nothing to send.
+fn holds_it(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
+    error(StatusCode::CONFLICT, "chain_holds_it", e)
 }
 
 fn unreachable(e: impl std::fmt::Display) -> hyper::Response<crate::reply::Body> {
@@ -633,10 +672,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
     let account = address(&b.account)?;
-    let (ops, currency, s_network) = {
-        let s = lock(&d.snap);
-        (s.ops.clone(), s.currency, s.network)
-    };
+    let s_network = lock(&d.snap).network;
     // The wallet signs for the network the operator named, never one the
     // API chose.
     let Some(network) = d.settings.network else {
@@ -647,12 +683,15 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     if s_network != Some(network) {
         return Err(refuse("the chain hasn't been read yet; try again in a minute"));
     }
-    if currency != Some(register::fake6529()) {
+    let api = d.api();
+    // The operations and currency as the chain has them now, not as the
+    // last read found them.
+    let (_, ops, currency) = api.ops().await.map_err(unreachable)?;
+    if currency != register::fake6529() {
         return Err(refuse(
             "the chain's currency isn't $fake6529, so this computer drafts nothing that would spend it",
         ));
     }
-    let api = d.api();
     let (body, op): (Body, &'static str) = match b.action.as_str() {
         "provider" => {
             if !FIRST_CUT.iter().all(|o| ops.contains(o)) {
@@ -665,7 +704,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
                     let op = if current.is_some() { "PROVIDER_UPDATE" } else { "PROVIDER_REGISTER" };
                     (body, op)
                 }
-                None => return Err(refuse("the provider record already holds this computer's offers and contact")),
+                None => return Err(holds_it("the provider record already holds this computer's offers and contact")),
             }
         }
         "grant" => {
@@ -690,7 +729,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             let now = now_ms().max(read.time_ms);
             match register::grant_body(&account, &current, &public, owner, &proof, now).map_err(refuse)? {
                 Some(body) => (body, "SERVING_GRANT"),
-                None => return Err(refuse("the provider record lists this computer's serving key already")),
+                None => return Err(holds_it("the provider record lists this computer's serving key already")),
             }
         }
         "model" => {
@@ -707,7 +746,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             let (_, have) = api.state(&records::model_entry_key(&id)).await.map_err(unreachable)?;
             if let Some(v) = have {
                 if records::ModelEntry::decode(&v).is_ok_and(|e| e.status == records::REGISTERED) {
-                    return Err(refuse(format!("the registry lists {name} already, as {}", hx(&id))));
+                    return Err(holds_it(format!("the registry lists {name} already, as {}", hx(&id))));
                 }
             }
             (Body::ModelRegister(body), "MODEL_REGISTER")
@@ -874,6 +913,23 @@ mod tests {
         // A failed read keeps the last list, and says why.
         lock(&d.snap).problem = Some("the chain API didn't answer".into());
         assert_eq!(d.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+        // So does one after a read that listed nobody.
+        let empty = desk_with(Vec::new(), t);
+        lock(&empty.snap).problem = Some("the chain API didn't answer".into());
+        assert_eq!(empty.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+    }
+
+    /// The reads wake when the last read's block turns too old, or turns
+    /// current from ahead of the clock.
+    #[test]
+    fn the_reads_know_when_the_list_turns_old() {
+        let t = 100 * HOUR;
+        let d = desk_with(Vec::new(), t);
+        assert_eq!(d.freshness_turns_at(t + 60_000), Some(t + HOUR + 1));
+        assert_eq!(d.freshness_turns_at(t - 2 * HOUR), Some(t - HOUR));
+        assert_eq!(d.freshness_turns_at(t + 2 * HOUR), None, "too old already");
+        lock(&d.snap).providers = None;
+        assert_eq!(d.freshness_turns_at(t), None, "nothing read");
     }
 
     /// The list is announced when it changes, and again once the last good

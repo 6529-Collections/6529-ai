@@ -1017,7 +1017,8 @@ MCP is off until the person turns it on in Settings
 $fake6529 until $6529 replaces it, and it is one network: no separate
 test network exists. With it on, the service
 reads a validator's chain API every `refresh_seconds`, 300 unless set,
-and the page and the CLI can draft transactions there.
+and the CLI and the management API can draft transactions there. The
+page has no chain section yet.
 
 - **The chain API is trusted for every record it serves.** The service
   reads provider records, serving keys and model entries through
@@ -1040,8 +1041,8 @@ and the page and the CLI can draft transactions there.
   API chose.
 - **An old block shows retired keys.** The service refuses a finalized
   block more than `max_lag_minutes` behind this computer's clock, 60
-  unless set. It lists no provider from the chain while its last good
-  read is older than that. A key retired by a grant stops at the next
+  unless set. It stops listing the chain's providers when its last good
+  read turns older than that, without waiting for the next read. A key retired by a grant stops at the next
   hour boundary, so a requester can count a stolen key for up to that
   lag plus an hour after the retiring grant's block. The check rests on
   this computer's clock.
@@ -1065,8 +1066,8 @@ and the page and the CLI can draft transactions there.
   service picked the right contact addresses or key, so the person who
   signs trusts this computer's service for those.
 - **Nothing is drafted unless the chain's currency is $fake6529.** The
-  service reads the currency from the node's `/v1/ops`, and the
-  draft route refuses every action while it is anything else. That
+  service reads the currency from the node's `/v1/ops` at each draft,
+  and the draft route refuses every action while it is anything else. That
   check trusts the API too. If an API lies about the currency and the
   wallet signs anyway, the transaction spends from what the account
   holds on the chain that takes the signature. A transaction names its network in

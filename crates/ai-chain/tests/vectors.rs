@@ -138,11 +138,13 @@ fn body_of(v: &Value) -> Body {
     }
 }
 
-/// Rebuilds every transaction of a fixture; returns how many signatures
-/// were made again.
-fn check_transactions(f: &Value) -> (usize, usize) {
+/// Rebuilds every transaction of a fixture. Each envelope signature that
+/// recovers to its vector's signer is made again from the signer's secret;
+/// returns how many transactions there are and the names of those whose
+/// signature doesn't recover to the signer, for the caller to name.
+fn check_transactions(f: &Value) -> (usize, Vec<String>) {
     let net = b32(&f["networkId"]);
-    let mut resigned = 0;
+    let mut not_theirs = Vec::new();
     let all = f["vectors"].as_array().unwrap();
     for v in all {
         let name = v["name"].as_str().unwrap();
@@ -162,26 +164,39 @@ fn check_transactions(f: &Value) -> (usize, usize) {
         assert_eq!(signed, bytes(&t["signedTx"]), "{name}: signed bytes");
         assert_eq!(signed.len() as u64, num(&t["size"]), "{name}: size");
         let signer = v["signer"].as_str().unwrap();
-        if let Ok(arr) = <[u8; 65]>::try_from(sig.as_slice()) {
-            if recover(&id, &arr).map(|a| a.to_string()) == Ok(signer.to_string()) {
-                assert_eq!(sign(&secret(f, signer), &id).unwrap(), arr, "{name}: signature");
-                resigned += 1;
-            }
+        let theirs = <[u8; 65]>::try_from(sig.as_slice())
+            .ok()
+            .filter(|arr| recover(&id, arr).map(|a| a.to_string()) == Ok(signer.to_string()));
+        match theirs {
+            Some(arr) => assert_eq!(sign(&secret(f, signer), &id).unwrap(), arr, "{name}: signature"),
+            None => not_theirs.push(name.to_string()),
         }
+        // Admission and the result are apart: an admitted transaction can
+        // still be refused when it runs.
+        let code = v["code"].as_str().unwrap();
+        assert_eq!(code == "0x0000", name.contains(" accepted: "), "{name}: result {code}");
+        assert!(v["admitted"] == true || code != "0x0000", "{name}: accepted but not admitted");
     }
-    (all.len(), resigned)
+    (all.len(), not_theirs)
 }
 
 #[test]
 fn the_first_cuts_transactions_match_byte_for_byte() {
     let f = fixture(include_str!("first-cut.json"));
-    let (n, resigned) = check_transactions(&f);
+    let (n, not_theirs) = check_transactions(&f);
     assert!(n >= 40, "{n} transactions");
-    assert!(resigned >= 30, "{resigned} signatures made again");
+    // Only the vectors whose envelope another wallet signed.
+    assert_eq!(
+        not_theirs,
+        [
+            "SERVING_GRANT refused: the own form, and the envelope signed by another wallet",
+            "SERVING_GRANT refused: rule version 12, the own form of a wallet with a helper in its policy, one member alone",
+        ]
+    );
     for case in [1, 2] {
         assert!(
-            f["vectors"].as_array().unwrap().iter().any(|v| v["variantCase"] == case && v["admitted"] == true),
-            "an admitted grant of case {case}"
+            f["vectors"].as_array().unwrap().iter().any(|v| v["variantCase"] == case && v["code"] == "0x0000"),
+            "an accepted grant of case {case}"
         );
     }
 }
@@ -189,9 +204,9 @@ fn the_first_cuts_transactions_match_byte_for_byte() {
 #[test]
 fn the_model_lists_transactions_match_byte_for_byte() {
     let f = fixture(include_str!("part-a-models.json"));
-    let (n, resigned) = check_transactions(&f);
-    assert!(n >= 15, "{n} transactions");
-    assert!(resigned >= 10, "{resigned} signatures made again");
+    let (n, not_theirs) = check_transactions(&f);
+    assert!(n >= 50, "{n} transactions");
+    assert_eq!(not_theirs, Vec::<String>::new());
 }
 
 fn key_of(r: &Value) -> Vec<u8> {
@@ -217,16 +232,23 @@ fn check_records(f: &Value) -> usize {
         let x = &r["value"];
         match fam {
             "Provider" => {
-                let p = Provider::decode(&value).unwrap();
-                assert_eq!(p.encode(), value);
-                assert_eq!(p.version as u64, num(&x["version"]));
-                assert_eq!(p.status as u64, num(&x["status"]));
-                assert_eq!(p.contact, list(&x["contact"]));
-                assert_eq!(p.grant_version, num(&x["grantVersion"]));
-                assert_eq!(
-                    p.keys.iter().map(|k| *k as u64).collect::<Vec<_>>(),
-                    x["keys"].as_array().unwrap().iter().map(num).collect::<Vec<_>>()
-                );
+                // Every field from the fixture, so an encoder and decoder
+                // wrong the same way don't pass.
+                let want = Provider {
+                    version: num(&x["version"]) as u32,
+                    status: num(&x["status"]) as u8,
+                    offers: num(&x["offers"]) as u8,
+                    classes: num(&x["classes"]) as u8,
+                    doc_cid: bytes(&x["docCid"]),
+                    doc_hash: b32(&x["docHash"]),
+                    contact: list(&x["contact"]),
+                    grant_version: num(&x["grantVersion"]),
+                    registered_at: num(&x["registeredAt"]),
+                    next_key_index: num(&x["nextKeyIndex"]) as u16,
+                    keys: x["keys"].as_array().unwrap().iter().map(|k| num(k) as u16).collect(),
+                };
+                assert_eq!(Provider::decode(&value).unwrap(), want);
+                assert_eq!(want.encode(), value);
             }
             "ServingKey" => {
                 let k = ServingKey::decode(&value).unwrap();
@@ -268,7 +290,14 @@ fn check_records(f: &Value) -> usize {
 #[test]
 fn the_records_decode_and_their_keys_match() {
     assert!(check_records(&fixture(include_str!("first-cut.json"))) >= 10);
-    assert!(check_records(&fixture(include_str!("part-a-models.json"))) >= 10);
+    let a = fixture(include_str!("part-a-models.json"));
+    assert!(check_records(&a) >= 30);
+    // The accepted withdrawal's record is among them.
+    assert!(a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["family"] == "ModelEntry" && num(&r["value"]["status"]) == records::WITHDRAWN as u64));
 }
 
 #[test]
@@ -297,22 +326,35 @@ fn unsigned_bytes_parse_back_into_the_transaction() {
     }
 }
 
+/// The results that refuse a MODEL_REGISTER for its body alone: too long,
+/// out of range, fields that don't agree, and a CID of the wrong form.
+const BODY_REFUSALS: &[&str] = &["0x0109", "0x010a", "0x010d", "0x0111"];
+
 #[test]
 fn the_app_checks_model_bodies_as_the_chain_does() {
     let f = fixture(include_str!("part-a-models.json"));
-    let mut seen = 0;
+    let (mut passed, mut refused) = (0, 0);
     for v in f["vectors"].as_array().unwrap() {
         if v["opType"] != "0x1001" {
             continue;
         }
         let Body::ModelRegister(m) = body_of(v) else { unreachable!() };
-        // An admitted body passes the app's own checks.
-        if v["admitted"] == true {
-            ai_chain::register::check_model(&m).unwrap_or_else(|e| panic!("{}: {e}", v["name"]));
-            seen += 1;
+        let got = ai_chain::register::check_model(&m);
+        if !m.audit_ref.is_empty() {
+            // The app sends no auditRef until the proved class's row is live,
+            // though a chain whose AUDIT_REF_MAX is above 0 takes one.
+            assert!(got.is_err(), "{}", v["name"]);
+        } else if v["admitted"] == true {
+            // An admitted body passes the app's own checks, though the
+            // chain's state may still refuse the transaction.
+            got.unwrap_or_else(|e| panic!("{}: {e}", v["name"]));
+            passed += 1;
+        } else if BODY_REFUSALS.contains(&v["code"].as_str().unwrap()) {
+            assert!(got.is_err(), "{}: the app takes a body the chain refuses", v["name"]);
+            refused += 1;
         }
     }
-    assert!(seen >= 3);
+    assert!(passed >= 5 && refused >= 20, "{passed} passed, {refused} refused");
 }
 
 /// Every case of part A's `filesTree`, the page's definition of `filesRoot`.

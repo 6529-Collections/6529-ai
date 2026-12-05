@@ -299,7 +299,10 @@ impl ChainApi {
 
     /// `GET /v1/status`.
     pub async fn status(&self) -> Result<Status, ApiError> {
-        let (_, v) = self.call(self.http.get(format!("{}/v1/status", self.base))).await?;
+        let (code, v) = self.call(self.http.get(format!("{}/v1/status", self.base))).await?;
+        if code != 200 {
+            return Err(Self::refused(code, &v));
+        }
         let d = &v["data"];
         let finalized = match &d["finalized"] {
             Value::Null => None,
@@ -399,7 +402,7 @@ impl ChainApi {
         let Some((_, d)) = self.get_opt(&format!("tx/{}", ai_keys::hex32(id))).await? else {
             return Ok(TxState::Pending);
         };
-        let status = d["status"].as_str().unwrap_or("pending");
+        let status = d["status"].as_str().ok_or_else(|| shape("tx.status"))?;
         if status == "pending" {
             return Ok(TxState::Pending);
         }

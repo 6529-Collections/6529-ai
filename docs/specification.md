@@ -1773,7 +1773,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/account/authorization`, `GET /ai/v1/account/authorization` | Keep the wallet's signature `{account, authVersion, signature}` when it recovers to the account; return the authorization signed last for this network, whole |
 | `POST /ai/v1/account/join-code` | This computer's join code for `{account}` on this computer's network |
 | `GET /ai/v1/chain`, `GET /ai/v1/chain/providers`, `GET /ai/v1/chain/models` | With `[chain]` on, the chain as read last: its network, rule version, finalized block and currency, which of module 0x10's operations it runs, and the provider records and model registry entries (3.2, 3.3). HTTP 503 `chain_off` while `[chain]` is off |
-| `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3) |
+| `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3). HTTP 409 `chain_holds_it` when the chain holds what the draft would set already |
 | `POST /ai/v1/chain/submit` `{txId, signature}`, `GET /ai/v1/chain/tx/{txId}` | Send a draft the wallet signed, once the signature recovers to the account; where a transaction stands: pending, in a block or final, with its result code |
 
 A run of code takes at most 256 KiB of code and 300 seconds, and answers
@@ -2163,8 +2163,9 @@ out the records and operations 6529 AI adds to the 6529 chain.
 Partly built: `crates/ai-chain` encodes transactions as the chain's
 `SignedTx v1`, their bodies in the chain's canonical encoding and their
 txId as EIP-712 under the chain's domain, for the five operations of
-3.2 and 3.3 it drafts. Its tests rebuild the proposals' test vectors byte
-for byte. Nothing else here is built.
+3.2 and 3.3. The service drafts four of them, all but MODEL_WITHDRAW.
+Its tests rebuild the proposals' test vectors byte for byte. Nothing
+else here is built.
 
 **Numbers.** The chain's specification already reserves some numbers for
 6529 AI, under the names below. They are module 0x10, family group 0x12,
