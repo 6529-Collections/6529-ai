@@ -98,6 +98,14 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
     "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
 ];
 
+/// The first line of the comment that `release.py config` wrote above
+/// `show_in_page = false` in the configs of the releases that hid the
+/// network from the page, from 16 November 2026 to 0.1.0-rc.9.1. An update
+/// keeps the config, so a config with this line shows the network, as this
+/// release's own configs do. A `show_in_page = false` without it is the
+/// owner's, and hides the network.
+pub const SHIPPED_HIDDEN_NETWORK: &str = "# The 6529 AI network: off, and left out of the page, so everything";
+
 /// The CID of the index this release's default config names, as
 /// `release.py config` writes it: pins/registry/index.json as one raw block.
 /// `raw_cid` always gives a raw block's CID, so what replaces a config's
@@ -310,6 +318,9 @@ impl Config {
     /// check what another system refuses.
     pub fn parse_for(text: &str, os: Os) -> Result<Config, String> {
         let mut cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        if !cfg.network.show_in_page && text.lines().any(|l| l.trim() == SHIPPED_HIDDEN_NETWORK) {
+            cfg.network.show_in_page = true;
+        }
         // A gateway sees its users' prompts anyway, so Tor would hide
         // nothing for them and cost latency (spec 4.2).
         if cfg.mode == Mode::Gateway && cfg.network.transport.is_none() {
@@ -683,6 +694,13 @@ parallel = 4
         assert!(Config::parse(LOCAL).unwrap().network.show_in_page);
         let hidden = Config::parse(&format!("{LOCAL}\n[network]\nshow_in_page = false\n")).unwrap();
         assert!(!hidden.network.show_in_page);
+        // An earlier release's config, kept by an update, shows it: its
+        // comment says release.py wrote the line.
+        let shipped =
+            format!("{LOCAL}\n{SHIPPED_HIDDEN_NETWORK}\n# runs on this computer.\n[network]\nshow_in_page = false\n");
+        assert!(Config::parse(&shipped).unwrap().network.show_in_page);
+        let quoted = format!("{LOCAL}\n# said: {SHIPPED_HIDDEN_NETWORK}\n[network]\nshow_in_page = false\n");
+        assert!(!Config::parse(&quoted).unwrap().network.show_in_page, "only the shipped line, whole");
         assert!(!hidden.network.enabled);
         // The AWS test configs, which run the network, show it.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/aws");
@@ -702,7 +720,7 @@ parallel = 4
     /// build.sh does, and parses the two configs it writes on the target's
     /// system: the ones the installers and the macOS app copy.
     #[test]
-    fn the_release_configs_parse_with_the_network_off_and_out_of_the_page() {
+    fn the_release_configs_parse_with_the_network_off_and_in_the_page() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let script = root.join("deploy/release/release.py");
         let python = ["python3", "python"]
@@ -742,7 +760,7 @@ parallel = 4
                     .unwrap_or_else(|e| panic!("{target} {name}.toml: {e}"));
                 assert_eq!(c.mode, Mode::Local, "{target} {name}");
                 assert!(!c.network.enabled, "{target} {name}: the network is off");
-                assert!(!c.network.show_in_page, "{target} {name}: the page hides the network");
+                assert!(c.network.show_in_page, "{target} {name}: the page shows the network");
                 assert_eq!(c.guard.low_priority, name == "validator", "{target} {name}");
                 assert_eq!(c.registry.as_ref().unwrap().settings().unwrap().gateways, ["https://gateway.example"]);
                 assert!(c.serve.is_empty() && !c.offers.ipfs.enabled && !c.offers.host_enabled(), "{target} {name}");

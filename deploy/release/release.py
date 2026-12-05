@@ -75,10 +75,10 @@ value's form before it goes into the file, as deploy/aws/run-config.py does:
                      multiaddrs; left out, no provider until the person
                      adds one
 
-The configs leave the network off and out of the page (`show_in_page =
-false`), so a release runs everything on the computer itself. They name
-no transport, so the service's default, Tor, holds once a config puts
-the network in the page and the person turns it on.
+The configs leave the network off, and show it in the page
+(`show_in_page = true`), where the person turns it on. They name no
+transport, so the service's default, Tor, holds until the person
+chooses another on the page.
 
 None of these values is committed: the maintainer who builds a release
 gives them.
@@ -239,14 +239,14 @@ def render_config(target, beside_validator):
         "[offers.ipfs]",
         f'kubo = "{kubo}"',
         "",
-        "# The 6529 AI network: off, and left out of the page, so everything",
-        "# runs on this computer. show_in_page = true puts it in the page, where",
-        "# you can turn it on. This computer then uses models that the providers",
-        "# listed here offer, and with no transport named it connects to them",
-        "# through Tor.",
+        "# The 6529 AI network: off until you turn it on in the page, under",
+        "# Provider, Network. This computer then uses models that the providers",
+        "# listed here or added on the page offer, and with no transport named",
+        "# it connects to them through Tor. show_in_page = false leaves the",
+        "# network out of the page.",
         "[network]",
         "enabled = false",
-        "show_in_page = false",
+        "show_in_page = true",
     ]
     if name:
         out.append(f'name = "{name}"')
