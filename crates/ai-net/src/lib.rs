@@ -31,6 +31,8 @@
 //! | [`book`] | The documents and offers a computer holds, and the rules for taking new ones |
 //! | `listed` | The providers list, dialing it, and fetching each provider's document |
 //! | [`frames`] | The inference stream's frames, quotes, receipts and account proofs |
+//! | [`receipts`] | Typed receipts: signed by a provider, checked and kept by a requester, and their paths on `/6529/ai/1/receipt` |
+//! | [`tabs`] | Vouchers for 0 on tabs in place of the chain's channels |
 //! | [`policy`] | A provider's allowlist, denylist and rate limits |
 //! | [`wire`] | Length-prefixed JSON frames on a stream |
 //! | `host` | The swarm and the state the protocols share |
@@ -64,6 +66,7 @@ pub mod network;
 pub mod onion;
 pub mod peer_key;
 pub mod policy;
+pub mod receipts;
 pub mod route;
 mod serve;
 pub mod services;
@@ -71,6 +74,7 @@ pub mod session;
 pub mod session_secrets;
 pub mod signed;
 pub mod status;
+pub mod tabs;
 pub mod tor;
 pub mod transport;
 pub mod wire;
@@ -99,7 +103,7 @@ pub use libp2p::{Multiaddr, PeerId};
 pub use listed::{ProviderEntry, MAX_CONTACT, MAX_CONTACT_BYTES};
 pub use network::{NetworkId, DEFAULT_NETWORK};
 pub use policy::Policy;
-pub use route::{ChatEvent, ChatOptions, RouteError};
+pub use route::{ChatEvent, ChatOptions, RouteError, Typed};
 pub use services::{BoxIo, Compat, Io, IpfsPeer, NetServices, RemoteError, Requester};
 pub use session::{SessionCall, SessionError, SessionHost};
 pub use status::NetStatus;
@@ -188,6 +192,7 @@ impl Net {
         let host::Built { swarm, onion } = host::build_swarm(&cfg, tor.as_ref())?;
         let control = swarm.behaviour().stream.new_control();
         let local_peer = *swarm.local_peer_id();
+        let receipts = receipts::Receipts::open(cfg.data_dir.as_deref(), *cfg.network.id(), &local_peer)?;
         let (cmd, commands) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
         let inner = Arc::new(Inner {
@@ -227,6 +232,9 @@ impl Net {
             dial_private_addrs: cfg.dial_private_addrs,
             unadmitted: Mutex::default(),
             wrong_receipts: std::sync::atomic::AtomicBool::new(false),
+            wrong_typed: std::sync::atomic::AtomicBool::new(false),
+            v1_only: std::sync::atomic::AtomicBool::new(false),
+            receipts,
         });
         let mut tasks = host::accept_streams(&inner)?;
         tasks.extend(services::accept_streams(&inner)?);
@@ -237,6 +245,8 @@ impl Net {
         let swarm = tokio::spawn(task.run());
         tasks.push(tokio::spawn(serve::publisher(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(listed::keep(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_leaves(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_paths(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(route::keep_warm(inner.clone(), stop_rx)));
         let want = if cfg.dialing.listens_direct() { cfg.listen.len() } else { 0 } + usize::from(inner.onion.is_some());
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -379,6 +389,43 @@ impl Net {
     #[doc(hidden)]
     pub fn sign_wrong_receipts(&self, on: bool) {
         self.inner.wrong_receipts.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Signs each typed receipt over an output other than the reply sent:
+    /// for tests of what a requester does with a typed receipt that doesn't
+    /// check.
+    #[doc(hidden)]
+    pub fn sign_wrong_typed_receipts(&self, on: bool) {
+        self.inner.wrong_typed.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Opens `/6529/ai/1/infer` to every provider, with no voucher, as
+    /// 0.1.0-rc.9.1 does: for tests of a provider serving such a requester.
+    #[doc(hidden)]
+    pub fn speak_v1_only(&self, on: bool) {
+        self.inner.v1_only.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Runs the minute's receipt work as at `now_ms`: signs the leaves of
+    /// the hours ended by then, and asks for the paths of the receipts due
+    /// then. For tests that can't wait for an hour to end.
+    #[doc(hidden)]
+    pub async fn receipt_work_at(&self, now_ms: u64) {
+        receipts::once(&self.inner, now_ms).await;
+    }
+
+    /// The typed receipts this computer keeps, and the requests since it
+    /// started whose provider sent none or one that didn't check, newest
+    /// first: what `GET /ai/v1/network/receipts` answers.
+    pub fn receipts(&self, limit: usize) -> Vec<receipts::ReceiptView> {
+        let now = now_ms();
+        let book = lock(&self.inner.book);
+        self.inner.receipts.list(limit, |m| book.model_name(m, now))
+    }
+
+    /// The typed receipt kept with digest `digest`.
+    pub fn receipt(&self, digest: &[u8; 32]) -> Option<ai_receipts::held::HeldReceipt> {
+        self.inner.receipts.held.get(digest)
     }
 
     /// Holds back each `accepted` this computer sends by `delay`, as a slow

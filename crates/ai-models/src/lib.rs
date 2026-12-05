@@ -19,7 +19,7 @@ pub mod territory;
 pub mod tls;
 
 pub use catalog::{
-    is_loopback_http, vllm_prefix, Catalog, CatalogEntry, CatalogError, KeySource, UpstreamSpec, EXTRA_ROLE, SD_ROLES,
+    hf_prefix, is_loopback_http, Catalog, CatalogEntry, CatalogError, KeySource, UpstreamSpec, EXTRA_ROLE, SD_ROLES,
     VLLM_ROLES,
 };
 pub use fetch::{
@@ -57,7 +57,7 @@ impl Shape {
 pub fn model_shape(model: &ai_types::ModelDescriptor, dir: &std::path::Path) -> Option<Shape> {
     match model.engine {
         ai_types::Engine::LlamaCpp => gguf::model_shape(model, dir).map(Shape::Gguf),
-        ai_types::Engine::Vllm => hf::model_shape(model, dir).map(Shape::Hf),
+        ai_types::Engine::Vllm | ai_types::Engine::Mlx => hf::model_shape(model, dir).map(Shape::Hf),
         _ => None,
     }
 }

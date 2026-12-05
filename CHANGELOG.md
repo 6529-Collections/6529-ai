@@ -69,6 +69,18 @@ Today the code does this:
   the Linux CUDA packages, installs the wheels `pins/vllm.tsv` pins by
   SHA-256, about 4.2 GB, and adds it to the config. The fit check counts
   the part of each GPU vLLM takes.
+- MLX 0.32.5 with mlx-lm 0.32.2 for chat models in MLX's format on a
+  Mac with Apple silicon and macOS 14 or later: `engine = "mlx"` in a
+  catalog or a registry entry, such as `qwen3-4b-mlx-4bit`. The Mac app
+  carries it in `engines/mlx`, a Python runtime with the wheels
+  `pins/mlx.tsv` pins by SHA-256, and its disk image grows from 101 MB
+  to 263 MB. `serve.py` puts a key, a check of each request and a context
+  its requests share in front of mlx-lm's server. The fit check counts
+  twice its cache for the context. Windows, Linux and macOS 13 refuse an
+  MLX model before anything is fetched. On an M1 one chat wrote 22.2
+  tokens a second on MLX and 22.5 on llama.cpp, and 4 at once with
+  `max_tokens` 24% more on MLX, so the page's short list keeps
+  `qwen3-4b-gguf`.
 - Closed models with your own key, for this computer alone. Settings,
   Models from other companies, adds OpenAI, Anthropic, Google or another
   OpenAI-compatible API after one request for its model list accepts
@@ -1679,7 +1691,17 @@ Today the code does this:
   `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1` with Update now and
   kept the models, the settings and the page's sign-in.
   deploy/release/README.md, under The packages' tests, says what each
-  test showed. The SHA-256s:
+  test showed. Where each change ran in its release test:
+
+  | Change | Systems | Where it ran |
+  | --- | --- | --- |
+  | An update reads its own release's registry index | Every system | The update from `0.1.0-rc.9` on Linux, the Mac and Windows, with `0.1.0-rc.7`'s index in the config |
+  | Checkpoints read with tar 0.4.46 | Every system | Both `.deb`s in gVisor, the disk image and the installer in a Linux VM, and the update from `0.1.0-rc.9` on each system |
+  | A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; Firecracker under its jailer on a `c8i.2xlarge` with nested virtualization |
+  | sha2 0.11.1, every SHA-256 unchanged | Every system | Known-answer tests on sha2 0.10.9 and 0.11.1; checkpoints of `0.1.0-rc.9` restored here with the same SHA-256 |
+  | toml, safelog, libp2p and ed25519-zebra | Every system | Every package's install test, the network's own tests in CI, and `ai-keys`', `ai-receipts`' and `ai-pay`'s tests |
+
+  The SHA-256s:
 
   | Package | Bytes | SHA-256 |
   | --- | --- | --- |

@@ -33,7 +33,7 @@ use crate::book::Book;
 use crate::frames::DocsAnswer;
 use crate::grant::GrantProof;
 use crate::listed::Plan;
-use crate::network::{NetworkId, DOCS_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL};
+use crate::network::{NetworkId, DOCS_PROTOCOL, INFER2_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL, RECEIPT_PROTOCOL};
 use crate::policy::{Limiter, Policy};
 use crate::tor::{OnionListen, OnionService, Tor, TorTransport, INBOUND_UPGRADE_TIMEOUT, TOR_UPGRADE_TIMEOUT};
 use crate::transport::Dialing;
@@ -238,6 +238,10 @@ pub(crate) struct PeerState {
     pub docs_answered: Option<Instant>,
     /// The last round trip libp2p's ping measured to it, every 15 s.
     pub rtt: Option<Duration>,
+    /// Whether its identify lists `/6529/ai/2/infer`: a requester opens that
+    /// to it, with vouchers and the typed receipt, and `/6529/ai/1/infer`
+    /// otherwise.
+    pub infer2: bool,
 }
 
 /// A provider's record, as this computer measures it when it requests.
@@ -337,6 +341,13 @@ pub(crate) struct Inner {
     pub unadmitted: Mutex<Unadmitted>,
     /// Set only by tests: sign receipts over the wrong output.
     pub wrong_receipts: std::sync::atomic::AtomicBool,
+    /// Set only by tests: sign typed receipts over the wrong output.
+    pub wrong_typed: std::sync::atomic::AtomicBool,
+    /// Set only by tests: open `/6529/ai/1/infer` to every provider, as
+    /// 0.1.0-rc.9.1 does.
+    pub v1_only: std::sync::atomic::AtomicBool,
+    /// Typed receipts and vouchers, on both sides.
+    pub receipts: crate::receipts::Receipts,
 }
 
 impl Inner {
@@ -384,6 +395,11 @@ impl Inner {
 
     pub fn connected(&self, peer: &PeerId) -> bool {
         lock(&self.peers).get(peer).is_some_and(|p| p.connections > 0)
+    }
+
+    /// Whether to open `/6529/ai/2/infer` to `peer`: its identify lists it.
+    pub fn speaks_v2(&self, peer: &PeerId) -> bool {
+        !self.v1_only.load(Ordering::Relaxed) && lock(&self.peers).get(peer).is_some_and(|p| p.infer2)
     }
 
     /// Whether a dial to `peer` goes through Tor, at its contact addresses.
@@ -729,6 +745,7 @@ impl SwarmTask {
                     let p = peers.entry(peer_id).or_default();
                     p.identified = Some(ours);
                     p.agent = info.agent_version.chars().take(64).collect();
+                    p.infer2 = info.protocols.contains(&INFER2_PROTOCOL);
                 }
                 self.changed();
                 if !ours {
@@ -862,13 +879,15 @@ impl Drop for InboundSlot {
 pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, String> {
     let mut control = inner.control();
     let mut out = Vec::new();
-    for protocol in [QUOTE_PROTOCOL, INFER_PROTOCOL, DOCS_PROTOCOL] {
+    for protocol in [QUOTE_PROTOCOL, INFER_PROTOCOL, INFER2_PROTOCOL, DOCS_PROTOCOL, RECEIPT_PROTOCOL] {
         let mut incoming = control.accept(protocol.clone()).map_err(|e| format!("{protocol}: {e}"))?;
         let inner = inner.clone();
-        let first = if protocol == INFER_PROTOCOL {
+        let first = if protocol == INFER_PROTOCOL || protocol == INFER2_PROTOCOL {
             crate::frames::MAX_OPEN_BYTES
         } else if protocol == QUOTE_PROTOCOL {
             crate::frames::MAX_QUOTE_BYTES
+        } else if protocol == RECEIPT_PROTOCOL {
+            crate::receipts::MAX_PATH_BYTES
         } else {
             crate::serve::MAX_DOCS_REQUEST
         };
@@ -890,7 +909,11 @@ pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, 
                         return;
                     };
                     if protocol == INFER_PROTOCOL {
-                        crate::serve::infer(inner, peer, stream, waiting).await;
+                        crate::serve::infer(inner, peer, stream, waiting, false).await;
+                    } else if protocol == INFER2_PROTOCOL {
+                        crate::serve::infer(inner, peer, stream, waiting, true).await;
+                    } else if protocol == RECEIPT_PROTOCOL {
+                        crate::receipts::serve_path(inner, peer, stream, waiting).await;
                     } else if protocol == QUOTE_PROTOCOL {
                         crate::serve::quote(inner, peer, stream, waiting).await;
                     } else {
