@@ -268,6 +268,63 @@ pub struct AuthorizationReply {
     pub published: bool,
 }
 
+/// `GET /ai/v1/network/receipts/{digest}`: a typed receipt this computer
+/// keeps, as the chain takes it, and what checking its path found.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct HeldReceiptReply {
+    /// The receipt's digest, `0x` hex.
+    pub digest: String,
+    /// Its canonical encoding, 435 bytes, and the serving key's signature,
+    /// `0x` hex.
+    pub ce: String,
+    pub sig: String,
+    /// The serving key that signed it, and the provider's peer ID.
+    pub key: String,
+    pub peer: String,
+    /// Unix milliseconds when this computer took it.
+    pub received: u64,
+    /// `held`, `included`, `missing`, `conflict`, `refused` or `expired`.
+    pub status: String,
+    pub note: String,
+    /// When its path was last checked, or 0.
+    pub checked: u64,
+    /// The hourly leaf the provider answered with, its CE and signature,
+    /// when it gave one.
+    pub leaf: Option<LeafView>,
+}
+
+/// An hourly leaf a serving key signed.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct LeafView {
+    pub ce: String,
+    pub sig: String,
+}
+
+impl HeldReceiptReply {
+    pub fn of(h: &ai_receipts::held::HeldReceipt) -> HeldReceiptReply {
+        let w = h.receipt.wire();
+        HeldReceiptReply {
+            digest: ai_net::signed::hex32(&h.digest),
+            ce: w.ce,
+            sig: w.sig,
+            key: ai_net::signed::hex32(&h.key),
+            peer: h.peer.clone(),
+            received: h.received_ms,
+            status: h.status.as_str().into(),
+            note: h.note.clone(),
+            checked: h.checked_ms,
+            leaf: h.leaf.as_ref().map(|l| {
+                let w = l.wire();
+                LeafView { ce: w.ce, sig: w.sig }
+            }),
+        }
+    }
+}
+
 /// `GET /ai/v1/network`: the network's state, or `enabled: false` with no
 /// status when the config's `[network]` is off.
 #[derive(Debug, Serialize)]
@@ -580,6 +637,8 @@ mod tests {
         c.visit::<RemoteSessionReply>();
         c.visit::<RemoteSessionsReply>();
         c.visit::<List<ForwardView>>();
+        c.visit::<List<ai_net::receipts::ReceiptView>>();
+        c.visit::<HeldReceiptReply>();
         c.visit::<ai_net::HoldReport>();
         // POST /ai/v1/offers/{offer} answers with the offer's status.
         c.visit::<OfferStatus>();

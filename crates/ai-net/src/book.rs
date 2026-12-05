@@ -71,6 +71,9 @@ pub struct Candidate {
     pub account: Address,
     pub peer: PeerId,
     pub offer: Offer,
+    /// The key's place in the authorization the provider's document
+    /// carries, which its typed receipts name as `keyIndex`.
+    pub key_index: u16,
 }
 
 /// A model on the network, with how many providers offer it.
@@ -341,6 +344,21 @@ impl Book {
         self.docs.get(key).map(|h| h.signed.clone())
     }
 
+    /// The account of the document held from `key`, and the key's place in
+    /// the authorization it carries: what a typed receipt names as
+    /// `provider` and `keyIndex` until the chain's ServingKey records do.
+    pub fn key_place(&self, key: &[u8; 32]) -> Option<(Address, u16)> {
+        let h = self.docs.get(key)?;
+        let i = h.checked.grant_keys.iter().position(|k| k == key)?;
+        Some((h.checked.account, u16::try_from(i).ok()?))
+    }
+
+    /// The name most providers give the model `model_id`, when one offers
+    /// it now: for the page's list of receipts.
+    pub fn model_name(&self, model_id: &B32, now: u64) -> Option<String> {
+        self.models(now, None).into_iter().find(|g| g.model_id == *model_id).map(|g| g.name)
+    }
+
     /// Every document held, with its checked fields.
     pub fn docs(&self) -> Vec<(Signed<ProviderDoc>, CheckedDoc)> {
         let mut out: Vec<_> = self.docs.values().map(|h| (h.signed.clone(), h.checked.clone())).collect();
@@ -439,12 +457,13 @@ impl Book {
             .filter(|h| h.checked.model_id == *model_id && h.signed.body.valid_until > now)
             .filter(|h| skip != Some(&h.checked.peer))
             .filter_map(|h| {
-                self.docs.get(&h.checked.key)?;
+                let (_, key_index) = self.key_place(&h.checked.key)?;
                 Some(Candidate {
                     key: h.checked.key,
                     account: h.checked.account,
                     peer: h.checked.peer,
                     offer: h.signed.body.clone(),
+                    key_index,
                 })
             })
             .collect();

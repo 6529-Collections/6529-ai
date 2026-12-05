@@ -19,6 +19,9 @@ ts = ["dep:ts-rs"]
 # The account's authorization, the serving key, keccak256 and the tagged
 # hashes the network's signed objects use.
 ai-keys = { path = "../ai-keys" }
+# The chain's vouchers, and its typed receipts, hourly leaves and paths.
+ai-pay = { path = "../ai-pay" }
+ai-receipts = { path = "../ai-receipts" }
 # The proof of holding's challenge, answer and check, for /6529/ai/1/hold.
 ai-storage = { path = "../ai-storage" }
 cid = "=0.11.3"
