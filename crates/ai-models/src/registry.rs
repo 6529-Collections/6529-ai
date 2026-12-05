@@ -86,11 +86,13 @@ pub const ENGINE_ABORTS: &[(&str, &str)] = &[(
 pub const SPEECH_REFUSALS: &[(&str, &str)] = &[
     (
         "chatterbox",
-        "its engine, llama.cpp b12110, answers each request for it with \"failed to process TTS prompt\": the          model needs a second sequence for its guidance, which llama-server doesn't run",
+        "its engine, llama.cpp b12110, answers each request for it with \"failed to process TTS prompt\": the \
+         model needs a second sequence for its guidance, which llama-server doesn't run",
     ),
     (
         "qwen3-tts-1.7b-base",
-        "it has no voice of its own: without a recording of a speaker, which the speech route doesn't take, it          speaks each request in a voice it picks at random",
+        "it has no voice of its own: without a recording of a speaker, which the speech route doesn't take, it \
+         speaks each request in a voice it picks at random",
     ),
 ];
 /// What each file is for (`files[].role`).
@@ -1514,8 +1516,11 @@ mod tests {
         assert_eq!(serving("acestep-5hz-lm-4b-q8_0"), Ok((Engine::LlamaCpp, Modality::Chat)));
         assert_eq!(serving("qwen3-4b-mlx-4bit").unwrap_err(), "it runs on mlx, which this service doesn't run");
         assert_eq!(serving("chatterbox-turbo"), Ok((Engine::LlamaCpp, Modality::TextToSpeech)));
-        assert!(serving("chatterbox").unwrap_err().contains("failed to process TTS prompt"));
+        assert!(serving("chatterbox").unwrap_err().contains("\"failed to process TTS prompt\": the model needs"));
         assert!(serving("qwen3-tts-1.7b-base").unwrap_err().starts_with("it has no voice of its own"));
+        for (name, why) in SPEECH_REFUSALS.iter().chain(ENGINE_ABORTS) {
+            assert!(!why.contains("  "), "{name}'s reason has a run of spaces: {why}");
+        }
         assert_eq!(
             serving("vibevoice-realtime-0.5b").unwrap_err(),
             "it runs on pytorch, which this service doesn't run"

@@ -738,22 +738,30 @@ async fn speech_route(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: &
     let refused = |why: String| error(StatusCode::BAD_GATEWAY, "provider_refused", why);
     let props = engine_get(ctx, &handle, &format!("{base}/props"), status.auth.as_ref()).await?;
     let voice = speak::voice_for(asked.voice.as_deref(), &speak::voices_of(&props)).map_err(bad_request)?;
+    // One budget for the whole reply: each piece may take what the pieces
+    // before it left, and a WAV header's few bytes more.
+    let too_long = || format!("the audio comes to more than the {} bytes one reply holds", speak::MAX_AUDIO_BYTES);
+    let mut left = speak::MAX_AUDIO_BYTES;
     let mut audio = Vec::new();
     for piece in speak::pieces(&asked.input, speak::PIECE_CHARS) {
         let body = Bytes::from(speak::engine_body(&piece, voice.as_deref()));
         let reply = send(ctx, &handle, &format!("{base}/tts"), status.auth.as_ref(), "application/json", body).await;
         let reply = unless_gpu_fault(&handle, status.gpu_faults, reply, false).await?;
         let ok = reply.status().is_success();
-        let bytes = read_reply(reply, speak::MAX_AUDIO_BYTES).await.map_err(refused)?;
+        let mut bytes = read_reply(reply, left + 4096).await.map_err(refused)?;
         if !ok {
             let why = serde_json::from_slice::<Value>(&bytes)
                 .ok()
                 .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
-                .unwrap_or_else(|| String::from_utf8_lossy(&bytes[..bytes.len().min(300)]).into_owned());
+                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
+            let why: String = why.chars().take(300).collect();
             return Err(refused(format!("the speech engine refused: {why}")));
         }
-        let (rate, samples) = speak::read_wav(&bytes).map_err(refused)?;
-        audio.push((rate, samples.to_vec()));
+        let (rate, data) = speak::wav_data(&bytes).map_err(refused)?;
+        left = left.checked_sub(data.len()).ok_or_else(|| refused(too_long()))?;
+        bytes.truncate(data.end);
+        bytes.drain(..data.start);
+        audio.push((rate, bytes));
     }
     let (rate, samples) = speak::join(&audio).map_err(refused)?;
     let (ct, bytes) = speak::reply(format, rate, samples);

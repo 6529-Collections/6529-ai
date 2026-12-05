@@ -147,6 +147,9 @@ async fn fake_handler(req: Request<Incoming>, st: Arc<FakeState>) -> Result<Resp
             if input.contains("FAIL") {
                 let e = r#"{"error":{"code":500,"message":"failed to process TTS prompt","type":"server_error"}}"#;
                 reply(500, "application/json; charset=utf-8", e)
+            } else if input.starts_with("BIG") {
+                // 4 MiB of audio for each piece: 16 fill one reply's budget.
+                reply(200, "audio/wav", ai_api::speak::wav(24_000, &vec![0u8; 4 << 20]))
             } else {
                 let samples: Vec<u8> = input.chars().flat_map(|_| 1000i16.to_le_bytes()).collect();
                 reply(200, "audio/wav", ai_api::speak::wav(24_000, &samples))
@@ -609,6 +612,15 @@ async fn speech_refuses_what_llama_server_cant_make_and_names_why() {
     let (status, code, msg) = refusal(speak(json!({"model": "voice", "input": "Hi. FAIL."})).await.unwrap()).await;
     assert_eq!((status, code.as_str()), (502, "provider_refused"));
     assert_eq!(msg, "the speech engine refused: failed to process TTS prompt");
+    // Pieces that each fit, and together pass the 64 MiB a reply holds,
+    // stop at the piece that passes it.
+    let big: Vec<String> = (0..17).map(|i| format!("BIG{i:02} {}.", "x".repeat(190))).collect();
+    let (status, code, msg) = refusal(speak(json!({"model": "voice", "input": big.join(" ")})).await.unwrap()).await;
+    assert_eq!((status, code.as_str()), (502, "provider_refused"));
+    assert!(msg.contains("longer than 4096 bytes"), "{msg}");
+    let input =
+        |r: &Seen| serde_json::from_slice::<Value>(&r.body).unwrap()["input"].as_str().unwrap_or("").to_string();
+    assert_eq!(env.engine.requests("/tts").iter().filter(|r| input(r).starts_with("BIG")).count(), 17);
     // Only a text-to-speech model answers, and only for a key that names it.
     let (status, code, msg) = refusal(speak(json!({"model": "llama", "input": "Hi."})).await.unwrap()).await;
     assert_eq!((status, code.as_str(), msg.as_str()), (404, "model_not_found", "no text-to-speech model named llama"));

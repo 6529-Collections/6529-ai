@@ -8,8 +8,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { PIECE_CHARS, pieces, sentences, spokenText } from "../static/read-aloud.js";
+import { PIECE_CHARS, isReading, pieces, readAloud, sentences, spokenText, stopReading } from "../static/read-aloud.js";
 import { modelKind } from "../static/models.js";
+import { state } from "../static/page.js";
 
 test("a reply is read without its code, links' targets and markdown's marks", () => {
   const reply = [
@@ -65,4 +66,79 @@ test("a text-to-speech model is its own kind", () => {
   assert.equal(modelKind({ id: "chatterbox-turbo", modality: "text-to-speech" }), "voice");
   assert.equal(modelKind({ id: "chatterbox-turbo" }), "voice");
   assert.equal(modelKind({ id: "anything", modality: "speech-to-text" }), "speech");
+});
+
+/**
+ * Stand-ins for the browser: fetch answers each speech request, Audio
+ * plays at once or until paused, and object URLs are counted.
+ * @param {boolean} endsByItself Whether each piece's audio ends on its own.
+ */
+function browser(endsByItself) {
+  const made = new Set();
+  const revoked = new Set();
+  /** @type {string[]} */
+  const asked = [];
+  /** @type {string[]} */
+  const played = [];
+  let n = 0;
+  URL.createObjectURL = () => {
+    const u = `blob:piece-${n++}`;
+    made.add(u);
+    return u;
+  };
+  URL.revokeObjectURL = (u) => { revoked.add(u); };
+  globalThis.fetch = /** @type {typeof fetch} */ (async (_path, opts) => {
+    asked.push(JSON.parse(String(opts && opts.body)).input);
+    return new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": "audio/wav" } });
+  });
+  /** @type {any} */ (globalThis).Audio = class extends EventTarget {
+    /** @param {string} src */
+    constructor(src) { super(); this.src = src; }
+    play() {
+      played.push(this.src);
+      if (endsByItself) setTimeout(() => this.dispatchEvent(new Event("ended")), 0);
+      return Promise.resolve();
+    }
+    pause() { this.dispatchEvent(new Event("pause")); }
+  };
+  return { made, revoked, asked, played };
+}
+
+const THREE = ["One " + "a ".repeat(100) + "end.", "Two " + "b ".repeat(100) + "end.", "Three " + "c ".repeat(100) + "end."].join(" ");
+
+test("reading plays each piece in turn, and lets every piece's audio go", async () => {
+  state.models = [{ id: "chatterbox-turbo", kind: "voice", vision: false, network: false, upstream: "" }];
+  const b = browser(true);
+  /** @type {boolean[]} */
+  const seen = [];
+  await readAloud("reply-1", THREE, () => seen.push(isReading("reply-1")));
+  assert.deepEqual(b.asked, pieces(THREE));
+  assert.equal(b.played.length, 3);
+  assert.deepEqual(seen, [true, false], "the button says so as it starts and as it ends");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual([...b.made].filter((u) => !b.revoked.has(u)), []);
+});
+
+test("Stop ends the reading, and the piece already fetched is let go too", async () => {
+  state.models = [{ id: "chatterbox-turbo", kind: "voice", vision: false, network: false, upstream: "" }];
+  const b = browser(false);
+  const done = readAloud("reply-2", THREE, () => {});
+  while (!b.played.length) await new Promise((r) => setTimeout(r, 0));
+  assert.ok(isReading("reply-2"));
+  stopReading();
+  await done;
+  assert.ok(!isReading("reply-2"));
+  assert.equal(b.played.length, 1, "nothing plays after Stop");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(b.made.size >= 2, "the next piece was asked for while the first played");
+  assert.deepEqual([...b.made].filter((u) => !b.revoked.has(u)), []);
+});
+
+test("no text-to-speech model here, or nothing to say: nothing is asked", async () => {
+  const b = browser(true);
+  state.models = [{ id: "chatterbox-turbo", kind: "voice", vision: false, network: true, upstream: "" }];
+  await readAloud("reply-3", THREE, () => {});
+  state.models = [{ id: "chatterbox-turbo", kind: "voice", vision: false, network: false, upstream: "" }];
+  await readAloud("reply-4", "```\nonly code\n```", () => {});
+  assert.deepEqual(b.asked, []);
 });

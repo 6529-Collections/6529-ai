@@ -273,14 +273,28 @@ pub fn engine_body(piece: &str, voice: Option<&str>) -> Vec<u8> {
     serde_json::to_vec(&body).unwrap_or_default()
 }
 
+/// The sample rates the service takes from an engine, in samples a
+/// second: telephone speech to studio audio.
+pub const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+
 /// The sample rate and the 16-bit samples of a WAV file as llama-server
-/// writes it: PCM, one channel, 16 bits. The data chunk ends where the file
-/// does when its size says more.
+/// writes it: PCM, one channel, 16 bits, at a rate in [`RATES`]. The data
+/// chunk ends where the file does when its size says more.
 ///
 /// # Errors
 ///
 /// A file that isn't such a WAV file: what is wrong with it.
 pub fn read_wav(bytes: &[u8]) -> Result<(u32, &[u8]), String> {
+    let (rate, data) = wav_data(bytes)?;
+    Ok((rate, &bytes[data]))
+}
+
+/// [`read_wav`]'s rate, and where its samples are in `bytes`.
+///
+/// # Errors
+///
+/// As [`read_wav`].
+pub fn wav_data(bytes: &[u8]) -> Result<(u32, std::ops::Range<usize>), String> {
     if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("the engine's reply is not a WAV file".into());
     }
@@ -303,12 +317,15 @@ pub fn read_wav(bytes: &[u8]) -> Result<(u32, &[u8]), String> {
                      joins 16-bit PCM in one channel"
                 ));
             }
-            rate = Some(u32_at(body + 4));
+            let r = u32_at(body + 4);
+            if !RATES.contains(&r) {
+                return Err(format!("the engine's WAV file says {r} samples a second, outside {RATES:?}"));
+            }
+            rate = Some(r);
         } else if id == b"data" {
             let rate = rate.ok_or("the engine's WAV file has its data before its fmt chunk")?;
             let end = body.saturating_add(size).min(bytes.len());
-            let data = &bytes[body..end];
-            return Ok((rate, &data[..data.len() & !1]));
+            return Ok((rate, body..body + ((end - body) & !1)));
         }
         at = body.saturating_add(size).saturating_add(size & 1);
     }
@@ -360,7 +377,7 @@ pub fn wav(rate: u32, samples: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&rate.saturating_mul(2).to_le_bytes());
     out.extend_from_slice(&2u16.to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());
     out.extend_from_slice(b"data");
@@ -482,6 +499,12 @@ mod tests {
         let mut stereo = a.clone();
         stereo[22] = 2;
         assert!(read_wav(&stereo).unwrap_err().contains("2 channels"));
+        for bad in [0u32, 7_999, 192_001, u32::MAX] {
+            let mut odd = a.clone();
+            odd[24..28].copy_from_slice(&bad.to_le_bytes());
+            assert!(read_wav(&odd).unwrap_err().contains(&format!("says {bad} samples a second")), "{bad}");
+        }
+        assert_eq!(wav_data(&a), Ok((24_000, 44..48)));
         assert!(read_wav(&a[..36]).unwrap_err().contains("no data chunk"));
 
         let (rate, joined) = join(&[(1000, vec![1, 0]), (1000, vec![2, 0])]).unwrap();

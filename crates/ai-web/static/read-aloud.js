@@ -172,22 +172,27 @@ export async function readAloud(key, text, changed) {
     });
     return URL.createObjectURL(await response.blob());
   };
+  /** @type {Promise<string> | null} */
+  let next = speak(parts[0]);
+  let url = "";
   try {
-    let next = speak(parts[0]);
-    for (let i = 0; i < parts.length; i++) {
-      const url = await next;
-      if (i + 1 < parts.length) next = speak(parts[i + 1]);
-      // The next request's failure waits for its turn.
-      next.catch(() => {});
-      playing = new Audio(url);
+    for (let i = 0; i < parts.length && next; i++) {
+      // Awaiting a request that failed throws here, in its turn.
+      url = await next;
+      next = i + 1 < parts.length ? speak(parts[i + 1]) : null;
+      // .catch makes a new promise: until its turn, the next request's
+      // failure counts as handled, and awaiting `next` still throws it.
+      if (next) next.catch(() => {});
+      const audio = new Audio(url);
+      playing = audio;
       await new Promise((resolve, reject) => {
-        if (!playing) return resolve(undefined);
-        playing.addEventListener("ended", resolve, { once: true });
-        playing.addEventListener("pause", resolve, { once: true });
-        playing.addEventListener("error", () => reject(new Error("This browser could not play the audio.")), { once: true });
-        playing.play().catch(reject);
+        audio.addEventListener("ended", resolve, { once: true });
+        audio.addEventListener("pause", resolve, { once: true });
+        audio.addEventListener("error", () => reject(new Error("This browser could not play the audio.")), { once: true });
+        audio.play().catch(reject);
       });
       URL.revokeObjectURL(url);
+      url = "";
       if (controller.signal.aborted) break;
     }
   } catch (err) {
@@ -195,6 +200,10 @@ export async function readAloud(key, text, changed) {
       flash(errorText(err, err instanceof Error ? err.message : "The reply could not be read aloud."), { bad: true });
     }
   } finally {
+    // Every piece's audio is let go: the one playing, and the next one
+    // once its request ends.
+    if (url) URL.revokeObjectURL(url);
+    if (next) next.then((u) => URL.revokeObjectURL(u), () => {});
     if (reading === me) reading = null;
     changed();
   }
