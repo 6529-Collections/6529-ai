@@ -25,15 +25,16 @@ Report bugs and proposed changes as
   people's personal data.
 - Not on GitHub? Post in the
   [6529 Tech Feedback wave](https://6529.io/waves/e933d8d6-0c78-4e8f-aa12-f67d8c11b4dc) <!-- scrub-check: allow(link-6529): the public 6529 Tech Feedback wave, the route for people without GitHub -->
-  on 6529.io.
+  on 6529.io. The wave is public, so a security problem never goes
+  there; use the private routes in [SECURITY.md](SECURITY.md).
 
 ## Before you start
 
 For now, maintainers accept pull requests from outside the team only for
 issues labelled
-[`help wanted`](https://github.com/6529-Collections/6529-ai/labels/help%20wanted).
-Comment on the issue to claim it before you start, and check that nobody
-else has claimed it.
+[`help wanted`](https://github.com/6529-Collections/6529-ai/labels/help%20wanted),
+bug fixes included. Comment on the issue to claim it before you start,
+and check that nobody else has claimed it.
 
 1. Read the part of [docs/specification.md](docs/specification.md) you
    are changing. Each of its sections says whether that part is built.
@@ -43,8 +44,8 @@ else has claimed it.
    records or sends. Such a change needs the specification to change
    first, so the issue names the section, the change and the reason.
 
-A bug fix that brings the code back in line with the specification
-needs only the fix, and a test that fails without it. Where the code and
+On a claimed issue, a bug fix that brings the code back in line with the
+specification needs only the fix, and a test that fails without it. Where the code and
 the specification disagree, say in the pull request which one you think
 is wrong.
 
