@@ -272,7 +272,7 @@ export function networkCard(reply, ctx) {
   const row = networkRow(c, seen);
   return card(title,
     setrow("Now", row.words, mark(row.tone, row.word),
-      howBox(`The network is ${c.name}${c.providers ? `, using ${c.providers === 1 ? "one provider" : `${c.providers} providers`} the config lists` : ""}. ${c.fromPage ? "This page chose how it takes part." : "The config chose how it takes part, until you pick here."}`, "Which network")),
+      howBox(`The network is ${c.name}${c.list.length ? `, using ${c.list.length === 1 ? "one provider" : `${c.list.length} providers`} the Network section lists` : ""}. ${c.fromPage ? "This page chose how it takes part." : "The config chose how it takes part, until you pick here."}`, "Which network")),
     el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": "How this computer takes part" }, ...radios),
     confirmBox,
     said,

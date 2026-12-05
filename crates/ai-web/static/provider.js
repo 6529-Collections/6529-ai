@@ -33,9 +33,11 @@ import { answerBlock, card, errorRow, facts, howBox, mark, nothingToDo, pressed,
 /**
  * One section of the Provider page. `load` draws it into `box`, and may
  * return an answer block that takes the place of the offers' one; `poll`,
- * when there is one, draws it again every POLL_MS while it is open.
+ * when there is one, draws it again every POLL_MS while it is open, and
+ * `busy`, when it says a change is being made in the section, holds the
+ * poll back so nothing typed is lost.
  * @typedef {{ offers: OffersReply, reload: () => void }} SectionContext
- * @typedef {{ id: string, label: string, load: (box: HTMLElement, ctx: SectionContext) => Promise<HTMLElement | void>, poll?: boolean }} Section
+ * @typedef {{ id: string, label: string, load: (box: HTMLElement, ctx: SectionContext) => Promise<HTMLElement | void>, poll?: boolean, busy?: () => boolean }} Section
  */
 
 const STORE_SECTION = "6529ai.provider";
@@ -487,7 +489,8 @@ function schedulePoll(section, soon = false) {
   clearTimeout(pollTimer);
   if (!section.poll) return;
   pollTimer = window.setTimeout(() => {
-    if (shownView() === "provider" && sectionId === section.id && !document.hidden) draw(true);
+    const held = section.busy ? section.busy() : false;
+    if (shownView() === "provider" && sectionId === section.id && !document.hidden && !held) draw(true);
     else schedulePoll(section, soon);
   }, soon ? CHANGING_POLL_MS : POLL_MS);
 }

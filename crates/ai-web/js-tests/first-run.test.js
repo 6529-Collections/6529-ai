@@ -344,7 +344,7 @@ test("on a processor the engines can't run on, Start says so in one sentence and
   // Models from other providers need no engine here either.
   assert.deepEqual(startAnswer([], { use: true, serve: false, models: 2 }, true, false), {
     headline: "Chat uses models from other providers.",
-    lede: "Pick one in Chat: its name ends in (network).",
+    lede: "Pick one in Chat: its name ends in (on another computer).",
     chat: true,
   });
   // A model served before the processor was read fails with the service's
@@ -417,16 +417,20 @@ test("the network's ways, their bodies, and what is said before joining", () => 
 
 test("the network's row says how it stands, and why it waits or failed", () => {
   /** @param {Partial<NetworkChoiceView>} over @returns {NetworkChoiceView} */
-  const choice = (over) => ({ use: true, serve: false, fromPage: true, name: "6529-ai", providers: 2, transport: "tor", failed: null, ...over });
+  const choice = (over) => ({
+    use: true, serve: false, fromPage: true, name: "6529-ai", providers: 2, added: 0, transport: "tor", transportFromPage: false,
+    allowDirect: false, offer: null, offerFromPage: false, models: [], whom: { requireAccount: false, allowAccounts: [] }, whomFromPage: false,
+    list: [{ key: "a", source: "config", contact: ["/ip4/198.51.100.7/tcp/4529"], account: null }], removed: [], failed: null, ...over,
+  });
   assert.deepEqual(networkRow(choice({ use: false }), null), { tone: "off", word: "Off", words: "Nothing goes on the network." });
   assert.equal(networkRow(choice({}), null).word, "Starting");
   const failed = networkRow(choice({ failed: "the network didn't start: cannot listen on /ip4/0.0.0.0/udp/4529/quic-v1" }), null);
   assert.equal(failed.tone, "bad");
   assert.match(failed.words, /^The network didn't start: cannot listen/);
-  assert.equal(networkRow(choice({ providers: 0 }), { peers: 0, providers: 0, waiting: null }).words, "The config lists no provider, so requests have nowhere to go.");
+  assert.equal(networkRow(choice({ providers: 0, list: [] }), { peers: 0, providers: 0, waiting: null }).words, "No provider is listed yet; add one under Network.");
   assert.equal(networkRow(choice({}), { peers: 0, providers: 0, waiting: null }).words, "No peer is connected yet.");
   assert.equal(networkRow(choice({}), { peers: 2, providers: 0, waiting: null }).words, "No listed provider has answered yet.");
-  const alone = networkRow(choice({ serve: true, providers: 0 }), { peers: 1, providers: 0, waiting: null });
+  const alone = networkRow(choice({ serve: true, providers: 0, list: [] }), { peers: 1, providers: 0, waiting: null });
   assert.deepEqual(alone, { tone: "ok", word: "Serving", words: "Computers that list this one can reach it." }, "a provider needs no list");
   assert.deepEqual(networkRow(choice({}), { peers: 3, providers: 1, waiting: null }), { tone: "ok", word: "On", words: "Other providers are in reach." });
   const waiting = networkRow(choice({ serve: true }), { peers: 1, providers: 1, waiting: "no signed authorization lists this computer's serving key: link it on the Keys screen" });
