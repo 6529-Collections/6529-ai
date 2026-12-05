@@ -750,6 +750,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    /// A provider the page added that the config lists too, after a
+    /// restart: removing it leaves the config's copy out as well.
+    #[tokio::test]
+    async fn removing_a_provider_two_sources_give_leaves_both_out() {
+        let data = temp("both");
+        let (engines, state) = engines_and_state();
+        let catalog = Catalog { models: Vec::new() };
+        let x = "/ip4/198.51.100.9/tcp/4529";
+        let base = NetworkConfig {
+            name: "6529-ai-both-test".into(),
+            transport: Some(Transport::Direct),
+            ..NetworkConfig::default()
+        };
+        let s = Switch::start(&base, data.clone(), engines.clone(), &catalog, &[], false, state.clone(), vec![])
+            .await
+            .unwrap();
+        s.add_provider(ProviderBody { contact: vec![x.into()], account: None }).unwrap();
+        s.stop().await;
+        let listed = NetworkConfig { providers: vec![ProviderSpec { contact: vec![x.into()], account: None }], ..base };
+        let s = Switch::start(&listed, data.clone(), engines, &catalog, &[], false, state, vec![]).await.unwrap();
+        let v = s.choice();
+        assert_eq!((v.added, v.list.len(), v.list[0].source), (1, 1, Source::Config), "listed once, under the config");
+        s.remove_provider(x).unwrap();
+        let v = s.choice();
+        assert!(v.list.is_empty(), "{v:?}");
+        assert_eq!((v.added, v.removed.len()), (0, 1));
+        s.stop().await;
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     /// Providers added at once from several threads all land in the file
     /// and in the list, and so do removals.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
