@@ -250,6 +250,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             offer_routes::forget_suspended(m, ctx, &p["/ai/v1/vm/suspended/".len()..], &caller)
         }
         (&Method::GET, "/ai/v1/vm/images") => offer_routes::images(ctx).await,
+        (&Method::POST, "/ai/v1/vm/images") => offer_routes::pull_image(req, ctx).await,
         (&Method::POST, "/ai/v1/egress/sessions") => offer_routes::issue(req, ctx).await,
         (&Method::GET | &Method::POST, "/ai/v1/egress/routes") => offer_routes::egress_routes(req, ctx).await,
         (&Method::DELETE, p) if p.starts_with("/ai/v1/egress/routes/") => {

@@ -22,6 +22,9 @@
 //!   nvproxy, and the check of the driver against the pinned runsc.
 //! - [`workspace`]: each session's persistent volume, checkpointed as a tar
 //!   named by its SHA-256.
+//! - [`oci`]: sessions' images from container images, named by digest:
+//!   their layers unpacked into a root folder for gVisor, or an ext4 file
+//!   for the VM backends.
 //! - [`session`]: the state machine every backend runs under, and the
 //!   record of what each session used. Signed receipts, which would carry
 //!   that record, are not built.
@@ -45,6 +48,7 @@ pub mod helper;
 pub mod hostnet;
 pub mod jailer;
 pub mod net;
+pub mod oci;
 pub mod openvmm;
 pub mod privileged;
 pub mod runner;

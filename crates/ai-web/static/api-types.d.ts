@@ -1213,7 +1213,13 @@ bytes: number,
 /**
  * Whether it is this computer's own programs, read-only.
  */
-host: boolean, };
+host: boolean, 
+/**
+ * For an image made from a container image, the reference it was
+ * made from, with its digest. `digest` is then that digest, and
+ * `bytes` the bytes of the files its layers wrote.
+ */
+oci?: string, };
 
 /**
  * An image model this computer serves, with its family when known.
@@ -1227,9 +1233,19 @@ export type ImageModelView = { id: string, family: string | null, };
  */
 export type ImageSpec = { 
 /**
- * For example "sha256:4f1c...".
+ * For example "sha256:4f1c...". Left out with `oci`, which names it.
  */
-digest: string, path: string, };
+digest?: string, 
+/**
+ * Left out with `oci`: the service finds the image it made from it.
+ */
+path?: string, 
+/**
+ * A container image by its digest, `[registry/]repository@sha256:<64
+ * hex>`, in place of `path`. The service pulls it first when this
+ * computer has no image made from it.
+ */
+oci?: string, };
 
 /**
  * Where the proxy puts the secret.

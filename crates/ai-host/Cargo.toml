@@ -17,10 +17,16 @@ ts = ["dep:ts-rs"]
 
 [dependencies]
 ai-types.workspace = true
+# A container image's gzip layers (oci/layers.rs).
+flate2 = "=1.1.11"
 http-body-util = "=0.1.5"
 log = "=0.4.35"
 hyper = { version = "=1.12.0", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
+# A container image's zstd layers (oci/layers.rs), with the pure-Rust
+# decoder ai-api reads the Linux guest's archive with. The frame checksum
+# is left off: each layer's SHA-256 is checked before it is unpacked.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.11.1"
@@ -32,8 +38,9 @@ ts-rs = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # openat and its kin, for a checkpoint's walk through files that whoever
-# owns them may change meanwhile.
-rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }
+# owns them may change meanwhile, and geteuid, for whether an image from a
+# container image keeps its files' owners.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 # AF_UNIX on Windows, where OpenVMM's vsock relay listens, through a safe API.

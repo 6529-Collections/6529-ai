@@ -579,7 +579,7 @@ impl Model {
         let create = CreateSession {
             id: Some(self.session_id.clone()),
             kind: SessionKind::Work,
-            image: ImageSpec { digest: image.digest.clone(), path: image.name.clone() },
+            image: ImageSpec { digest: image.digest.clone(), path: image.name.clone(), oci: None },
             process: ProcessSpec {
                 argv: vec!["sleep".into(), "2147483647".into()],
                 env: Default::default(),
