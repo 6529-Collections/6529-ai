@@ -806,8 +806,9 @@ fn add_vm_files(root: &Path, init: &Path) -> io::Result<()> {
 /// Where `path`, absolute inside the image, lands when its links are
 /// followed inside `root`, as the VM's kernel follows them: an absolute
 /// link starts again at `root`, and `..` stops there. Folders on the way
-/// that are missing are made. Returns the path relative to `root`; every
-/// folder on it is a real folder.
+/// that are missing are made, and a link in the last place is not
+/// followed. Returns the path relative to `root`; every folder on it is a
+/// real folder.
 #[cfg(unix)]
 pub(crate) fn resolve_in_root(root: &Path, path: &str) -> io::Result<PathBuf> {
     let mut todo: Vec<std::ffi::OsString> =
@@ -823,7 +824,9 @@ pub(crate) fn resolve_in_root(root: &Path, path: &str) -> io::Result<PathBuf> {
         next.push(part.clone());
         let full: PathBuf = std::iter::once(root.as_os_str().to_os_string()).chain(next.iter().cloned()).collect();
         match fs::symlink_metadata(&full) {
-            Ok(m) if m.file_type().is_symlink() => {
+            // A link in the last place is the file itself, which the
+            // import replaces; following it would replace its target.
+            Ok(m) if m.file_type().is_symlink() && !todo.is_empty() => {
                 links += 1;
                 if links > 40 {
                     return Err(refuse(format!("{path} passes more than 40 links in the image")));

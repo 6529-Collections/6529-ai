@@ -503,8 +503,18 @@ mod unpack {
         fs::remove_file(r.join("sbin")).unwrap();
         assert_eq!(resolve_in_root(r, VM_INIT).unwrap(), PathBuf::from("sbin/ai6529-init"));
         assert!(r.join("sbin").is_dir());
+        // A link where the init goes is replaced, and its target kept.
+        fs::create_dir_all(r.join("bin")).unwrap();
+        fs::write(r.join("bin/sh"), "the image's shell").unwrap();
+        std::os::unix::fs::symlink("/bin/sh", r.join("sbin/ai6529-init")).unwrap();
+        assert_eq!(resolve_in_root(r, VM_INIT).unwrap(), PathBuf::from("sbin/ai6529-init"));
+        fs::write(d.base.join("init"), b"\x7fELF").unwrap();
+        add_vm_files(r, &d.base.join("init")).unwrap();
+        assert_eq!(fs::read(r.join("sbin/ai6529-init")).unwrap(), b"\x7fELF");
+        assert_eq!(fs::read_to_string(r.join("bin/sh")).unwrap(), "the image's shell");
+        assert!(r.join("proc").is_dir() && r.join("workspace").is_dir());
         // A loop of links fails.
-        fs::remove_dir(r.join("sbin")).unwrap();
+        fs::remove_dir_all(r.join("sbin")).unwrap();
         std::os::unix::fs::symlink("sbin", r.join("sbin")).unwrap();
         assert!(resolve_in_root(r, VM_INIT).unwrap_err().to_string().contains("more than 40 links"));
         untouched(&d);
