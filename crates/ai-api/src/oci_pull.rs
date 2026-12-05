@@ -110,9 +110,25 @@ impl Puller {
     /// Fetches what `reference` names, checks every digest, and leaves the
     /// layers in the cache. The caller holds [`Puller::lock`].
     pub async fn fetch(&self, reference: &Reference, limits: &ImportLimits) -> Result<Fetched, String> {
+        let since = now_ms();
         match tokio::time::timeout(PULL_TIME, self.fetch_now(reference, limits)).await {
-            Ok(r) => r,
+            Ok(Ok(f)) => Ok(f),
+            Ok(Err(e)) => Err(self.with_refusal(e, since)),
             Err(_) => Err(format!("the pull of {reference} took more than {} minutes", PULL_TIME.as_secs() / 60)),
+        }
+    }
+
+    /// An HTTPS connection the proxy refuses ends before any answer, so
+    /// the client sees only a failed tunnel; the proxy's record of this
+    /// pull names the reason.
+    fn with_refusal(&self, e: String, since: u64) -> String {
+        if e.contains("the pulls' proxy refused") {
+            return e;
+        }
+        let Some(proxy) = self.proxy.get() else { return e };
+        match proxy.last(8).into_iter().rev().find(|r| r.time_ms >= since && r.refused.is_some()) {
+            Some(r) => format!("the pulls' proxy refused {}:{}: {}", r.host, r.port, r.refused.unwrap_or_default()),
+            None => e,
         }
     }
 
@@ -177,6 +193,10 @@ impl Puller {
             }
         }
     }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// Marks a blob as used now, for the cache's order.
