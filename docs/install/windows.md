@@ -41,10 +41,11 @@ page's sign-in.
   processor.
 - Speech to text needs `ffmpeg.exe` on the PATH. The installer doesn't
   carry it.
-- Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
-  and needs no other program. On a c7i.4xlarge, 16 vCPUs on AWS with
-  Windows Server 2022, its engine held 2.3 GB of memory at most, and
-  spoke 21 seconds of audio in 21 seconds.
+- Reading chat replies aloud, which `0.1.0-rc.9.1` lacks and builds
+  from `main` have, takes `chatterbox-turbo`, 1.0 GB of disk, and needs
+  no other program. In a build from `main` on a c7i.4xlarge, 16 vCPUs
+  on AWS with Windows Server 2022, its engine held 2.3 GB of memory at
+  most, and spoke 21 seconds of audio in 21 seconds.
 - For sessions, from `0.1.0-rc.5` on: a processor with
   hardware virtualization turned on in the firmware settings, and
   Windows 11 or Windows Server 2022 or later. OpenVMM's makers don't

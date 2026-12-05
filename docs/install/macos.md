@@ -37,6 +37,11 @@ macOS yet.
   fit in the Mac's memory beside everything else that runs.
 - Speech to text needs `ffmpeg`, which the app doesn't carry: `brew
   install ffmpeg` with Homebrew.
+- Reading chat replies aloud, which `0.1.0-rc.9.1` lacks and builds
+  from `main` have, takes `chatterbox-turbo`, 1.0 GB of disk, and needs
+  no other program. In a build from `main` on an EC2 Mac with an M1 and
+  16 GB, its engine held 2.2 GB of memory at most, and spoke 23 seconds
+  of audio in 19 seconds.
 
 If you installed a 6529 AI release candidate from a `.pkg` before,
 remove it first: `sudo /usr/local/6529-ai/share/uninstall.sh`. The app
