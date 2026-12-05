@@ -127,10 +127,11 @@ once it had spoken. Whisper large-v3-turbo wrote both back word for word.
 Through the service on Windows Server 2022, on the same instance type,
 it spoke 357 characters in two pieces as 21.0 seconds of audio in 21.2
 seconds, at most 2,212 MiB resident. Whisper wrote them back word for
-word too. On an EC2 Mac, an M1 with 16 GB and macOS 15.8.3, the engine
-was built for Metal. There the same two requests made 4.0 and 23.0
-seconds of audio, the second in 18.7 seconds, at most 2,092 MiB
-resident. Whisper on the Mac wrote both back word for word.
+word too. On 5 December 2026 it ran on an EC2 Mac, an M1 with 16 GB
+and macOS 15.8.3, with the engine built for Metal. There 67 characters
+made 4.0 seconds of audio, and the same 357 characters as on Windows
+made 23.0 seconds in 18.7 seconds, at most 2,092 MiB resident. Whisper
+on the Mac wrote both back word for word.
 
 Three more speech models in the registry run on llama.cpp's speech code,
 and the service refuses two of them, with the reason, as it refuses a
