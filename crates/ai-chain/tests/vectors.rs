@@ -292,12 +292,19 @@ fn the_records_decode_and_their_keys_match() {
     assert!(check_records(&fixture(include_str!("first-cut.json"))) >= 10);
     let a = fixture(include_str!("part-a-models.json"));
     assert!(check_records(&a) >= 30);
-    // The accepted withdrawal's record is among them.
-    assert!(a["records"]
+    // The accepted withdrawal's record is among them: its model, WITHDRAWN,
+    // with the time it was withdrawn.
+    let withdrawn = a["vectors"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["family"] == "ModelEntry" && num(&r["value"]["status"]) == records::WITHDRAWN as u64));
+        .find(|v| v["opType"] == "0x1002" && v["code"] == "0x0000")
+        .map(|v| b32(&v["body"]["modelId"]))
+        .unwrap();
+    assert!(a["records"].as_array().unwrap().iter().any(|r| r["family"] == "ModelEntry"
+        && b32(&r["key"]["modelId"]) == withdrawn
+        && num(&r["value"]["status"]) == records::WITHDRAWN as u64
+        && num(&r["value"]["withdrawnAt"]) > 0));
 }
 
 #[test]

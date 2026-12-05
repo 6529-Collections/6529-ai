@@ -77,8 +77,11 @@ async fn state_at(api: &ChainApi, key: &[u8], height: u64) -> Result<Option<Vec<
     let path_key = ai_keys::hex::encode0x(key);
     let (read, v) = api.state_path(&format!("state/{path_key}?height={height}")).await?;
     // Records from two blocks would make one listing no block's.
-    if read.height != height {
-        return Err(ApiError::Shape(format!("a read pinned to block {height} answered for block {}", read.height)));
+    if read.height != height || read.at != "finalized" {
+        return Err(ApiError::Shape(format!(
+            "a read pinned to finalized block {height} answered for the {} block {}",
+            read.at, read.height
+        )));
     }
     Ok(v)
 }
@@ -171,6 +174,10 @@ where
 {
     use futures::stream::{self, StreamExt, TryStreamExt};
     let (read, v) = api.state(&records::number_counter_key(kind)).await?;
+    // A head block can still change, so a listing reads a finalized one.
+    if read.at != "finalized" {
+        return Err(ApiError::Shape(format!("the counter read answered at the {} block", read.at)));
+    }
     let next = match v {
         None => 1,
         Some(v) => records::decode_number_counter(&v).map_err(|e| ApiError::Shape(e.to_string()))?,

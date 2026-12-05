@@ -346,9 +346,12 @@ impl ChainApi {
     /// A `/v1/state/...` path, a query such as `?height=` included.
     pub(crate) async fn state_path(&self, path: &str) -> Result<(Read, Option<Vec<u8>>), ApiError> {
         let (read, d) = self.get(path).await?;
-        let value = match &d["value"] {
-            Value::Null => None,
-            v => Some(hex_bytes(v, "state.value")?),
+        // `value: null` is a record that doesn't exist; an answer with no
+        // `value` at all can't be read.
+        let value = match d.get("value") {
+            None => return Err(shape("state.value")),
+            Some(Value::Null) => None,
+            Some(v) => Some(hex_bytes(v, "state.value")?),
         };
         Ok((read, value))
     }

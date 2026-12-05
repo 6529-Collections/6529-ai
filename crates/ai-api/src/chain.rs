@@ -89,6 +89,29 @@ struct Snapshot {
     /// Unix ms of the last read that succeeded, and the last problem.
     read_ms: u64,
     problem: Option<String>,
+    /// Why the model registry wasn't read last time, while the providers
+    /// were; the last model listing is kept then.
+    models_problem: Option<String>,
+}
+
+/// Takes a read's model listing into `s`: a new listing, or on a failure
+/// the last one kept and the failure noted. `None` when the rule version
+/// has no model registry.
+fn take_models(s: &mut Snapshot, models: Option<Result<Listing<ChainModel>, String>>) {
+    match models {
+        None => {
+            s.models = None;
+            s.models_problem = None;
+        }
+        Some(Ok(l)) => {
+            s.models = Some(l);
+            s.models_problem = None;
+        }
+        Some(Err(e)) => {
+            log::warn!("chain: {e}");
+            s.models_problem = Some(e);
+        }
+    }
 }
 
 /// A draft that waits for the wallet's signature.
@@ -181,8 +204,9 @@ impl ChainDesk {
         } else {
             None
         };
+        // A model listing that fails doesn't hold back the providers'.
         let models = if MODEL_LIST.iter().all(|o| ops.contains(o)) {
-            Some(read::models(&api).await.map_err(|e| e.to_string())?)
+            Some(read::models(&api).await.map_err(|e| format!("the model registry: {e}")))
         } else {
             None
         };
@@ -195,7 +219,7 @@ impl ChainDesk {
             s.network = Some(finalized.network);
             s.finalized = Some(finalized);
             s.providers = providers;
-            s.models = models;
+            take_models(&mut s, models);
             s.read_ms = now_ms();
         }
         Ok(())
@@ -378,6 +402,7 @@ pub(crate) fn status(ctx: &Ctx) -> Reply {
             "finalized": s.finalized.as_ref().map(|r| json!({ "height": r.height, "timeMs": r.time_ms })),
             "readAtMs": s.read_ms,
             "problem": s.problem,
+            "modelsProblem": s.models_problem,
             "providers": s.providers.as_ref().map(|l| l.count),
             "models": s.models.as_ref().map(|l| l.count),
         }),
@@ -495,7 +520,8 @@ pub(crate) async fn models(ctx: &Ctx) -> Reply {
     let Some(l) = &s.models else {
         return Ok(json(
             StatusCode::OK,
-            &json!({ "runs": false, "models": [], "problem": s.problem, "ruleVersion": s.rule_version }),
+            &json!({ "runs": false, "models": [], "problem": s.models_problem.as_ref().or(s.problem.as_ref()),
+                     "ruleVersion": s.rule_version }),
         ));
     };
     use ai_models::registry::{ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
@@ -540,6 +566,8 @@ pub(crate) async fn models(ctx: &Ctx) -> Reply {
             "count": l.count,
             "models": l.items.iter().map(view).collect::<Vec<_>>(),
             "unread": l.problems.iter().map(|(n, e)| json!({ "number": n, "problem": e })).collect::<Vec<_>>(),
+            // Set when this listing is kept from an earlier read.
+            "problem": s.models_problem,
         }),
     ))
 }
@@ -917,6 +945,33 @@ mod tests {
         let empty = desk_with(Vec::new(), t);
         lock(&empty.snap).problem = Some("the chain API didn't answer".into());
         assert_eq!(empty.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+    }
+
+    /// A model listing that fails keeps the last one and notes why; the
+    /// next good one replaces it and clears the note.
+    #[test]
+    fn a_failed_model_read_keeps_the_last_listing() {
+        let read = Read {
+            at: "finalized".into(),
+            height: 7,
+            root: [0; 32],
+            slot: 1,
+            time_ms: 1,
+            finalized_height: 7,
+            head_height: 7,
+            network: [1; 32],
+        };
+        let listing = Listing { read, count: 0, items: Vec::new(), problems: Vec::new() };
+        let mut s = Snapshot::default();
+        take_models(&mut s, Some(Ok(listing.clone())));
+        take_models(&mut s, Some(Err("the model registry: timed out".into())));
+        assert_eq!(s.models.as_ref().map(|l| l.read.height), Some(7));
+        assert_eq!(s.models_problem.as_deref(), Some("the model registry: timed out"));
+        assert!(s.problem.is_none(), "the providers' read isn't failed by it");
+        take_models(&mut s, Some(Ok(listing)));
+        assert!(s.models_problem.is_none());
+        take_models(&mut s, None);
+        assert!(s.models.is_none());
     }
 
     /// The reads wake when the last read's block turns too old, or turns

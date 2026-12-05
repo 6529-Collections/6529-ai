@@ -43,6 +43,10 @@ struct Chain {
     failing: bool,
     /// Records' reads, the counter's aside, answer for the block before.
     records_behind: bool,
+    /// State reads answer at the head block.
+    at_head: bool,
+    /// State reads answer `data: []`.
+    no_value: bool,
     /// `/v1/status` answers 503.
     status_down: bool,
     /// What `/v1/tx/...` answers; a 404 when `None`.
@@ -102,6 +106,12 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
             let mut read = read;
             if c.records_behind && !key.starts_with("0x0003") {
                 read["height"] = json!(c.height - 1);
+            }
+            if c.at_head {
+                read["at"] = json!("head");
+            }
+            if c.no_value {
+                return (200, json!({ "read": read, "data": [] }));
             }
             (200, json!({ "read": read, "data": { "key": key, "value": value } }))
         }
@@ -183,6 +193,8 @@ fn chain_of(f: &Value, ops: Vec<u16>) -> Chain {
         submit_id: String::new(),
         failing: false,
         records_behind: false,
+        at_head: false,
+        no_value: false,
         status_down: false,
         tx: None,
     }
@@ -236,6 +248,17 @@ async fn the_providers_are_listed_from_the_first_cuts_final_state() {
     chain.lock().unwrap().records_behind = true;
     assert!(matches!(read::providers(&api).await, Err(ApiError::Shape(_))));
     chain.lock().unwrap().records_behind = false;
+
+    // A listing reads a finalized block, never the head.
+    chain.lock().unwrap().at_head = true;
+    assert!(matches!(read::providers(&api).await, Err(ApiError::Shape(_))));
+    chain.lock().unwrap().at_head = false;
+
+    // A state answer without a value can't be read; it isn't read as a
+    // record that doesn't exist, so a listing can't come back empty for it.
+    chain.lock().unwrap().no_value = true;
+    assert!(matches!(read::providers(&api).await, Err(ApiError::Shape(_))));
+    chain.lock().unwrap().no_value = false;
 
     // A node that refuses its status says why.
     chain.lock().unwrap().status_down = true;

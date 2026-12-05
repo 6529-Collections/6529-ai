@@ -27,6 +27,9 @@ pub(crate) fn status_text(v: &Value) -> String {
     if let Some(p) = v["problem"].as_str() {
         out.push_str(&format!("last read failed: {p}\n"));
     }
+    if let Some(p) = v["modelsProblem"].as_str() {
+        out.push_str(&format!("last model registry read failed: {p}\n"));
+    }
     if v["network"].is_null() {
         out.push_str("not read yet\n");
         return out;
@@ -110,6 +113,9 @@ pub(crate) fn models_text(v: &Value) -> String {
         return not_listed(v, "the model registry");
     }
     let mut out = String::new();
+    if let Some(p) = v["problem"].as_str() {
+        out.push_str(&format!("kept from block {}; the last read failed: {p}\n", s(&v["height"])));
+    }
     for m in v["models"].as_array().into_iter().flatten() {
         let name =
             m["name"].as_str().map(String::from).unwrap_or_else(|| format!("manifest {}", s(&m["manifestSha256"])));
@@ -247,6 +253,8 @@ mod tests {
         let m = json!({ "runs": true, "models": [{ "number": 2, "status": "listed", "name": null,
             "manifestSha256": "ab", "modelId": "0x1" }] });
         assert!(models_text(&m).contains("listed  manifest ab"));
+        let kept = json!({ "runs": true, "height": 7, "models": [], "problem": "the model registry: timed out" });
+        assert!(models_text(&kept).contains("kept from block 7; the last read failed: the model registry: timed out"));
         let lacks = json!({ "runs": false, "ruleVersion": 11, "problem": null });
         assert!(models_text(&lacks).contains("rule version 11 doesn't run the model registry"));
         assert!(models_text(&json!({ "runs": false })).contains("hasn't been read yet"));
