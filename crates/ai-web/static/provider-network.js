@@ -348,7 +348,7 @@ function receipts(s, list) {
     facts(receiptRows(s.receipts)),
     list && list.length
       ? el("div", { className: "mt12" }, el("b", { textContent: "Newest" }), facts(receiptListRows(list)))
-      : el("p", { className: "cap mt8", textContent: "No receipt yet." }),
+      : el("p", { className: "cap mt8", textContent: list ? "No receipt yet." : "The newest receipts didn't load." }),
     el("p", { className: "cap mt8", textContent: VOUCHERS_LINE }),
     howBox(RECEIPT_HOW, "What a receipt shows"));
 }
