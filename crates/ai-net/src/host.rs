@@ -269,8 +269,6 @@ impl Counters {
 pub(crate) enum Command {
     /// Dial the listed provider of this ID at its contact addresses.
     Dial(u64),
-    /// Close every connection to this peer: a provider that left the list.
-    Disconnect(PeerId),
 }
 
 /// Whether this computer serves, and why not.
@@ -680,9 +678,6 @@ impl SwarmTask {
     fn command(&mut self, cmd: Command) {
         match cmd {
             Command::Dial(id) => self.dial(id),
-            Command::Disconnect(peer) => {
-                let _ = self.swarm.disconnect_peer_id(peer);
-            }
         }
     }
 

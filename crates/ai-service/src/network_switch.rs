@@ -17,7 +17,6 @@
 //! and removes providers with no restart, and the file keeps the providers
 //! it added and the keys of those it removed from other sources.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -169,30 +168,19 @@ impl Switch {
             Err(e) if from_page => (None, Some(e)),
             Err(e) => return Err(e),
         };
-        let failed = match failed {
-            // What the page set doesn't run now: the config decides until
-            // the page chooses again, and the page says why.
-            Some(e) => {
-                log::error!("the network: what the page set in {} doesn't start: {e}", setup::NETWORK_FILE);
-                let cfg = effective(base, &from_config(base))?;
-                cfg.check(&parts.serve, parts.registry)?;
-                Some((parts.start(&cfg).await?, format!("the network didn't start as the page set it: {e}")))
-            }
-            None => None,
-        };
-        let (running, failed) = match failed {
-            Some((r, why)) => (r, Some(why)),
-            None => {
-                if from_page {
-                    log::info!(
-                        "the network: {}, as the owner chose; kept in {}",
-                        words(file.choice()),
-                        setup::NETWORK_FILE
-                    );
-                }
-                (running, None)
-            }
-        };
+        // What the page set doesn't start: the network stays off until the
+        // page chooses again, so it never runs less private, or serving
+        // more requesters, than the owner chose. The page says why.
+        let failed = failed.map(|e| {
+            log::error!(
+                "the network: what the page set in {} doesn't start: {e}; it stays off until the page chooses again",
+                setup::NETWORK_FILE
+            );
+            format!("the network didn't start as the page set it: {e}; it stays off until you choose again")
+        });
+        if failed.is_none() && from_page {
+            log::info!("the network: {}, as the owner chose; kept in {}", words(file.choice()), setup::NETWORK_FILE);
+        }
         let switch = Arc::new(Switch {
             base: base.clone(),
             parts,
@@ -226,6 +214,29 @@ impl Switch {
         setup::save_network(&self.parts.data, &file)?;
         *held = (file.clone(), true);
         Ok(file)
+    }
+
+    /// Changes the page's providers as `f` does, under the file's lock: `f`
+    /// checks the change against the file as it is and makes it, then the
+    /// file is kept and the page's list and the removed keys are set from
+    /// it, before another change can start. Nothing changes when `f` or the
+    /// save fails.
+    fn edit_providers(&self, f: impl FnOnce(&mut NetworkFile) -> Result<(), String>) -> Result<(), String> {
+        let mut held = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = held.0.clone();
+        f(&mut file)?;
+        setup::save_network(&self.parts.data, &file)?;
+        self.page.set(file.providers.iter().filter_map(|p| page_entry(p).ok()).collect());
+        self.parts.providers.set_removed(file.removed.iter().cloned().collect());
+        *held = (file, true);
+        drop(held);
+        self.apply_now();
+        Ok(())
+    }
+
+    /// Whether a source other than the page lists `key`, or the page does.
+    fn listed(&self, key: &str) -> bool {
+        self.parts.providers.current().entries.iter().any(|(e, _)| entry_key(e) == key)
     }
 
     /// Runs `change` on the file, keeps it, and starts the network as it
@@ -461,60 +472,53 @@ impl NetworkSwitch for Switch {
     fn add_provider(&self, p: ProviderBody) -> Result<(), String> {
         let entry = page_entry(&p)?;
         let key = entry_key(&entry);
-        let (file, _) = self.current();
-        if file.removed.contains(&key) {
-            // One from the config or the chain, put back.
-            self.update(|f| f.removed.retain(|k| k != &key))?;
-            self.parts.providers.set_removed(self.current().0.removed.iter().cloned().collect());
-            self.apply_now();
-            log::info!("the network: provider {key} is used again, as the owner chose");
-            return Ok(());
-        }
-        let c = self.parts.providers.current();
-        if c.entries.iter().any(|(e, _)| entry_key(e) == key) {
-            return Err(format!("{key} is on the providers list already"));
-        }
-        let cfg = effective(&self.base, &file.with_choice(NetworkChoice { use_network: true, serve: file.serve }))?;
-        if let Some(why) = unreachable(&cfg, &entry) {
-            return Err(why);
-        }
-        if self.page.get().len() >= MAX_PAGE_PROVIDERS {
-            return Err(format!("the page adds at most {MAX_PAGE_PROVIDERS} providers; remove one first"));
-        }
         let body =
             ProviderBody { contact: entry.contact.iter().map(ToString::to_string).collect(), account: p.account };
-        self.update(|f| f.providers.push(body))?;
-        let mut entries = self.page.get();
-        entries.push(entry);
-        self.page.set(entries);
-        self.apply_now();
-        log::info!("the network: provider {key} is added, as the owner chose; kept in {}", setup::NETWORK_FILE);
+        let mut back = false;
+        self.edit_providers(|file| {
+            if file.removed.contains(&key) {
+                // One from the config or the chain, put back.
+                file.removed.retain(|k| k != &key);
+                back = true;
+                return Ok(());
+            }
+            if self.listed(&key) {
+                return Err(format!("{key} is on the providers list already"));
+            }
+            let cfg = effective(&self.base, &file.with_choice(NetworkChoice { use_network: true, serve: file.serve }))?;
+            if let Some(why) = unreachable(&cfg, &entry) {
+                return Err(why);
+            }
+            if file.providers.len() >= MAX_PAGE_PROVIDERS {
+                return Err(format!("the page adds at most {MAX_PAGE_PROVIDERS} providers; remove one first"));
+            }
+            file.providers.push(body);
+            Ok(())
+        })?;
+        if back {
+            log::info!("the network: provider {key} is used again, as the owner chose");
+        } else {
+            log::info!("the network: provider {key} is added, as the owner chose; kept in {}", setup::NETWORK_FILE);
+        }
         Ok(())
     }
 
     fn remove_provider(&self, key: &str) -> Result<(), String> {
-        let page = self.page.get();
-        if page.iter().any(|e| entry_key(e) == key) {
-            self.update(|f| {
-                f.providers.retain(|p| page_entry(p).map(|e| entry_key(&e) != key).unwrap_or(false));
-            })?;
-            self.page.set(page.into_iter().filter(|e| entry_key(e) != key).collect());
-            self.apply_now();
-        } else if self.parts.providers.current().entries.iter().any(|(e, _)| entry_key(e) == key) {
-            let removed: BTreeSet<String> = self
-                .update(|f| {
-                    if !f.removed.iter().any(|k| k == key) {
-                        f.removed.push(key.to_string());
-                    }
-                })?
-                .removed
-                .into_iter()
-                .collect();
-            self.parts.providers.set_removed(removed);
-            self.apply_now();
-        } else {
-            return Err(format!("no provider on the list has the key {key}"));
-        }
+        self.edit_providers(|file| {
+            let before = file.providers.len();
+            // An entry that doesn't parse stays: the list leaves it out.
+            file.providers.retain(|p| page_entry(p).map(|e| entry_key(&e) != key).unwrap_or(true));
+            if file.providers.len() < before {
+                return Ok(());
+            }
+            if !self.listed(key) {
+                return Err(format!("no provider on the list has the key {key}"));
+            }
+            if !file.removed.iter().any(|k| k == key) {
+                file.removed.push(key.to_string());
+            }
+            Ok(())
+        })?;
         log::info!("the network: provider {key} is removed, as the owner chose; kept in {}", setup::NETWORK_FILE);
         Ok(())
     }
@@ -728,14 +732,61 @@ mod tests {
         assert!(text.contains(from_config), "{text}");
         again.stop().await;
 
-        // A file whose settings no longer start falls back to the config.
+        // A file whose settings no longer start leaves the network off, even
+        // where the config would run it, and says why.
         std::fs::write(data.join(setup::NETWORK_FILE), "{\"use\": true, \"serve\": false, \"transport\": \"pigeon\"}")
             .unwrap();
-        let fallback = start().await.unwrap();
-        let v = fallback.choice();
+        let on = NetworkConfig { enabled: true, ..base.clone() };
+        let off = Switch::start(&on, data.clone(), engines.clone(), &catalog, &[], false, state.clone(), vec![])
+            .await
+            .unwrap();
+        let v = off.choice();
         assert!(v.failed.as_deref().unwrap_or_default().contains("is not a transport"), "{v:?}");
-        assert!(state.network().is_none(), "the config leaves the network off");
-        fallback.stop().await;
+        assert!(state.network().is_none(), "the network stays off; the config's would run it");
+        off.stop().await;
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Providers added at once from several threads all land in the file
+    /// and in the list, and so do removals.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn providers_added_and_removed_at_once_are_all_kept() {
+        let data = temp("at-once");
+        let (engines, state) = engines_and_state();
+        let base = NetworkConfig {
+            name: "6529-ai-at-once-test".into(),
+            transport: Some(Transport::Direct),
+            ..NetworkConfig::default()
+        };
+        let s = Switch::start(&base, data.clone(), engines, &Catalog { models: Vec::new() }, &[], false, state, vec![])
+            .await
+            .unwrap();
+        let addrs: Vec<String> = (1..=16).map(|i| format!("/ip4/198.51.100.{i}/tcp/4529")).collect();
+        std::thread::scope(|t| {
+            for chunk in addrs.chunks(4) {
+                let s = &s;
+                t.spawn(move || {
+                    for a in chunk {
+                        s.add_provider(ProviderBody { contact: vec![a.clone()], account: None }).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(s.choice().added, 16);
+        assert_eq!(setup::load_network(&data).unwrap().unwrap().providers.len(), 16);
+        std::thread::scope(|t| {
+            for chunk in addrs.chunks(4) {
+                let s = &s;
+                t.spawn(move || {
+                    for a in chunk {
+                        s.remove_provider(a).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(s.choice().added, 0);
+        assert!(setup::load_network(&data).unwrap().unwrap().providers.is_empty());
+        s.stop().await;
         let _ = std::fs::remove_dir_all(&data);
     }
 

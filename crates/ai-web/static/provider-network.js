@@ -82,8 +82,9 @@ async function change(where, call, ctx) {
     loadModels();
   } catch (err) {
     if (isAbort(err)) return;
-    draft.confirm = null;
-    draft.error = { where, err };
+    // The choices go back to what is in force, and the error says why;
+    // only words typed in a box stay.
+    Object.assign(draft, { confirm: null, transport: null, offer: undefined, whom: null, error: { where, err } });
   }
   ctx.reload();
 }
@@ -406,7 +407,7 @@ function providerRow(p, l, on, ctx) {
   const q = draft.confirm && draft.confirm.kind === "remove" && draft.confirm.key === p.key ? draft.confirm : null;
   const confirm = q
     ? ask(`Stop using ${q.title}?`,
-      q.source === "page" ? "Requests under way to it move to another provider, or end. It goes from this computer's list." : "Requests under way to it move to another provider, or end. The config keeps it; this computer leaves it out.",
+      q.source === "page" ? "No new request goes to it; one under way finishes. It goes from this computer's list." : "No new request goes to it; one under way finishes. The config keeps it; this computer leaves it out.",
       "Remove", "Keep it",
       () => change("providers", () => callJson("/ai/v1/network/providers/remove", "POST", { key: q.key }), ctx), ctx, true)
     : null;

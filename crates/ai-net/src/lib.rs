@@ -485,9 +485,9 @@ impl Net {
     /// with `sources`, what the page shows of where they came from. An entry
     /// already listed keeps its connection and its document. A provider that
     /// left the list loses its document and offers, so no new request goes
-    /// to it, and this computer closes its connections to it: a request to
-    /// it under way moves to another provider, or ends, as when a provider
-    /// stops. New entries are dialed at once.
+    /// to it; a request to it under way goes on to its end. Its connections
+    /// stay, since it can use them to reach this computer. New entries are
+    /// dialed at once, and one that comes back fetches its document at once.
     ///
     /// # Errors
     ///
@@ -498,17 +498,26 @@ impl Net {
         entries: Vec<(ProviderEntry, Source)>,
         sources: Vec<sources::SourceView>,
     ) -> Result<(), String> {
-        let gone = self.inner.listed.replace(entries)?;
+        let changed = self.inner.listed.replace(entries)?;
         *lock(&self.inner.sources) = sources;
+        let gone: Vec<PeerId> = changed.gone.into_iter().filter(|p| *p != self.inner.local_peer).collect();
         let mut book = lock(&self.inner.book);
-        let gone: Vec<PeerId> = gone.into_iter().filter(|p| *p != self.inner.local_peer).collect();
         for p in &gone {
             book.drop_peer(p);
         }
         drop(book);
+        // A provider back on the list is asked for its document at once,
+        // on the connection it may still have.
+        let mut peers = lock(&self.inner.peers);
+        for p in &changed.back {
+            if let Some(s) = peers.get_mut(p) {
+                s.synced = None;
+            }
+        }
+        drop(peers);
+        self.inner.listed.wake.notify_one();
         for p in gone {
-            log::info!("network: {p} left the providers list; its document is dropped and its connections close");
-            self.inner.send(host::Command::Disconnect(p));
+            log::info!("network: {p} left the providers list; its document is dropped");
         }
         Ok(())
     }

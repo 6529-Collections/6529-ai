@@ -342,8 +342,8 @@ async fn a_requester_routes_to_the_providers_it_lists() {
 
 /// The providers list follows its sources while the host runs: a provider
 /// the page adds is dialed and used with no restart, its round trip shows,
-/// a provider the page removes loses its document and its connection and
-/// gets no new request, and once back on the list it is dialed again.
+/// a provider the page removes loses its document and gets no new request,
+/// and once back on the list it is used again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_providers_list_follows_its_sources_while_the_host_runs() {
     let (pa, pb) = (account(0x11, 41), account(0x22, 42));
@@ -379,8 +379,7 @@ async fn the_providers_list_follows_its_sources_while_the_host_runs() {
     loop {
         let s = r.status();
         let held = s.providers.iter().any(|p| p.peer_id == p1.peer_id().to_string());
-        let connected = s.peers.iter().any(|p| p.peer_id == p1.peer_id().to_string());
-        if s.listed.len() == 1 && !held && !connected {
+        if s.listed.len() == 1 && !held {
             assert_eq!(s.sources[0].removed, 1);
             break;
         }

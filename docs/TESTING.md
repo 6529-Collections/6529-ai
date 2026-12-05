@@ -423,8 +423,8 @@ tested".
   limits and finishes. The providers list follows its sources while
   the host runs: a provider the page adds is dialed and used with no
   restart, and its round trip shows. A provider the page removes loses
-  its document and its connection and gets no new request, and is used
-  again once back on the list. The tests take about 12 seconds on
+  its document and gets no new request, and is used again once back on
+  the list, on the connection it still has. The tests take about 12 seconds on
   Windows Server 2025. A requester that connects before a provider has signed
   its document asks again after the tests' 2-second refresh, and most of
   the time goes to that wait.
@@ -628,11 +628,14 @@ and while it is off, with no restart, and the running host has the
 change when the call returns. A provider from the config is left out and
 put back. A contact the transport can't dial, a transport change that
 would leave a provider the page added unreachable, and a provider listed
-twice are refused. Everything outlasts a restart, and a `network.json`
-whose settings no longer start falls back to the config, with the
+twice are refused. Sixteen providers added, then removed, from four
+threads at once all land in `network.json` and the list. Everything
+outlasts a restart, and a `network.json` whose settings no longer start
+leaves the network off, where the config would run it, with the
 reason. `ai_net::sources` puts the sources together, each identical
-entry once, keeps a failing source's last entries, and lists at most
-256. The config tests read a `show_in_page = false` under the comment
+entry once, keeps a failing source's last entries, leaves out and counts
+an entry whose contact fails its checks, cuts a long problem, and lists
+at most 256. The config tests read a `show_in_page = false` under the comment
 earlier releases wrote as true, and one the owner wrote as false.
 `crates/ai-service/src/network.rs` offers `qwen3-4b-gguf` from
 `pins/registry/index.json` under its manifest's SHA-256, beside a catalog

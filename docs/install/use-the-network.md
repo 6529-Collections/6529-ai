@@ -85,8 +85,8 @@ computer's transport can't dial is refused with the reason, such as an
 address that isn't an onion address while it connects through Tor.
 
 To stop using a provider, press **Remove** beside it. The page asks
-first, says that requests under way to it move to another provider or
-end, and puts **Keep it** first. A provider the page added goes from the list. A
+first, says that no new request goes to it and that one under way
+finishes, and puts **Keep it** first. A provider the page added goes from the list. A
 provider from the config stays in the config, and this computer leaves
 it out: it is listed under **Removed on this computer**, with **Use
 again**.

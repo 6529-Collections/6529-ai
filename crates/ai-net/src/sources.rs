@@ -25,6 +25,8 @@ use crate::{Net, ProviderEntry};
 /// The most providers on the list, from every source together. Past it, the
 /// later entries are left out, and the source's [`SourceView`] says so.
 pub const MAX_PROVIDERS: usize = 256;
+/// The longest problem a [`SourceView`] gives, in characters.
+const MAX_PROBLEM: usize = 300;
 
 /// Where an entry on the providers list came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -54,7 +56,10 @@ pub trait ProviderSource: Send + Sync + 'static {
     /// Which source it is.
     fn source(&self) -> Source;
 
-    /// The providers it gives now.
+    /// The providers it gives now: what it holds, without waiting on the
+    /// network, since the page's every read of the network asks for them.
+    /// An entry whose contact [`ProviderEntry::check`] refuses is left out
+    /// of the list, and the source's problem says so.
     ///
     /// # Errors
     ///
@@ -175,17 +180,25 @@ impl Providers {
     /// Every source's entries now.
     pub fn current(&self) -> Combined {
         let removed = self.removed();
+        // Read without the lock, so one source's read holds up no other.
+        let read: Vec<Result<Vec<ProviderEntry>, String>> = self.sources.iter().map(|s| s.entries()).collect();
         let mut last = lock(&self.last);
         let mut out = Combined::default();
-        for (i, s) in self.sources.iter().enumerate() {
+        for (i, (s, r)) in self.sources.iter().zip(read).enumerate() {
             let source = s.source();
             let mut problem = None;
-            match s.entries() {
+            match r {
                 Ok(e) => last[i] = e,
                 Err(why) => problem = Some(why),
             }
             let (mut entries, mut gone, mut over) = (0u32, 0u32, 0u32);
+            let mut refused: Option<(u32, String)> = None;
             for e in &last[i] {
+                if let Err(why) = e.check() {
+                    let r = refused.get_or_insert((0, why));
+                    r.0 += 1;
+                    continue;
+                }
                 if removed.contains(&entry_key(e)) {
                     if !out.removed.iter().any(|(r, _)| r == e) {
                         out.removed.push((e.clone(), source));
@@ -200,10 +213,15 @@ impl Providers {
                     entries += 1;
                 }
             }
-            if over > 0 {
-                let left = format!("{over} of its providers are left out: the list takes at most {MAX_PROVIDERS}");
-                problem = Some(problem.map_or(left.clone(), |p| format!("{p}; {left}")));
+            let mut add =
+                |left: String| problem = Some(problem.take().map_or(left.clone(), |p| format!("{p}; {left}")));
+            if let Some((n, why)) = refused {
+                add(format!("{n} of its providers are left out, as their contacts can't be used: {why}"));
             }
+            if over > 0 {
+                add(format!("{over} of its providers are left out: the list takes at most {MAX_PROVIDERS}"));
+            }
+            let problem = problem.map(|p| p.chars().take(MAX_PROBLEM).collect());
             out.sources.push(SourceView { source, entries, removed: gone, problem });
         }
         out
@@ -315,6 +333,39 @@ mod tests {
             keys: vec![],
         };
         assert_eq!(entry_key(&two), "/ip4/198.51.100.7/tcp/4529 /ip4/198.51.100.7/udp/4529/quic-v1");
+    }
+
+    /// An entry a source gives whose contact can't be used is left out and
+    /// counted, and the rest of the list still changes.
+    #[test]
+    fn a_bad_entry_from_a_source_is_left_out_and_said() {
+        let good = entry("/ip4/198.51.100.1/tcp/4529");
+        let bad = ProviderEntry { contact: vec![], account: None, keys: vec![] };
+        let chain = Arc::new(Failing(watch::channel(0).0, Mutex::new(Some(vec![bad, good.clone()]))));
+        let p = Providers::new(vec![chain], BTreeSet::new());
+        let got = p.current();
+        assert_eq!(got.entries, vec![(good, Source::Chain)]);
+        let why = got.sources[0].problem.clone().unwrap();
+        assert!(
+            why.starts_with("1 of its providers are left out, as their contacts can't be used: contact gives 0"),
+            "{why}"
+        );
+        // A long reason is cut.
+        let long = Arc::new(Failing(watch::channel(0).0, Mutex::new(None)));
+        struct Long(Arc<Failing>);
+        impl ProviderSource for Long {
+            fn source(&self) -> Source {
+                Source::Chain
+            }
+            fn entries(&self) -> Result<Vec<ProviderEntry>, String> {
+                Err("x".repeat(5000))
+            }
+            fn changed(&self) -> watch::Receiver<u64> {
+                self.0.changed()
+            }
+        }
+        let p = Providers::new(vec![Arc::new(Long(long))], BTreeSet::new());
+        assert_eq!(p.current().sources[0].problem.clone().unwrap().len(), MAX_PROBLEM);
     }
 
     #[test]

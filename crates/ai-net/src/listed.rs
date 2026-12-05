@@ -162,6 +162,23 @@ struct Slots {
     /// The last ID given.
     last_id: u64,
     list: Vec<Slot>,
+    /// The peers of entries that left the list, newest last, so an entry
+    /// that comes back takes its peer, and the connection it may still
+    /// have, again.
+    forgotten: Vec<(ProviderEntry, PeerId)>,
+}
+
+/// The most entries whose peers the list remembers after they left it.
+const MAX_FORGOTTEN: usize = 256;
+
+/// What a list change did to the peers it knew.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changed {
+    /// The peers of the entries that left, leaving out any peer that an
+    /// entry that stays has.
+    pub gone: Vec<PeerId>,
+    /// The peers of entries that came back to the list.
+    pub back: Vec<PeerId>,
 }
 
 struct Slot {
@@ -194,27 +211,30 @@ impl ProviderList {
     ///
     /// An entry whose contact [`ProviderEntry::check`] refuses.
     pub fn new(entries: Vec<(ProviderEntry, Source)>) -> Result<ProviderList, String> {
-        let list = ProviderList { slots: Mutex::new(Slots { last_id: 0, list: Vec::new() }), wake: Notify::new() };
+        let slots = Slots { last_id: 0, list: Vec::new(), forgotten: Vec::new() };
+        let list = ProviderList { slots: Mutex::new(slots), wake: Notify::new() };
         list.replace(entries)?;
         Ok(list)
     }
 
     /// Puts `entries` in the list's place. An entry already on it keeps its
     /// ID, its peer and what came of it; an entry given twice is listed once,
-    /// under its first source. Returns the peers of the entries that left,
-    /// leaving out any peer that an entry that stays has.
+    /// under its first source; an entry that left and comes back takes the
+    /// peer it had. Returns the peers of the entries that left and came
+    /// back.
     ///
     /// # Errors
     ///
     /// An entry whose contact [`ProviderEntry::check`] refuses. The list
     /// stays as it was.
-    pub fn replace(&self, entries: Vec<(ProviderEntry, Source)>) -> Result<Vec<PeerId>, String> {
+    pub fn replace(&self, entries: Vec<(ProviderEntry, Source)>) -> Result<Changed, String> {
         for (i, (e, source)) in entries.iter().enumerate() {
             e.check().map_err(|why| format!("provider {} from the {source}: {why}", i + 1))?;
         }
         let mut slots = lock(&self.slots);
         let mut old = std::mem::take(&mut slots.list);
         let mut list: Vec<Slot> = Vec::with_capacity(entries.len());
+        let mut back = Vec::new();
         for (entry, source) in entries {
             if list.iter().any(|s| s.entry == entry) {
                 continue;
@@ -227,7 +247,16 @@ impl ProviderList {
                 }
                 None => {
                     slots.last_id += 1;
-                    let state = State { peer: entry.peer(), ..State::default() };
+                    let known = slots.forgotten.iter().position(|(e, _)| *e == entry);
+                    let peer = match known {
+                        Some(at) => {
+                            let (_, p) = slots.forgotten.remove(at);
+                            back.push(p);
+                            Some(p)
+                        }
+                        None => entry.peer(),
+                    };
+                    let state = State { peer, ..State::default() };
                     list.push(Slot { id: slots.last_id, entry, source, state });
                 }
             }
@@ -236,10 +265,18 @@ impl ProviderList {
         gone.retain(|p| !list.iter().any(|s| s.state.peer == Some(*p)));
         gone.sort();
         gone.dedup();
+        for s in old {
+            if let Some(p) = s.state.peer {
+                slots.forgotten.retain(|(e, _)| *e != s.entry);
+                slots.forgotten.push((s.entry, p));
+            }
+        }
+        let over = slots.forgotten.len().saturating_sub(MAX_FORGOTTEN);
+        slots.forgotten.drain(..over);
         slots.list = list;
         drop(slots);
         self.wake.notify_one();
-        Ok(gone)
+        Ok(Changed { gone, back })
     }
 
     fn with<T>(&self, id: u64, f: impl FnOnce(&mut Slot) -> T) -> Option<T> {
@@ -625,10 +662,11 @@ mod tests {
         assert!(fetched.is_some());
 
         let third = entry(&["/ip4/198.51.100.9/tcp/4529"]);
-        let gone = list
+        let changed = list
             .replace(vec![(entry(&[tcp]), Source::Page), (third.clone(), Source::Chain), (third.clone(), Source::Page)])
             .unwrap();
-        assert_eq!(gone, vec![PEER.parse::<PeerId>().unwrap()], "the named entry left");
+        assert_eq!(changed.gone, vec![PEER.parse::<PeerId>().unwrap()], "the named entry left");
+        assert!(changed.back.is_empty());
         let now = list.ids();
         assert_eq!(now.len(), 2, "the entry given twice is listed once");
         assert_eq!(now[0], ids[0], "the entry that stays keeps its ID");
@@ -641,5 +679,14 @@ mod tests {
         let e = list.replace(vec![(entry(&[]), Source::Page)]).unwrap_err();
         assert!(e.starts_with("provider 1 from the page: "), "{e}");
         assert_eq!(list.ids(), now, "a refused list leaves it as it was");
+
+        // An entry that leaves and comes back takes the peer it had, with
+        // no dial: its contact names no peer.
+        let changed = list.replace(vec![(third.clone(), Source::Chain)]).unwrap();
+        assert_eq!(changed.gone, vec![other], "the entry without a peer ID left");
+        let changed = list.replace(vec![(third, Source::Chain), (entry(&[tcp]), Source::Page)]).unwrap();
+        assert_eq!(changed.back, vec![other]);
+        let id = list.ids()[1];
+        assert_eq!(list.peer(id), Some(other));
     }
 }

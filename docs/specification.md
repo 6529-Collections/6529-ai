@@ -1684,7 +1684,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/egress/sessions/{id}`, `DELETE /ai/v1/egress/sessions/{id}` | The records' head and the last 50 records; end the credentials and return the final head (13.7) |
 | `GET /ai/v1/session`, `POST /ai/v1/session/logout`, `POST /ai/v1/session/login-url` | The page's sign-in (2.1) |
 | `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, each listed provider with its source, key, state and ping round trip, each source's count and problem, its peers and its request counts (4.6). `status` is null while the network is off. `choice` gives what the page set: use and serve, the transport, the models offered (null for every model), whom it serves, the models served here, and the providers list from every source with the ones the page removed |
-| `POST /ai/v1/network` `{use, serve}` | Use the network, and serve on it, or neither: kept in `network.json`, and the network starts again as chosen. Serving uses it too |
+| `POST /ai/v1/network` `{use, serve}` | Use the network, and serve on it, or neither: kept in `network.json`, and the network starts again as chosen. Serving uses it too. When what `network.json` holds doesn't start at the next start, the network stays off, and `choice.failed` says why |
 | `POST /ai/v1/network/settings` `{transport, offer, whom}` | Each field given replaces the one in force: `tor`, `direct` or `both`; the models to offer while serving, by name, or `["*"]` for every model served here; `{requireAccount, allowAccounts}`, at most 64 accounts. Kept in `network.json`, and the network starts again with them while it runs. A transport that can't reach a provider the page added is refused |
 | `POST /ai/v1/network/providers` `{contact, account}`, `POST /ai/v1/network/providers/remove` `{key}` | Add a provider to use, 1 to 3 contact addresses its transport dials, or put back one the page removed; remove one by the `key` that `GET /ai/v1/network` lists. A provider the page added goes; one from another source is left out on this computer. Each changes the list at once, with no restart, and is kept in `network.json` (4.6) |
 | `GET /ai/v1/account` | This computer's serving key, made the first time, the network drafts name, and the authorization signed last here |
@@ -4287,13 +4287,15 @@ first, each identical entry once, at most 256 in all. The page removes
 an entry on this computer by its key: the peer ID its contact names, or
 else its contact addresses joined by spaces. A source that can't be read
 keeps its last entries on the list, and its problem shows on the page.
-The list changes while the network runs. An entry that stays keeps its
-connection and its document. A provider that leaves loses its document
-and offers, so no new request goes to it. This computer also closes its
-connections to it, and a request under way moves to another provider
-that serves its model, or ends.
-A new entry is dialed at once. A dial to a listed provider takes a new
-local port.
+A source's entry whose contact fails the checks above is left out, and
+the source's problem says how many. The list changes while the network
+runs. An entry that stays keeps its connection and its document. A
+provider that leaves loses its document and offers, so no new request
+goes to it, and a request to it under way goes on to its end. Its
+connections stay, since it can use them to reach this computer. An
+entry that comes back takes the peer it had, and its document is asked
+for at once. A new entry is dialed at once. A dial to a listed provider
+takes a new local port.
 
 **Dialing a provider.** A computer dials a listed provider at its
 contact addresses, whatever they are, when it has no connection to it.
