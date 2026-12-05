@@ -582,7 +582,7 @@ fn mlx_cache_bytes(shape: Option<&HfShape>, context: u32, parallel: u32) -> u64 
 }
 
 /// What the MLX engine holds beside a model's files: twice the caches of
-/// the requests it serves at once ([`mlx_cache_bytes`]), and
+/// the requests it serves at once (`mlx_cache_bytes`), and
 /// [`MLX_RUNTIME_BYTES`].
 ///
 /// One is the running requests' caches, which share the context. The other
@@ -609,7 +609,7 @@ fn path_arg(p: &Path) -> String {
 /// `model_dir`. Both find a model's files by their names in its repository:
 /// `config.json`, the safetensors shards its index names, the
 /// tokenizer's. When the model's `config.json` carries a prefix in the
-/// flat folder ([`ai_models::vllm_prefix`]), every file that shares it,
+/// flat folder ([`ai_models::hf_prefix`]), every file that shares it,
 /// whatever its role, is linked into `work_dir/model` by its name without
 /// it, and the engine reads that folder: together they are the
 /// repository's folder, and its index can name a shard of no role, such as
