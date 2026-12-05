@@ -212,31 +212,29 @@ pub fn check_model(m: &ModelRegister) -> Result<(), String> {
     Ok(())
 }
 
-/// A model's files as the chain's list tree: a leaf `H("6529.AI.FileLeaf.v1",
+/// `filesRoot`, as part A's page defines it: a leaf `H("6529.AI.FileLeaf.v1",
 /// sha256)` for each file, in the order of the manifest's `files`, a file
-/// listed twice giving two leaves, under the root class
-/// `6529.AI.ModelFiles.v1`: `H("6529.AI.ModelFiles.v1", uint64 count,
-/// TOP)`. One file's TOP is its leaf. An entry with no files carries zero
-/// in place of a root, as MODEL_REGISTER's check 6 asks, so a body never
-/// takes this function's root of no files. The chain checks only that
-/// `filesRoot` isn't zero; a reader checks fetched files against it.
+/// listed twice giving two leaves, the chain's list tree, and the root
+/// `H("6529.AI.ModelFiles.v1", uint64 count, TOP)`. One file's TOP is its
+/// leaf. No files give 32 zero bytes, as MODEL_REGISTER's check 6 asks.
+/// The chain checks only that `filesRoot` is zero exactly when `filesCid`
+/// is empty.
 pub fn files_root(sha256s: &[B32]) -> B32 {
+    if sha256s.is_empty() {
+        return [0; 32];
+    }
     use ai_keys::abi::Abi;
     let node = |l: &B32, r: &B32| Abi::tagged("6529.MerkleNode.v1").bytes32(l).bytes32(r).hash();
     let mut level: Vec<B32> = sha256s.iter().map(|s| Abi::tagged("6529.AI.FileLeaf.v1").bytes32(s).hash()).collect();
     let count = level.len() as u64;
-    let top = if level.is_empty() {
-        [0; 32]
-    } else {
-        while level.len() > 1 {
-            let mut next: Vec<B32> = level.chunks_exact(2).map(|p| node(&p[0], &p[1])).collect();
-            if level.len() % 2 == 1 {
-                next.push(level[level.len() - 1]);
-            }
-            level = next;
+    while level.len() > 1 {
+        let mut next: Vec<B32> = level.chunks_exact(2).map(|p| node(&p[0], &p[1])).collect();
+        if level.len() % 2 == 1 {
+            next.push(level[level.len() - 1]);
         }
-        level[0]
-    };
+        level = next;
+    }
+    let top = level[0];
     Abi::tagged("6529.AI.ModelFiles.v1").uint(count).bytes32(&top).hash()
 }
 
@@ -505,7 +503,7 @@ mod tests {
         let (a, b, c) = ([1; 32], [2; 32], [3; 32]);
         assert_eq!(files_root(&[a]), root(1, &leaf(&a)));
         assert_eq!(files_root(&[a, b, c]), root(3, &node(&node(&leaf(&a), &leaf(&b)), &leaf(&c))));
-        assert_eq!(files_root(&[]), root(0, &[0; 32]));
+        assert_eq!(files_root(&[]), [0; 32], "no files");
         // The values part A's page gives for its definition.
         assert_eq!(
             ai_keys::hex32(&files_root(&[a])),

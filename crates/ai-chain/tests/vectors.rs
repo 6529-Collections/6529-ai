@@ -314,3 +314,16 @@ fn the_app_checks_model_bodies_as_the_chain_does() {
     }
     assert!(seen >= 3);
 }
+
+/// Every case of part A's `filesTree`, the page's definition of `filesRoot`.
+#[test]
+fn files_root_matches_part_as_cases() {
+    let f = fixture(include_str!("part-a-models.json"));
+    let cases = f["filesTree"]["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    for c in cases {
+        let shas: Vec<B32> = c["sha256s"].as_array().unwrap().iter().map(b32).collect();
+        assert_eq!(shas.len() as u64, c["files"].as_u64().unwrap());
+        assert_eq!(ai_chain::register::files_root(&shas), b32(&c["filesRoot"]), "{}", c["name"]);
+    }
+}

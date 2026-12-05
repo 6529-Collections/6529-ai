@@ -7,6 +7,157 @@
    "int": 1
   }
  },
+ "filesTree": {
+  "cases": [
+   {
+    "files": 0,
+    "filesRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "leaves": [],
+    "name": "no files: 32 zero bytes",
+    "sha256s": [],
+    "top": "0x0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   {
+    "files": 1,
+    "filesRoot": "0x9070e0420dfa32379305358d28e60b940ce2df900270cf477194268914700a7b",
+    "leaves": [
+     "0x5ada53f0da50b0957fc3dfc2a0c0fce55955b2be659754d75cffc76a5aeb1d07"
+    ],
+    "name": "one file whose SHA-256 is 32 bytes of 0x01",
+    "sha256s": [
+     "0x0101010101010101010101010101010101010101010101010101010101010101"
+    ],
+    "top": "0x5ada53f0da50b0957fc3dfc2a0c0fce55955b2be659754d75cffc76a5aeb1d07"
+   },
+   {
+    "files": 2,
+    "filesRoot": "0x6b6777f3bc1f09b758944c9f75af2a5dadc7d66d7d45839830cd6dc0c59f1a0f",
+    "leaves": [
+     "0x5ada53f0da50b0957fc3dfc2a0c0fce55955b2be659754d75cffc76a5aeb1d07",
+     "0x84f9d911105e1f58ea044c9610fcb9644d996c56f8d1142bb0af8000203157d7"
+    ],
+    "name": "two files, 32 bytes of 0x01 and of 0x02",
+    "sha256s": [
+     "0x0101010101010101010101010101010101010101010101010101010101010101",
+     "0x0202020202020202020202020202020202020202020202020202020202020202"
+    ],
+    "top": "0xdbd69d27ffa2a6e96fdc0cb6ddddcbf8acc9254afa699ea83235b05a4441636c"
+   },
+   {
+    "files": 2,
+    "filesRoot": "0x1b3536cad5d06de2272f92088b7c071d557435807e8c9dcfbcbf9c14cb088cb0",
+    "leaves": [
+     "0x5ada53f0da50b0957fc3dfc2a0c0fce55955b2be659754d75cffc76a5aeb1d07",
+     "0x5ada53f0da50b0957fc3dfc2a0c0fce55955b2be659754d75cffc76a5aeb1d07"
+    ],
+    "name": "one file's bytes listed twice, 32 bytes of 0x01: two leaves",
+    "sha256s": [
+     "0x0101010101010101010101010101010101010101010101010101010101010101",
+     "0x0101010101010101010101010101010101010101010101010101010101010101"
+    ],
+    "top": "0xe0387669f1d8bed83854fca1dc39e1edfb2e0207755e17abe9be97fb09f27a0f"
+   },
+   {
+    "files": 1,
+    "filesRoot": "0x5cb7ded986c8fdc6567bb74b46cfb5d4781213037276802ef511871ce2bfad04",
+    "leaves": [
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84"
+    ],
+    "name": "one file: TOP is its leaf",
+    "sha256s": [
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb"
+    ],
+    "top": "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84"
+   },
+   {
+    "files": 2,
+    "filesRoot": "0x1a7f8c9caa6b33d6e0a846c6da3101b2ffd795b2ce064bfa7f110ce8c8a16541",
+    "leaves": [
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84",
+     "0x9cc4181099344c82e638d4512590345575586debd35666fe0538ff4170c6f74d"
+    ],
+    "name": "two files",
+    "sha256s": [
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb",
+     "0xfac4519f6722ac901f16ea604548c92464b3f90e28ce34bf2bd7ebc53ee83ff5"
+    ],
+    "top": "0xa6d539474d2d0080a9f85414cbe104a1df12d6897c4f5b6c286b447765810a9e"
+   },
+   {
+    "files": 3,
+    "filesRoot": "0x8045ee7278ba57db8c21d38a63f85c6bb24277f7ff1576cceb80a0a8b2ee2213",
+    "leaves": [
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84",
+     "0x9cc4181099344c82e638d4512590345575586debd35666fe0538ff4170c6f74d",
+     "0xb91c5ceff2c4cf3da68fd47c5d922d0771bcab18bbfb3079a7d260badfd7f67a"
+    ],
+    "name": "three files: the third leaf promoted",
+    "sha256s": [
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb",
+     "0xfac4519f6722ac901f16ea604548c92464b3f90e28ce34bf2bd7ebc53ee83ff5",
+     "0x77fa1ad0591c77c2767fb885857faf608d70f1d99a40f9c8010acafed98c126e"
+    ],
+    "top": "0xe05f84360764971797665effd01a03edd6d81754979599007d13faba1212d85f"
+   },
+   {
+    "files": 3,
+    "filesRoot": "0x88f86c6bfc1fc6fa345c9a875cad696f81851075d10d878d2eefa3028dfaffa9",
+    "leaves": [
+     "0x9cc4181099344c82e638d4512590345575586debd35666fe0538ff4170c6f74d",
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84",
+     "0xb91c5ceff2c4cf3da68fd47c5d922d0771bcab18bbfb3079a7d260badfd7f67a"
+    ],
+    "name": "the same three files in another order",
+    "sha256s": [
+     "0xfac4519f6722ac901f16ea604548c92464b3f90e28ce34bf2bd7ebc53ee83ff5",
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb",
+     "0x77fa1ad0591c77c2767fb885857faf608d70f1d99a40f9c8010acafed98c126e"
+    ],
+    "top": "0xc1c787b7d827c1a5b53045ce838be65b5d47b9cbafe473c6a3ce43f3dc1cc81c"
+   },
+   {
+    "files": 5,
+    "filesRoot": "0xb44e64d3e894b701c333af4d9609014e05b4f4b168fa5b5310e22a34b83e3fb1",
+    "leaves": [
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84",
+     "0x9cc4181099344c82e638d4512590345575586debd35666fe0538ff4170c6f74d",
+     "0xb91c5ceff2c4cf3da68fd47c5d922d0771bcab18bbfb3079a7d260badfd7f67a",
+     "0xea3101c86dfec6e49a53c35f91d561e3caf03a6cf30330d65642312e77ea50a1",
+     "0x0e384fa2961b5d5f9690c6d2cecc8adaf8f3315c2e9c156cddc92670fae0d9ed"
+    ],
+    "name": "five files: the fifth leaf promoted twice",
+    "sha256s": [
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb",
+     "0xfac4519f6722ac901f16ea604548c92464b3f90e28ce34bf2bd7ebc53ee83ff5",
+     "0x77fa1ad0591c77c2767fb885857faf608d70f1d99a40f9c8010acafed98c126e",
+     "0xb874fe3769bd229f997f54382d792608853d8616576eb6779de642dbea17f045",
+     "0x4d46e4ff8ee79f5b249e6c0617d2a870faab9aabc9cc1313df31cb84d1d92bc0"
+    ],
+    "top": "0x3920c54c2003e5a35675524339708d5305a1398cfa26c9ec361486762b0a45d2"
+   },
+   {
+    "files": 2,
+    "filesRoot": "0x384ca2dab141912fe78e931cbef45a88c7e7cfc3596533bef260fc69fc5f0796",
+    "leaves": [
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84",
+     "0xf29d882677c7d30696d40cb356ce083b5a9bbe81bb7e6c55452674de77223c84"
+    ],
+    "name": "two files with the same bytes",
+    "sha256s": [
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb",
+     "0xb15dee6d2f5555822dd23ce3ae1debdfbdce3d64321a8b35375ffe81677b9bfb"
+    ],
+    "top": "0x6fd473da85dd64832289002709e3460a4b338fa4f5161db145d0ab492c65b97f"
+   }
+  ],
+  "placeholders": "every other filesRoot in these vectors is keccak256 of a label, which no file list gives; MODEL_REGISTER checks only that it is zero exactly when filesCid is empty",
+  "rule": "filesRoot = H(\"6529.AI.ModelFiles.v1\", uint64 n, bytes32 TOP), over leaf_i = H(\"6529.AI.FileLeaf.v1\", bytes32 sha256_i) for the manifest's files in the order of its files array; NODE(l, r) = keccak256(TAG(\"6529.MerkleNode.v1\") || l || r); TOP pairs adjacent entries left to right and promotes an odd last entry unchanged; TAG(name) = keccak256(name); an entry with no files writes 32 zero bytes",
+  "sha256sOfTheTestFiles": "SHA-256 of the bytes \"6529 AI test file i\", i from 0",
+  "theEmptyListsTreeRoot": {
+   "use": "none: an entry with no files writes 32 zero bytes, not this",
+   "value": "0xa510a3d50a08b26a9dab73009c75634d9d520747cb8cfdab297c9dc1643d6a74"
+  }
+ },
  "finalState": [
   {
    "family": "ModelEntry",
@@ -491,7 +642,7 @@
    "valueBytes": "0x0005000100000000000000050000000000000962"
   }
  ],
- "source": "docs/chain-transactions-a-vectors.json on the chain-tx-a branch at f404010: single-signature transactions of MODEL_REGISTER and MODEL_WITHDRAW, and the records the admitted ones write",
+ "source": "docs/chain-transactions-a-vectors.json on the chain-tx-a branch at 53b80ad: single-signature transactions of MODEL_REGISTER and MODEL_WITHDRAW, and the records the admitted ones write",
  "vectors": [
   {
    "admitted": false,

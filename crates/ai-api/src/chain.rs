@@ -383,11 +383,64 @@ fn names(mask: u32, table: &[&str]) -> Vec<String> {
     table.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| n.to_string()).collect()
 }
 
-/// `GET /ai/v1/chain/models`. Each entry is named by the registry index
-/// this computer reads, where it lists the same manifest.
+/// Whether a chain entry is the registry model `e` names. It compares the
+/// fields the index gives, and with the manifest at hand every field this
+/// computer would register: `filesRoot` from the manifest's files, each
+/// SHA-256 parsed strictly, and `licenseId`. The manifest's sizes must
+/// total the index's `totalBytes` for it to be at hand at all
+/// (`Registry::cached_manifest`). `baseModelId`, `relation` and `auditRef`
+/// are the registrant's own claims, which the index doesn't carry, and
+/// aren't compared.
+///
+/// # Errors
+///
+/// The first field that differs, or a manifest whose files don't make a
+/// body.
+pub fn chain_entry_agrees(
+    chain: &ModelRegister,
+    e: &ai_models::registry::IndexEntry,
+    manifest: Option<&ai_models::registry::Manifest>,
+) -> Result<(), String> {
+    use ai_models::registry::{mask, ENGINES, INPUTS, KINDS, LICENSE_CLASSES, OUTPUTS};
+    let differ = |what: &str| Err(format!("the chain's entry and the registry differ on {what}"));
+    let cid = |s: &str| ai_models::registry::check_cid(s).map(|c| c.to_bytes()).ok();
+    let pos = |table: &[&str], v: &str| table.iter().position(|t| *t == v).map(|i| i + 1);
+    let index_fields: [(&str, bool); 11] = [
+        ("kind", pos(KINDS, &e.kind) == Some(usize::from(chain.kind))),
+        ("inputs", mask(&e.inputs, INPUTS) == u32::from(chain.inputs)),
+        ("outputs", mask(&e.outputs, OUTPUTS) == u32::from(chain.outputs)),
+        ("filesCid", cid(&e.files_cid).as_deref() == Some(chain.files_cid.as_slice())),
+        ("cidProfile", e.cid_profile == chain.cid_profile),
+        ("totalBytes", e.total_bytes == chain.total_bytes),
+        ("licenseClass", pos(LICENSE_CLASSES, &e.license_class) == Some(usize::from(chain.license_class))),
+        ("conditions", e.conditions == chain.conditions),
+        ("engines", mask(&e.engines, ENGINES) == u32::from(chain.engines)),
+        ("manifestCid", cid(&e.manifest_cid).as_deref() == Some(chain.manifest_cid.as_slice())),
+        ("manifestSha256", hex_of(&chain.manifest_sha256) == e.manifest_sha256),
+    ];
+    if let Some((what, _)) = index_fields.iter().find(|(_, same)| !same) {
+        return differ(what);
+    }
+    if let Some(m) = manifest {
+        let ours = model_body(e, m)?;
+        if ours.files_root != chain.files_root {
+            return differ("filesRoot");
+        }
+        if ours.license_id != chain.license_id {
+            return differ("licenseId");
+        }
+    }
+    Ok(())
+}
+
+/// `GET /ai/v1/chain/models`. An entry is named by the registry index this
+/// computer reads when the index lists the same manifest and the entry
+/// agrees with it ([`chain_entry_agrees`]); otherwise it says what
+/// differs.
 pub(crate) async fn models(ctx: &Ctx) -> Reply {
     let d = desk(ctx)?;
-    let index = match ctx.state.offers.registry() {
+    let registry = ctx.state.offers.registry();
+    let index = match &registry {
         Some(r) => r.index(None).await.ok(),
         None => None,
     };
@@ -399,12 +452,22 @@ pub(crate) async fn models(ctx: &Ctx) -> Reply {
     let view = |m: &ChainModel| {
         let b = &m.entry.body;
         let sha = hex_of(&b.manifest_sha256);
-        let name =
-            index.as_ref().and_then(|i| i.models.iter().find(|e| e.manifest_sha256 == sha)).map(|e| e.name.clone());
+        let listed = index.as_ref().and_then(|i| i.models.iter().find(|e| e.manifest_sha256 == sha));
+        let check = listed.map(|e| {
+            let manifest = registry.as_ref().and_then(|r| r.cached_manifest(e));
+            chain_entry_agrees(b, e, manifest.as_deref()).map(|()| (e.name.clone(), manifest.is_some()))
+        });
+        let (name, files_checked, differs) = match check {
+            Some(Ok((n, with_files))) => (Some(n), with_files, None),
+            Some(Err(why)) => (None, false, Some(why)),
+            None => (None, false, None),
+        };
         json!({
             "number": m.number,
             "modelId": hx(&m.model_id),
             "name": name,
+            "filesChecked": files_checked,
+            "differs": differs,
             "status": if m.entry.status == records::REGISTERED { "listed" } else { "withdrawn" },
             "registrant": hx(&m.entry.registrant[12..]),
             "kind": KINDS.get(usize::from(b.kind).wrapping_sub(1)),
@@ -531,8 +594,7 @@ pub fn model_body(
         outputs: mask(&e.outputs, OUTPUTS) as u16,
         files_cid: cid(&e.files_cid)?,
         cid_profile: e.cid_profile,
-        // An entry with no files carries zero (MODEL_REGISTER's check 6).
-        files_root: if e.files_cid.is_empty() { [0; 32] } else { register::files_root(&shas) },
+        files_root: register::files_root(&shas),
         total_bytes: e.total_bytes,
         license_id,
         license_class: pos(LICENSE_CLASSES, &e.license_class).ok_or("licenseClass")? as u8,
@@ -809,6 +871,30 @@ mod tests {
         d.announce(t + 2 * HOUR);
         assert!(rx.has_changed().unwrap(), "too old: empty");
         assert_eq!(*lock(&d.announced), Ok(Vec::new()));
+    }
+
+    /// A registry model's body agrees with its index entry and manifest; a
+    /// chain entry that differs in one field, or in its files, doesn't.
+    #[test]
+    fn a_chain_entry_is_named_only_when_it_agrees_with_the_registry() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pins/registry");
+        let index = ai_models::registry::Index::parse(&std::fs::read(root.join("index.json")).unwrap(), None).unwrap();
+        let e = index.get("all-minilm-l6-v2-q8_0").unwrap();
+        let bytes = std::fs::read(root.join("manifests/all-minilm-l6-v2-q8_0.json")).unwrap();
+        let m = ai_models::registry::Manifest::parse(&bytes, e).unwrap();
+        let body = model_body(e, &m).unwrap();
+        assert_eq!(body.kind, 1);
+        let shas: Vec<B32> =
+            m.files.iter().map(|f| hex::decode_fixed::<32>(&format!("0x{}", f.sha256)).unwrap()).collect();
+        assert_eq!(body.files_root, register::files_root(&shas));
+        assert_eq!(m.files.iter().map(|f| f.bytes).sum::<u64>(), body.total_bytes);
+        chain_entry_agrees(&body, e, Some(&m)).unwrap();
+        chain_entry_agrees(&body, e, None).unwrap();
+        let other = ModelRegister { engines: body.engines | 4, ..body.clone() };
+        assert!(chain_entry_agrees(&other, e, None).unwrap_err().ends_with("engines"));
+        let files = ModelRegister { files_root: [9; 32], ..body.clone() };
+        assert!(chain_entry_agrees(&files, e, None).is_ok(), "the index alone gives no file hashes");
+        assert!(chain_entry_agrees(&files, e, Some(&m)).unwrap_err().ends_with("filesRoot"));
     }
 
     #[test]
