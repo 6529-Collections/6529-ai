@@ -9,6 +9,7 @@ import { splitThinking, splitToolCalls, toolCallNote } from "./markdown.js";
 import { openSection } from "./provider.js";
 import { asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
 import { $, autosize, canCall, copyText, el, events, flash, icon, newId, readStored, setMarkdown, showView, state, writeStored } from "./page.js";
+import { isReading, readAloud, readingModel, stopReading } from "./read-aloud.js";
 import { readEvents } from "./stream.js";
 import { allowWords, callView, cutNote, definitionsFor, placeFolder, placeWords, runWords, stoppedText, systemText, toolLoop, turnMessages } from "./tools.js";
 import { folderPlace, folderReady, readyDefinitions, runHosts, stepLimit, toolsNote } from "./tools-settings.js";
@@ -153,6 +154,8 @@ function newChat() {
 function deleteChat(chat) {
   if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return;
   if (chats.streaming && chats.streaming.chatId === chat.id) stopAnswer();
+  // A reply of it read aloud stops with it: its Stop reading goes too.
+  if (chat.messages.some((m) => isReading(m.id))) stopReading();
   // Its session for run_code, if it has one, ends with it.
   if (state.session.authenticated) callJson("/ai/v1/tools/run/stop", "POST", { chat: chat.id }).catch(() => {});
   chats.list = chats.list.filter((c) => c !== chat);
@@ -403,6 +406,7 @@ function updateReplyView(chat, node, msg) {
     const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
     copy.addEventListener("click", () => copyText(answer, copy));
     meta.append(copy);
+    if (readingModel()) meta.append(readAloudButton(chat, msg, answer));
   }
   const last = chat.messages[chat.messages.length - 1] === msg;
   if (last && msg.cut && !chats.streaming) {
@@ -416,6 +420,31 @@ function updateReplyView(chat, node, msg) {
     retry.addEventListener("click", () => retryReply(chat, msg));
     meta.append(retry);
   }
+}
+
+/**
+ * The reply's Read aloud button, which says "Stop reading" while the
+ * reply is read.
+ * @param {Chat} chat
+ * @param {Message} msg
+ * @param {string} answer
+ */
+function readAloudButton(chat, msg, answer) {
+  const on = isReading(msg.id);
+  const button = el("button", { type: "button", className: "copy", dataset: { read: msg.id } }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  // The reply's view is drawn anew as reading starts and ends; the new
+  // button takes the focus the old one had.
+  const redraw = () => {
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.dataset.read === msg.id;
+    showReply(chat, msg);
+    const again = focused && document.querySelector(`[data-read="${CSS.escape(msg.id)}"]`);
+    if (again instanceof HTMLElement) again.focus();
+  };
+  button.addEventListener("click", () => {
+    if (isReading(msg.id)) stopReading();
+    else readAloud(msg.id, answer, redraw);
+  });
+  return button;
 }
 
 /**

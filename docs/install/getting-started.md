@@ -102,9 +102,17 @@ Press **Open chat**. Pick the model at the top of the chat, type, and
 press **Send**. Chats stay in this browser only. A model whose engine
 isn't ready, or failed, stays out of the list until it works.
 
+To hear replies, serve `chatterbox-turbo` too: find it under **Models**
+and press **Fetch and serve**, or run `6529-ai-cli registry serve
+chatterbox-turbo`. Each finished reply then has **Read aloud** beside
+**Copy**. It reads the reply's words in English, in the model's one
+voice, and leaves out code blocks and link addresses. It takes 1.0 GB
+of disk.
+
 Other programs on this computer can use the same models through the
 OpenAI-compatible API at `/v1`, with an app key that you make on
-**Keys**.
+**Keys**. That includes `/v1/audio/speech`, OpenAI's route for speech
+from text, which answers in WAV.
 
 ## Next
 
@@ -136,3 +144,8 @@ a stand-in for llama-server that loads no model and answers with fixed
 words, so no real model answered. A model the gateway lacked showed
 **Download failed** with the gateway's answer. Nobody has run this flow
 on macOS or Linux, or with a real llama-server on Windows.
+
+`chatterbox-turbo` and `/v1/audio/speech` ran with a real llama-server
+on Linux and on Windows, on AWS, served from a config through the API,
+not from the page. Nobody has pressed **Read aloud** in a browser; the page's
+JavaScript tests cover the words it reads and the pieces it asks for.

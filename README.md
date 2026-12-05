@@ -32,12 +32,15 @@ records and operations, and none of them is built.
 
 ### Models on your own computer
 
-One service serves chat, code, vision, images, speech to text and
-embeddings. Apps reach it through an OpenAI-compatible API on 127.0.0.1,
-and you chat with it in your browser. The models run in llama.cpp,
+One service serves chat, code, vision, images, speech to text, text to
+speech and embeddings. Apps reach it through an OpenAI-compatible API on
+127.0.0.1, and you chat with it in your browser, which can read a reply
+aloud. The models run in llama.cpp,
 whisper.cpp and stable-diffusion.cpp, on the GPU through Metal, CUDA or
-Vulkan, or on the CPU. On Linux with NVIDIA GPUs, chat models in
-safetensors can also run in vLLM, which installs separately.
+Vulkan, or on the CPU. On a Mac with Apple silicon and macOS 14 or
+later, chat models in MLX's format run in MLX, which the Mac app carries.
+On Linux with NVIDIA GPUs, chat models in safetensors can also run in
+vLLM, which installs separately.
 
 With a model on your computer and no tool turned on, a prompt goes to the
 model's engine on your computer and nowhere else. A model on another
@@ -223,7 +226,7 @@ isn't built.
 ```mermaid
 flowchart LR
   page["Chat page, apps, agents"] -->|"OpenAI API on 127.0.0.1"| svc["6529-ai service"]
-  svc --> engines["Engines: llama.cpp, whisper.cpp, stable-diffusion.cpp, vLLM"]
+  svc --> engines["Engines: llama.cpp, whisper.cpp, stable-diffusion.cpp, MLX, vLLM"]
   svc --> sessions["Sessions: gVisor, Firecracker, Linux VMs"]
   sessions --> egress["Egress proxy, chained records"]
   egress --> internet(("Internet"))
