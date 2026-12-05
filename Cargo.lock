@@ -105,6 +105,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai-chain"
+version = "0.1.0-rc.9.1"
+dependencies = [
+ "ai-keys",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "ai-cli"
 version = "0.1.0-rc.9.1"
 dependencies = [
