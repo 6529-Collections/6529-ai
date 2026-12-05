@@ -3,7 +3,7 @@
 // the theme, and the models the server lists for it.
 
 import { ApiError, SIGN_IN, api, callJson, errorText } from "./api.js";
-import { MODEL_KINDS, asObject, callsTools, modelKind, modelName, onNetwork, readsImages, retiredOf, takesNoPrompt, upstreamOf, usable } from "./models.js";
+import { MODEL_KINDS, NETWORK_MARK, asObject, callsTools, modelKind, modelName, onNetwork, readsImages, retiredOf, takesNoPrompt, upstreamOf, usable } from "./models.js";
 import { $, STORE_KEY, canCall, el, events, flash, forgetSession, hideFlash, icon, keepSession, readStored, setKeyState, setTheme, state, storedSession, themeChoice, writeStored } from "./page.js";
 
 /** @typedef {import("./models.js").ModelInfo} ModelInfo */
@@ -193,7 +193,7 @@ export function fillSelect(select, models, label = (m) => modelName(m.id)) {
   const names = models.map((m) => modelName(m.id));
   for (const m of models) {
     const dup = names.filter((n) => n === modelName(m.id)).length > 1;
-    const text = dup ? m.id + (m.network ? " (network)" : "") : label(m);
+    const text = dup ? m.id + (m.network ? ` (${NETWORK_MARK})` : "") : label(m);
     select.append(el("option", { value: m.id, textContent: text, title: m.id }));
   }
   if (models.some((m) => m.id === previous)) select.value = previous;

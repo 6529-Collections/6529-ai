@@ -334,7 +334,7 @@ here:
 | CPU | The same CPU model, or the same CPU template on hosts that template supports. Never between Intel and AMD [C] | Every CPU feature the source exposed. An annotation limits the features a session sees [C] |
 | Host kernel | The same series. Firecracker calls a restore across host kernels unstable, with one exception on identical hardware [C] | No condition stated, and none tested |
 | Guest kernel | Travels in the memory file | Not used: gVisor is the guest's kernel |
-| Image | The same bytes, at the same path inside the host's images folder | The same root folder and mounts [C] |
+| Image | The same bytes, at the same path inside the host's images folder. From a container image, `oci-<digest>.ext4` has one name everywhere and its own bytes on each provider: `mkfs.ext4` gives each a UUID and times | The same root folder and mounts [C]. An image from a container image has the same files on every provider that pulled it |
 | Paths | The disks at the same paths. The backend names them relative to the VM's folder, so a snapshot loads in another folder, and Firecracker 1.18 remaps the network and vsock [C] | The same mounts and network namespace path |
 
 Firecracker's static CPU templates are T2, T2S, T2CL and C3 for Intel,

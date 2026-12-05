@@ -125,9 +125,20 @@ impl Limits {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ImageSpec {
-    /// For example "sha256:4f1c...".
+    /// For example "sha256:4f1c...". Left out with `oci`, which names it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub digest: String,
+    /// Left out with `oci`: the service finds the image it made from it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
     pub path: String,
+    /// A container image by its digest, `[registry/]repository@sha256:<64
+    /// hex>`, in place of `path`. The service pulls it first when this
+    /// computer has no image made from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub oci: Option<String>,
 }
 
 /// The session's main process.

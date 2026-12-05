@@ -15,8 +15,20 @@
 //! | `final` | Provider | Usage, the finish reason, and the receipt signed by the serving key |
 //! | `cancel` | Either | A reason |
 //!
-//! [`crate::call`] says which route sends which. Without payment there is
-//! no channel, voucher, ticket or `ack`, and nothing is charged.
+//! [`crate::call`] says which route sends which.
+//!
+//! On `/6529/ai/2/infer` the same frames run, `open` carries version 2 and
+//! may carry an opening voucher, and three more frames run:
+//!
+//! | Frame | From | Holds |
+//! | --- | --- | --- |
+//! | `voucher` | Requester | A voucher raising the tab's total, while the reply streams |
+//! | `receipt` | Provider | Right after `final`: the chain's typed receipt, `AiReceipt`, signed by the serving key |
+//! | `ack` | Requester | A voucher whose `lastReceipt` names the typed receipt it took |
+//!
+//! [`crate::tabs`] says what a voucher holds. Offers carry no price, so
+//! every voucher authorizes 0 and every receipt charges 0: no money moves,
+//! and nothing redeems a voucher.
 
 use ai_keys::abi::Abi;
 use ai_keys::serving::ServingKey;
@@ -33,6 +45,8 @@ use crate::signed::{canonical, hex32, parse32, Signed, SignedKind};
 
 /// The protocols' version.
 pub const VERSION: u32 = 1;
+/// The version an `open` on `/6529/ai/2/infer` carries.
+pub const VERSION_2: u32 = 2;
 
 /// The largest `open` frame: a 1 MiB request and room for the rest.
 pub const MAX_OPEN_BYTES: usize = (1 << 20) + (32 << 10);
@@ -62,6 +76,8 @@ pub enum RefuseCode {
     /// It doesn't make that offer on the network now: VMs, hosting, IPFS
     /// or internet access.
     Offer,
+    /// The opening voucher doesn't check. Sent on `/6529/ai/2/infer` only.
+    Payment,
 }
 
 impl RefuseCode {
@@ -72,6 +88,7 @@ impl RefuseCode {
             RefuseCode::Context => "context",
             RefuseCode::Model => "model",
             RefuseCode::Offer => "offer",
+            RefuseCode::Payment => "payment",
         }
     }
 }
@@ -182,6 +199,36 @@ pub struct Open {
     pub salt_out: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester: Option<RequesterProof>,
+    /// The opening voucher, on `/6529/ai/2/infer` only. Left out of the
+    /// JSON when there is none, so an `open` on `/6529/ai/1/infer` is the
+    /// one 0.1.0-rc.9.1 takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher: Option<VoucherWire>,
+}
+
+/// A voucher as the inference stream carries it: part A's `AiVoucher`
+/// without the fields each verifier fills in (`provider`, from its own
+/// account, `networkId` and `issuedAtSeconds`), the pay key that signed
+/// it, and the signature.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VoucherWire {
+    /// The channel, or the tab that stands in for one, `0x` hex.
+    pub channel_id: String,
+    /// Decimal strings: amounts are 128 bits wide.
+    pub cumulative: String,
+    pub increase: String,
+    pub seq: u64,
+    /// The digest of the newest typed receipt the payer took, or zero,
+    /// `0x` hex.
+    pub last_receipt: String,
+    /// Unix milliseconds.
+    pub issued_at: u64,
+    /// 1 secp256k1, its key an address word; 2 Ed25519.
+    pub key_type: u8,
+    pub key: String,
+    /// 65 bytes for type 1, 64 for type 2, `0x` hex.
+    pub sig: String,
 }
 
 /// A frame on the inference stream.
@@ -235,6 +282,20 @@ pub enum Frame {
     },
     Cancel {
         reason: String,
+    },
+    /// On `/6529/ai/2/infer`: a voucher while the reply streams.
+    Voucher {
+        voucher: VoucherWire,
+    },
+    /// On `/6529/ai/2/infer`, right after `final`: the typed receipt, its
+    /// CE and the serving key's signature.
+    #[serde(rename = "receipt")]
+    Typed {
+        receipt: ai_receipts::typed::Wire,
+    },
+    /// On `/6529/ai/2/infer`: the voucher that names the typed receipt.
+    Ack {
+        voucher: VoucherWire,
     },
 }
 

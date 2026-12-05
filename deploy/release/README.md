@@ -160,13 +160,15 @@ them. Both put the service in local mode with:
   own release's index in place of an index that an earlier release's
   config named, as `SHIPPED_INDEXES` in `crates/ai-service/src/config.rs`
   lists them. An index no release shipped stays;
-- the 6529 AI network off, and out of the page with `show_in_page =
-  false`. The page shows no network choice, no Network or Other
-  providers section and no account linking. The network's routes still
-  answer. With `show_in_page =
-  true` the page shows the network, and the person turns it on there. It
-  names no transport, so it then connects through Tor, and lists the
-  providers in `NETWORK_PROVIDERS`, or none;
+- the 6529 AI network off, and in the page with `show_in_page = true`,
+  where the person turns it on. It names no transport, so it connects
+  through Tor until the person picks another on the page, and lists the
+  providers in `NETWORK_PROVIDERS`, or none, beside those the person
+  adds on the page. An update keeps the config: the service reads the
+  `[network]` section that earlier releases wrote, with its
+  `show_in_page = false`, as `true` while it matches line for line, as
+  `SHIPPED_HIDDEN_NETWORK` in `crates/ai-service/src/config.rs` lists
+  it;
 - IPFS, internet access, VMs and hosting off until the person turns
   them on in the page;
 - on Linux, `[offers.vm]` and `[offers.hosting]` with gVisor's `runsc`

@@ -45,17 +45,20 @@ use tokio::sync::mpsc;
 
 use crate::book::{Candidate, ModelGroup};
 use crate::call::{
-    body_commit, read_data, reply_commit, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES, MAX_STREAMED_BYTES,
-    MAX_STREAMED_FRAMES, MAX_TOOL_DELTAS, MAX_UPLOAD_BYTES,
+    read_data, reply_commit, typed_reply_bytes, whole_hashes, write_data, Call, FileMeta, Route, MAX_REPLY_BYTES,
+    MAX_STREAMED_BYTES, MAX_STREAMED_FRAMES, MAX_TOOL_DELTAS, MAX_UPLOAD_BYTES,
 };
 use crate::frames::{
     input_commit, Frame, Open, Receipt, RefuseCode, RequesterProof, Usage, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME,
-    MAX_REQUEST_BYTES, VERSION,
+    MAX_REQUEST_BYTES, VERSION, VERSION_2,
 };
 use crate::host::{lock, now_ms, Counters, Inner, ProviderStats};
-use crate::network::INFER_PROTOCOL;
+use crate::network::{INFER2_PROTOCOL, INFER_PROTOCOL};
+use crate::receipts::{check, check_no_money, money_of, Expect, Part, RECEIPT_WAIT, TEMPLATE_TOKENS};
 use crate::signed::{hex32, parse32, random32, Signed};
+use crate::tabs::TabUse;
 use crate::wire::{read_frame, write_frame, WireError};
+use ai_receipts::typed::SignedReceipt;
 
 /// The most time a transcription's upload to one provider may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(120);
@@ -84,10 +87,26 @@ pub enum ChatEvent {
         /// its streamed reply came, and nothing proves what it signed for,
         /// so its receipt is left out of `receipts`.
         unverified: Option<String>,
+        /// What came of each serving provider's typed receipt, in the order
+        /// they served: the last one is the reply's end.
+        typed: Vec<Typed>,
     },
     /// No provider served the request. `code` is `no_provider` or
     /// `provider_refused`.
     Failed { code: &'static str, message: String },
+}
+
+/// What came of one provider's typed receipt
+/// ([`crate::receipts`]).
+#[derive(Clone, Debug)]
+pub enum Typed {
+    /// It checked, and this computer keeps it.
+    Kept(Box<SignedReceipt>),
+    /// The provider sent none: it speaks `/6529/ai/1/infer` only, as
+    /// 0.1.0-rc.9.1 does. Why, in words.
+    Without(String),
+    /// One came and didn't check, or none came in time: why.
+    Unchecked(String),
 }
 
 /// Choices a request makes about routing.
@@ -199,7 +218,7 @@ pub(crate) fn rank(inner: &Inner, mut c: Vec<Candidate>, pin: Option<&PeerId>) -
     c
 }
 
-/// A whole reply and its receipt.
+/// A whole reply and its receipts.
 struct Whole {
     status: u16,
     content_type: String,
@@ -207,6 +226,7 @@ struct Whole {
     usage: Usage,
     finish: String,
     receipt: Signed<Receipt>,
+    typed: Typed,
 }
 
 impl Whole {
@@ -222,6 +242,7 @@ enum Outcome {
         usage: Usage,
         finish: String,
         receipt: Result<Box<Signed<Receipt>>, String>,
+        typed: Typed,
     },
     /// A whole reply came, with a receipt that checks.
     Whole(Box<Whole>),
@@ -321,6 +342,7 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
     let t = inner.timing.clone();
     let mut reply = Reply::default();
     let mut receipts = Vec::new();
+    let mut typed = Vec::new();
     let mut refusals: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
     // The last engine reply other than HTTP 2xx, which the caller gets when
@@ -358,7 +380,7 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
             log::info!("network: {} failed: {why}", cand.peer);
         };
         match outcome {
-            Outcome::Done { usage, finish, receipt } => {
+            Outcome::Done { usage, finish, receipt, typed: t } => {
                 // The reply has reached the caller already. A receipt that
                 // doesn't check counts as the provider's failure, not as
                 // work it served, and the caller hears why.
@@ -373,15 +395,17 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
                         Some(format!("{}: {why}", short_peer(&cand.peer)))
                     }
                 };
-                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified }).await;
+                typed.push(t);
+                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified, typed }).await;
                 return;
             }
             Outcome::Whole(w) if w.ok() => {
                 served(&inner, &cand.peer);
-                let Whole { status, content_type, body, usage, finish, receipt } = *w;
+                let Whole { status, content_type, body, usage, finish, receipt, typed: t } = *w;
                 receipts.push(receipt);
+                typed.push(t);
                 let _ = tx.send(ChatEvent::Body { status, content_type, body }).await;
-                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None }).await;
+                let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None, typed }).await;
                 return;
             }
             Outcome::TooLarge(why) => {
@@ -400,6 +424,7 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
                 }
                 refusals.push(why);
                 receipts.push(w.receipt.clone());
+                typed.push(w.typed.clone());
                 answer = Some(w);
             }
             Outcome::Refused(code, why) => {
@@ -418,7 +443,7 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
     if let Some(w) = answer {
         let Whole { status, content_type, body, usage, finish, .. } = *w;
         let _ = tx.send(ChatEvent::Body { status, content_type, body }).await;
-        let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None }).await;
+        let _ = tx.send(ChatEvent::Done { usage, finish, receipts, unverified: None, typed }).await;
         return;
     }
     Counters::add(&inner.counters.send_failed);
@@ -538,7 +563,11 @@ async fn attempt(
     if !inner.wait_connected(&cand.peer, t.connect).await {
         return Outcome::Failed(format!("no connection within {} s", t.connect.as_secs()));
     }
-    let stream = match tokio::time::timeout(t.connect, inner.control().open_stream(cand.peer, INFER_PROTOCOL)).await {
+    // A provider whose identify lists /6529/ai/2/infer gets vouchers and
+    // signs a typed receipt; any other gets the stream 0.1.0-rc.9.1 takes.
+    let v2 = inner.speaks_v2(&cand.peer);
+    let protocol = if v2 { INFER2_PROTOCOL } else { INFER_PROTOCOL };
+    let stream = match tokio::time::timeout(t.connect, inner.control().open_stream(cand.peer, protocol)).await {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => return Outcome::Failed(format!("no stream: {e}")),
         Err(_) => return Outcome::Failed("no stream in time".into()),
@@ -559,8 +588,20 @@ async fn attempt(
     } else {
         None
     };
+    // The most input tokens the request can come to: no token is shorter
+    // than a byte.
+    let n_in_bound = serde_json::to_vec(&request).map_or(0, |b| b.len() as u64)
+        + call.upload.as_ref().map_or(0, |u| u.bytes.len() as u64)
+        + TEMPLATE_TOKENS;
+    let opened_ms = now_ms();
+    let provider_word = ai_receipts::typed::address_word(&cand.account);
+    let mut tab: Option<TabUse<'_>> = if v2 { inner.receipts.payer.use_tab(cand.key, provider_word) } else { None };
+    let voucher = tab.as_mut().and_then(|u| u.tab()).and_then(|t| t.open(n_in_bound, opened_ms).ok());
+    if voucher.is_none() {
+        tab = None;
+    }
     let open = Open {
-        version: VERSION,
+        version: if v2 { VERSION_2 } else { VERSION },
         request_id: hex32(&request_id),
         model_id: hex32(model_id),
         route,
@@ -568,6 +609,7 @@ async fn attempt(
         salt_in: hex32(&salt_in),
         salt_out: hex32(&salt_out),
         requester,
+        voucher,
     };
     if let Err(e) = write_frame(&mut wr, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await {
         return Outcome::Failed(format!("sending the request: {e}"));
@@ -644,6 +686,11 @@ async fn attempt(
                     note_first(inner, &cand.peer, opened);
                 }
                 got += u64::from(count);
+                if let Some(v) = tab.as_mut().and_then(|u| u.tab()).and_then(|t| t.on_tokens(got, now_ms())) {
+                    if let Err(e) = write_frame(&mut wr, &Frame::Voucher { voucher: v }, 4096).await {
+                        return Outcome::Failed(format!("sending a voucher: {e}"));
+                    }
+                }
                 // A caller that reads slowly holds the next frame back: the
                 // channel takes 64 pieces.
                 if tx.send(ChatEvent::Delta { text, reasoning, tools }).await.is_err() {
@@ -687,10 +734,24 @@ async fn attempt(
                     }
                 };
                 let sent = Sent { route, request_id: &request_id, model_id, salt_in: &salt_in, request: &request };
-                if let Err(e) = check_receipt(inner, cand, &receipt, &sent, &body_commit(&salt_out, &body)) {
+                let (commit, output_hash) = whole_hashes(&salt_out, &body);
+                if let Err(e) = check_receipt(inner, cand, &receipt, &sent, &commit) {
                     log::warn!("network: {}'s receipt doesn't match what it sent: {e}", cand.peer);
                     return Outcome::Failed(format!("its receipt doesn't check: {e}"));
                 }
+                let asked = Asked {
+                    route,
+                    request_id,
+                    model_id: *model_id,
+                    salt_in,
+                    salt_out,
+                    request: &request,
+                    n_in_bound,
+                    opened_ms,
+                };
+                let got = Got { output_hash, n_out: usage.completion_tokens, usage, finish: &finish };
+                let typed = typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await;
+                let _ = wr.close().await;
                 return Outcome::Whole(Box::new(Whole {
                     status,
                     content_type,
@@ -698,6 +759,7 @@ async fn attempt(
                     usage,
                     finish,
                     receipt: *receipt,
+                    typed,
                 }));
             }
             Ok(Frame::Final { usage, finish, receipt }) => {
@@ -714,7 +776,28 @@ async fn attempt(
                         Err(format!("its receipt doesn't check: {e}"))
                     }
                 };
-                return Outcome::Done { usage, finish, receipt };
+                let asked = Asked {
+                    route,
+                    request_id,
+                    model_id: *model_id,
+                    salt_in,
+                    salt_out,
+                    request: &request,
+                    n_in_bound,
+                    opened_ms,
+                };
+                let bytes =
+                    typed_reply_bytes(&reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
+                let got = Got { output_hash: ai_keys::keccak256(&bytes), n_out: got, usage, finish: &finish };
+                let typed = if receipt.is_ok() || !v2 {
+                    typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await
+                } else {
+                    let why = "the stream's own receipt doesn't check".to_string();
+                    inner.note_no_receipt(&part_of(cand, &asked, usage, &why), None, false);
+                    Typed::Unchecked(why)
+                };
+                let _ = wr.close().await;
+                return Outcome::Done { usage, finish, receipt, typed };
             }
             Ok(Frame::Cancel { reason }) => return Outcome::Failed(format!("the provider stopped: {reason}")),
             Ok(_) => {
@@ -726,6 +809,151 @@ async fn attempt(
                 return Outcome::Failed(e);
             }
         }
+    }
+}
+
+/// What this computer asked for, which a typed receipt is checked against.
+struct Asked<'a> {
+    route: Route,
+    request_id: B32,
+    model_id: B32,
+    salt_in: B32,
+    salt_out: B32,
+    request: &'a Value,
+    n_in_bound: u64,
+    opened_ms: u64,
+}
+
+/// What this computer got from one provider.
+struct Got<'a> {
+    /// `keccak256` of the reply's bytes.
+    output_hash: B32,
+    /// The `tokens` frames' counts added up, or a whole reply's usage.
+    n_out: u64,
+    usage: Usage,
+    finish: &'a str,
+}
+
+fn part_of<'a>(cand: &Candidate, asked: &Asked<'_>, usage: Usage, note: &'a str) -> Part<'a> {
+    Part {
+        peer: cand.peer,
+        account: cand.account,
+        key: cand.key,
+        model_id: asked.model_id,
+        route: asked.route,
+        usage,
+        note,
+    }
+}
+
+/// After `final`: the provider's typed receipt, checked, kept when it
+/// checks, and acknowledged on the request's tab. A provider on
+/// `/6529/ai/1/infer` sends none, and the request is recorded as served
+/// without one.
+#[allow(clippy::too_many_arguments)]
+async fn typed_receipt(
+    inner: &Inner,
+    cand: &Candidate,
+    v2: bool,
+    rd: &mut (impl futures::io::AsyncRead + Unpin),
+    wr: &mut (impl futures::io::AsyncWrite + Unpin),
+    asked: &Asked<'_>,
+    tab: Option<TabUse<'_>>,
+    got: &Got<'_>,
+) -> Typed {
+    if !v2 {
+        let agent = lock(&inner.peers).get(&cand.peer).map(|p| p.agent.clone()).unwrap_or_default();
+        let who = if agent.is_empty() { "the provider".to_string() } else { agent };
+        let why = format!("{who} speaks /6529/ai/1/infer only, and signs no typed receipt");
+        inner.note_no_receipt(&part_of(cand, asked, got.usage, &why), None, true);
+        return Typed::Without(why);
+    }
+    match take_typed(inner, cand, rd, wr, asked, tab, got).await {
+        Ok(r) => Typed::Kept(Box::new(r)),
+        Err((why, digest)) => {
+            log::warn!("network: {}'s typed receipt: {why}", cand.peer);
+            inner.note_no_receipt(&part_of(cand, asked, got.usage, &why), digest, false);
+            Typed::Unchecked(why)
+        }
+    }
+}
+
+/// Reads the typed receipt, checks it and its money fields, keeps it, and
+/// only then sends the `ack`. Why it doesn't check, or couldn't be kept,
+/// with its digest once it parsed.
+async fn take_typed(
+    inner: &Inner,
+    cand: &Candidate,
+    rd: &mut (impl futures::io::AsyncRead + Unpin),
+    wr: &mut (impl futures::io::AsyncWrite + Unpin),
+    asked: &Asked<'_>,
+    tab: Option<TabUse<'_>>,
+    got: &Got<'_>,
+) -> Result<SignedReceipt, (String, Option<B32>)> {
+    let wire = match read_with(rd, RECEIPT_WAIT).await {
+        Ok(Frame::Typed { receipt }) => receipt,
+        Ok(_) => return Err(("a frame other than the typed receipt after final".into(), None)),
+        Err(e) => return Err((format!("no typed receipt after final: {e}"), None)),
+    };
+    let r = SignedReceipt::from_wire(&wire).map_err(|e| (format!("a typed receipt that doesn't parse: {e}"), None))?;
+    let net = inner.net.id();
+    let digest = r.receipt.digest(net);
+    let expect = Expect {
+        network_id: net,
+        key: cand.key,
+        account: cand.account,
+        key_index: key_place(inner, cand, r.receipt.key_index),
+        request_id: asked.request_id,
+        model_id: asked.model_id,
+        class: &cand.offer.class,
+        request: asked.request,
+        salt_in: asked.salt_in,
+        salt_out: asked.salt_out,
+        output_hash: got.output_hash,
+        n_out: got.n_out,
+        n_in: got.usage.prompt_tokens,
+        n_in_bound: asked.n_in_bound,
+        finish: got.finish,
+        opened_ms: asked.opened_ms,
+        now_ms: now_ms(),
+    };
+    check(&r, &expect).map_err(|w| (w, Some(digest)))?;
+    let keep = |r: &SignedReceipt| {
+        inner
+            .keep_receipt(&part_of(cand, asked, got.usage, ""), r.clone())
+            .map_err(|e| (format!("it checked and couldn't be kept: {e}"), Some(digest)))
+    };
+    match tab {
+        Some(mut u) => {
+            let Some(t) = u.tab() else { return Err(("the request's tab is gone".into(), Some(digest))) };
+            let ack = t.on_receipt(&money_of(&r, net), got.n_out, now_ms()).map_err(|w| (w, Some(digest)))?;
+            // Kept before it is acknowledged: a receipt this computer
+            // couldn't keep gets no ack, and its tab goes.
+            keep(&r)?;
+            u.chained = true;
+            if let Err(e) = write_frame(wr, &Frame::Ack { voucher: ack }, 4096).await {
+                log::info!("network: sending {}'s ack: {e}", cand.peer);
+            }
+        }
+        None => {
+            check_no_money(&r).map_err(|w| (w, Some(digest)))?;
+            keep(&r)?;
+        }
+    }
+    Ok(r)
+}
+
+/// The key place a typed receipt may name: the one in the document the
+/// request was routed by, or, when the receipt names another, the one in
+/// the newest document of the key this computer holds now, as a provider
+/// whose authorization changed while the request ran signs it.
+fn key_place(inner: &Inner, cand: &Candidate, named: u16) -> u16 {
+    if named == cand.key_index {
+        return named;
+    }
+    match lock(&inner.book).key_place(&cand.key) {
+        Some((account, place)) if account == cand.account && place == named => named,
+        _ => cand.key_index,
     }
 }
 

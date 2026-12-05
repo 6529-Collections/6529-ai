@@ -16,6 +16,7 @@ it runs on and its command. The Rust tests need the build in
 | The AWS smoke test | An AWS instance set up by bootstrap.sh | `sudo /opt/6529-ai-repo/deploy/aws/smoke-test.sh` |
 | The benchmark | A computer with 6529 AI running and a registry its config names | `6529-ai-cli bench --audio jfk.wav` |
 | Sleeping sessions through the API | Linux as root, with KVM, Firecracker and a guest built by deploy/guest/build.sh; `BEFORE=` an older build to test an update | `sudo BIN=... FIRECRACKER=... KERNEL=... IMAGE=... deploy/aws/sleep-test.sh` |
+| Sessions from container images through the API | Linux as root, with KVM, runsc, Firecracker, the Linux guest, e2fsprogs, jq, curl and the internet; `HELPER=1` through the sandbox helper | `sudo BIN=... RUNSC=... FIRECRACKER=... KERNEL=... IMAGE=... IMAGES=... deploy/aws/oci-test.sh` |
 | GPU sessions through the API | Linux as root, with an NVIDIA GPU whose driver runsc supports, runsc, and the test images unpacked | `sudo BIN=... RUNSC=... IMAGES=... deploy/aws/gpu-test.sh` |
 | PyTorch models through the API | Linux as root, with gVisor's runsc, mmdebstrap, jq and curl | `sudo BIN=... RUNSC=... deploy/aws/pytorch-test.sh` |
 | The content check | Any system with Python 3.10 or later | `python -I scripts/scrub_check.py --strict` |
@@ -241,7 +242,13 @@ tested".
   one is signed for it. A file from before authorizations named a
   network shows the same way. `GET /ai/v1/session` says whether the page
   shows the network, and the network's and the account's routes answer
-  either way.
+  either way. The network's settings and providers routes, against a
+  stand-in for the service's switch, answer 503 before the service gives
+  the page one. An app key, even one that may use sessions, gets 403 on
+  each, and so does the page's session without its CSRF token, and
+  nothing reaches the switch. With the token, a provider is added and
+  removed, the settings change, a bad body gets 400, an unknown key 404,
+  a transport the switch refuses 409, and 65 accounts 400.
 - `crates/ai-keys/tests/vectors.rs`: one account's authorization of two
   serving keys on each of two networks, from fixed test keys, with its
   hashes, proofs and signature, in
@@ -277,7 +284,10 @@ tested".
   They test the hour book's paths, from the tree file or rebuilt from the
   receipts, and every path of trees of 1 to 40 leaves. They also cover the held receipts' checks:
   included, missing, two leaves for one hour, a leaf from another key,
-  and no answer for 48 hours. A conflict keeps its second leaf, and the
+  and no answer for 48 hours. A key at two places of its account's
+  authorization signs a leaf at each for one hour without a conflict.
+  Receipts past the keep go while the store runs, and from its file. A
+  receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
 - `crates/ai-api/tests/offers.rs`: the offers' management routes against
   stand-ins: a Kubo RPC API served from a map of blocks, a sandbox backend
@@ -290,6 +300,17 @@ tested".
   session with a GPU can't sleep, and its GPU is free when it stops. A
   start on a backend other than gVisor is refused, and frees the GPU it
   was granted.
+- `crates/ai-api/tests/oci_pull.rs`: container image pulls from a
+  stand-in registry on loopback, which answers with a `Bearer` challenge
+  and serves an index for two processors and two layers, the second with
+  a whiteout. On every system, a reference with a tag is refused before
+  any request. On Linux, the pull's proxy refuses the registry under its
+  default rules, and a changed manifest, a changed layer and a layer cut
+  short each fail the pull with nothing made. Then a pull makes the
+  image, a second one fetches nothing, the list shows the digest, and a
+  session named by the container image alone boots it, once pulled and
+  once pulled at its start. On a Mac and Windows the pull is refused
+  before any request.
 - `crates/ai-api/tests/suspend.rs`: checkpoints, suspend and resume
   against stand-ins. A Kubo RPC stand-in adds, pins and returns files
   from a map of blocks. A backend keeps each workspace in a folder and
@@ -419,10 +440,36 @@ tested".
   refuses a denied account and an account it can't see, and serves
   another. A provider on another network is dropped, and the list says
   so. A slow provider with nobody to fail over to gets the longer time
-  limits and finishes. The eight tests take about 10 seconds on Windows
-  Server 2025. A requester that connects before a provider has signed
-  its document asks again after the tests' 2-second refresh, and most of
-  the time goes to that wait.
+  limits and finishes. The providers list follows its sources while
+  the host runs: a provider the page adds is dialed and used with no
+  restart, and its round trip shows. A provider the page removes loses
+  its document and gets no new request, and is used again once back on
+  the list, on the connection it still has. Two requests on `/6529/ai/2/infer` each get a
+  typed receipt, which the requester checks, keeps and acknowledges, the
+  second chained to the first on the same tab, after an opening voucher
+  for 0 each. Run as if two hours later, the provider signs the hour's
+  leaf and the requester finds each receipt under it on
+  `/6529/ai/1/receipt`. A requester that opens `/6529/ai/1/infer`, as
+  0.1.0-rc.9.1 does, is served with the JSON receipt and records the
+  request as served without a typed one. A typed receipt over another
+  output reaches the requester with the reply, which it records as
+  unchecked, and its next request starts a new tab. A requester the
+  provider refuses, past its requests a minute, adds no tab. The seventeen
+  tests take about 12 seconds on Windows Server 2025. A requester that
+  connects before a provider has signed its document asks again after
+  the tests' 2-second refresh, and most of the time goes to that wait.
+- `crates/ai-net/tests/vectors.rs`: the network's typed receipts and
+  vouchers against the chain's vectors, the files `ai-receipts` and
+  `ai-pay` copy. Part B's four receipts of one channel pass through a
+  payer's tab in order, as the network reads their money fields, and
+  each `ack` names the receipt's digest. Out of order, with a changed
+  total or another count, the tab refuses them. Part B's receipt
+  without a channel has the money fields a request without a voucher
+  gets, and its channel's receipts don't. Part B's hourly leaf crosses
+  `/6529/ai/1/receipt` in a path answer, and each receipt's path checks
+  and makes the held receipt `included`. Part A's two vouchers cross the
+  stream's wire form with their digests and signatures unchanged, and
+  fail once another provider's account fills in `provider`.
 - `crates/ai-net/tests/routes.rs`: every route over the network, with
   computers on 127.0.0.1 ports in one process and an engine that answers
   each route. Chat and completions stream; embeddings, a 600 KB image
@@ -462,6 +509,22 @@ tested".
   or anything after the port. Each onion service a requester dials has
   an isolation group of its own, renewed after a failed dial. The onion
   service's settings and Arti's take the values the code gives them.
+  A typed receipt that a provider's hour book signs passes the
+  requester's checks, and fails with any one of 18 fields changed and
+  signed again, or with its signature changed. The sampler fields come
+  from the request. A voucher's wire form refuses an amount that isn't
+  a decimal of at most 39 digits, an unknown key type and a signature
+  over 65 bytes. A provider binds a tab to its first pay key, and
+  refuses another key on it and an `ack` of another receipt. It keeps at
+  most 4,096 tabs, and a voucher whose signature doesn't check leaves a
+  full table as it was. A requester runs at most 16 tabs with one
+  serving key. A provider that starts again with the same data folder
+  signs the leaf of an hour signed before, and answers its receipt's
+  path, with no receipt signed since. Hours past the provider's 37 days
+  go from book folders no open book holds, and an open book's folder is
+  left to it. With every tab held by a stream, a new tab is refused and
+  none goes. Numbers in the RFC 8785 form typed receipts commit to match
+  the RFC's examples and ECMAScript's switches to exponent form.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says
@@ -512,8 +575,16 @@ tested".
   attached with its key. The network's model shows in `/v1/models`; the
   request streams back as OpenAI chunks with the reasoning, the usage and
   the `x6529` chunk, and comes back whole when it doesn't ask to stream.
-  An app key that doesn't list the model can neither see nor use it.
-  `/ai/v1/network` answers `enabled: false` when no network runs.
+  The `x6529` object holds the typed receipt, its 435-byte CE in base64,
+  with `charge` and `cumulative` at `"0"`, and `GET
+  /ai/v1/network/receipts` lists both requests' receipts as `held`, one
+  of them fetched again by its digest. An app key that doesn't list the
+  model can neither see nor use it.
+  `/ai/v1/network` answers `enabled: false` when no network runs. With a
+  model this computer and a provider both serve, `x6529.tier` `auto`
+  and `local` take this computer's engine and `network` the provider's.
+  `devices` and other values get a 400, and `network` for a model no
+  provider offers a 404.
 - `crates/ai-api/tests/network_offers.rs`: the VM, IPFS and internet
   access offers between computers' APIs on loopback. The sandbox is a
   stand-in whose commands echo their arguments and whose workspaces are
@@ -631,6 +702,29 @@ in the short list where both builds of Qwen3-4B serve.
 `crates/ai-cli/src/account.rs` runs `account link-test-wallet` against
 the API with a data folder: the serving key is linked to the test
 account, and a second run makes authorization 2.
+`crates/ai-service/src/network_switch.rs` turns the network on and off
+from the page, and the choice outlasts a restart. What the page sets
+wins over the config: the transport, the models offered while serving,
+and whom it serves, an allowlist meaning accounts that prove
+themselves. The page adds and removes providers while the network runs
+and while it is off, with no restart, and the running host has the
+change when the call returns. A provider from the config is left out and
+put back. A contact the transport can't dial, a transport change that
+would leave a provider the page added unreachable, and a provider listed
+twice are refused. A provider the page added that the config lists
+after a restart is left out of both when the page removes it. Sixteen
+providers added, then removed, from four threads at once all land in
+`network.json` and the list. Everything
+outlasts a restart, and a `network.json` whose settings no longer start
+leaves the network off, where the config would run it, with the
+reason. `ai_net::sources` puts the sources together, each identical
+entry once, keeps a failing source's last entries, leaves out and counts
+an entry whose contact fails its checks, cuts a long problem, and lists
+at most 256. The config tests read the `[network]` section that every
+release from `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote as showing the
+network, with the network off, indented and between blank lines. A
+section with a comment changed, a comment line removed, a comment added
+or a value added stays hidden.
 `crates/ai-service/src/network.rs` offers `qwen3-4b-gguf` from
 `pins/registry/index.json` under its manifest's SHA-256, beside a catalog
 model, and leaves out an engine that takes no requests yet. With the
@@ -689,13 +783,44 @@ destroy. The helper refuses each of these:
 
 A network up ends what a run before left. A checkpoint's tar crosses
 whole and keeps its SHA-256, and one whose bytes
-don't hash to what the helper named is refused. Unknown requests and
+don't hash to what the helper named is refused. A container image
+crosses whole. The helper refuses a manifest past 4 MiB, one that doesn't
+hash to its reference's digest, and a layer whose bytes changed. Its
+reason reaches the service, and nothing it received is left over. Unknown requests and
 fields are refused, errors keep their kind, and only root and the
 socket's group are let in. On Linux, the image of this computer's
 programs is a skeleton of links and a few files, readable under any
 umask, made again over itself and never over another folder.
 `crates/ai-host/src/gvisor.rs` checks that only that image gets the
 computer's files, each read-only.
+
+`crates/ai-host/src/oci/tests.rs` checks container images on any
+system: references, with every tag refused, index and manifest reading,
+the platform chosen from an index, a manifest's limits and media types,
+and each entry's header against the rules. On Unix it unpacks crafted
+layers, and checks that nothing lands outside the root:
+- a path with `..`, and an absolute path, fail the image;
+- a symlink out of the root, then a file under it in the same layer or a
+  later one, fails, and so do a whiteout and an opaque folder under it;
+- a folder or a file over a symlink replaces the link, and its target
+  stays as it was;
+- a hard link with `..`, with an absolute path, through a symlink, to
+  nothing, to a folder or to the root fails;
+- a device or a pipe fails before the layer writes anything;
+- 80 MiB of zeros after a tar's end, under 1 MiB as gzip, stop at 64.5
+  MiB, the limit of a 256 KiB workspace's checkpoint;
+- a file whose header says 80 MiB stops at its header;
+- 65,537 whiteouts in one gzip layer stop at the entries limit, 65,536;
+- whiteouts and opaque folders delete from the layers below and keep
+  what their own layer wrote, a setuid bit is dropped, and gzip and
+  multi-frame zstd layers unpack.
+
+`ai6529-init`'s path is followed inside the root through a relative and
+an absolute link, a link that climbs out stops at the root, and a loop
+of links fails. An image's own link where `ai6529-init` goes is
+replaced, and its target kept. A failed import leaves nothing in the
+images folder, a second import of the same digest keeps the first, and
+an import that doesn't run as root is refused.
 
 `crates/ai-guest/src/serve.rs` runs the guest agent's side of the
 protocol on any system, over loopback TCP in place of vsock, against the
@@ -998,6 +1123,34 @@ sudo BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
 sudo HELPER=1 BIN=target/release/6529-ai FIRECRACKER=/usr/local/bin/firecracker \
   KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 deploy/aws/sleep-test.sh
 ```
+
+### Sessions from container images
+
+[deploy/aws/oci-test.sh](../deploy/aws/oci-test.sh) runs a 6529-ai of its
+own with the VM offer on gVisor and the hosting offer on Firecracker, and
+pulls each image in `IMAGES`, references with digests, from its
+registry. It prints one line per check:
+- a reference with a tag is refused;
+- each pull makes a root folder and an ext4 file, and a second pull
+  answers from what is there;
+- a session on each backend, named by the container image alone, starts
+  with its record naming the digest, and runs the image's own
+  `/etc/os-release` as user 1000;
+- it writes its workspace, and finds no setuid or setgid file.
+
+```bash
+sudo BIN=target/release/6529-ai RUNSC=/usr/local/bin/runsc FIRECRACKER=/usr/local/bin/firecracker \
+  KERNEL=OUT/vmlinux IMAGE=OUT/rootfs.ext4 IMAGES="docker.io/library/alpine@sha256:..." \
+  deploy/aws/oci-test.sh
+```
+
+On 5 December 2026, on a `c7i.metal-24xl` with Ubuntu 24.04, gVisor
+20261109.0, Firecracker 1.18.0 and the Linux guest that pins/guest.tsv
+names, it passed all 26 checks without the sandbox helper and with it.
+The images were Docker Hub's Alpine 3.21 and Debian 12's slim image, by
+the digests their tags named that day. A pull and both images took 3.0
+to 6.9 seconds, a gVisor session started in 4.4 to 4.5 seconds, and a
+Firecracker one in 0.8 to 1.0 seconds.
 
 ### GPU sessions
 
@@ -1357,9 +1510,14 @@ a wallet or the service never reaches a newer flow.
 `read-aloud.test.js` covers the words Read aloud says, without a
 reply's code blocks, link addresses and markdown marks, and the pieces
 it asks the server for, cut where the server's speech route cuts.
-`network.test.js` covers the Network section's serving row, how the
-chat's model list marks network models, a provider's other offers, and
-the words for another provider's proof of holding. `first-run.test.js`
+`network.test.js` covers the Network section's serving row, a
+provider's other offers, and the words for another provider's proof of
+holding. It covers how the chat's model list marks a model another
+computer serves, and the note under the message box. It covers the add
+form's checks, each provider's source and round trip, and the words for
+what a provider offers and whom it serves. It checks when a change asks
+first: leaving Tor, adding a provider, offering more models, and
+serving more requesters, each in the words it says. `first-run.test.js`
 covers Start, and the page both ways round `[network] show_in_page`:
 with it false, Start's and Chat's words name no network, provider or
 account, and the Provider screen leaves out the Network and Other

@@ -50,7 +50,7 @@ The terms 6529 AI's code and pages use, and what each one means.
 | Upstream | A closed model provider's API that the service passes requests through to, with the provider's key |
 | Closed model | A model a company runs behind its own API, such as OpenAI's. Settings, Models from other companies, adds one with the person's own key, for this computer alone. The API names it `<id>/<model>`, such as `openai/gpt-4o` |
 | Session | One sandbox that the VM or hosting offer runs for an agent: a gVisor sandbox or a Firecracker microVM on Linux, or a Linux VM of its own on a Mac or, through OpenVMM, on Windows |
-| Image | What a session boots: a root file system folder for gVisor, or an ext4 file for Firecracker, in the images folder. `this-computer` is the image of this computer's own programs: its `/usr`, read-only, under an `/etc` of its own |
+| Image | What a session boots: a root file system folder for gVisor, or an ext4 file for Firecracker, in the images folder. `this-computer` is the image of this computer's own programs: its `/usr`, read-only, under an `/etc` of its own. `oci-<digest>` is one made from a container image |
 | Guest image | The kernel and ext4 root file system a VM session boots, with `ai6529-init` as its init: for x86_64 in Firecracker and OpenVMM, and for 64-bit ARM on Apple's Virtualization framework. deploy/guest/build.sh builds them |
 | Linux guest | The guest image as 6529 publishes it, apart from the app: one archive for each processor, on IPFS beside its source. The page's words for it. A Mac and Windows download it the first time sessions are turned on |
 | OpenVMM | Microsoft's virtual machine monitor, a program that runs a Linux VM for each session on Windows, through Windows Hypervisor Platform |
@@ -136,6 +136,9 @@ The terms 6529 AI's code and pages use, and what each one means.
 | Test account | A throwaway account whose secret is in a file on a test machine. `6529-ai-cli account link-test-wallet` signs this computer's authorization with it |
 | Requester | A computer that sends a request to a provider on the network |
 | Receipt | What a provider signs at the end of a request on the network: commitments to the request and the reply, the usage and the times |
+| Typed receipt | The chain's `AiReceipt`, which a provider's serving key signs after a request's `final` on `/6529/ai/2/infer`: the model, the token counts, the times and the commitments, at a place in the key's hourly tree |
+| Voucher | A payer's signed statement of the total it authorizes a provider to take from a channel. On the network without the chain each one is for 0, on a tab |
+| Tab | What stands in for a channel on the network without the chain: a random 32-byte ID that names no channel on any chain, on which a requester signs vouchers for one provider's serving key |
 | Failover | A request moving to the next provider when one refuses, stalls or drops off |
 | Requester's tag | 20 hex digits of a hash of a requester's account, or of its peer when it proves none. A provider counts a requester's open ports by it, and an egress tunnel's client `net-<tag>-<session>` carries the VM host's |
 | Session secret | 32 random bytes a requester draws when it starts a session on another provider, and keeps in `keys/sessions.json`. It is the secret of the session key, whose signature every call on the session carries. The provider never sees it |

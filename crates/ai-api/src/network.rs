@@ -24,7 +24,7 @@ use ai_engines::Engines;
 use ai_net::call::{assemble_tool_calls, MAX_REPLY_BYTES};
 use ai_net::frames::Receipt;
 use ai_net::signed::Signed;
-use ai_net::{Call, ChatEvent, ChatOptions, ModelGroup, Net, Piece, Pieces, Route, RouteError, Upload, Usage};
+use ai_net::{Call, ChatEvent, ChatOptions, ModelGroup, Net, Piece, Pieces, Route, RouteError, Typed, Upload, Usage};
 use ai_types::Modality;
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -356,14 +356,70 @@ pub(crate) fn one_model(ctx: &Ctx, caller: &Caller, id: &str) -> Option<Value> {
     models_json(ctx, caller).into_iter().find(|m| m["id"] == id)
 }
 
-/// Whether a request on `route` for `model` goes to the network: no engine
-/// here serves it for that route, and a provider on the network offers it.
-pub(crate) fn takes(ctx: &Ctx, model: &str, route: Route) -> Option<Arc<Net>> {
-    if ctx.state.engines.find(model).is_some_and(|h| h.modality == modality_of(route)) {
-        return None;
+/// Where a request asks to run: `x6529.tier`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TierAsked {
+    /// This computer when it serves the model, else the network.
+    Auto,
+    /// This computer only.
+    Local,
+    /// The network only, even when this computer serves the model: how a
+    /// canary or a test reaches a provider for a model it also runs.
+    Network,
+}
+
+/// `x6529.tier`: `auto` when left out. `devices`, the person's paired
+/// devices, is not built.
+///
+/// # Errors
+///
+/// Any other value, as a 400.
+pub(crate) fn tier_asked(value: &Value) -> Result<TierAsked, hyper::Response<crate::reply::Body>> {
+    match value.pointer("/x6529/tier") {
+        None | Some(Value::Null) => Ok(TierAsked::Auto),
+        Some(Value::String(s)) if s == "auto" => Ok(TierAsked::Auto),
+        Some(Value::String(s)) if s == "local" => Ok(TierAsked::Local),
+        Some(Value::String(s)) if s == "network" => Ok(TierAsked::Network),
+        Some(Value::String(s)) if s == "devices" => {
+            Err(bad_request("x6529.tier devices: paired devices are not built; use auto, local or network"))
+        }
+        Some(v) => Err(bad_request(format!("x6529.tier {v}: use auto, local or network"))),
     }
-    let net = network(ctx)?;
-    net.resolve(&network_name(model), route).is_some().then_some(net)
+}
+
+/// Whether a request on `route` for `model` goes to the network: with
+/// `auto`, no engine here serves it for that route and a provider on the
+/// network offers it; with `network`, a provider offers it; with `local`,
+/// never.
+///
+/// # Errors
+///
+/// With `network`, when the network is off or no provider offers the
+/// model for that route.
+pub(crate) fn takes(
+    ctx: &Ctx,
+    model: &str,
+    route: Route,
+    tier: TierAsked,
+) -> Result<Option<Arc<Net>>, hyper::Response<crate::reply::Body>> {
+    let here = ctx.state.engines.find(model).is_some_and(|h| h.modality == modality_of(route));
+    match tier {
+        TierAsked::Local => Ok(None),
+        TierAsked::Auto if here => Ok(None),
+        TierAsked::Auto => {
+            Ok(network(ctx).and_then(|net| net.resolve(&network_name(model), route).is_some().then_some(net)))
+        }
+        TierAsked::Network => {
+            let net = network(ctx).ok_or_else(|| {
+                error(StatusCode::SERVICE_UNAVAILABLE, "network_off", "x6529.tier is network, and the network is off")
+            })?;
+            if net.resolve(&network_name(model), route).is_none() {
+                let why = format!("x6529.tier is network, and no provider on the network offers {model} for {route}");
+                return Err(error(StatusCode::NOT_FOUND, "model_not_found", why));
+            }
+            Ok(Some(net))
+        }
+    }
 }
 
 /// `GET /ai/v1/network`.
@@ -404,15 +460,34 @@ fn usage_json(u: &Usage) -> Value {
 struct Tier {
     class: String,
     model_id: String,
+    /// The network's ID, which a typed receipt's digest takes.
+    network_id: [u8; 32],
 }
 
 impl Tier {
     /// With `unverified`, why the last provider's receipt doesn't check.
-    fn json(&self, provider: &Value, receipts: &[Signed<Receipt>], unverified: Option<&str>) -> Value {
+    /// The last provider's typed receipt goes in `receipt`, with its
+    /// `charge` and `cumulative`, or why there is none in `noReceipt`.
+    fn json(&self, provider: &Value, receipts: &[Signed<Receipt>], typed: &[Typed], unverified: Option<&str>) -> Value {
         let receipts = serde_json::to_value(receipts).unwrap_or_default();
         let mut x = json!({"tier": "network", "provider": provider, "class": self.class, "modelId": self.model_id, "receipts": receipts});
         if let Some(why) = unverified {
             x["unverified"] = Value::String(why.to_string());
+        }
+        match typed.last() {
+            Some(Typed::Kept(r)) => {
+                use base64::Engine as _;
+                let ce = base64::engine::general_purpose::STANDARD.encode(r.receipt.ce());
+                let digest = ai_net::signed::hex32(&r.receipt.digest(&self.network_id));
+                x["receipt"] = json!({"ce": ce, "sig": ai_keys::hex::encode0x(&r.sig), "digest": digest});
+                x["charge"] = Value::String(r.receipt.charge.to_string());
+                x["cumulative"] = Value::String(r.receipt.cumulative.to_string());
+            }
+            Some(Typed::Without(why) | Typed::Unchecked(why)) => {
+                x["receipt"] = Value::Null;
+                x["noReceipt"] = Value::String(why.clone());
+            }
+            None => {}
         }
         x
     }
@@ -493,7 +568,11 @@ pub(crate) async fn forward(
             None => return Err(ended()),
         }
     };
-    let tier = Tier { class: group.class.clone(), model_id: ai_net::signed::hex32(&group.model_id) };
+    let tier = Tier {
+        class: group.class.clone(),
+        model_id: ai_net::signed::hex32(&group.model_id),
+        network_id: *net.network().id(),
+    };
     if !route.streams() || matches!(first, ChatEvent::Body { .. }) {
         return whole_reply(first, rx, provider, tier).await;
     }
@@ -515,12 +594,12 @@ async fn whole_reply(first: ChatEvent, mut rx: mpsc::Receiver<ChatEvent>, mut pr
         match event.take() {
             Some(e @ ChatEvent::Provider { .. }) => provider = provider_json(&e),
             Some(ChatEvent::Body { status, content_type, body }) => whole = Some((status, content_type, body)),
-            Some(ChatEvent::Done { receipts, unverified, .. }) => {
+            Some(ChatEvent::Done { receipts, unverified, typed, .. }) => {
                 let Some((status, content_type, body)) = whole else { return Err(ended()) };
                 if let Some(why) = unverified {
                     return Err(unverified_reply(&why));
                 }
-                let x6529 = tier.json(&provider, &receipts, None);
+                let x6529 = tier.json(&provider, &receipts, &typed, None);
                 let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
                 if content_type.starts_with("application/json") {
                     if let Ok(Value::Object(mut obj)) = serde_json::from_slice::<Value>(&body) {
@@ -610,7 +689,7 @@ impl Tokens {
                 }
                 Some(e @ ChatEvent::Provider { .. }) => provider = provider_json(&e),
                 Some(e @ ChatEvent::Body { .. }) => return whole_reply(e, rx, provider, self.tier).await,
-                Some(ChatEvent::Done { usage, finish, receipts, unverified }) => {
+                Some(ChatEvent::Done { usage, finish, receipts, unverified, typed }) => {
                     // Nothing of the reply has reached the caller yet, so a
                     // reply whose receipt doesn't check goes no further.
                     if let Some(why) = unverified {
@@ -634,7 +713,7 @@ impl Tokens {
                         "id": self.id, "object": self.object(false), "created": self.created, "model": self.asked,
                         "choices": [choice],
                         "usage": usage_json(&usage),
-                        "x6529": self.tier.json(&provider, &receipts, None),
+                        "x6529": self.tier.json(&provider, &receipts, &typed, None),
                     });
                     return Ok(json(StatusCode::OK, &body));
                 }
@@ -674,14 +753,14 @@ impl Tokens {
                         let x = json!({"tier": "network", "provider": provider, "continued": true});
                         vec![self.chunk(json!([]), Some(("x6529", x)))]
                     }
-                    ChatEvent::Done { usage, finish, receipts, unverified } => {
+                    ChatEvent::Done { usage, finish, receipts, unverified, typed } => {
                         let mut out = vec![self.chunk(json!([self.choice("", "", &[], false, Some(&finish))]), None)];
                         if usage_chunk {
                             out.push(self.chunk(json!([]), Some(("usage", usage_json(&usage)))));
                         }
                         // The chunks went out as they came; the last one says
                         // when the provider's receipt doesn't check.
-                        let x6529 = self.tier.json(&provider, &receipts, unverified.as_deref());
+                        let x6529 = self.tier.json(&provider, &receipts, &typed, unverified.as_deref());
                         out.push(self.chunk(json!([]), Some(("x6529", x6529))));
                         out.push(Bytes::from_static(b"data: [DONE]\n\n"));
                         out
