@@ -452,6 +452,8 @@ fn add(c: &AtomicU64) {
 struct KeyBook {
     /// The serving key whose receipts it holds.
     public: [u8; 32],
+    /// The network it signs for.
+    book_net: B32,
     /// That key, when this computer signs with it: only then does the book
     /// sign leaves. A book of another key answers paths alone.
     signer: Option<Arc<ServingKey>>,
@@ -479,6 +481,10 @@ pub(crate) struct Receipts {
     log: Mutex<VecDeque<Served>>,
     pub counts: Counts,
     paths: Mutex<HashMap<PeerId, (Instant, u32)>>,
+    /// Held while a book is opened from disk, apart from `books`, so that a
+    /// slow open holds back no signing, and no folder ever has two books:
+    /// a second one's open could cut a line the first is writing.
+    opening: Mutex<()>,
     pub payer: PayerTabs,
     pub tabs: ProviderTabs,
 }
@@ -518,6 +524,7 @@ impl Receipts {
             log: Mutex::default(),
             counts: Counts::default(),
             paths: Mutex::default(),
+            opening: Mutex::default(),
             payer,
             tabs: ProviderTabs::new(network_id),
         })
@@ -532,21 +539,47 @@ impl Receipts {
         key_index: u16,
         network_id: &B32,
     ) -> Result<Arc<HourBook>, String> {
-        let mut books = lock(&self.books);
-        if let Some(i) = books.iter().position(|b| b.is(&key.public(), &provider, key_index)) {
-            let mut b = books.remove(i);
-            b.signer = Some(key.clone());
-            let book = b.book.clone();
-            books.insert(0, b);
-            return Ok(book);
+        if let Some(b) = self.find(&key.public(), &provider, key_index, Some(key)) {
+            return Ok(b);
+        }
+        let _opening = lock(&self.opening);
+        if let Some(b) = self.find(&key.public(), &provider, key_index, Some(key)) {
+            return Ok(b);
         }
         let dir = book_dir(&self.root, network_id, &provider, key_index, &key.public());
         let book = Arc::new(
             HourBook::open(&dir, provider, key_index, *network_id).map_err(|e| format!("{}: {e}", dir.display()))?,
         );
-        let kb = KeyBook { public: key.public(), signer: Some(key.clone()), provider, key_index, book: book.clone() };
-        books.insert(0, kb);
+        let kb = KeyBook {
+            public: key.public(),
+            book_net: *network_id,
+            signer: Some(key.clone()),
+            provider,
+            key_index,
+            book: book.clone(),
+        };
+        lock(&self.books).insert(0, kb);
         Ok(book)
+    }
+
+    /// The open book of `public` at `key_index` of `provider`'s
+    /// authorization. With `signer`, it becomes a book that signs, and the
+    /// first of the list.
+    fn find(
+        &self,
+        public: &[u8; 32],
+        provider: &B32,
+        key_index: u16,
+        signer: Option<&Arc<ServingKey>>,
+    ) -> Option<Arc<HourBook>> {
+        let mut books = lock(&self.books);
+        let i = books.iter().position(|b| b.is(public, provider, key_index))?;
+        let Some(key) = signer else { return Some(books[i].book.clone()) };
+        let mut b = books.remove(i);
+        b.signer = Some(key.clone());
+        let book = b.book.clone();
+        books.insert(0, b);
+        Some(book)
     }
 
     /// The book that holds the receipts `public` signed at `key_index` of
@@ -562,17 +595,21 @@ impl Receipts {
         network_id: &B32,
         current: Option<Arc<ServingKey>>,
     ) -> Option<Arc<HourBook>> {
-        let mut books = lock(&self.books);
-        if let Some(b) = books.iter().find(|b| b.is(&public, &provider, key_index)) {
-            return Some(b.book.clone());
+        if let Some(b) = self.find(&public, &provider, key_index, None) {
+            return Some(b);
         }
         let dir = book_dir(&self.root, network_id, &provider, key_index, &public);
         if !dir.is_dir() {
             return None;
         }
+        let _opening = lock(&self.opening);
+        if let Some(b) = self.find(&public, &provider, key_index, None) {
+            return Some(b);
+        }
         let book = Arc::new(HourBook::open(&dir, provider, key_index, *network_id).ok()?);
         let signer = current.filter(|k| k.public() == public);
-        books.push(KeyBook { public, signer, provider, key_index, book: book.clone() });
+        let mut books = lock(&self.books);
+        books.push(KeyBook { public, book_net: *network_id, signer, provider, key_index, book: book.clone() });
         keep_books(&mut books);
         Some(book)
     }
@@ -601,7 +638,14 @@ impl Receipts {
                 book.prune(now, KEEP_MS);
             }
         }
-        keep_books(&mut lock(&self.books));
+        let open: Vec<PathBuf> = {
+            let mut books = lock(&self.books);
+            keep_books(&mut books);
+            books.iter().map(|b| book_dir(&self.root, &b.book_net, &b.provider, b.key_index, &b.public)).collect()
+        };
+        if prune {
+            prune_closed(&self.root, &open, now);
+        }
     }
 
     fn remember(&self, s: Served) {
@@ -639,6 +683,31 @@ impl Receipts {
         out.sort_by_key(|v| std::cmp::Reverse(v.at));
         out.truncate(limit);
         out
+    }
+}
+
+/// Deletes the hours past [`KEEP_MS`] in every book folder under `root` that
+/// no open book holds, `open`: books of earlier keys and places that
+/// nothing opened since the start. An open book prunes its own.
+fn prune_closed(root: &Path, open: &[PathBuf], now: u64) {
+    let oldest = ai_receipts::typed::hour_of(now.saturating_sub(KEEP_MS));
+    let dirs = |d: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+    };
+    for net in dirs(root) {
+        for provider in dirs(&net) {
+            for book in dirs(&provider).into_iter().filter(|b| !open.contains(b)) {
+                for e in std::fs::read_dir(&book).into_iter().flatten().flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let hour = name.split_once('.').and_then(|(h, _)| h.parse::<u32>().ok());
+                    if hour.is_some_and(|h| h.saturating_add(1) <= oldest) {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+                // A folder left empty goes too.
+                let _ = std::fs::remove_dir(&book);
+            }
+        }
     }
 }
 
@@ -740,9 +809,11 @@ impl Inner {
             .ok_or("this computer holds no document of its serving key, so it can't name its place")?;
         let provider = address_word(&account);
         let net = *self.net.id();
-        let book = self.receipts.book(&key, provider, key_index, &net)?;
         let inner = self.clone();
+        // Opening the book can read its files: done with the signing, off
+        // the async threads.
         let signed = tokio::task::spawn_blocking(move || {
+            let book = inner.receipts.book(&key, provider, key_index, &net)?;
             let n = (u64::from(receipt.n_in), u64::from(receipt.n_out));
             let mut guard = tab.as_ref().map(|t| lock(t));
             let receipt = match guard.as_mut() {
@@ -966,6 +1037,33 @@ mod tests {
         let path = book.path(ai_receipts::typed::hour_of(now), &digest).unwrap();
         assert_eq!((path.index, path.leaf.leaf.count), (0, 1));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The hours past the provider's keep, in a book folder no open book
+    /// holds, are deleted, and an emptied folder with them; an open book's
+    /// folder is left to that book.
+    #[test]
+    fn hours_past_the_keep_go_from_folders_no_book_holds() {
+        let root = std::env::temp_dir().join(format!("ai-net-receipts-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let now = 100 * 24 * HOUR_MS;
+        let old = ai_receipts::typed::hour_of(now - KEEP_MS - 2 * HOUR_MS);
+        let new = ai_receipts::typed::hour_of(now - HOUR_MS);
+        let (open, closed, gone) = (root.join("n/p/0-a"), root.join("n/p/1-b"), root.join("n/q/0-c"));
+        for d in [&open, &closed] {
+            std::fs::create_dir_all(d).unwrap();
+            for h in [old, new] {
+                std::fs::write(d.join(format!("{h}.receipts")), b"x").unwrap();
+            }
+        }
+        std::fs::create_dir_all(&gone).unwrap();
+        std::fs::write(gone.join(format!("{old}.leaf")), b"x").unwrap();
+        prune_closed(&root, std::slice::from_ref(&open), now);
+        assert!(open.join(format!("{old}.receipts")).exists(), "an open book prunes its own");
+        assert!(!closed.join(format!("{old}.receipts")).exists());
+        assert!(closed.join(format!("{new}.receipts")).exists());
+        assert!(!gone.exists(), "an emptied folder goes");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A receipt as a provider signs it in its hour book, and what the
