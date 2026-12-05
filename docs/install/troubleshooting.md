@@ -167,7 +167,7 @@ This install has no engine for the model. Its row says why:
 | Reason | Means |
 | --- | --- |
 | It runs on pytorch, which this service doesn't run. | No engine of 6529 AI runs that model |
-| This service has no route for speech. | The model makes something no route of the API serves, such as speech or labels |
+| This service has no route for video. | The model makes something no route of the API serves, such as video or labels |
 | This install has no llama.cpp program; it needs [engines] llama_server in the config. | The engine exists, but this install doesn't name its program |
 | This processor can't run 6529 AI's engines, which need an ARM processor with dot-product instructions (ARMv8.2), such as a Raspberry Pi 5; it lacks asimddp, fphp and asimdhp. | No engine runs on this processor, as the next section says |
 

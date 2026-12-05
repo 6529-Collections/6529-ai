@@ -431,10 +431,18 @@ function updateReplyView(chat, node, msg) {
  */
 function readAloudButton(chat, msg, answer) {
   const on = isReading(msg.id);
-  const button = el("button", { type: "button", className: "copy" }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  const button = el("button", { type: "button", className: "copy", dataset: { read: msg.id } }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  // The reply's view is drawn anew as reading starts and ends; the new
+  // button takes the focus the old one had.
+  const redraw = () => {
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.dataset.read === msg.id;
+    showReply(chat, msg);
+    const again = focused && document.querySelector(`[data-read="${CSS.escape(msg.id)}"]`);
+    if (again instanceof HTMLElement) again.focus();
+  };
   button.addEventListener("click", () => {
     if (isReading(msg.id)) stopReading();
-    else readAloud(msg.id, answer, () => showReply(chat, msg));
+    else readAloud(msg.id, answer, redraw);
   });
   return button;
 }

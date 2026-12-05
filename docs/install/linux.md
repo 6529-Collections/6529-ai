@@ -76,7 +76,7 @@ keeps them while the other package is installed, and says so.
 - Speech to text needs ffmpeg. The `.deb` recommends it, so apt installs
   it unless told not to.
 - Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
-  and needs no other program. On a c7i.4xlarge, 16 x86_64 cores on AWS,
+  and needs no other program. On a c7i.4xlarge, 16 x86_64 vCPUs on AWS,
   its engine held 2.7 GB of memory once it had spoken, and spoke faster
   than the words take to say.
 - The place for chats' folders needs `setfacl`, from the `acl` package,
