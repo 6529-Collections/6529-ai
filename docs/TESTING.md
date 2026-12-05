@@ -680,9 +680,9 @@ destroy. The helper refuses each of these:
 A network up ends what a run before left. A checkpoint's tar crosses
 whole and keeps its SHA-256, and one whose bytes
 don't hash to what the helper named is refused. A container image
-crosses whole, and the helper refuses a manifest past 4 MiB, one that
-doesn't hash to its reference's digest, and a layer whose bytes changed,
-with its reason reaching the service and nothing it received left over. Unknown requests and
+crosses whole. The helper refuses a manifest past 4 MiB, one that doesn't
+hash to its reference's digest, and a layer whose bytes changed. Its
+reason reaches the service, and nothing it received is left over. Unknown requests and
 fields are refused, errors keep their kind, and only root and the
 socket's group are let in. On Linux, the image of this computer's
 programs is a skeleton of links and a few files, readable under any
