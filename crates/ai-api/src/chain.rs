@@ -686,6 +686,89 @@ pub(crate) async fn tx(ctx: &Ctx, id: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ai_chain::api::Read;
+    use ai_chain::records::{Provider, ServingKey};
+
+    const HOUR: u64 = 3_600_000;
+
+    fn record(status: u8, contact: Vec<u8>, keys: Vec<u16>) -> Provider {
+        Provider {
+            version: 1,
+            status,
+            offers: 1,
+            classes: 1,
+            doc_cid: Vec::new(),
+            doc_hash: [0; 32],
+            contact: vec![contact],
+            grant_version: 1,
+            registered_at: 0,
+            next_key_index: 1,
+            keys,
+        }
+    }
+
+    fn tcp(last: u8) -> Vec<u8> {
+        vec![0x04, 192, 0, 2, last, 0x06, 0x11, 0xb1]
+    }
+
+    fn provider(number: u64, status: u8, contact: Vec<u8>, active_from: u64) -> ChainProvider {
+        let key = ServingKey { public_key: [number as u8; 32], active_from, retired_at: 0 };
+        ChainProvider {
+            number,
+            address: Address([number as u8; 20]),
+            record: record(status, contact, vec![0]),
+            keys: vec![(0, key)],
+        }
+    }
+
+    fn desk_with(items: Vec<ChainProvider>, block_ms: u64) -> Arc<ChainDesk> {
+        let settings = ChainSettings {
+            api: "http://127.0.0.1:9".into(),
+            network: None,
+            refresh: Duration::from_secs(60),
+            max_lag: Duration::from_secs(3_600),
+            max_fee: 1,
+        };
+        let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
+        let read = Read {
+            at: "finalized".into(),
+            height: 1,
+            root: [0; 32],
+            slot: 1,
+            time_ms: block_ms,
+            finalized_height: 1,
+            head_height: 1,
+            network: [1; 32],
+        };
+        lock(&d.snap).providers = Some(Listing { read, count: items.len() as u64, items, problems: Vec::new() });
+        d
+    }
+
+    #[test]
+    fn the_list_takes_active_records_with_an_active_key_and_each_address_once() {
+        let t = 100 * HOUR;
+        let d = desk_with(
+            vec![
+                provider(4, records::ACTIVE, tcp(9), t),
+                provider(1, records::ACTIVE, tcp(1), t - HOUR),
+                provider(2, records::PAUSED, tcp(2), t - HOUR),
+                provider(3, records::ACTIVE, tcp(3), t + HOUR),
+                // The same address as number 1: the older record keeps it.
+                provider(5, records::ACTIVE, tcp(1), t - HOUR),
+            ],
+            t,
+        );
+        let got = d.provider_entries_at(t + 60_000).unwrap();
+        let accounts: Vec<_> = got.iter().map(|e| e.account.unwrap().0[0]).collect();
+        assert_eq!(accounts, [1, 4], "paused 2, not yet active 3 and the repeat 5 are left out");
+        assert_eq!(got[0].keys, vec![[1; 32]]);
+        assert_eq!(got[0].contact[0].to_string(), "/ip4/192.0.2.1/tcp/4529");
+        // A read more than max_lag behind the clock lists nobody.
+        assert!(d.provider_entries_at(t + 2 * HOUR).unwrap().is_empty());
+        // A failed read keeps the last list, and says why.
+        lock(&d.snap).problem = Some("the chain API didn't answer".into());
+        assert_eq!(d.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+    }
 
     #[test]
     fn the_offers_bits_follow_the_documents_names() {
