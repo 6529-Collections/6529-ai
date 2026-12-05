@@ -235,7 +235,9 @@ pub enum Engine {
     LlamaCpp,
     WhisperCpp,
     StableDiffusionCpp,
-    /// Apple's MLX. Not built: the service refuses to serve a model with
+    /// Apple's MLX, through mlx-lm's server, for chat models in MLX's
+    /// safetensors on a Mac with Apple silicon. The Mac app carries it with
+    /// a Python runtime; elsewhere the service refuses to serve a model with
     /// this engine.
     Mlx,
     /// vLLM's OpenAI-compatible server, for chat models in safetensors on

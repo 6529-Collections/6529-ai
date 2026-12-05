@@ -3,8 +3,8 @@
 # silicon types, on AWS's macOS image). It builds the engines from the
 # commits pinned in pins/engines.tsv with Metal, and 6529-ai from this
 # repository, then runs 6529-ai as a launchd daemon that downloads its
-# models and puts the API on 127.0.0.1:8000. MLX is not built: the service
-# has no MLX engine, though pins/engines.tsv records its sources.
+# models and puts the API on 127.0.0.1:8000. It doesn't set up MLX:
+# deploy/release/build.sh macos-arm64 does, for the app.
 #
 # Run it as root from a copy of this repository's source; launch.sh's
 # startup script does. It needs the Xcode command line tools and Homebrew,

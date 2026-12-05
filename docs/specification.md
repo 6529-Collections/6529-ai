@@ -521,7 +521,7 @@ The adapter contract (not built):
 | stable-diffusion.cpp (`sd-server`) | Yes | Images | CPU, CUDA, Metal, Vulkan | `--listen-ip 127.0.0.1 --listen-port P`, then each file by its role; no plugins | Same stack only | Float |
 | PyTorch, a model's own Python code | Partly: catalog image models that take no prompt | Images | Linux in gVisor tested; CPU | No child process: a loopback engine in the service, with a key of its own, that runs each request in the model's session of the VM offer, whose policy allows no host | The model's own; the runner seeds Python's, NumPy's and PyTorch's random numbers | Float |
 | Upstream (a closed provider's API: OpenAI, Anthropic, Google and others) | Yes | Whatever the upstream serves | Any machine with internet access | No child process: an HTTPS client in the service, with the provider's own upstream key | None: the upstream decides | Upstream |
-| MLX (`mlx_lm`) | No | Text | Apple Silicon | Loopback, random port, no key option | None | Float |
+| MLX (`mlx_lm` 0.32.2, MLX 0.32.5) | Yes, for chat | Text, from MLX's safetensors | A Mac with Apple silicon and macOS 14 or later | The Mac app's Python with `-I -B serve.py --model <folder> --served-model-name <model> --host 127.0.0.1 --port P --context N --parallel N --prompt-cache-bytes B`. A key in `MLX_API_KEY` | None | Float |
 | vLLM (`vllm serve`), 0.34.0 | Yes, for chat | Text, and images for a model that reads them, from safetensors. Not built: embeddings, transcription | Linux with NVIDIA GPUs, CUDA 13, NVIDIA's driver 580 or later. Not built: ROCm | `serve <folder> --host 127.0.0.1 --port P --served-model-name <model> --tensor-parallel-size N --gpu-memory-utilization 0.900 --max-model-len <context or auto> --enable-prefix-caching --load-format safetensors --disable-uvicorn-access-log`, then `--max-num-seqs` with `parallel`. A key in `VLLM_API_KEY` | `VLLM_BATCH_INVARIANT=1`, beta [C] | Float; TEE label in confidential-computing mode |
 | SGLang | No | Text | Linux, CUDA | `--api-key K` | `--enable-deterministic-inference`, 24-55% slower [C] | Float; TEE label |
 | `intref` (new, for the proved class) | No | Text | CUDA first | In-process library or child | Bit-exact by construction: the registry's integer arithmetic, fixed accumulation order | Proved |
@@ -555,6 +555,36 @@ as the tool-call parser a model needs (`--enable-auto-tool-choice
 can pass vLLM those two flags and `--reasoning-parser`, and no other
 (3.2).
 
+The Mac app carries MLX in `engines/mlx`: a Python runtime pinned in
+`pins/binaries.tsv`, the wheels `pins/mlx.tsv` pins by SHA-256, MLX's
+own among them, mlx-lm copied from its source in `pins/engines.tsv`, and
+`serve.py`. `[engines] mlx` names that folder, and the app's own copy is
+the default. `serve.py` runs mlx-lm's server for the one model the
+service starts it with. It checks the key on every path but `/health`,
+which answers 503 until the model is loaded. It refuses a request that
+names another model, an adapter or a draft model, and an image given by
+URL, so the engine loads no other file and fetches nothing. No browser
+origin gets CORS headers. The requests it serves at once, `parallel` or
+4 of them, share `context`'s tokens. Each counts its prompt and its
+`max_tokens`. mlx-lm pads a batch to its longest request, so N requests
+take N times the longest. A request waits while the others
+leave it too little, for 10 minutes at most, and one that alone needs
+more is refused. A request without `max_tokens` can write until the
+context is full, so it takes the whole context and runs alone. A
+request without its own sampling gets llama-server's defaults: a
+temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. A catalog or
+config entry's `args` can pass mlx-lm's flags for the chat template,
+sampling, `--max-tokens` and `--prompt-cache-size`, by their whole
+names. `serve.py` refuses any other: mlx-lm's parser would take a
+flag's prefix, such as `--trust`, as the flag. The service's own flags
+come after them. The service
+starts MLX only on a Mac with Apple silicon and macOS 14 or later.
+Elsewhere an MLX model fails before anything is fetched and counts no
+memory. A `[[serve]]` entry for one in the catalog stops the service at
+its start, and the registry's serve route refuses one with HTTP 409.
+Its environment turns off the Hugging Face hub and puts its home folder
+in the model's working folder, as vLLM's does.
+
 Some stable-diffusion.cpp models have a text encoder of their own: a
 file with the role `llm`, `clip_l`, `clip_g` or `t5xxl`. On a Mac, such
 a model whose files are more than 85% of the GPU's part of memory (1.4)
@@ -581,7 +611,8 @@ starts even when it doesn't fit this computer's memory (2.3).
   `LLAMA_API_KEY`, and sends it with every request. A process of another
   user on the same computer can't use the engine; a process of the same
   user can read the key from the engine's environment. vLLM gets a key
-  the same way, in `VLLM_API_KEY`. vLLM checks it on `/v1`, `/v2`,
+  the same way, in `VLLM_API_KEY`, and so does MLX, in `MLX_API_KEY`,
+  which `serve.py` checks on every path but `/health`. vLLM checks it on `/v1`, `/v2`,
   `/inference` and `/cohere` alone: `/invocations`, which runs the same
   inference, and `/metrics` answer any local process on its loopback
   port. whisper.cpp and stable-diffusion.cpp have no key
@@ -1513,6 +1544,15 @@ counted from the flags the service passes that engine
   and a linear-attention layer nothing a token. When they don't fit,
   the check counts what the GPUs would need for them at that part, which
   is more than they have.
+- MLX: twice the KV cache of its context, which the requests it serves
+  at once share, and 1 GiB for Python, MLX and its buffers. One cache is
+  the running requests'; the other is the caches of earlier prompts it
+  keeps to use again, which `--prompt-cache-bytes` bounds to the same
+  size. Each request's cache grows in steps of 256 tokens, so the context
+  counts 256 more tokens for each of `parallel` requests. The KV cache
+  takes each layer's keys and values from the model's `config.json`, 2
+  bytes each. On an M1, `qwen3-4b-mlx-4bit` peaked at 7.35 GB with a
+  request of 15,708 tokens, and the check counts 8.36 GB.
 - stable-diffusion.cpp: 2 GiB, the largest compute reserve its own
   planner keeps for one part of a model. Each request names its own
   image size, so the check doesn't count by size.
@@ -1521,7 +1561,7 @@ counted from the flags the service passes that engine
 
 Until a registry model's files are here, 128 KiB for each token of
 context and Qwen3's vocabulary of 151,936 tokens stand in for its
-headers, or for a vLLM model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
+headers, or for a vLLM or MLX model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
 a token. Once the files are fetched, the service reads the headers and
 checks the model again before it starts the engine.
 
@@ -5775,7 +5815,6 @@ with tier 2's onion service up, and on every validator in the open
 network's devnet (11.3). No release waits on it.
 
 **Off chain, still to build:**
-- MLX, for Macs (question 46).
 - The desktop client's chat screen (question 42).
 - Signing for the installers, which are built: Apple's Developer ID and
   notarization, Windows code signing, and a key for 6529 AI's own release
@@ -6168,7 +6207,7 @@ each upstream it names; that is no gate of the protocol.
 | 43 | **The chat page as an open read.** The service serves the page's static files without a key (2.1); every other path needs one | **Keep it.** The files carry no data, and every call the page makes still needs a key |
 | 44 | **Where builds run, and who signs.** No CI runs on every change yet. The validator measurement (11.1) also needs two machines: a Mac laptop with 16 GiB of unified memory and a desktop with 64 GiB | See below the table |
 | 45 | **Whisper's file format.** whisper.cpp reads only its own GGML format. Section 1.3 accepts only safetensors and GGUF, and 3.2's list of formats has no GGML. The service already serves Whisper from a GGML file | **Amend 1.3, and 3.2's list of formats, to accept GGML for whisper.cpp only,** with a check of each file's format header before it loads. Like GGUF, it holds tensors and settings and no code |
-| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources. Until MLX ships, Macs run llama.cpp with Metal | See below the table |
+| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources | **Settled.** See below the table |
 
 **Question 44.** GitHub-hosted runners build and test Windows, macOS and
 Linux on every change. The validator's signing step signs the binaries
@@ -6176,10 +6215,17 @@ afterwards, so code-signing certificates never reach a hosted runner. A
 key of its own signs only 6529 AI's release list (updates.md, section
 3).
 
-**Question 46.** One exception to building from source. MLX and mlx-lm
-build from their pinned sources. A pinned, relocatable Python runtime for
-Apple Silicon, and mlx-lm's other dependencies, come as upstream wheels
-pinned by SHA-256. Each is listed with its URL and size before download.
+**Question 46.** Built, with one change from the recommendation that
+stood here. mlx-lm comes from its pinned source. A pinned, relocatable
+Python runtime for Apple silicon and mlx-lm's other dependencies come as
+upstream wheels pinned by SHA-256. `pins/mlx.tsv` lists each wheel with
+its URL, size and license. MLX itself comes as its own
+wheels too, `mlx` and `mlx-metal`, because its Metal kernels build only
+with the Metal compiler of Xcode, and 6529's build Mac has the command
+line tools alone. Not built: MLX from its source, which needs Xcode on
+the build Mac. The Mac app carries the engine. A server without Python
+isn't built; what it would save, Python's share of the package, the
+start and the memory, was measured (`docs/install/macos.md`).
 
 **Champions' wakes, memory and caches** (section 13):
 

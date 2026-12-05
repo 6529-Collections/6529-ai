@@ -599,11 +599,7 @@ impl IndexEntry {
         if let Some((_, why)) = ENGINE_ABORTS.iter().chain(SPEECH_REFUSALS).find(|(name, _)| *name == self.name) {
             return Err((*why).to_string());
         }
-        let engine = self
-            .engines
-            .iter()
-            .filter_map(|e| engine_of(e))
-            .find(|e| *e != Engine::Mlx)
+        let engine = prefer_not_mlx(self.engines.iter().filter_map(|e| engine_of(e)))
             .ok_or_else(|| format!("it runs on {}, which this service doesn't run", self.engines.join(", ")))?;
         let modality = modality_of(&self.inputs, &self.outputs).ok_or_else(|| match self.outputs.as_slice() {
             [] => "this service has no route for what it makes".to_string(),
@@ -771,8 +767,9 @@ impl Manifest {
     /// that engine's roles, and `urls` for each file's CID. `name` becomes
     /// the model's ID.
     pub fn to_catalog_entry(&self, name: &str, urls: impl Fn(&str) -> Vec<String>) -> Result<CatalogEntry, String> {
+        let known = self.runtime.engines.iter().filter_map(|r| engine_of(&r.engine).map(|e| (r, e)));
         let (runtime, engine) =
-            self.runtime.engines.iter().find_map(|r| engine_of(&r.engine).map(|e| (r, e))).ok_or_else(|| {
+            known.clone().find(|(_, e)| *e != Engine::Mlx).or_else(|| known.clone().next()).ok_or_else(|| {
                 format!("{name} runs on {}, and this service runs none of them", self.engines.join(", "))
             })?;
         let modality = self.modality().ok_or_else(|| {
@@ -807,10 +804,11 @@ impl Manifest {
         }
         check_roles(engine, modality, &files).map_err(|e| format!("{name}: {e}"))?;
         check_args(engine, &runtime.args).map_err(|e| format!("{name}: {e}"))?;
-        if engine == Engine::Vllm && self.runtime.requires_model_code {
+        if matches!(engine, Engine::Vllm | Engine::Mlx) && self.runtime.requires_model_code {
             return Err(format!(
-                "{name} needs code from its own folder to run, and the service never starts vLLM with \
-                 --trust-remote-code"
+                "{name} needs code from its own folder to run, and the service never starts {} with \
+                 --trust-remote-code",
+                engine_name(engine)
             ));
         }
         // llama.cpp's projector role also carries audio encoders, so only a
@@ -852,9 +850,16 @@ fn modality_of(inputs: &[String], outputs: &[String]) -> Option<Modality> {
     }
 }
 
-/// The service's engine for a registry engine name. MLX maps to an engine
-/// the service refuses to start, so its models list and fetch but don't
-/// serve.
+/// The engine an entry runs on when it names several: the first that isn't
+/// MLX, which runs on a Mac alone and was no faster there for one chat
+/// (docs/benchmarks.md), else MLX.
+fn prefer_not_mlx(engines: impl Iterator<Item = Engine> + Clone) -> Option<Engine> {
+    engines.clone().find(|e| *e != Engine::Mlx).or_else(|| engines.clone().next())
+}
+
+/// The service's engine for a registry engine name. MLX runs on a Mac
+/// alone; elsewhere the service refuses to start it, and its models list
+/// and fetch but don't serve.
 fn engine_of(name: &str) -> Option<Engine> {
     match name {
         "llama.cpp" => Some(Engine::LlamaCpp),
@@ -1266,8 +1271,14 @@ mod tests {
         let g = catalog_entry("qwen3-4b-gguf");
         assert_eq!(g.model.files[1].role, EXTRA_ROLE);
         assert_eq!(g.model.license, "Apache-2.0");
-        // An MLX model reads as one; the service then refuses to start it.
-        assert_eq!(catalog_entry("qwen3-4b-mlx-4bit").model.engine, Engine::Mlx);
+        // An MLX model reads as one, its weights and config as mlx-lm
+        // finds them.
+        let x = catalog_entry("qwen3-4b-mlx-4bit");
+        assert_eq!((x.model.engine, x.model.modality), (Engine::Mlx, Modality::Chat));
+        let role = |n: &str| x.model.files.iter().find(|f| f.name == n).map(|f| f.role.as_str());
+        assert_eq!(role("model.safetensors"), Some("model"));
+        assert_eq!(role("config.json"), Some("config"));
+        assert_eq!(role("LICENSE"), Some(EXTRA_ROLE));
 
         // A converted file: whisper.cpp's model from the safetensors beside
         // it, with the conversion's inputs among the folder's files.
@@ -1511,6 +1522,18 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_on_mlx_and_another_engine_runs_on_the_other() {
+        let both = [Engine::Mlx, Engine::LlamaCpp];
+        assert_eq!(prefer_not_mlx(both.into_iter()), Some(Engine::LlamaCpp));
+        assert_eq!(prefer_not_mlx([Engine::Mlx].into_iter()), Some(Engine::Mlx));
+        assert_eq!(prefer_not_mlx([].into_iter()), None);
+        let b = built();
+        let mut entry = b.index.get("qwen3-4b-mlx-4bit").unwrap().clone();
+        entry.engines = vec!["mlx".into(), "llama.cpp".into()];
+        assert_eq!(entry.serving(), Ok((Engine::LlamaCpp, Modality::Chat)));
+    }
+
+    #[test]
     fn the_index_alone_says_which_engine_would_serve_a_model() {
         let b = built();
         let serving = |name: &str| b.index.get(name).unwrap().serving();
@@ -1523,7 +1546,9 @@ mod tests {
             "it runs on pytorch, which this service doesn't run"
         );
         assert_eq!(serving("acestep-5hz-lm-4b-q8_0"), Ok((Engine::LlamaCpp, Modality::Chat)));
-        assert_eq!(serving("qwen3-4b-mlx-4bit").unwrap_err(), "it runs on mlx, which this service doesn't run");
+        // The index alone can't tell this computer: the API's check refuses
+        // an MLX model off a Mac.
+        assert_eq!(serving("qwen3-4b-mlx-4bit"), Ok((Engine::Mlx, Modality::Chat)));
         assert_eq!(serving("chatterbox-turbo"), Ok((Engine::LlamaCpp, Modality::TextToSpeech)));
         assert!(serving("chatterbox").unwrap_err().contains("\"failed to process TTS prompt\": the model needs"));
         assert!(serving("qwen3-tts-1.7b-base").unwrap_err().starts_with("it has no voice of its own"));
