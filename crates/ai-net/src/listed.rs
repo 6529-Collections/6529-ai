@@ -1,9 +1,11 @@
 //! The providers this computer uses. Each [`ProviderEntry`] has the shape
 //! of the chain's provider record: a contact of at most 3 addresses, the
 //! account when known, and the serving keys the record lists as active.
-//! Without the chain the entries come from the config's `providers`;
-//! [`ProviderList::new`] is the one place they come in, and the chain's
-//! reader of provider records fills the same type in their place.
+//! The entries come from the config's `providers`, from the page, and later
+//! from the chain's reader of provider records, each a
+//! [`crate::ProviderSource`]. [`ProviderList::new`] and
+//! [`ProviderList::replace`] are the only places they come in, and the list
+//! changes while the host runs.
 //!
 //! This computer dials a listed provider at its contact addresses and at no
 //! other, and asks it on `/6529/ai/1/docs` for its own document and
@@ -40,6 +42,7 @@ use crate::frames::{DocsAnswer, DocsRequest, MAX_DOCS_ANSWER, VERSION};
 use crate::host::{lock, now_ms, peer_of, Command, Inner};
 use crate::network::DOCS_PROTOCOL;
 use crate::signed::{parse32, short_key};
+use crate::sources::Source;
 use crate::wire::{read_frame, write_frame};
 
 /// The most addresses in a contact, as in the chain's provider record.
@@ -144,13 +147,36 @@ struct State {
     fetched: Fetched,
 }
 
-/// The providers list, and what came of each provider on it.
+/// The providers list, and what came of each provider on it. The list
+/// changes while the host runs ([`ProviderList::replace`]), so each entry
+/// is named by an ID it keeps while it stays on the list, never by its
+/// place in it.
 pub(crate) struct ProviderList {
-    entries: Vec<ProviderEntry>,
-    states: Mutex<Vec<State>>,
-    /// Woken when identify names this network for a listed provider, so its
-    /// document is fetched at once.
+    slots: Mutex<Slots>,
+    /// Woken when identify names this network for a listed provider, or the
+    /// list changes, so documents are fetched and new entries dialed at once.
     pub wake: Notify,
+}
+
+struct Slots {
+    /// The last ID given.
+    last_id: u64,
+    list: Vec<Slot>,
+}
+
+struct Slot {
+    id: u64,
+    entry: ProviderEntry,
+    source: Source,
+    state: State,
+}
+
+/// An entry on the list, as the page shows it.
+pub(crate) struct Listed {
+    pub entry: ProviderEntry,
+    pub source: Source,
+    pub peer: Option<PeerId>,
+    pub fetched: Fetched,
 }
 
 /// How to dial an entry, as [`ProviderList::plan`] gives it.
@@ -167,114 +193,176 @@ impl ProviderList {
     /// # Errors
     ///
     /// An entry whose contact [`ProviderEntry::check`] refuses.
-    pub fn new(entries: Vec<ProviderEntry>) -> Result<ProviderList, String> {
-        for (i, e) in entries.iter().enumerate() {
-            e.check().map_err(|why| format!("provider {}: {why}", i + 1))?;
+    pub fn new(entries: Vec<(ProviderEntry, Source)>) -> Result<ProviderList, String> {
+        let list = ProviderList { slots: Mutex::new(Slots { last_id: 0, list: Vec::new() }), wake: Notify::new() };
+        list.replace(entries)?;
+        Ok(list)
+    }
+
+    /// Puts `entries` in the list's place. An entry already on it keeps its
+    /// ID, its peer and what came of it; an entry given twice is listed once,
+    /// under its first source. Returns the peers of the entries that left,
+    /// leaving out any peer that an entry that stays has.
+    ///
+    /// # Errors
+    ///
+    /// An entry whose contact [`ProviderEntry::check`] refuses. The list
+    /// stays as it was.
+    pub fn replace(&self, entries: Vec<(ProviderEntry, Source)>) -> Result<Vec<PeerId>, String> {
+        for (i, (e, source)) in entries.iter().enumerate() {
+            e.check().map_err(|why| format!("provider {} from the {source}: {why}", i + 1))?;
         }
-        let states = entries.iter().map(|e| State { peer: e.peer(), ..State::default() }).collect();
-        Ok(ProviderList { entries, states: Mutex::new(states), wake: Notify::new() })
+        let mut slots = lock(&self.slots);
+        let mut old = std::mem::take(&mut slots.list);
+        let mut list: Vec<Slot> = Vec::with_capacity(entries.len());
+        for (entry, source) in entries {
+            if list.iter().any(|s| s.entry == entry) {
+                continue;
+            }
+            match old.iter().position(|s| s.entry == entry) {
+                Some(at) => {
+                    let mut s = old.swap_remove(at);
+                    s.source = source;
+                    list.push(s);
+                }
+                None => {
+                    slots.last_id += 1;
+                    let state = State { peer: entry.peer(), ..State::default() };
+                    list.push(Slot { id: slots.last_id, entry, source, state });
+                }
+            }
+        }
+        let mut gone: Vec<PeerId> = old.iter().filter_map(|s| s.state.peer).collect();
+        gone.retain(|p| !list.iter().any(|s| s.state.peer == Some(*p)));
+        gone.sort();
+        gone.dedup();
+        slots.list = list;
+        drop(slots);
+        self.wake.notify_one();
+        Ok(gone)
     }
 
-    pub fn entries(&self) -> &[ProviderEntry] {
-        &self.entries
+    fn with<T>(&self, id: u64, f: impl FnOnce(&mut Slot) -> T) -> Option<T> {
+        lock(&self.slots).list.iter_mut().find(|s| s.id == id).map(f)
     }
 
-    /// Entry `i`'s peer, once known.
-    pub fn peer(&self, i: usize) -> Option<PeerId> {
-        lock(&self.states).get(i).and_then(|s| s.peer)
+    /// The IDs of the entries, in the list's order.
+    pub fn ids(&self) -> Vec<u64> {
+        lock(&self.slots).list.iter().map(|s| s.id).collect()
+    }
+
+    /// Whether entry `id` is still on the list.
+    pub fn has(&self, id: u64) -> bool {
+        self.with(id, |_| ()).is_some()
+    }
+
+    pub fn entry(&self, id: u64) -> Option<ProviderEntry> {
+        self.with(id, |s| s.entry.clone())
+    }
+
+    /// Every entry, in the list's order, with what came of it.
+    pub fn snapshot(&self) -> Vec<Listed> {
+        lock(&self.slots)
+            .list
+            .iter()
+            .map(|s| Listed {
+                entry: s.entry.clone(),
+                source: s.source,
+                peer: s.state.peer,
+                fetched: s.state.fetched.clone(),
+            })
+            .collect()
+    }
+
+    /// Entry `id`'s peer, once known.
+    pub fn peer(&self, id: u64) -> Option<PeerId> {
+        self.with(id, |s| s.state.peer).flatten()
     }
 
     /// The entry whose peer is `peer`.
-    pub fn index_of(&self, peer: &PeerId) -> Option<usize> {
-        lock(&self.states).iter().position(|s| s.peer == Some(*peer))
+    pub fn id_of(&self, peer: &PeerId) -> Option<u64> {
+        lock(&self.slots).list.iter().find(|s| s.state.peer == Some(*peer)).map(|s| s.id)
     }
 
     pub fn listed(&self, peer: &PeerId) -> bool {
-        self.index_of(peer).is_some()
+        self.id_of(peer).is_some()
     }
 
     /// The contact of the entry whose peer is `peer`.
-    pub fn contact_of(&self, peer: &PeerId) -> Option<&[Multiaddr]> {
-        self.index_of(peer).map(|i| self.entries[i].contact.as_slice())
+    pub fn contact_of(&self, peer: &PeerId) -> Option<Vec<Multiaddr>> {
+        lock(&self.slots).list.iter().find(|s| s.state.peer == Some(*peer)).map(|s| s.entry.contact.clone())
     }
 
-    pub fn fetched(&self, i: usize) -> Fetched {
-        lock(&self.states).get(i).map(|s| s.fetched.clone()).unwrap_or_default()
+    #[cfg(test)]
+    pub fn fetched(&self, id: u64) -> Fetched {
+        self.with(id, |s| s.state.fetched.clone()).unwrap_or_default()
     }
 
-    /// Records a fetch's outcome for entry `i`.
-    pub fn note(&self, i: usize, outcome: Result<(), String>) {
-        if let Some(s) = lock(&self.states).get_mut(i) {
-            match outcome {
-                Ok(()) => {
-                    s.fetched.at = Some(now_ms());
-                    s.fetched.problem = None;
-                }
-                Err(why) => s.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect()),
+    /// Records a fetch's outcome for entry `id`.
+    pub fn note(&self, id: u64, outcome: Result<(), String>) {
+        self.with(id, |s| match outcome {
+            Ok(()) => {
+                s.state.fetched.at = Some(now_ms());
+                s.state.fetched.problem = None;
             }
-        }
+            Err(why) => s.state.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect()),
+        });
     }
 
     /// Records a problem for every entry whose peer is `peer`.
     pub fn note_peer(&self, peer: &PeerId, why: &str) {
-        for s in lock(&self.states).iter_mut().filter(|s| s.peer == Some(*peer)) {
-            s.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect());
+        for s in lock(&self.slots).list.iter_mut().filter(|s| s.state.peer == Some(*peer)) {
+            s.state.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect());
         }
     }
 
-    /// How to dial entry `i` at `addrs`, the contact addresses this
+    /// How to dial entry `id` at `addrs`, the contact addresses this
     /// computer's transport dials. None when a dial is under way, or the
     /// entry is this computer.
-    pub fn plan(&self, i: usize, addrs: Vec<Multiaddr>, local: &PeerId) -> Option<Plan> {
-        let mut states = lock(&self.states);
-        let s = states.get_mut(i)?;
-        if s.dialing.is_some() || s.peer == Some(*local) {
-            return None;
-        }
-        if addrs.is_empty() {
-            return None;
-        }
-        Some(match self.entries[i].peer() {
-            Some(p) => Plan::Peer(p, addrs),
-            None => Plan::Anyone(without_peer(&addrs[s.next % addrs.len()])),
+    pub fn plan(&self, id: u64, addrs: Vec<Multiaddr>, local: &PeerId) -> Option<Plan> {
+        self.with(id, |s| {
+            if s.state.dialing.is_some() || s.state.peer == Some(*local) || addrs.is_empty() {
+                return None;
+            }
+            Some(match s.entry.peer() {
+                Some(p) => Plan::Peer(p, addrs),
+                None => Plan::Anyone(without_peer(&addrs[s.state.next % addrs.len()])),
+            })
         })
+        .flatten()
     }
 
-    /// A dial to entry `i` started, as `id`.
-    pub fn dialing(&self, i: usize, id: ConnectionId) {
-        if let Some(s) = lock(&self.states).get_mut(i) {
-            s.dialing = Some(id);
-        }
+    /// A dial to entry `id` started, as `conn`.
+    pub fn dialing(&self, id: u64, conn: ConnectionId) {
+        self.with(id, |s| s.state.dialing = Some(conn));
     }
 
-    /// Connection `id` came up with `peer`: the entry dialed as `id` has
+    /// Connection `conn` came up with `peer`: the entry dialed as `conn` has
     /// that peer from now on.
-    pub fn connected(&self, id: ConnectionId, peer: PeerId) {
-        if let Some(s) = lock(&self.states).iter_mut().find(|s| s.dialing == Some(id)) {
-            s.dialing = None;
-            s.peer = Some(peer);
+    pub fn connected(&self, conn: ConnectionId, peer: PeerId) {
+        if let Some(s) = lock(&self.slots).list.iter_mut().find(|s| s.state.dialing == Some(conn)) {
+            s.state.dialing = None;
+            s.state.peer = Some(peer);
         }
     }
 
-    /// Dial `id` failed: why, and whether it reached this computer itself.
-    pub fn dial_failed(&self, id: ConnectionId, why: String, local: Option<PeerId>) {
-        if let Some(s) = lock(&self.states).iter_mut().find(|s| s.dialing == Some(id)) {
-            s.dialing = None;
-            s.next = s.next.wrapping_add(1);
+    /// Dial `conn` failed: why, and whether it reached this computer itself.
+    pub fn dial_failed(&self, conn: ConnectionId, why: String, local: Option<PeerId>) {
+        if let Some(s) = lock(&self.slots).list.iter_mut().find(|s| s.state.dialing == Some(conn)) {
+            s.state.dialing = None;
+            s.state.next = s.state.next.wrapping_add(1);
             if local.is_some() {
-                s.peer = local;
+                s.state.peer = local;
             } else {
-                s.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect());
+                s.state.fetched.problem = Some(why.chars().take(MAX_PROBLEM).collect());
             }
         }
     }
 
-    /// Records that entry `i`'s contact gives no address this computer
+    /// Records that entry `id`'s contact gives no address this computer
     /// dials.
-    pub fn undialable(&self, i: usize, why: String) {
-        if let Some(s) = lock(&self.states).get_mut(i) {
-            s.fetched.problem = Some(why);
-        }
+    pub fn undialable(&self, id: u64, why: String) {
+        self.with(id, |s| s.state.fetched.problem = Some(why));
     }
 }
 
@@ -298,20 +386,20 @@ pub(crate) async fn keep(inner: Arc<Inner>, mut stop: watch::Receiver<bool>) {
             _ = inner.listed.wake.notified() => {}
         }
         running.retain(|h| !h.is_finished());
-        for i in 0..inner.listed.entries().len() {
-            let peer = inner.listed.peer(i);
+        for id in inner.listed.ids() {
+            let peer = inner.listed.peer(id);
             if peer == Some(inner.local_peer) {
                 continue;
             }
             match peer.and_then(|p| due(&inner, &p).map(|d| (p, d))) {
-                None => inner.send(Command::Dial(i)),
+                None => inner.send(Command::Dial(id)),
                 Some((peer, true)) => {
                     let inner = inner.clone();
                     running.push(tokio::spawn(async move {
                         // A fetch that kept the document noted it already.
-                        if let Err(why) = fetch(&inner, i, &peer).await {
+                        if let Err(why) = fetch(&inner, id, &peer).await {
                             log::info!("network: provider {peer}: {why}");
-                            inner.listed.note(i, Err(why));
+                            inner.listed.note(id, Err(why));
                         }
                     }));
                 }
@@ -339,9 +427,9 @@ fn due(inner: &Inner, peer: &PeerId) -> Option<bool> {
     Some(due)
 }
 
-/// Asks `peer`, entry `i`'s, for its document and offers, and keeps what
+/// Asks `peer`, entry `id`'s, for its document and offers, and keeps what
 /// passes.
-async fn fetch(inner: &Arc<Inner>, i: usize, peer: &PeerId) -> Result<(), String> {
+async fn fetch(inner: &Arc<Inner>, id: u64, peer: &PeerId) -> Result<(), String> {
     let work = async {
         let mut stream =
             inner.control().open_stream(*peer, DOCS_PROTOCOL).await.map_err(|e| format!("no docs stream: {e}"))?;
@@ -353,17 +441,19 @@ async fn fetch(inner: &Arc<Inner>, i: usize, peer: &PeerId) -> Result<(), String
     let answer = tokio::time::timeout(FETCH_WAIT, work)
         .await
         .map_err(|_| format!("no answer on {DOCS_PROTOCOL} in {} s", FETCH_WAIT.as_secs()))??;
-    take(inner, i, peer, answer, now_ms())
+    take(inner, id, peer, answer, now_ms())
 }
 
-/// Keeps what `peer`, the peer of entry `i`, answered at `now`: its
+/// Keeps what `peer`, the peer of entry `id`, answered at `now`: its
 /// document when it passes the checks the module names, and the offers
 /// signed by that document's key. A document that fails is refused whole,
 /// offers and all, before the book sees it. A document kept is noted as
 /// the entry's fetch while the book is still locked, so the page never
-/// shows the provider's document without the time it came.
-pub(crate) fn take(inner: &Inner, i: usize, peer: &PeerId, answer: DocsAnswer, now: u64) -> Result<(), String> {
-    let entry = &inner.listed.entries()[i];
+/// shows the provider's document without the time it came. An entry that
+/// left the list meanwhile keeps nothing.
+pub(crate) fn take(inner: &Inner, id: u64, peer: &PeerId, answer: DocsAnswer, now: u64) -> Result<(), String> {
+    let gone = || "it is no longer on the providers list".to_string();
+    let entry = inner.listed.entry(id).ok_or_else(gone)?;
     let Some(doc) = answer.doc else {
         // Only the peer itself can say so, over its own connection.
         lock(&inner.book).drop_peer(peer);
@@ -396,6 +486,11 @@ pub(crate) fn take(inner: &Inner, i: usize, peer: &PeerId, answer: DocsAnswer, n
         ));
     }
     let mut book = lock(&inner.book);
+    // Checked with the book locked: a list change drops the documents of
+    // the entries that left only after it changed the list.
+    if !inner.listed.has(id) {
+        return Err(gone());
+    }
     let why = match book.accept_doc(doc, now) {
         Verdict::Accept => None,
         // The document held already, or one signed too soon after it.
@@ -425,7 +520,7 @@ pub(crate) fn take(inner: &Inner, i: usize, peer: &PeerId, answer: DocsAnswer, n
             Verdict::Reject(why) => log::info!("network: {peer}'s offer is refused: {why}"),
         }
     }
-    inner.listed.note(i, Ok(()));
+    inner.listed.note(id, Ok(()));
     drop(book);
     log::debug!("network: kept {peer}'s document and {kept} new offers");
     Ok(())
@@ -444,6 +539,10 @@ mod tests {
 
     fn entry(contact: &[&str]) -> ProviderEntry {
         ProviderEntry { contact: contact.iter().map(|s| a(s)).collect(), account: None, keys: vec![] }
+    }
+
+    fn config(entries: Vec<ProviderEntry>) -> Vec<(ProviderEntry, Source)> {
+        entries.into_iter().map(|e| (e, Source::Config)).collect()
     }
 
     /// A contact holds what a provider record holds: 1 to 3 addresses of at
@@ -471,8 +570,8 @@ mod tests {
             let e = entry(&bad).check().unwrap_err();
             assert!(e.contains(why), "{why}: {e}");
         }
-        let e = ProviderList::new(vec![entry(&[ONION]), entry(&[])]).err().unwrap();
-        assert!(e.starts_with("provider 2: "), "{e}");
+        let e = ProviderList::new(config(vec![entry(&[ONION]), entry(&[])])).err().unwrap();
+        assert!(e.starts_with("provider 2 from the config: "), "{e}");
     }
 
     /// Without a peer ID, each failed dial tries the next address, and the
@@ -482,26 +581,65 @@ mod tests {
         let local = libp2p::identity::Keypair::generate_ed25519().public().to_peer_id();
         let tcp = "/ip4/198.51.100.7/tcp/4529";
         let quic = "/ip4/198.51.100.7/udp/4529/quic-v1";
-        let list = ProviderList::new(vec![entry(&[tcp, quic])]).unwrap();
-        let addrs = list.entries()[0].contact.clone();
+        let list = ProviderList::new(config(vec![entry(&[tcp, quic])])).unwrap();
+        let id = list.ids()[0];
+        let addrs = list.entry(id).unwrap().contact;
         let first = ConnectionId::new_unchecked(1);
-        assert!(matches!(list.plan(0, addrs.clone(), &local), Some(Plan::Anyone(x)) if x == a(tcp)));
-        list.dialing(0, first);
-        assert!(list.plan(0, addrs.clone(), &local).is_none(), "one dial at a time");
+        assert!(matches!(list.plan(id, addrs.clone(), &local), Some(Plan::Anyone(x)) if x == a(tcp)));
+        list.dialing(id, first);
+        assert!(list.plan(id, addrs.clone(), &local).is_none(), "one dial at a time");
         list.dial_failed(first, "dialing it failed: refused".into(), None);
-        assert!(list.fetched(0).problem.unwrap().contains("refused"));
-        assert!(matches!(list.plan(0, addrs.clone(), &local), Some(Plan::Anyone(x)) if x == a(quic)), "the next");
+        assert!(list.fetched(id).problem.unwrap().contains("refused"));
+        assert!(matches!(list.plan(id, addrs.clone(), &local), Some(Plan::Anyone(x)) if x == a(quic)), "the next");
         let second = ConnectionId::new_unchecked(2);
-        list.dialing(0, second);
+        list.dialing(id, second);
         let peer: PeerId = PEER.parse().unwrap();
         list.connected(second, peer);
-        assert_eq!((list.peer(0), list.index_of(&peer)), (Some(peer), Some(0)));
-        assert_eq!(list.contact_of(&peer).unwrap(), &addrs[..]);
+        assert_eq!((list.peer(id), list.id_of(&peer)), (Some(peer), Some(id)));
+        assert_eq!(list.contact_of(&peer).unwrap(), addrs);
         // A contact that reaches this computer itself is never dialed again.
-        let mine = ProviderList::new(vec![entry(&[tcp])]).unwrap();
-        mine.dialing(0, first);
+        let mine = ProviderList::new(config(vec![entry(&[tcp])])).unwrap();
+        let id = mine.ids()[0];
+        mine.dialing(id, first);
         mine.dial_failed(first, String::new(), Some(local));
-        assert!(mine.plan(0, addrs, &local).is_none());
-        assert_eq!(mine.fetched(0).problem, None);
+        assert!(mine.plan(id, addrs, &local).is_none());
+        assert_eq!(mine.fetched(id).problem, None);
+    }
+
+    /// A list change keeps an entry that stays, with its ID, its peer and
+    /// what came of it; names the peers that left; lists an entry given
+    /// twice once; and leaves the list as it was when an entry is refused.
+    #[test]
+    fn the_list_changes_and_keeps_what_stays() {
+        let local = libp2p::identity::Keypair::generate_ed25519().public().to_peer_id();
+        let other = libp2p::identity::Keypair::generate_ed25519().public().to_peer_id();
+        let tcp = "/ip4/198.51.100.7/tcp/4529";
+        let named = format!("/ip4/198.51.100.8/tcp/4529/p2p/{PEER}");
+        let list = ProviderList::new(config(vec![entry(&[tcp]), entry(&[&named])])).unwrap();
+        let ids = list.ids();
+        let conn = ConnectionId::new_unchecked(7);
+        list.dialing(ids[0], conn);
+        list.connected(conn, other);
+        list.note(ids[0], Ok(()));
+        let fetched = list.fetched(ids[0]).at;
+        assert!(fetched.is_some());
+
+        let third = entry(&["/ip4/198.51.100.9/tcp/4529"]);
+        let gone = list
+            .replace(vec![(entry(&[tcp]), Source::Page), (third.clone(), Source::Chain), (third.clone(), Source::Page)])
+            .unwrap();
+        assert_eq!(gone, vec![PEER.parse::<PeerId>().unwrap()], "the named entry left");
+        let now = list.ids();
+        assert_eq!(now.len(), 2, "the entry given twice is listed once");
+        assert_eq!(now[0], ids[0], "the entry that stays keeps its ID");
+        assert_eq!((list.peer(now[0]), list.fetched(now[0]).at), (Some(other), fetched));
+        assert!(!list.has(ids[1]));
+        let snap = list.snapshot();
+        assert_eq!((snap[0].source, snap[1].source), (Source::Page, Source::Chain));
+        assert!(list.plan(ids[1], vec![a(tcp)], &local).is_none(), "an entry that left isn't dialed");
+
+        let e = list.replace(vec![(entry(&[]), Source::Page)]).unwrap_err();
+        assert!(e.starts_with("provider 1 from the page: "), "{e}");
+        assert_eq!(list.ids(), now, "a refused list leaves it as it was");
     }
 }

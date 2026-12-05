@@ -21,9 +21,13 @@ pub struct NetStatus {
     pub listening: Vec<String>,
     pub announce: Vec<String>,
     pub peers: Vec<PeerView>,
-    /// The providers the config's `providers` lists, in its order, and
-    /// what this computer got from each.
+    /// The providers this computer uses, from every source in turn, and
+    /// what it got from each.
     pub listed: Vec<ListedView>,
+    /// Where the list comes from: the config, the page and the chain, each
+    /// with its count and any problem. Empty while nothing follows the
+    /// sources, and the config's list is the whole list.
+    pub sources: Vec<crate::sources::SourceView>,
     /// The provider documents this computer holds: its own, and those of
     /// the listed providers.
     pub providers: Vec<ProviderView>,
@@ -105,11 +109,15 @@ pub enum PeerNetwork {
     Unknown,
 }
 
-/// A provider the config's `providers` lists.
+/// A provider on the providers list.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ListedView {
+    /// What the page names it by to remove it: [`crate::sources::entry_key`].
+    pub key: String,
+    /// Where it came from.
+    pub source: crate::sources::Source,
     /// Its contact addresses: the only ones this computer dials it at.
     pub contact: Vec<String>,
     /// Its peer ID: the contact's, or the one that answered at the contact.
@@ -122,6 +130,9 @@ pub struct ListedView {
     pub problem: Option<String>,
     /// Unix milliseconds when its document last came.
     pub fetched: Option<u64>,
+    /// The last round trip to it that libp2p's ping measured, in
+    /// milliseconds, while a connection is up: through Tor, the circuit's.
+    pub rtt_ms: Option<u64>,
     /// The models and offers its document names, while one is held.
     pub models: Vec<String>,
     pub offers: Vec<String>,
@@ -306,27 +317,29 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
     };
     let listed = inner
         .listed
-        .entries()
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            let peer = inner.listed.peer(i);
+        .snapshot()
+        .into_iter()
+        .map(|l| {
+            let (e, peer, fetched) = (&l.entry, l.peer, l.fetched);
             let doc = peer.and_then(|p| docs.iter().filter(|(_, c)| c.peer == p).max_by_key(|(d, _)| d.body.version));
-            let connected = peer.is_some_and(|p| peers_map.get(&p).is_some_and(|s| s.connections > 0));
+            let live = peer.and_then(|p| peers_map.get(&p)).filter(|s| s.connections > 0);
+            let connected = live.is_some();
             let state = match (peer == Some(inner.local_peer), connected, doc.is_some()) {
                 (true, _, _) => ListedState::This,
                 (_, true, true) => ListedState::Reached,
                 (_, true, false) => ListedState::Connected,
                 (_, false, _) => ListedState::Unreached,
             };
-            let fetched = inner.listed.fetched(i);
             ListedView {
+                key: crate::sources::entry_key(e),
+                source: l.source,
                 contact: e.contact.iter().map(ToString::to_string).collect(),
                 peer_id: peer.map(|p| p.to_string()),
                 account: doc.map(|(_, c)| c.account).or(e.account).map(|a| a.to_string()),
                 state,
                 problem: if state == ListedState::This { None } else { fetched.problem },
                 fetched: fetched.at,
+                rtt_ms: live.and_then(|s| s.rtt).map(|d| d.as_millis() as u64),
                 models: doc.map(|(d, _)| d.body.models.iter().map(|m| m.name.clone()).collect()).unwrap_or_default(),
                 offers: doc.map(|(d, _)| d.body.offers.clone()).unwrap_or_default(),
             }
@@ -388,6 +401,7 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
         announce: inner.announce.iter().map(ToString::to_string).collect(),
         peers,
         listed,
+        sources: lock(&inner.sources).clone(),
         providers,
         models,
         serving,

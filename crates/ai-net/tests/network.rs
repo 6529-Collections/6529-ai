@@ -2,6 +2,7 @@
 //! that streams tokens, and requesters that route to the providers they
 //! list.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,10 +14,11 @@ use ai_net::doc::{model_id, DocModel, ModelManifest, Offer, ProviderDoc};
 use ai_net::frames::{DocsAnswer, Frame, Open, QuoteAnswer, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME};
 use ai_net::grant::{sign_for_tests, GrantProof};
 use ai_net::signed::{hex32, Signed};
+use ai_net::sources::{entry_key, ListSource};
 use ai_net::status::{ListedState, ListedView};
 use ai_net::{
     Call, ChatEvent, ChatOptions, Engine, Keypair, Net, NetConfig, NetworkId, OfferedModel, Piece, Pieces, Policy,
-    ProviderEntry, ProviderSetup, Timing, Usage,
+    ProviderEntry, ProviderSetup, Providers, Source, Timing, Usage,
 };
 use libp2p::Multiaddr;
 use serde_json::{json, Value};
@@ -336,6 +338,71 @@ async fn a_requester_routes_to_the_providers_it_lists() {
     for n in [r, p2, p1] {
         n.stop().await;
     }
+}
+
+/// The providers list follows its sources while the host runs: a provider
+/// the page adds is dialed and used with no restart, its round trip shows,
+/// a provider the page removes loses its document and its connection and
+/// gets no new request, and once back on the list it is dialed again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_providers_list_follows_its_sources_while_the_host_runs() {
+    let (pa, pb) = (account(0x11, 41), account(0x22, 42));
+    let (ea, eb) = (Fake::new("a"), Fake::new("b"));
+    let p1 = start(Policy::default(), vec![], false).await;
+    serve(&p1, &pa, &ea);
+    let p2 = start(Policy::default(), vec![], true).await;
+    serve(&p2, &pb, &eb);
+    // The config lists the first provider, and the page none yet.
+    let first = ProviderEntry::at(contact_of(&p1));
+    let r = Arc::new(start(Policy::default(), vec![contact_of(&p1)], false).await);
+    let config = ListSource::new(Source::Config, vec![first.clone()]);
+    let page = ListSource::new(Source::Page, vec![]);
+    let providers = Providers::new(vec![config, page.clone()], BTreeSet::new());
+    let follow = tokio::spawn(providers.clone().follow(r.clone()));
+    wait_for_providers(&r, 1).await;
+
+    page.set(vec![ProviderEntry::at(addr_of(&p2))]);
+    wait_for_providers(&r, 2).await;
+    let s = r.status();
+    assert_eq!(s.listed.iter().map(|l| l.source).collect::<Vec<_>>(), [Source::Config, Source::Page]);
+    let counts: Vec<(Source, u32)> = s.sources.iter().map(|v| (v.source, v.entries)).collect();
+    assert_eq!(counts, [(Source::Config, 1), (Source::Page, 1)]);
+    assert_eq!(s.listed[1].key, p2.peer_id().to_string(), "a contact with a peer ID is named by it");
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(p2.peer_id()) }).unwrap();
+    assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    // libp2p's ping gives each reached provider a round trip.
+    let listed = wait_listed(&r, |l| l.rtt_ms.is_some()).await;
+    assert!(listed.iter().all(|l| l.state == ListedState::Reached), "{listed:#?}");
+
+    providers.set_removed([entry_key(&first)].into());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = r.status();
+        let held = s.providers.iter().any(|p| p.peer_id == p1.peer_id().to_string());
+        let connected = s.peers.iter().any(|p| p.peer_id == p1.peer_id().to_string());
+        if s.listed.len() == 1 && !held && !connected {
+            assert_eq!(s.sources[0].removed, 1);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the removed provider stays: {s:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let served_before = ea.requests().len();
+    for _ in 0..3 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    }
+    assert_eq!(ea.requests().len(), served_before, "no new request goes to the removed provider");
+    assert_eq!(r.models()[0].providers, 1);
+
+    // Back on the list, it is used again, with no restart.
+    providers.set_removed(BTreeSet::new());
+    wait_for_providers(&r, 2).await;
+    follow.abort();
+    for n in [p2, p1] {
+        n.stop().await;
+    }
+    r.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
