@@ -127,9 +127,11 @@ enum Line {
 #[derive(Default)]
 struct State {
     by_digest: BTreeMap<B32, HeldReceipt>,
-    /// The first leaf seen for each key and hour: the one a later leaf
-    /// must equal.
-    leaves: HashMap<([u8; 32], u32), SignedLeaf>,
+    /// The first leaf seen for each key, key place and hour: the one a
+    /// later leaf must equal. A key at two places of its account's
+    /// authorization holds two positions, as the chain's equivocation rule
+    /// counts them.
+    leaves: HashMap<([u8; 32], u16, u32), SignedLeaf>,
 }
 
 /// The store.
@@ -137,6 +139,8 @@ pub struct Held {
     file: Option<PathBuf>,
     network_id: B32,
     st: Mutex<State>,
+    /// Lines in the file, as this store wrote or read them.
+    lines: std::sync::atomic::AtomicUsize,
 }
 
 fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -156,7 +160,12 @@ impl Held {
     /// When the file exists and can't be read or rewritten. A line that
     /// doesn't parse is skipped and logged.
     pub fn open(dir: Option<&Path>, network_id: B32, now_ms: u64, keep_ms: u64) -> Result<Held, String> {
-        let held = Held { file: dir.map(|d| d.join("held.jsonl")), network_id, st: Mutex::new(State::default()) };
+        let held = Held {
+            file: dir.map(|d| d.join("held.jsonl")),
+            network_id,
+            st: Mutex::new(State::default()),
+            lines: std::sync::atomic::AtomicUsize::new(0),
+        };
         let Some(path) = held.file.clone() else { return Ok(held) };
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -186,6 +195,7 @@ impl Held {
         // Rewrite when the replay dropped or folded lines, so the file
         // doesn't grow without end.
         let kept = lock(&held.st).by_digest.len();
+        held.lines.store(lines, std::sync::atomic::Ordering::Relaxed);
         if lines > kept * 2 + 16 {
             held.rewrite()?;
         }
@@ -224,7 +234,7 @@ impl Held {
                 r.note = note;
                 r.checked_ms = at;
                 r.leaf = leaf.and_then(|w| SignedLeaf::from_wire(&w).ok());
-                let k = (r.key, r.receipt.receipt.hour);
+                let k = (r.key, r.receipt.receipt.key_index, r.receipt.receipt.hour);
                 // Every leaf a check kept passed the key's signature. A
                 // conflict's is the second leaf, never the one to match.
                 if let Some(l) = r.leaf.clone().filter(|_| status != Status::Conflict) {
@@ -254,25 +264,58 @@ impl Held {
                 out.push('\n');
             }
         }
+        let count = out.lines().count();
         let tmp = path.with_extension("jsonl.tmp");
         std::fs::write(&tmp, out).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.lines.store(count, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
 
-    fn append(&self, line: &Line) {
-        let Some(path) = &self.file else { return };
-        let Ok(mut text) = serde_json::to_string(line) else { return };
-        text.push('\n');
-        let r = OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(text.as_bytes()));
-        if let Err(e) = r {
-            log::warn!("receipts: writing {}: {e}", path.display());
+    /// Drops the receipts received more than `keep_ms` before `now_ms`, and
+    /// writes the file again when it dropped any or the file has grown past
+    /// two lines for each receipt held. Returns how many it dropped.
+    ///
+    /// # Errors
+    ///
+    /// When the file can't be written.
+    pub fn prune(&self, now_ms: u64, keep_ms: u64) -> Result<usize, String> {
+        let cutoff = now_ms.saturating_sub(keep_ms);
+        let (dropped, kept) = {
+            let mut st = lock(&self.st);
+            let before = st.by_digest.len();
+            st.by_digest.retain(|_, r| r.received_ms >= cutoff);
+            (before - st.by_digest.len(), st.by_digest.len())
+        };
+        if dropped > 0 || self.lines.load(std::sync::atomic::Ordering::Relaxed) > kept * 2 + 16 {
+            self.rewrite()?;
         }
+        Ok(dropped)
+    }
+
+    fn append(&self, line: &Line) -> Result<(), String> {
+        let Some(path) = &self.file else { return Ok(()) };
+        let mut text = serde_json::to_string(line).map_err(|e| e.to_string())?;
+        text.push('\n');
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+        self.lines.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
 
     /// Takes a receipt that `key`, the provider `peer`'s serving key,
     /// signed and that this computer checked against what it sent and got.
     /// The same receipt twice is kept once.
-    pub fn take(&self, receipt: SignedReceipt, key: [u8; 32], peer: &str, now_ms: u64) {
+    ///
+    /// # Errors
+    ///
+    /// When the store has a file and the receipt can't be written to it:
+    /// then the receipt isn't kept.
+    pub fn take(&self, receipt: SignedReceipt, key: [u8; 32], peer: &str, now_ms: u64) -> Result<(), String> {
         let digest = receipt.receipt.digest(&self.network_id);
         let line = Line::Taken {
             digest: hex(&digest),
@@ -281,11 +324,13 @@ impl Held {
             at: now_ms,
             receipt: receipt.wire(),
         };
+        if lock(&self.st).by_digest.contains_key(&digest) {
+            return Ok(());
+        }
+        // On disk first: a receipt the file doesn't hold isn't kept.
+        self.append(&line)?;
         {
             let mut st = lock(&self.st);
-            if st.by_digest.contains_key(&digest) {
-                return;
-            }
             st.by_digest.insert(
                 digest,
                 HeldReceipt {
@@ -302,7 +347,7 @@ impl Held {
             );
             trim(&mut st);
         }
-        self.append(&line);
+        Ok(())
     }
 
     /// The receipts to check at `now_ms`: held, their hour ended at least
@@ -343,7 +388,11 @@ impl Held {
             r.checked_ms = now_ms;
             r.leaf = leaf.cloned();
         }
-        self.append(&Line::Checked { digest: hex(digest), status, at: now_ms, note, leaf: leaf.map(SignedLeaf::wire) });
+        // A status the file misses is checked again after a restart.
+        let line = Line::Checked { digest: hex(digest), status, at: now_ms, note, leaf: leaf.map(SignedLeaf::wire) };
+        if let Err(e) = self.append(&line) {
+            log::warn!("receipts: {e}");
+        }
     }
 
     /// Records what the provider answered for the receipt `digest`, and
@@ -369,7 +418,7 @@ impl Held {
                 self.set(digest, Status::Refused, why.into(), None, now_ms);
                 return Status::Refused;
             }
-            let k = (r.key, rr.hour);
+            let k = (r.key, rr.key_index, rr.hour);
             let first = lock(&self.st).leaves.get(&k).cloned();
             match first {
                 Some(f) if f.leaf.digest(&net) != l.leaf.digest(&net) => {
@@ -518,9 +567,9 @@ mod tests {
         {
             let h = Held::open(Some(d.path()), NET, t0, 90 * 24 * HOUR_MS).unwrap();
             for r in &rs {
-                h.take(r.clone(), key.public(), "peer", t0);
+                h.take(r.clone(), key.public(), "peer", t0).unwrap();
             }
-            h.take(rs[0].clone(), key.public(), "peer", t0);
+            h.take(rs[0].clone(), key.public(), "peer", t0).unwrap();
             assert_eq!(h.list(10).len(), 3, "a receipt taken twice is kept once");
             assert!(h.due(21 * HOUR_MS).is_empty(), "not before the hour's end and 10 minutes");
             let due = h.due(21 * HOUR_MS + CHECK_AFTER_MS);
@@ -542,6 +591,49 @@ mod tests {
     }
 
     #[test]
+    fn receipts_past_the_keep_go_while_the_store_runs_and_from_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        h.take(rs[0].clone(), key.public(), "peer", 1_000).unwrap();
+        h.take(rs[1].clone(), key.public(), "peer", 5_000).unwrap();
+        assert_eq!(h.prune(6_000, 10_000).unwrap(), 0, "both within the keep");
+        assert_eq!(h.prune(12_000, 10_000).unwrap(), 1, "the first is past it");
+        assert_eq!(h.list(10).len(), 1);
+        let text = std::fs::read_to_string(d.path().join("held.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 1, "the file holds the one left: {text}");
+        let again = Held::open(Some(d.path()), NET, 12_000, u64::MAX).unwrap();
+        assert_eq!(again.list(10).len(), 1);
+    }
+
+    #[test]
+    fn a_receipt_the_file_doesnt_take_isnt_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        // A folder where the file goes: every write fails.
+        std::fs::create_dir(d.path().join("held.jsonl")).unwrap();
+        assert!(h.take(rs[0].clone(), key.public(), "peer", 0).is_err());
+        assert!(h.list(10).is_empty(), "nothing kept in memory either");
+    }
+
+    #[test]
+    fn a_key_at_two_places_signs_two_leaves_for_an_hour_without_a_conflict() {
+        let d = tempfile::tempdir().unwrap();
+        let key = ServingKey::from_secret([3; 32]);
+        let h = Held::open(None, NET, 0, u64::MAX).unwrap();
+        // The same key at place 0, then at place 1 of a newer authorization,
+        // in one hour: two books, two leaves.
+        for (place, id) in [(0u16, 1u8), (1, 2)] {
+            let b = HourBook::open(&d.path().join(format!("b{place}")), [1; 32], place, NET).unwrap();
+            let r = b.sign(&key, AiReceipt { request_id: [id; 32], ..AiReceipt::default() }, 20 * HOUR_MS).unwrap();
+            b.close_ended(&key, 21 * HOUR_MS);
+            h.take(r.clone(), key.public(), "peer", 0).unwrap();
+            assert_eq!(h.answered(&r.receipt.digest(&NET), ask(&b, &r), 22 * HOUR_MS), Status::Included);
+        }
+    }
+
+    #[test]
     fn a_left_out_receipt_is_missing_and_a_second_leaf_is_a_conflict() {
         let d = tempfile::tempdir().unwrap();
         let (key, book, rs) = setup(d.path());
@@ -552,12 +644,12 @@ mod tests {
         let mut out = AiReceipt { index: 3, hour: 20, provider: [1; 32], ..AiReceipt::default() };
         out.request_id = [9; 32];
         let left_out = SignedReceipt::sign(out, &key, &NET);
-        h.take(left_out.clone(), key.public(), "peer", 0);
+        h.take(left_out.clone(), key.public(), "peer", 0).unwrap();
         let d0 = left_out.receipt.digest(&NET);
         assert_eq!(h.answered(&d0, ask(&book, &left_out), 22 * HOUR_MS), Status::Missing);
         assert!(h.get(&d0).unwrap().note.contains("holds 3 receipts"));
         // The same key signs another leaf for hour 20.
-        h.take(rs[1].clone(), key.public(), "peer", 0);
+        h.take(rs[1].clone(), key.public(), "peer", 0).unwrap();
         let mut inc = match ask(&book, &rs[1]) {
             Answer::Path(i) => i,
             x => panic!("{x:?}"),
@@ -589,7 +681,7 @@ mod tests {
         {
             let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
             for r in &rs {
-                h.take(r.clone(), key.public(), "peer", 0);
+                h.take(r.clone(), key.public(), "peer", 0).unwrap();
             }
             assert_eq!(h.answered(&digests[0], Answer::Path(first.clone()), 22 * HOUR_MS), Status::Included);
             assert_eq!(h.answered(&digests[1], Answer::Path(second.clone()), 22 * HOUR_MS), Status::Conflict);
@@ -616,8 +708,8 @@ mod tests {
         let (key, book, rs) = setup(d.path());
         book.close_ended(&key, 21 * HOUR_MS);
         let h = Held::open(None, NET, 0, u64::MAX).unwrap();
-        h.take(rs[0].clone(), key.public(), "peer", 0);
-        h.take(rs[1].clone(), key.public(), "peer", 0);
+        h.take(rs[0].clone(), key.public(), "peer", 0).unwrap();
+        h.take(rs[1].clone(), key.public(), "peer", 0).unwrap();
         let mut inc = match ask(&book, &rs[0]) {
             Answer::Path(i) => i,
             x => panic!("{x:?}"),

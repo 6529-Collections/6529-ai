@@ -33,6 +33,10 @@ pub struct Bins {
     /// The `vllm` program of the Python environment `vllm-install.sh`
     /// makes, for chat models in safetensors on NVIDIA GPUs.
     pub vllm: Option<PathBuf>,
+    /// The MLX engine's folder, for chat models in MLX's safetensors on a
+    /// Mac: the app's own `engines/mlx` beside the service's program when
+    /// left out.
+    pub mlx: Option<PathBuf>,
     /// The image, by its name in the VM offer's images folder, that a
     /// pytorch model's session boots: "pytorch" when left out.
     pub pytorch_image: Option<String>,
@@ -97,6 +101,46 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
     // From 29 November, with the vLLM entries: 0.1.0-rc.8 and 0.1.0-rc.9.
     "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
 ];
+
+/// The `[network]` sections, with the comment above them, that
+/// `release.py config` wrote into the configs that hid the network from the
+/// page. Every release from 0.1.0-rc.1 to 0.1.0-rc.9.1 wrote this one form,
+/// into `alone.toml` and `validator.toml` alike. An update keeps the config,
+/// so a config whose section is one of these, line for line once each line
+/// is trimmed, shows the network, as this release's own configs do; the
+/// network stays off. A section the owner changed hides it, as a
+/// `show_in_page = false` the owner wrote does.
+pub const SHIPPED_HIDDEN_NETWORK: [&str; 1] = ["# The 6529 AI network: off, and left out of the page, so everything
+# runs on this computer. show_in_page = true puts it in the page, where
+# you can turn it on. This computer then uses models that the providers
+# listed here offer, and with no transport named it connects to them
+# through Tor.
+[network]
+enabled = false
+show_in_page = false"];
+
+/// `[network]` in `text` with the comment right above it, each line
+/// trimmed, blank lines dropped, up to the next table. The comment above
+/// the next table, at the section's end, is left out.
+fn network_section(text: &str) -> Option<Vec<&str>> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let at = lines.iter().position(|l| *l == "[network]")?;
+    let start = lines[..at].iter().rposition(|l| !l.starts_with('#')).map_or(0, |i| i + 1);
+    let end = lines[at + 1..].iter().position(|l| l.starts_with('[')).map_or(lines.len(), |i| at + 1 + i);
+    let mut section: Vec<&str> = lines[start..end].iter().copied().filter(|l| !l.is_empty()).collect();
+    while section.last().is_some_and(|l| l.starts_with('#')) {
+        section.pop();
+    }
+    Some(section)
+}
+
+/// Whether `text`'s `[network]` section is one an earlier release wrote,
+/// as [`SHIPPED_HIDDEN_NETWORK`] lists them.
+pub fn shipped_hidden_network(text: &str) -> bool {
+    network_section(text).is_some_and(|section| {
+        SHIPPED_HIDDEN_NETWORK.iter().any(|shipped| shipped.lines().map(str::trim).eq(section.iter().copied()))
+    })
+}
 
 /// The CID of the index this release's default config names, as
 /// `release.py config` writes it: pins/registry/index.json as one raw block.
@@ -292,9 +336,15 @@ impl Config {
             resolve(f);
         }
         let engines = &mut cfg.engines;
-        for bin in [&mut engines.llama_server, &mut engines.whisper_server, &mut engines.sd_server, &mut engines.vllm]
-            .into_iter()
-            .flatten()
+        for bin in [
+            &mut engines.llama_server,
+            &mut engines.whisper_server,
+            &mut engines.sd_server,
+            &mut engines.vllm,
+            &mut engines.mlx,
+        ]
+        .into_iter()
+        .flatten()
         {
             resolve(bin);
         }
@@ -313,6 +363,9 @@ impl Config {
     /// check what another system refuses.
     pub fn parse_for(text: &str, os: Os) -> Result<Config, String> {
         let mut cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        if !cfg.network.show_in_page && shipped_hidden_network(text) {
+            cfg.network.show_in_page = true;
+        }
         // A gateway sees its users' prompts anyway, so Tor would hide
         // nothing for them and cost latency (spec 4.2).
         if cfg.mode == Mode::Gateway && cfg.network.transport.is_none() {
@@ -398,6 +451,7 @@ impl Config {
     /// A model the catalog lacks comes from the registry, whose index the
     /// service reads once it runs; its engine program is checked then.
     pub fn check(&self, catalog: &Catalog) -> Result<(), String> {
+        let mlx = self.bins().mlx;
         for s in &self.serve {
             let Some(entry) = catalog.get(&s.model) else {
                 if self.registry.is_none() {
@@ -423,7 +477,10 @@ impl Config {
                 Engine::StableDiffusionCpp => (&self.engines.sd_server, "sd_server"),
                 Engine::Vllm => (&self.engines.vllm, "vllm"),
                 Engine::Mlx => {
-                    return Err(format!("{}: its engine, MLX, is not built; take it out of [[serve]]", s.model))
+                    if let Some(why) = ai_engines::launch::mlx_missing() {
+                        return Err(format!("{}: {why}; take it out of [[serve]]", s.model));
+                    }
+                    (&mlx, "mlx")
                 }
                 Engine::Upstream | Engine::PyTorch => continue,
             };
@@ -470,8 +527,21 @@ impl Config {
             whisper_server: self.engines.whisper_server.clone(),
             sd_server: self.engines.sd_server.clone(),
             vllm: self.engines.vllm.clone(),
+            mlx: self.engines.mlx.clone().or_else(app_mlx),
         }
     }
+}
+
+/// The MLX engine the Mac app carries: `engines/mlx` beside the folder of
+/// the service's program, `Contents/Resources/6529-ai/bin`, when it holds
+/// the engine's Python and serve.py. None elsewhere.
+fn app_mlx() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let bin = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let dir = bin.parent()?.join("engines").join("mlx");
+    (dir.join("serve.py").is_file() && dir.join("bin").join("python3").exists()).then_some(dir)
 }
 
 #[cfg(test)]
@@ -586,6 +656,41 @@ parallel = 4
         attached.check(&catalog()).unwrap();
     }
 
+    /// A catalog model on MLX stops the service at its start off a Mac
+    /// with Apple silicon, with why; on such a Mac it needs the engine's
+    /// folder, from `[engines] mlx` or beside the service's program.
+    #[test]
+    fn a_served_mlx_model_needs_a_mac_and_the_engine() {
+        let file = |name: &str, role: &str| {
+            format!(
+                "[[model.file]]\nname = \"{name}\"\nrole = \"{role}\"\nurl = \"https://x/{name}\"\nsha256 = \"{}\"\nbytes = 1\n",
+                "a".repeat(64)
+            )
+        };
+        let mlx = Catalog::parse(&format!(
+            "[[model]]\nid = \"x\"\nengine = \"mlx\"\nmodality = \"chat\"\nlicense = \"MIT\"\n{}{}",
+            file("model.safetensors", "model"),
+            file("config.json", "config")
+        ))
+        .unwrap();
+        let serve = "mode = \"local\"\n[[serve]]\nmodel = \"x\"\n";
+        let named = "mode = \"local\"\n[engines]\nmlx = \"/app/engines/mlx\"\n[[serve]]\nmodel = \"x\"\n";
+        match ai_engines::launch::mlx_missing() {
+            Some(why) => {
+                for text in [serve, named] {
+                    let e = Config::parse(text).unwrap().check(&mlx).unwrap_err();
+                    assert_eq!(e, format!("x: {why}; take it out of [[serve]]"));
+                }
+            }
+            None => {
+                Config::parse(named).unwrap().check(&mlx).unwrap();
+                // A test program has no app's engines/mlx beside it.
+                let e = Config::parse(serve).unwrap().check(&mlx).unwrap_err();
+                assert_eq!(e, "x needs [engines] mlx");
+            }
+        }
+    }
+
     /// An index no release shipped: one someone chose, which the config keeps.
     const INDEX: &str = "bafkreigfxm46igrarmatst5k2wlulnse4hwje35b4gpzboxab7rtnizvn4";
 
@@ -686,6 +791,32 @@ parallel = 4
         assert!(Config::parse(LOCAL).unwrap().network.show_in_page);
         let hidden = Config::parse(&format!("{LOCAL}\n[network]\nshow_in_page = false\n")).unwrap();
         assert!(!hidden.network.show_in_page);
+        // An earlier release's config, kept by an update, shows it, and the
+        // network stays off; a section its owner changed stays hidden.
+        for (i, shipped) in SHIPPED_HIDDEN_NETWORK.iter().enumerate() {
+            let kept = format!(
+                "{LOCAL}\n# Sessions.\n[guard]\n\n  {}\n\n# The next table's comment.\n",
+                shipped.replace('\n', "\n  ")
+            );
+            let c = Config::parse(&kept).unwrap();
+            assert!(
+                c.network.show_in_page && !c.network.enabled,
+                "shipped form {i}, indented and with blank lines around it"
+            );
+            for (changed, why) in [
+                (shipped.replace("through Tor.", "through Tor, or not."), "a comment changed"),
+                (shipped.replace("# through Tor.\n", ""), "a comment line removed"),
+                (format!("{shipped}\nname = \"my-net\""), "a value added"),
+                (
+                    format!("{shipped}\n\nproviders = [\"/ip4/198.51.100.7/tcp/4529\"]"),
+                    "a value added after a blank line",
+                ),
+                (shipped.replace("[network]", "# Mine.\n[network]"), "a comment added"),
+            ] {
+                let c = Config::parse(&format!("{LOCAL}\n{changed}\n")).unwrap();
+                assert!(!c.network.show_in_page, "shipped form {i}, {why}: the owner's false hides it");
+            }
+        }
         assert!(!hidden.network.enabled);
         // The AWS test configs, which run the network, show it.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/aws");
@@ -705,7 +836,7 @@ parallel = 4
     /// build.sh does, and parses the two configs it writes on the target's
     /// system: the ones the installers and the macOS app copy.
     #[test]
-    fn the_release_configs_parse_with_the_network_off_and_out_of_the_page() {
+    fn the_release_configs_parse_with_the_network_off_and_in_the_page() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let script = root.join("deploy/release/release.py");
         let python = ["python3", "python"]
@@ -745,7 +876,7 @@ parallel = 4
                     .unwrap_or_else(|e| panic!("{target} {name}.toml: {e}"));
                 assert_eq!(c.mode, Mode::Local, "{target} {name}");
                 assert!(!c.network.enabled, "{target} {name}: the network is off");
-                assert!(!c.network.show_in_page, "{target} {name}: the page hides the network");
+                assert!(c.network.show_in_page, "{target} {name}: the page shows the network");
                 assert_eq!(c.guard.low_priority, name == "validator", "{target} {name}");
                 assert_eq!(c.registry.as_ref().unwrap().settings().unwrap().gateways, ["https://gateway.example"]);
                 assert!(c.serve.is_empty() && !c.offers.ipfs.enabled && !c.offers.host_enabled(), "{target} {name}");

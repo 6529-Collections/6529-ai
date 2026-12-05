@@ -507,6 +507,26 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, rest: &str) -> Repl
             Ok(json(StatusCode::OK, &gone.view))
         }
         (&Method::POST, ["hold"]) => hold(req, &net).await,
+        (&Method::GET, ["receipts"]) => {
+            let limit = req
+                .uri()
+                .query()
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("limit="))
+                .map(|n| n.parse::<usize>().map_err(|_| bad_request(format!("limit {n:?} is not a number"))))
+                .transpose()?
+                .unwrap_or(50)
+                .clamp(1, 1000);
+            Ok(json(StatusCode::OK, &crate::replies::List::new(net.receipts(limit))))
+        }
+        (&Method::GET, ["receipts", digest]) => {
+            let d = ai_net::signed::parse32(digest).map_err(|e| bad_request(format!("the digest: {e}")))?;
+            let held = net.receipt(&d).ok_or_else(|| {
+                error(StatusCode::NOT_FOUND, "not_found", format!("this computer keeps no receipt {digest}"))
+            })?;
+            Ok(json(StatusCode::OK, &crate::replies::HeldReceiptReply::of(&held)))
+        }
         _ => Err(not_found()),
     }
 }

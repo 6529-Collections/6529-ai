@@ -7,8 +7,9 @@ import { noChatModelWords } from "./first-run.js";
 import { fillSelect, findModel, modelsOf, openKeyDialog } from "./key.js";
 import { splitThinking, splitToolCalls, toolCallNote } from "./markdown.js";
 import { openSection } from "./provider.js";
-import { asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
+import { NETWORK_NOTE, asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
 import { $, autosize, canCall, copyText, el, events, flash, icon, newId, readStored, setMarkdown, showView, state, writeStored } from "./page.js";
+import { isReading, readAloud, readingModel, stopReading } from "./read-aloud.js";
 import { readEvents } from "./stream.js";
 import { allowWords, callView, cutNote, definitionsFor, placeFolder, placeWords, runWords, stoppedText, systemText, toolLoop, turnMessages } from "./tools.js";
 import { folderPlace, folderReady, readyDefinitions, runHosts, stepLimit, toolsNote } from "./tools-settings.js";
@@ -153,6 +154,8 @@ function newChat() {
 function deleteChat(chat) {
   if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return;
   if (chats.streaming && chats.streaming.chatId === chat.id) stopAnswer();
+  // A reply of it read aloud stops with it: its Stop reading goes too.
+  if (chat.messages.some((m) => isReading(m.id))) stopReading();
   // Its session for run_code, if it has one, ends with it.
   if (state.session.authenticated) callJson("/ai/v1/tools/run/stop", "POST", { chat: chat.id }).catch(() => {});
   chats.list = chats.list.filter((c) => c !== chat);
@@ -403,6 +406,7 @@ function updateReplyView(chat, node, msg) {
     const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
     copy.addEventListener("click", () => copyText(answer, copy));
     meta.append(copy);
+    if (readingModel()) meta.append(readAloudButton(chat, msg, answer));
   }
   const last = chat.messages[chat.messages.length - 1] === msg;
   if (last && msg.cut && !chats.streaming) {
@@ -416,6 +420,31 @@ function updateReplyView(chat, node, msg) {
     retry.addEventListener("click", () => retryReply(chat, msg));
     meta.append(retry);
   }
+}
+
+/**
+ * The reply's Read aloud button, which says "Stop reading" while the
+ * reply is read.
+ * @param {Chat} chat
+ * @param {Message} msg
+ * @param {string} answer
+ */
+function readAloudButton(chat, msg, answer) {
+  const on = isReading(msg.id);
+  const button = el("button", { type: "button", className: "copy", dataset: { read: msg.id } }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  // The reply's view is drawn anew as reading starts and ends; the new
+  // button takes the focus the old one had.
+  const redraw = () => {
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.dataset.read === msg.id;
+    showReply(chat, msg);
+    const again = focused && document.querySelector(`[data-read="${CSS.escape(msg.id)}"]`);
+    if (again instanceof HTMLElement) again.focus();
+  };
+  button.addEventListener("click", () => {
+    if (isReading(msg.id)) stopReading();
+    else readAloud(msg.id, answer, redraw);
+  });
+  return button;
 }
 
 /**
@@ -929,17 +958,19 @@ function renderAttachments() {
 }
 
 /**
- * The lines under the composer: an image the model may not read, and, for
- * a closed model added in Settings, whose API the messages go to.
+ * The lines under the composer: an image the model may not read; for a
+ * closed model added in Settings, whose API the messages go to; and for a
+ * model another computer serves, what its provider can do with them.
  */
 function updateVisionNote() {
   const model = findModel($("#chat-model", HTMLSelectElement).value);
   const note = $("#vision-note", HTMLElement);
   note.hidden = !chats.attachments.length || !model || model.vision;
   note.textContent = model && model.upstream ? visionNote(model.upstream) : VISION_NOTE;
-  const closed = $("#upstream-note", HTMLElement);
-  closed.hidden = !model || !model.upstream;
-  closed.textContent = model && model.upstream ? chatNote(model.upstream, !!model.retired) : "";
+  const where = $("#upstream-note", HTMLElement);
+  const words = !model ? "" : model.upstream ? chatNote(model.upstream, !!model.retired) : model.network ? NETWORK_NOTE : "";
+  where.hidden = !words;
+  where.textContent = words;
 }
 
 const VISION_NOTE = "This model isn't marked as reading images. Pick one marked \"reads images\".";

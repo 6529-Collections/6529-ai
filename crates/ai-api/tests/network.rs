@@ -171,6 +171,13 @@ async fn a_chat_request_goes_to_a_provider_on_the_network() {
     assert_eq!(x["x6529"]["tier"], "network");
     assert_eq!(x["x6529"]["provider"]["account"], grant.account);
     assert_eq!(x["x6529"]["receipts"].as_array().unwrap().len(), 1);
+    // The typed receipt: its CE in base64, 435 bytes, and nothing charged.
+    use base64::Engine as _;
+    let typed = &x["x6529"]["receipt"];
+    let ce = base64::engine::general_purpose::STANDARD.decode(typed["ce"].as_str().unwrap()).unwrap();
+    assert_eq!(ce.len(), 435, "{typed}");
+    assert_eq!((x["x6529"]["charge"].as_str(), x["x6529"]["cumulative"].as_str()), (Some("0"), Some("0")));
+    let digest = typed["digest"].as_str().unwrap().to_string();
 
     // Whole, by ID.
     let body = json!({"model": full_id, "messages": [{"role": "user", "content": "hi"}]});
@@ -189,6 +196,34 @@ async fn a_chat_request_goes_to_a_provider_on_the_network() {
     assert_eq!(v["choices"][0]["message"]["reasoning_content"], "Thinking.");
     assert_eq!(v["choices"][0]["finish_reason"], "stop");
     assert_eq!(v["usage"]["total_tokens"], 10);
+    assert!(v["x6529"]["receipt"]["digest"].is_string(), "{v}");
+
+    // The receipts this computer keeps, and one by its digest.
+    let list: Value = client
+        .get(format!("{api}/ai/v1/network/receipts?limit=5"))
+        .bearer_auth(OWNER)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let data = list["data"].as_array().unwrap();
+    assert_eq!(data.len(), 2, "{list}");
+    assert!(data.iter().all(|r| r["status"] == "held" && r["route"] == "chat/completions" && r["tokensOut"] == 3));
+    let one: Value = client
+        .get(format!("{api}/ai/v1/network/receipts/{digest}"))
+        .bearer_auth(OWNER)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(one["status"], "held");
+    assert_eq!(ai_keys::hex::decode(one["ce"].as_str().unwrap()).unwrap(), ce);
+    let r = client.get(format!("{api}/ai/v1/network/receipts/0x{}", "00".repeat(32))).bearer_auth(OWNER).send().await;
+    assert_eq!(r.unwrap().status(), 404);
 
     // An app key that doesn't list the model can't use it, or see it.
     let now = ai_store::now_unix();
@@ -217,7 +252,9 @@ async fn a_chat_request_goes_to_a_provider_on_the_network() {
     assert_eq!(v["enabled"], true);
     assert_eq!(v["status"]["models"][0]["id"], full_id);
     assert_eq!(v["status"]["counts"]["sent"], 2);
+    assert_eq!(v["status"]["receipts"]["held"], 2);
     assert_eq!(provider.status().counts.served, 2);
+    assert_eq!(provider.status().receipts.signed, 2);
 
     running.stop().await;
     requester.stop().await;
@@ -402,6 +439,113 @@ async fn a_reply_whose_receipt_does_not_check_is_marked_or_withheld() {
     assert_eq!(v["error"]["code"], "provider_refused");
     assert!(v["error"]["message"].as_str().unwrap().contains("withheld"), "{v}");
 
+    running.stop().await;
+    requester.stop().await;
+    provider.stop().await;
+}
+
+/// A llama-server that streams `word` as its whole reply.
+async fn fake_saying(word: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { return };
+            tokio::spawn(async move {
+                let svc = service_fn(move |req: Request<Incoming>| async move {
+                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let usage = json!({"prompt_tokens": 2, "completion_tokens": 1});
+                    // The network asks to stream; this computer's own route
+                    // passes the request on as the caller sent it.
+                    let (kind, text) = if v["stream"] == true {
+                        let chunk = json!({"choices": [{"delta": {"content": word}, "finish_reason": "stop"}]});
+                        let last = json!({"choices": [], "usage": usage});
+                        ("text/event-stream", format!("data: {chunk}\n\ndata: {last}\n\ndata: [DONE]\n\n"))
+                    } else {
+                        let msg = json!({"role": "assistant", "content": word});
+                        let choice = json!({"index": 0, "message": msg, "finish_reason": "stop"});
+                        let whole = json!({"object": "chat.completion", "choices": [choice], "usage": usage});
+                        ("application/json", whole.to_string())
+                    };
+                    Ok::<_, Infallible>(
+                        Response::builder().header("content-type", kind).body(Full::new(Bytes::from(text))).unwrap(),
+                    )
+                });
+                let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), svc).await;
+            });
+        }
+    });
+    base
+}
+
+/// `x6529.tier`: with a model both this computer and a provider serve,
+/// `auto` and `local` take this computer's engine and `network` the
+/// provider's; `devices` and other values are refused, and `network` for a
+/// model no provider offers is a 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn x6529_tier_picks_this_computer_or_the_network() {
+    let net_id = NetworkId::new("6529-ai-api-test").unwrap();
+    let provider_engines = Engines::new(SupervisorOptions::default()).unwrap();
+    let slot = provider_engines.add("qwen", Modality::Chat, Engine::LlamaCpp, vec![]).unwrap();
+    slot.attach(fake_saying("remote").await, None);
+    let provider = Net::start(config(vec![])).await.unwrap();
+    let key = Arc::new(ServingKey::from_secret([4; 32]));
+    let grant = ai_net::grant::sign_for_tests(&[0x43; 32], &net_id, 1, &[key.public()]).unwrap();
+    let id = model_id(&ModelManifest { id: "qwen".into(), engine: "llama-cpp".into(), files: vec![], upstream: None });
+    provider.set_provider(Some(ProviderSetup {
+        key,
+        grant,
+        models: vec![OfferedModel {
+            name: "qwen".into(),
+            model_id: id,
+            class: "float".into(),
+            modality: "chat".into(),
+            max_context: 0,
+        }],
+        upstreams: vec![],
+        engine: Arc::new(LocalEngines::new(provider_engines).unwrap()),
+    }));
+    let addr = format!("{}/p2p/{}", provider.listening()[0], provider.peer_id()).parse().unwrap();
+    let requester = Arc::new(Net::start(config(vec![addr])).await.unwrap());
+    let local = Engines::new(SupervisorOptions::default()).unwrap();
+    local.add("qwen", Modality::Chat, Engine::LlamaCpp, vec![]).unwrap().attach(fake_saying("here").await, None);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let state = ApiState::new(local, store, OWNER.into(), Mode::Local).unwrap();
+    state.set_network(Some(requester.clone()));
+    let running = serve_local(state.clone(), 0).await.unwrap();
+    let api = format!("http://127.0.0.1:{}", running.port);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while requester.models().is_empty() {
+        assert!(Instant::now() < deadline, "the provider's model never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let ask = |tier: Value, model: &str| {
+        let body = json!({"model": model, "messages": [{"role": "user", "content": "hi"}], "x6529": {"tier": tier}});
+        let (client, api) = (client.clone(), api.clone());
+        async move {
+            let r =
+                client.post(format!("{api}/v1/chat/completions")).bearer_auth(OWNER).json(&body).send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap())
+        }
+    };
+    let cases =
+        [(json!("auto"), "here"), (Value::Null, "here"), (json!("local"), "here"), (json!("network"), "remote")];
+    for (tier, want) in cases {
+        let (status, v) = ask(tier.clone(), "qwen").await;
+        assert_eq!(status, 200, "{tier}: {v}");
+        assert_eq!(v["choices"][0]["message"]["content"], want, "{tier}: {v}");
+    }
+    let (_, v) = ask(json!("network"), "qwen").await;
+    assert_eq!(v["x6529"]["tier"], "network");
+    assert!(v["x6529"]["receipt"]["ce"].is_string(), "{v}");
+    for bad in [json!("devices"), json!("everywhere"), json!(3)] {
+        let (status, v) = ask(bad.clone(), "qwen").await;
+        assert_eq!(status, 400, "{bad}: {v}");
+    }
+    let (status, v) = ask(json!("network"), "nothing-here").await;
+    assert_eq!((status, v["error"]["code"].as_str()), (404, Some("model_not_found")), "{v}");
     running.stop().await;
     requester.stop().await;
     provider.stop().await;

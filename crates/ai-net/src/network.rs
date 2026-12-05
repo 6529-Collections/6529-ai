@@ -20,8 +20,16 @@ pub const DEFAULT_NETWORK: &str = "6529-ai-test-1";
 /// `/6529/ai/1/quote`: a provider's offers for a model, and whether it
 /// would serve this requester now.
 pub const QUOTE_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/1/quote");
-/// `/6529/ai/1/infer`: the inference stream.
+/// `/6529/ai/1/infer`: the inference stream, as 0.1.0-rc.9.1 and earlier
+/// speak it.
 pub const INFER_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/1/infer");
+/// `/6529/ai/2/infer`: the inference stream with vouchers and the typed
+/// receipt ([`crate::frames`]). A requester opens it only to a provider
+/// whose identify lists it, and `/6529/ai/1/infer` to any other.
+pub const INFER2_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/2/infer");
+/// `/6529/ai/1/receipt`: a typed receipt's path to its hourly leaf
+/// ([`crate::receipts`]).
+pub const RECEIPT_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/1/receipt");
 /// `/6529/ai/1/docs`: a provider's own document and standing offers, for a
 /// computer that lists it.
 pub const DOCS_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/1/docs");

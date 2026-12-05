@@ -334,14 +334,17 @@ async fn run(cfg: Config) -> Result<(), String> {
     }
     let bins = cfg.bins();
     let nvidia_gpus = inference::nvidia_gpus(&machine);
-    // vLLM serves only on Linux with an NVIDIA GPU.
+    // vLLM serves only on Linux with an NVIDIA GPU, and MLX on a Mac with
+    // Apple silicon and macOS 14 or later.
     let vllm = bins.vllm.as_ref().filter(|_| cfg!(target_os = "linux") && !nvidia_gpus.is_empty());
+    let mlx = bins.mlx.as_ref().filter(|_| ai_engines::launch::mlx_missing().is_none());
     offers.set_engines(
         [
             (ai_types::Engine::LlamaCpp, bins.llama_server.as_ref()),
             (ai_types::Engine::WhisperCpp, bins.whisper_server.as_ref()),
             (ai_types::Engine::StableDiffusionCpp, bins.sd_server.as_ref()),
             (ai_types::Engine::Vllm, vllm),
+            (ai_types::Engine::Mlx, mlx),
         ]
         .into_iter()
         .filter_map(|(engine, bin)| bin.map(|_| engine))
@@ -421,6 +424,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         &cfg.serve,
         cfg.registry.is_some(),
         state.clone(),
+        vec![],
     )
     .await
     {

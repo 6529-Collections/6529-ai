@@ -88,18 +88,28 @@ export function servesChat(m) {
 }
 
 /**
+ * One model in two registry entries, the first kept in the short list
+ * where both can be served, the second left out: the one that answered
+ * one chat faster on an Apple M1 (docs/benchmarks.md). Only a Mac serves
+ * an MLX entry, so elsewhere the other entry shows alone.
+ */
+export const TWINS = [["qwen3-4b-gguf", "qwen3-4b-mlx-4bit"]];
+
+/**
  * The Start section's short list: the chat models served here or on disk
  * first, then the general chat models that fit, biggest first. It leaves
- * out models made for one task and models whose refusals were removed;
- * Models lists every one.
+ * out models made for one task, models whose refusals were removed, and
+ * the slower of TWINS when both serve here; Models lists every one.
  * @param {RegistryModelReply[]} models
  * @param {number} budget Bytes, from fitBudget.
  * @param {number} [most]
  */
 export function startModels(models, budget, most = 5) {
   const here = models.filter((m) => servesChat(m) && (m.served || m.onDisk || (m.fetch && m.fetch.state === "fetching")));
+  const serves = (/** @type {string} */ name) => models.some((m) => m.name === name && servesChat(m));
+  const slower = new Set(TWINS.filter(([kept, other]) => serves(kept) && serves(other)).map(([, other]) => other));
   const fits = models
-    .filter((m) => servesChat(m) && !here.includes(m) && m.totalBytes <= budget && !REFUSALS_REMOVED.test(m.name) && !ONE_TASK.test(m.name))
+    .filter((m) => servesChat(m) && !here.includes(m) && !slower.has(m.name) && m.totalBytes <= budget && !REFUSALS_REMOVED.test(m.name) && !ONE_TASK.test(m.name))
     .sort((a, b) => b.totalBytes - a.totalBytes || a.name.localeCompare(b.name));
   return [...here, ...fits].slice(0, Math.max(most, here.length));
 }
@@ -226,7 +236,7 @@ export function startAnswer(shown, net, network = true, runs = true) {
   }
   if (!runs) {
     if (network && net && net.use && net.models) {
-      return { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (network).", chat: true };
+      return { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (on another computer).", chat: true };
     }
     const lede = network ? "Use models from other providers below, or a company's models with your own key." : "Models from other companies still work here, with your own key.";
     return { headline: "This processor can't run models.", lede, chat: false, companies: true };
@@ -250,7 +260,7 @@ export function startAnswer(shown, net, network = true, runs = true) {
   if (!network) return { headline: "Choose a model to run here.", lede: "Its files download once, then it runs on this computer.", chat: false };
   if (net && net.use) {
     return net.models
-      ? { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (network). You can also run one here.", chat: true }
+      ? { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (on another computer). You can also run one here.", chat: true }
       : { headline: "No provider offers a model yet.", lede: "This computer is on the network and waits for one. You can run a model here meanwhile.", chat: false };
   }
   return { headline: "Choose how this computer gets models.", lede: "Run one here, or use the ones other providers serve. Nothing goes on the network until you choose.", chat: false };
@@ -348,9 +358,10 @@ export function networkRow(c, seen) {
     const words = accountWaits(seen.waiting) ? "It serves nobody until your 6529 account is linked, below." : sentence(seen.waiting || "It can't serve yet");
     return { tone: "wait", word: "Waiting", words };
   }
-  if (!c.providers && !c.serve) return { tone: "wait", word: "On", words: "The config lists no provider, so requests have nowhere to go." };
+  const listed = c.list.length;
+  if (!listed && !c.serve) return { tone: "wait", word: "On", words: "No provider is listed yet; add one under Network." };
   if (!seen.peers) return { tone: "wait", word: "On", words: "No peer is connected yet." };
-  const words = seen.providers ? "Other providers are in reach." : c.providers ? "No listed provider has answered yet." : "Computers that list this one can reach it.";
+  const words = seen.providers ? "Other providers are in reach." : listed ? "No listed provider has answered yet." : "Computers that list this one can reach it.";
   return { tone: "ok", word: c.serve ? "Serving" : "On", words };
 }
 

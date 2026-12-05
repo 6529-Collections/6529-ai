@@ -32,12 +32,15 @@ records and operations, and none of them is built.
 
 ### Models on your own computer
 
-One service serves chat, code, vision, images, speech to text and
-embeddings. Apps reach it through an OpenAI-compatible API on 127.0.0.1,
-and you chat with it in your browser. The models run in llama.cpp,
+One service serves chat, code, vision, images, speech to text, text to
+speech and embeddings. Apps reach it through an OpenAI-compatible API on
+127.0.0.1, and you chat with it in your browser, which can read a reply
+aloud. The models run in llama.cpp,
 whisper.cpp and stable-diffusion.cpp, on the GPU through Metal, CUDA or
-Vulkan, or on the CPU. On Linux with NVIDIA GPUs, chat models in
-safetensors can also run in vLLM, which installs separately.
+Vulkan, or on the CPU. On a Mac with Apple silicon and macOS 14 or
+later, chat models in MLX's format run in MLX, which the Mac app carries.
+On Linux with NVIDIA GPUs, chat models in safetensors can also run in
+vLLM, which installs separately.
 
 With a model on your computer and no tool turned on, a prompt goes to the
 model's engine on your computer and nowhere else. A model on another
@@ -96,19 +99,31 @@ MCP server gets its call's arguments.
 ### Computers serving each other
 
 Computers that run 6529 AI can serve each other with no central server
-between them. Each connects to the providers its config lists, over Tor
-unless the config says direct, and each provider limits whom it serves.
-Models come by name from a registry on IPFS, and the service keeps a file
-only when its size and SHA-256 match the registry's. On 14 November 2026,
-on seven AWS instances in two regions, a reply moved to another provider
-when the first was killed mid-stream.
+between them. The page's Network section, under Provider, sets how this
+computer takes part:
+
+- whether it uses other providers' models, and whether it serves its
+  own;
+- whether it connects through Tor or directly;
+- which of its models it offers, and whom it serves: anyone, accounts
+  that prove themselves, or a list of accounts;
+- the providers it uses, each with its state and round trip. You add
+  one by its contact address, and remove one, with no restart.
+
+Each change that shows this computer to more of the network asks first,
+and says what the other side sees. Chat marks a model that another
+computer serves "(on another computer)". The config's `[network]` holds
+the same settings, and the page's choices win over it. Models come by
+name from a registry on IPFS, and the service keeps a file only when its
+size and SHA-256 match the registry's. On 5 December 2026, on three AWS
+instances in two regions, set up through the page's routes, a reply went
+on from the second provider when the first was killed mid-stream.
 
 The network has these limits today:
 
 - Requests are free. Payment, and every part that needs the 6529 chain,
-  isn't built.
-- In `0.1.0-rc.9.1` the network is set up in the config alone: the 6529
-  AI page shows none of it.
+  isn't built. The providers list comes from the config and the page;
+  the chain's provider records aren't read yet.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.
@@ -219,7 +234,7 @@ isn't built.
 ```mermaid
 flowchart LR
   page["Chat page, apps, agents"] -->|"OpenAI API on 127.0.0.1"| svc["6529-ai service"]
-  svc --> engines["Engines: llama.cpp, whisper.cpp, stable-diffusion.cpp, vLLM"]
+  svc --> engines["Engines: llama.cpp, whisper.cpp, stable-diffusion.cpp, MLX, vLLM"]
   svc --> sessions["Sessions: gVisor, Firecracker, Linux VMs"]
   sessions --> egress["Egress proxy, chained records"]
   egress --> internet(("Internet"))

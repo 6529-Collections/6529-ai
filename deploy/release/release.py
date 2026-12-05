@@ -75,10 +75,10 @@ value's form before it goes into the file, as deploy/aws/run-config.py does:
                      multiaddrs; left out, no provider until the person
                      adds one
 
-The configs leave the network off and out of the page (`show_in_page =
-false`), so a release runs everything on the computer itself. They name
-no transport, so the service's default, Tor, holds once a config puts
-the network in the page and the person turns it on.
+The configs leave the network off, and show it in the page
+(`show_in_page = true`), where the person turns it on. They name no
+transport, so the service's default, Tor, holds until the person
+chooses another on the page.
 
 None of these values is committed: the maintainer who builds a release
 gives them.
@@ -239,14 +239,14 @@ def render_config(target, beside_validator):
         "[offers.ipfs]",
         f'kubo = "{kubo}"',
         "",
-        "# The 6529 AI network: off, and left out of the page, so everything",
-        "# runs on this computer. show_in_page = true puts it in the page, where",
-        "# you can turn it on. This computer then uses models that the providers",
-        "# listed here offer, and with no transport named it connects to them",
-        "# through Tor.",
+        "# The 6529 AI network: off until you turn it on in the page, under",
+        "# Provider, Network. This computer then uses models that the providers",
+        "# listed here or added on the page offer, and with no transport named",
+        "# it connects to them through Tor. show_in_page = false leaves the",
+        "# network out of the page.",
         "[network]",
         "enabled = false",
-        "show_in_page = false",
+        "show_in_page = true",
     ]
     if name:
         out.append(f'name = "{name}"')
@@ -378,6 +378,52 @@ def programs(stage):
             yield from sorted(f for f in d.rglob("*") if f.is_file())
 
 
+# The Mac's MLX engine: a Python runtime with its wheels, whose programs
+# load each other by paths relative to themselves, which start with an at
+# sign (rpath, loader_path, executable_path). It needs
+# macOS 14, newer than the rest of the app; the service refuses MLX on an
+# older Mac.
+MLX_ENGINE = "engines/mlx"
+
+
+def macho(path):
+    with open(path, "rb") as f:
+        return f.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+
+
+# The load commands that name a library a program needs. A library's own
+# name, LC_ID_DYLIB, is none of them: a wheel's can be any path, such as
+# the folder its build ran in.
+LOAD_COMMANDS = ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB")
+
+
+def loaded_libraries(otool_l):
+    """The libraries `otool -l` output says a program loads, in order,
+    once each: the name of each load command, over every architecture of a
+    universal file."""
+    libs, command = [], None
+    for line in otool_l.splitlines():
+        words = line.split()
+        if len(words) == 2 and words[0] == "cmd":
+            command = words[1]
+        elif len(words) >= 2 and words[0] == "name" and command in LOAD_COMMANDS:
+            name = line.split("name", 1)[1].rsplit(" (offset", 1)[0].strip()
+            if name not in libs:
+                libs.append(name)
+    return libs
+
+
+def relative_load_ok(lib, program, stage):
+    """Whether a relative load path, one that starts with an at sign,
+    names a library inside the MLX engine's own folder: by its file name,
+    as anything in the folder may name another through its rpath."""
+    root = stage / MLX_ENGINE
+    if root not in program.parents:
+        return False
+    name = lib.rsplit("/", 1)[-1]
+    return any(f.name == name for f in root.rglob(name))
+
+
 def glibc_needed(path):
     found = re.findall(rb"GLIBC_2\.(\d+)", path.read_bytes())
     return max((int(x) for x in found), default=0)
@@ -409,16 +455,22 @@ def cmd_deps(a):
             glibc = max(glibc, glibc_needed(f))
         notes["min_glibc"] = f"2.{glibc}"
     elif os_name == "macos":
-        minos = []
+        minos, mlx_minos = [], []
         for f in programs(stage):
-            out = subprocess.run(["otool", "-L", str(f)], capture_output=True, text=True).stdout
-            for line in out.splitlines()[1:]:
-                lib = line.strip().split(" (")[0]
-                if not (lib.startswith("/usr/lib/") or lib.startswith("/System/Library/")):
-                    bad.append(f"{f.relative_to(stage)} loads {lib}")
+            if not macho(f):
+                continue
             load = subprocess.run(["otool", "-l", str(f)], capture_output=True, text=True).stdout
-            minos += [tuple(int(x) for x in m.split(".")) for m in re.findall(r"minos (\d+(?:\.\d+)*)", load)]
+            for lib in loaded_libraries(load):
+                if lib.startswith("/usr/lib/") or lib.startswith("/System/Library/"):
+                    continue
+                if lib.startswith("@") and relative_load_ok(lib, f, stage):
+                    continue
+                bad.append(f"{f.relative_to(stage)} loads {lib}")
+            found = [tuple(int(x) for x in m.split(".")) for m in re.findall(r"minos (\d+(?:\.\d+)*)", load)]
+            (mlx_minos if stage / MLX_ENGINE in f.parents else minos).extend(found)
         notes["min_macos"] = ".".join(str(x) for x in max(minos)) if minos else "unknown"
+        if mlx_minos:
+            notes["min_macos_mlx"] = ".".join(str(x) for x in max(mlx_minos))
     else:
         tool = dumpbin()
         for f in programs(stage):
@@ -2554,6 +2606,33 @@ def self_test_manifest():
     return failed
 
 
+def self_test_deps():
+    """deps' reading of otool -l, as protobuf's universal _message.abi3.so
+    printed it: its own name, a path in the folder its build ran in, is no
+    library it loads. Returns the number of cases that failed."""
+    slice_ = """Load command 3
+          cmd LC_ID_DYLIB
+      cmdsize 96
+         name bazel-out/k8-opt-ST-9e73343f3d22/bin/python/lib_message_binary.so (offset 24)
+Load command 4
+          cmd LC_LOAD_DYLIB
+      cmdsize 48
+         name /usr/lib/libc++.1.dylib (offset 24)
+Load command 5
+          cmd LC_LOAD_WEAK_DYLIB
+      cmdsize 48
+         name @rpath/libmlx.dylib (offset 24)
+Load command 6
+          cmd LC_RPATH
+      cmdsize 32
+         path @loader_path/lib (offset 12)
+"""
+    got = loaded_libraries(slice_ + slice_.replace("9e73343f3d22", "d581c5370a66"))
+    ok = got == ["/usr/lib/libc++.1.dylib", "@rpath/libmlx.dylib"]
+    print(f"{'ok' if ok else 'FAILED'}  deps, a universal library's load commands without its own name: {got}")
+    return int(not ok)
+
+
 def self_test_signed():
     """check-signed's decisions on made-up signatures and Gatekeeper's
     answers. Returns the number of cases that failed."""
@@ -2653,6 +2732,7 @@ def cmd_self_test(a):
     failed += self_test_manifest()
     failed += self_test_signed()
     failed += self_test_guest()
+    failed += self_test_deps()
     if failed:
         die(f"{failed} self-test case(s) failed")
     print(f"every case passed; Ed25519 vector 3 checked the key in {Path(a.key).name}")

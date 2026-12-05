@@ -4,10 +4,8 @@
 page for them in your browser. These steps take you from a fresh
 install to your first chat, with a model running on this computer.
 
-In `0.1.0-rc.9.1`, a fix of the ninth release candidate, everything runs on your own
-computer. Its configs set `show_in_page = false` under `[network]`, so
-the page doesn't show the 6529 AI network or the account that serving
-needs, and the network stays off.
+Everything runs on your own computer until you choose otherwise: the
+6529 AI network stays off until you turn it on in the page.
 
 ## Before you start
 
@@ -49,14 +47,14 @@ link that doesn't work.
 
 Chat opens first, and with no model it says **No model to chat with
 yet.** Press **Get started**. It opens the Provider screen at **Start**,
-which holds the whole first run. In `0.1.0-rc.9.1` that is one card, **Run a
-model here**: what this computer can run, and a short list of models
-that fit, each with **Fetch and serve**.
+which holds the whole first run. Its first card, **Run a model here**,
+says what this computer can run, and gives a short list of models that
+fit, each with **Fetch and serve**.
 
-A config with `show_in_page = true` under `[network]` adds two cards
-below it. **The 6529 AI network** says whether this computer uses or
-serves models on the network, and starts on **Only this computer**.
-**Your 6529 account** says what serving to others needs.
+Two cards follow. **The 6529 AI network** says whether this computer
+uses or serves models on the network, and starts on **Only this
+computer**. **Your 6529 account** says what serving to others needs. A
+config with `show_in_page = false` under `[network]` leaves both out.
 
 The line under **Run a model here** says how big a model this computer
 can run. It is an estimate from what the service read about the
@@ -102,13 +100,22 @@ Press **Open chat**. Pick the model at the top of the chat, type, and
 press **Send**. Chats stay in this browser only. A model whose engine
 isn't ready, or failed, stays out of the list until it works.
 
+To hear replies, serve `chatterbox-turbo` too: find it under **Models**
+and press **Fetch and serve**, or run `6529-ai-cli registry serve
+chatterbox-turbo`. Each finished reply then has **Read aloud** beside
+**Copy**. It reads the reply's words in English, in the model's one
+voice, and leaves out code blocks and link addresses. It takes 1.0 GB
+of disk.
+
 Other programs on this computer can use the same models through the
 OpenAI-compatible API at `/v1`, with an app key that you make on
-**Keys**.
+**Keys**. That includes `/v1/audio/speech`, OpenAI's route for speech
+from text, which answers in WAV.
 
 ## Next
 
-These two need the network in the page, which `0.1.0-rc.9.1` leaves out:
+These two use the network, which stays off until you turn it on in the
+page:
 
 - [use-the-network.md](use-the-network.md): use models other providers
   serve.
@@ -136,3 +143,8 @@ a stand-in for llama-server that loads no model and answers with fixed
 words, so no real model answered. A model the gateway lacked showed
 **Download failed** with the gateway's answer. Nobody has run this flow
 on macOS or Linux, or with a real llama-server on Windows.
+
+`chatterbox-turbo` and `/v1/audio/speech` ran with a real llama-server
+on Linux and on Windows, on AWS, served from a config through the API,
+not from the page. Nobody has pressed **Read aloud** in a browser; the page's
+JavaScript tests cover the words it reads and the pieces it asks for.

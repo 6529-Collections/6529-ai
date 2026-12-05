@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sends real requests through 6529-ai's one API on this instance and prints
 # one line per check: the chat page, status, a request without a key, chat
-# with each chat model, code, an image, a question about that image, and
-# speech to text. It picks models this computer serves from the API's own
+# with each chat model, code, an image, a question about that image, speech
+# to text, and text to speech, written down again by the speech model. It picks models this computer serves from the API's own
 # list by modality, so it works for the GPU demo and for a CPU test alike.
 # Then, for each other offer the config turns on: IPFS (Kubo's RPC API
 # refuses a call without the service's secret; pin a small file added
@@ -129,6 +129,7 @@ elif what == "code": print(next((i for i in chat if "coder" in i), chat[0] if ch
 elif what == "vision": print(next((m["id"] for m in data if "vision" in (m.get("capabilities") or [])), ""))
 elif what == "image": print(next((m["id"] for m in data if m.get("modality") == "image"), ""))
 elif what == "speech": print(next((m["id"] for m in data if m.get("modality") == "speech-to-text"), ""))
+elif what == "voice": print(next((m["id"] for m in data if m.get("modality") == "text-to-speech"), ""))
 ' "$1" <<<"$models" 2>/dev/null
 }
 ok "models: $(python3 -c 'import json, sys; print(", ".join(m["id"] + " (" + str(m.get("modality")) + ")" for m in json.load(sys.stdin)["data"]))' <<<"$models" 2>/dev/null)"
@@ -192,6 +193,57 @@ if [ -n "$speech_model" ]; then
     bad "speech $speech_model: no transcript"
   fi
   rm -rf "$(dirname "$wav")"
+fi
+
+# Text to speech: two sentences spoken, checked by their length and level,
+# and written down again by the speech-to-text model when one is served.
+voice_model=$(pick voice)
+if [ -n "$voice_model" ]; then
+  said="The quick brown fox jumps over the lazy dog. Speech models turn written words into sound."
+  out="$(mktemp -d)/said.wav"
+  start=$(now)
+  code=$(curl -s --max-time 600 -o "$out" -w '%{http_code}' "$URL/v1/audio/speech" "${AUTH[@]}" \
+    -H 'Content-Type: application/json' \
+    -d "$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "input": sys.argv[2], "voice": "alloy"}))' "$voice_model" "$said")")
+  secs=$(since "$start")
+  # The WAV's seconds and its level: RMS and peak in dBFS. Speech of these
+  # 16 words takes several seconds, and silence measures below -60 dBFS.
+  if level=$(python3 -I - "$out" <<'EOF' 2>&1
+import array, math, sys, wave
+w = wave.open(sys.argv[1])
+assert w.getnchannels() == 1 and w.getsampwidth() == 2, "not 16-bit mono"
+a = array.array("h", w.readframes(w.getnframes()))
+seconds = len(a) / w.getframerate()
+rms = math.sqrt(sum(x * x for x in a) / max(1, len(a)))
+db = lambda v: 20 * math.log10(max(v, 1) / 32768)
+peak = max((abs(x) for x in a), default=0)
+print(f"{seconds:.1f} s at {w.getframerate()} Hz, RMS {db(rms):.1f} dBFS, peak {db(peak):.1f} dBFS")
+assert seconds >= 3, f"only {seconds:.1f} s"
+assert db(rms) > -45, f"RMS {db(rms):.1f} dBFS: near silence"
+EOF
+  ); then
+    ok "voice $voice_model: HTTP $code in $secs s: $level"
+    if [ -n "$speech_model" ]; then
+      heard=$(curl -s --max-time 300 "$URL/v1/audio/transcriptions" "${AUTH[@]}" -F "file=@$out" -F "model=$speech_model" -F response_format=json \
+        | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["text"].split()))' 2>/dev/null)
+      # Most of the words must come back: the transcript's spelling and
+      # punctuation may differ.
+      if python3 -c '
+import re, sys
+words = lambda t: re.findall(r"[a-z]+", t.lower())
+said, heard = words(sys.argv[1]), set(words(sys.argv[2]))
+found = sum(w in heard for w in said)
+print(f"{found} of {len(said)} words")
+sys.exit(0 if found >= 0.8 * len(said) else 1)' "$said" "$heard" >/dev/null; then
+        ok "voice $voice_model, written down by $speech_model: $heard"
+      else
+        bad "voice $voice_model, written down by $speech_model: \"$heard\" lacks the words said"
+      fi
+    fi
+  else
+    bad "voice $voice_model: HTTP $code: $level $(head -c 300 "$out")"
+  fi
+  rm -rf "$(dirname "$out")"
 fi
 
 # --- The other offers, through the management API. ---------------------------

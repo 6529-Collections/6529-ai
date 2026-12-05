@@ -94,7 +94,11 @@ The integration tests are:
   HTTP server that answers like llama-server, whisper-server, sd-server
   and an OpenAI-compatible upstream. It checks routing and streaming,
   keys, the Host check, the identity check and the gateway, and that a
-  client's key never reaches an engine or an upstream.
+  client's key never reaches an engine or an upstream. Its fake
+  llama-server answers `/props` and `/tts`, so a speech request is
+  spoken in two pieces with the engine's key and voice, and joined with
+  its pause. It checks the speech route's refusals with their words, and
+  an upstream's speech under its own model name.
 - `crates/ai-api/tests/metrics.rs`: `GET /metrics` against a stand-in
   for llama-server that streams a chat in three chunks 30 ms apart. The
   route answers HTTP 404 until metrics are on, and on a gateway always.
@@ -236,7 +240,13 @@ tested".
   one is signed for it. A file from before authorizations named a
   network shows the same way. `GET /ai/v1/session` says whether the page
   shows the network, and the network's and the account's routes answer
-  either way.
+  either way. The network's settings and providers routes, against a
+  stand-in for the service's switch, answer 503 before the service gives
+  the page one. An app key, even one that may use sessions, gets 403 on
+  each, and so does the page's session without its CSRF token, and
+  nothing reaches the switch. With the token, a provider is added and
+  removed, the settings change, a bad body gets 400, an unknown key 404,
+  a transport the switch refuses 409, and 65 accounts 400.
 - `crates/ai-keys/tests/vectors.rs`: one account's authorization of two
   serving keys on each of two networks, from fixed test keys, with its
   hashes, proofs and signature, in
@@ -272,7 +282,10 @@ tested".
   They test the hour book's paths, from the tree file or rebuilt from the
   receipts, and every path of trees of 1 to 40 leaves. They also cover the held receipts' checks:
   included, missing, two leaves for one hour, a leaf from another key,
-  and no answer for 48 hours. A conflict keeps its second leaf, and the
+  and no answer for 48 hours. A key at two places of its account's
+  authorization signs a leaf at each for one hour without a conflict.
+  Receipts past the keep go while the store runs, and from its file. A
+  receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
 - `crates/ai-chain/tests/vectors.rs`: transactions and records of
   module 0x10 from the proposals' test vectors, copied into
@@ -453,10 +466,36 @@ tested".
   refuses a denied account and an account it can't see, and serves
   another. A provider on another network is dropped, and the list says
   so. A slow provider with nobody to fail over to gets the longer time
-  limits and finishes. The eight tests take about 10 seconds on Windows
-  Server 2025. A requester that connects before a provider has signed
-  its document asks again after the tests' 2-second refresh, and most of
-  the time goes to that wait.
+  limits and finishes. The providers list follows its sources while
+  the host runs: a provider the page adds is dialed and used with no
+  restart, and its round trip shows. A provider the page removes loses
+  its document and gets no new request, and is used again once back on
+  the list, on the connection it still has. Two requests on `/6529/ai/2/infer` each get a
+  typed receipt, which the requester checks, keeps and acknowledges, the
+  second chained to the first on the same tab, after an opening voucher
+  for 0 each. Run as if two hours later, the provider signs the hour's
+  leaf and the requester finds each receipt under it on
+  `/6529/ai/1/receipt`. A requester that opens `/6529/ai/1/infer`, as
+  0.1.0-rc.9.1 does, is served with the JSON receipt and records the
+  request as served without a typed one. A typed receipt over another
+  output reaches the requester with the reply, which it records as
+  unchecked, and its next request starts a new tab. A requester the
+  provider refuses, past its requests a minute, adds no tab. The seventeen
+  tests take about 12 seconds on Windows Server 2025. A requester that
+  connects before a provider has signed its document asks again after
+  the tests' 2-second refresh, and most of the time goes to that wait.
+- `crates/ai-net/tests/vectors.rs`: the network's typed receipts and
+  vouchers against the chain's vectors, the files `ai-receipts` and
+  `ai-pay` copy. Part B's four receipts of one channel pass through a
+  payer's tab in order, as the network reads their money fields, and
+  each `ack` names the receipt's digest. Out of order, with a changed
+  total or another count, the tab refuses them. Part B's receipt
+  without a channel has the money fields a request without a voucher
+  gets, and its channel's receipts don't. Part B's hourly leaf crosses
+  `/6529/ai/1/receipt` in a path answer, and each receipt's path checks
+  and makes the held receipt `included`. Part A's two vouchers cross the
+  stream's wire form with their digests and signatures unchanged, and
+  fail once another provider's account fills in `provider`.
 - `crates/ai-net/tests/routes.rs`: every route over the network, with
   computers on 127.0.0.1 ports in one process and an engine that answers
   each route. Chat and completions stream; embeddings, a 600 KB image
@@ -496,6 +535,22 @@ tested".
   or anything after the port. Each onion service a requester dials has
   an isolation group of its own, renewed after a failed dial. The onion
   service's settings and Arti's take the values the code gives them.
+  A typed receipt that a provider's hour book signs passes the
+  requester's checks, and fails with any one of 18 fields changed and
+  signed again, or with its signature changed. The sampler fields come
+  from the request. A voucher's wire form refuses an amount that isn't
+  a decimal of at most 39 digits, an unknown key type and a signature
+  over 65 bytes. A provider binds a tab to its first pay key, and
+  refuses another key on it and an `ack` of another receipt. It keeps at
+  most 4,096 tabs, and a voucher whose signature doesn't check leaves a
+  full table as it was. A requester runs at most 16 tabs with one
+  serving key. A provider that starts again with the same data folder
+  signs the leaf of an hour signed before, and answers its receipt's
+  path, with no receipt signed since. Hours past the provider's 37 days
+  go from book folders no open book holds, and an open book's folder is
+  left to it. With every tab held by a stream, a new tab is refused and
+  none goes. Numbers in the RFC 8785 form typed receipts commit to match
+  the RFC's examples and ECMAScript's switches to exponent form.
 - `crates/ai-net/tests/tor.rs`, ignored: a provider and two requesters
   in one process, each with its own Arti client and data folder, reach
   each other through the Tor network only. "Ignored tests" below says
@@ -546,8 +601,16 @@ tested".
   attached with its key. The network's model shows in `/v1/models`; the
   request streams back as OpenAI chunks with the reasoning, the usage and
   the `x6529` chunk, and comes back whole when it doesn't ask to stream.
-  An app key that doesn't list the model can neither see nor use it.
-  `/ai/v1/network` answers `enabled: false` when no network runs.
+  The `x6529` object holds the typed receipt, its 435-byte CE in base64,
+  with `charge` and `cumulative` at `"0"`, and `GET
+  /ai/v1/network/receipts` lists both requests' receipts as `held`, one
+  of them fetched again by its digest. An app key that doesn't list the
+  model can neither see nor use it.
+  `/ai/v1/network` answers `enabled: false` when no network runs. With a
+  model this computer and a provider both serve, `x6529.tier` `auto`
+  and `local` take this computer's engine and `network` the provider's.
+  `devices` and other values get a 400, and `network` for a model no
+  provider offers a 404.
 - `crates/ai-api/tests/network_offers.rs`: the VM, IPFS and internet
   access offers between computers' APIs on loopback. The sandbox is a
   stand-in whose commands echo their arguments and whose workspaces are
@@ -645,9 +708,49 @@ it vision when it reads images. `crates/ai-service/src/inference.rs`
 refuses vLLM without Linux, an NVIDIA GPU or `[engines] vllm`, and on a
 processor the engines can't run on.
 
+MLX's tests run on any system, and the command line's own on a Mac with
+Apple silicon alone. `crates/ai-engines/src/launch.rs` builds MLX's
+command line, through `serve.py` with the context, the requests at once
+and `--prompt-cache-bytes`, and its environment, and counts twice the
+shared cache and 1 GiB beside the files. Off a Mac it refuses MLX, and
+it reads the macOS version from SystemVersion.plist. `catalog.rs`
+refuses an MLX model without `config.json` or with weights mlx-lm
+doesn't load, and `registry.rs` reads `qwen3-4b-mlx-4bit` as an MLX chat
+model. `crates/ai-api/src/registry_routes.rs` refuses an MLX entry where
+the service names no MLX engine, and `inference.rs` refuses MLX off a
+Mac and without `[engines] mlx`. `scripts/test_mlx_serve.py` tests
+`serve.py`'s checks without MLX: the key, the bodies it refuses, its
+flags and the context its requests share. `release.py self-test` reads
+the load commands of a universal library, as the package's deps check
+does. `crates/ai-web/js-tests/first-run.test.js` keeps `qwen3-4b-gguf`
+in the short list where both builds of Qwen3-4B serve.
+
 `crates/ai-cli/src/account.rs` runs `account link-test-wallet` against
 the API with a data folder: the serving key is linked to the test
 account, and a second run makes authorization 2.
+`crates/ai-service/src/network_switch.rs` turns the network on and off
+from the page, and the choice outlasts a restart. What the page sets
+wins over the config: the transport, the models offered while serving,
+and whom it serves, an allowlist meaning accounts that prove
+themselves. The page adds and removes providers while the network runs
+and while it is off, with no restart, and the running host has the
+change when the call returns. A provider from the config is left out and
+put back. A contact the transport can't dial, a transport change that
+would leave a provider the page added unreachable, and a provider listed
+twice are refused. A provider the page added that the config lists
+after a restart is left out of both when the page removes it. Sixteen
+providers added, then removed, from four threads at once all land in
+`network.json` and the list. Everything
+outlasts a restart, and a `network.json` whose settings no longer start
+leaves the network off, where the config would run it, with the
+reason. `ai_net::sources` puts the sources together, each identical
+entry once, keeps a failing source's last entries, leaves out and counts
+an entry whose contact fails its checks, cuts a long problem, and lists
+at most 256. The config tests read the `[network]` section that every
+release from `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote as showing the
+network, with the network off, indented and between blank lines. A
+section with a comment changed, a comment line removed, a comment added
+or a value added stays hidden.
 `crates/ai-service/src/network.rs` offers `qwen3-4b-gguf` from
 `pins/registry/index.json` under its manifest's SHA-256, beside a catalog
 model, and leaves out an engine that takes no requests yet. With the
@@ -1370,9 +1473,17 @@ typed data the service drafts and on each way a bad one differs, a draft
 for another network among them. It also covers join codes, which count
 on one network, pasted signatures, and the rule that a late answer from
 a wallet or the service never reaches a newer flow.
-`network.test.js` covers the Network section's serving row, how the
-chat's model list marks network models, a provider's other offers, and
-the words for another provider's proof of holding. `first-run.test.js`
+`read-aloud.test.js` covers the words Read aloud says, without a
+reply's code blocks, link addresses and markdown marks, and the pieces
+it asks the server for, cut where the server's speech route cuts.
+`network.test.js` covers the Network section's serving row, a
+provider's other offers, and the words for another provider's proof of
+holding. It covers how the chat's model list marks a model another
+computer serves, and the note under the message box. It covers the add
+form's checks, each provider's source and round trip, and the words for
+what a provider offers and whom it serves. It checks when a change asks
+first: leaving Tor, adding a provider, offering more models, and
+serving more requesters, each in the words it says. `first-run.test.js`
 covers Start, and the page both ways round `[network] show_in_page`:
 with it false, Start's and Chat's words name no network, provider or
 account, and the Provider screen leaves out the Network and Other
@@ -1569,22 +1680,26 @@ It checks, in order:
    model that reads images.
 5. Speech to text on `samples/jfk.wav` from the whisper.cpp source
    archive that bootstrap.sh keeps.
-6. `/ai/v1/offers`, that no offer beside inference failed, and
+6. With a text-to-speech model served: two sentences of 16 words spoken. The
+   WAV must hold at least 3 seconds with an RMS level above -45 dBFS.
+   With a speech-to-text model served too, its transcript of the WAV
+   must hold at least 80% of the words.
+7. `/ai/v1/offers`, that no offer beside inference failed, and
    `6529-ai-cli offers`.
-7. With the IPFS offer on: HTTP 403 for a call to Kubo's RPC API
+8. With the IPFS offer on: HTTP 403 for a call to Kubo's RPC API
    without the secret. Then a small file added through that API with the
    secret from `/opt/6529-ai/keys/kubo-api.secret`, which goes to curl on
    its standard input, pinned through the service, listed, and proved.
    The proof's block must hash to the CID and equal the file.
-8. With the VM offer on and the busybox image in place: a gVisor session
+9. With the VM offer on and the busybox image in place: a gVisor session
    that fetches `http://example.com/` through the egress proxy, and the
    request in its egress records. A direct connection from the session
    to the site's address must fail. Then a checkpoint, and a stop whose
    record holds at least one egress record.
-9. With the internet access offer on: proxy credentials, a fetch of
+10. With the internet access offer on: proxy credentials, a fetch of
    `http://example.com/` with them, the records, and the end of that
    access.
-10. With `[network]` on: the network's name, this computer's peer ID,
+11. With `[network]` on: the network's name, this computer's peer ID,
     its peers, and whether it serves; a computer still waiting for an
     authorization fails. It waits up to `WAIT_NETWORK` minutes, 5 unless
     set, for a model only another computer serves. None counts as a

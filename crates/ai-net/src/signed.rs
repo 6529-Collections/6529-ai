@@ -100,6 +100,90 @@ fn write_canonical(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
+/// RFC 8785 canonical JSON of any JSON value, fractional and large numbers
+/// included: each number is the IEEE 754 double that JSON reading gives,
+/// written as ECMAScript's `Number.prototype.toString` writes it. Typed
+/// receipts commit to requests in this form; signed bodies keep
+/// [`canonical`], which refuses such numbers.
+pub fn canonical_any(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_any(value, &mut out);
+    out
+}
+
+fn write_any(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Number(n) => out.extend_from_slice(es_number(n.as_f64().unwrap_or(0.0)).as_bytes()),
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_any(v, out);
+            }
+            out.push(b']');
+        }
+        Value::Object(map) => {
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.push(b'{');
+            for (i, (k, v)) in members.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend_from_slice(&serde_json::to_vec(k).unwrap_or_default());
+                out.push(b':');
+                write_any(v, out);
+            }
+            out.push(b'}');
+        }
+        // Null, booleans and strings are written as `canonical` writes
+        // them, which never fails for them.
+        other => {
+            let _ = write_canonical(other, out);
+        }
+    }
+}
+
+/// A finite double as ECMAScript's `Number.prototype.toString` writes it,
+/// which RFC 8785 uses: the shortest digits that read back to it, plain up
+/// to 21 integer digits and down to 6 leading zeros, in exponent form
+/// otherwise. JSON holds no infinity or NaN; they write as `null`.
+pub fn es_number(x: f64) -> String {
+    if !x.is_finite() {
+        return "null".into();
+    }
+    if x == 0.0 {
+        return "0".into();
+    }
+    // Rust's `{:e}` gives the shortest digits that read back to `x`.
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    let n = exp.parse::<i32>().unwrap_or(0) + 1;
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let e = n - 1;
+        let sign = if e >= 0 { '+' } else { '-' };
+        match digits.len() {
+            1 => format!("{digits}e{sign}{}", e.abs()),
+            _ => format!("{}.{}e{sign}{}", &digits[..1], &digits[1..], e.abs()),
+        }
+    };
+    if x < 0.0 {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
 /// `keccak256` of the canonical JSON of `body`.
 ///
 /// # Errors
@@ -181,6 +265,43 @@ pub fn random32() -> Result<B32, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// RFC 8785's number examples, from its rules for numbers and appendix B,
+    /// and ECMAScript's switches between plain and exponent form.
+    #[test]
+    // RFC 8785's own example has more digits than a double holds: reading
+    // it rounds, which is what it tests.
+    #[allow(clippy::excessive_precision)]
+    fn numbers_are_written_as_rfc_8785_writes_them() {
+        for (x, want) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.0, "1"),
+            (-1.5, "-1.5"),
+            (333333333.33333329, "333333333.3333333"),
+            (1e30, "1e+30"),
+            (4.50, "4.5"),
+            (2e-3, "0.002"),
+            (0.000000000000000000000000001, "1e-27"),
+            (1e21, "1e+21"),
+            (1e20, "100000000000000000000"),
+            (0.000001, "0.000001"),
+            (1e-7, "1e-7"),
+            (123.456, "123.456"),
+            (5e-324, "5e-324"),
+            (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (9007199254740993.0, "9007199254740992"),
+            (0.7, "0.7"),
+            (295147905179352830000.0, "295147905179352830000"),
+        ] {
+            assert_eq!(es_number(x), want, "{x:e}");
+        }
+        let v = json!({"b": 0.9, "a": [1, 2.5e-7, true, null, "x"], "\u{10000}": 1, "\u{e000}": 2});
+        let text = String::from_utf8(canonical_any(&v)).unwrap();
+        assert_eq!(text, "{\"a\":[1,2.5e-7,true,null,\"x\"],\"b\":0.9,\"\u{10000}\":1,\"\u{e000}\":2}");
+        let ints = json!({"k": [1, -2, 9007199254740991u64], "s": "\n"});
+        assert_eq!(canonical_any(&ints), canonical(&ints).unwrap(), "the same as canonical where it takes the value");
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     struct Note {

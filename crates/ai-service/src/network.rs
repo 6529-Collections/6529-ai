@@ -41,7 +41,7 @@ use ai_net::doc::{model_id, registry_model_id, ModelManifest};
 use ai_net::services::SERVICE_OFFERS;
 use ai_net::{
     Dialing, EgressHost, HoldBlocks, Keypair, Multiaddr, Net, NetConfig, NetServices, NetworkId, OfferedModel, PeerId,
-    Policy, ProviderEntry, ProviderSetup, SessionHost, Timing, Transport,
+    Policy, ProviderEntry, ProviderSetup, Providers, SessionHost, Timing, Transport,
 };
 use ai_types::{Engine, Offer, OfferState};
 use serde::{Deserialize, Serialize};
@@ -243,7 +243,7 @@ impl<'de> Deserialize<'de> for ProviderSpec {
 
 impl ProviderSpec {
     /// The entry ai-net takes.
-    fn entry(&self) -> Result<ProviderEntry, String> {
+    pub(crate) fn entry(&self) -> Result<ProviderEntry, String> {
         let contact = self
             .contact
             .iter()
@@ -418,6 +418,8 @@ impl NetworkConfig {
 pub struct NetworkRuntime {
     net: Arc<Net>,
     refresh: JoinHandle<()>,
+    /// Keeps the host's providers list in step with its sources.
+    follow: JoinHandle<()>,
     state: Arc<ApiState>,
 }
 
@@ -494,6 +496,12 @@ impl Offering {
             let Some(h) = engines.find(name).filter(|h| h.state().accepts_requests()) else { continue };
             let max_context = self.contexts.iter().find(|(m, _)| m == name).map_or(0, |(_, c)| *c);
             let modality = name_of(&h.modality);
+            // A provider document lists only the network's routes; text to
+            // speech is not one of them, and would make the whole document
+            // invalid.
+            if !ai_net::call::MODALITIES.contains(&modality.as_str()) {
+                continue;
+            }
             if let Some(e) = self.catalog.get(name) {
                 let m = &e.model;
                 let manifest = ModelManifest {
@@ -562,6 +570,8 @@ impl Offering {
 
 impl NetworkRuntime {
     /// Starts the network when the config turns it on.
+    /// `providers` gives the providers list, from every source, and the
+    /// host follows it while it runs.
     pub async fn start(
         cfg: &NetworkConfig,
         data: &Path,
@@ -569,6 +579,7 @@ impl NetworkRuntime {
         catalog: &Catalog,
         serve: &[Serve],
         state: Arc<ApiState>,
+        providers: Arc<Providers>,
     ) -> Result<Option<NetworkRuntime>, String> {
         if !cfg.enabled {
             return Ok(None);
@@ -588,7 +599,8 @@ impl NetworkRuntime {
             network: NetworkId::new(&cfg.name)?,
             listen: cfg.listen_addrs()?,
             announce: addrs("announce", &cfg.announce)?,
-            providers: cfg.provider_entries()?,
+            // The sources fill the list once the host runs, below.
+            providers: vec![],
             peer_key,
             policy: cfg.policy()?,
             prove_account: cfg.prove_account,
@@ -601,6 +613,9 @@ impl NetworkRuntime {
         })
         .await?;
         let net = Arc::new(net);
+        let c = providers.current();
+        net.set_providers(c.entries, c.sources)?;
+        let follow = tokio::spawn(providers.follow(net.clone()));
         state.set_network(Some(net.clone()));
         let engine: Arc<dyn ai_net::Engine> = Arc::new(LocalEngines::new(engines.clone())?);
         let offering = Offering::new(cfg, catalog, serve);
@@ -615,13 +630,15 @@ impl NetworkRuntime {
         };
         let refresh =
             tokio::spawn(refresh(net.clone(), data.to_path_buf(), engines, offering, state.clone(), engine, others));
-        Ok(Some(NetworkRuntime { net, refresh, state }))
+        Ok(Some(NetworkRuntime { net, refresh, follow, state }))
     }
 
     /// Stops the host, and takes the network from the API.
     pub async fn stop(self) {
         self.refresh.abort();
         let _ = self.refresh.await;
+        self.follow.abort();
+        let _ = self.follow.await;
         self.state.set_network(None);
         self.net.stop().await;
     }
@@ -962,6 +979,10 @@ mod tests {
             .unwrap()
             .attach("http://127.0.0.1:9".into(), None);
         let _waiting = engines.add("later", Modality::Chat, Engine::LlamaCpp, vec![]).unwrap();
+        engines
+            .add("chatterbox-turbo", Modality::TextToSpeech, Engine::LlamaCpp, vec![])
+            .unwrap()
+            .attach("http://127.0.0.1:9".into(), None);
         let catalog = Catalog::parse(&format!(
             "[[model]]\nid = \"w\"\nengine = \"whisper-cpp\"\nmodality = \"speech-to-text\"\nlicense = \"MIT\"\n\
              [[model.file]]\nname = \"w.bin\"\nrole = \"model\"\nurl = \"https://x/w.bin\"\nsha256 = \"{}\"\nbytes = 1\n",
@@ -970,7 +991,7 @@ mod tests {
         .unwrap();
         let every = NetworkConfig { offer: vec![EVERY_MODEL.into()], ..NetworkConfig::default() };
         let (ready, of) = Offering::new(&every, &catalog, &[serve("qwen3-4b-gguf")]).ready(&engines, &state).await;
-        assert_eq!(of, 3, "every model served here");
+        assert_eq!(of, 4, "every model served here");
         let index: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("pins/registry/index.json")).unwrap()).unwrap();
         let sha = index["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3-4b-gguf").unwrap()
@@ -984,6 +1005,7 @@ mod tests {
         let w = ready.iter().find(|o| o.model.name == "w").expect("the catalog model");
         assert_eq!(w.model.modality, "speech-to-text");
         assert!(ready.iter().all(|o| o.model.name != "later"), "an engine that takes no requests yet");
+        assert!(ready.iter().all(|o| o.model.name != "chatterbox-turbo"), "the network has no speech route");
         // Named, a model the registry lacks waits.
         let named = NetworkConfig { offer: vec!["nope".into(), "w".into()], ..NetworkConfig::default() };
         engines

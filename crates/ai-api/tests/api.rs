@@ -134,6 +134,28 @@ async fn fake_handler(req: Request<Incoming>, st: Arc<FakeState>) -> Result<Resp
         "/v1/embeddings" => reply(200, json_type, "{\"object\":\"list\",\"data\":[{\"embedding\":[0.5,0.25]}]}"),
         "/v1/images/generations" => reply(200, json_type, "{\"data\":[{\"b64_json\":\"aW1n\"}]}"),
         "/inference" => reply(200, json_type, "{\"text\":\" And so my fellow Americans.\\n\"}"),
+        "/props" if auth == format!("Bearer {ENGINE_KEY}") => reply(200, json_type, "{\"voices\":[\"default\"]}"),
+        "/props" => reply(401, json_type, "{\"error\":{\"message\":\"bad key\"}}"),
+        "/tts" if auth != format!("Bearer {ENGINE_KEY}") => {
+            reply(401, json_type, "{\"error\":{\"message\":\"bad key\"}}")
+        }
+        "/tts" => {
+            // One sample for each character of the piece, so a test can
+            // count what was spoken; "FAIL" fails as llama-server does.
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let input = v["input"].as_str().unwrap_or("");
+            if input.contains("FAIL") {
+                let e = r#"{"error":{"code":500,"message":"failed to process TTS prompt","type":"server_error"}}"#;
+                reply(500, "application/json; charset=utf-8", e)
+            } else if input.starts_with("BIG") {
+                // 4 MiB of audio for each piece: 16 fill one reply's budget.
+                reply(200, "audio/wav", ai_api::speak::wav(24_000, &vec![0u8; 4 << 20]))
+            } else {
+                let samples: Vec<u8> = input.chars().flat_map(|_| 1000i16.to_le_bytes()).collect();
+                reply(200, "audio/wav", ai_api::speak::wav(24_000, &samples))
+            }
+        }
+        "/v1/audio/speech" => reply(200, "audio/mpeg", "not really mp3"),
         "/v1/audio/transcriptions" => reply(200, json_type, "{\"text\":\"upstream words\"}"),
         _ => reply(404, json_type, "{}"),
     })
@@ -181,11 +203,14 @@ async fn setup() -> Env {
     local("embed", Modality::Embeddings, Engine::LlamaCpp, &[], Some(ENGINE_KEY));
     local("sd", Modality::Image, Engine::StableDiffusionCpp, &[], None);
     local("whisper", Modality::SpeechToText, Engine::WhisperCpp, &[], None);
+    local("voice", Modality::TextToSpeech, Engine::LlamaCpp, &[], Some(ENGINE_KEY));
     // Registered but never started: it stays preparing.
     let _waiting = engines.add("loading", Modality::Chat, Engine::LlamaCpp, vec![]).unwrap();
-    for (id, modality, name) in
-        [("gpt", Modality::Chat, "gpt-real"), ("gpt-stt", Modality::SpeechToText, "whisper-real")]
-    {
+    for (id, modality, name) in [
+        ("gpt", Modality::Chat, "gpt-real"),
+        ("gpt-stt", Modality::SpeechToText, "whisper-real"),
+        ("gpt-tts", Modality::TextToSpeech, "tts-real"),
+    ] {
         let slot = engines.add(id, modality, Engine::Upstream, vec![]).unwrap();
         let handle = slot.handle();
         slot.run_upstream(format!("{}/v1", upstream.base), name.into(), Secret::new(UPSTREAM_KEY));
@@ -274,6 +299,7 @@ async fn models_are_listed_with_owner_modality_and_capabilities() {
     assert_eq!(find("llama")["capabilities"], json!(["vision"]));
     assert_eq!(find("gpt")["owned_by"], "upstream");
     assert_eq!(find("whisper")["modality"], "speech-to-text");
+    assert_eq!(find("voice")["modality"], "text-to-speech");
     assert_eq!(find("loading")["state"], "preparing");
     // A key limited to one model sees one model.
     let key = env.app_key(Some(vec!["embed"]));
@@ -512,6 +538,116 @@ async fn transcription_upstream_gets_its_model_name_and_key() {
     )
     .unwrap();
     assert_eq!(parts.iter().find(|p| p.name == "model").unwrap().as_text(), Some("whisper-real"));
+}
+
+/// The samples of a WAV reply from the fake engine: 1000 for each
+/// character spoken, 0 for each pause.
+fn spoken(wav: &[u8]) -> Vec<i16> {
+    let (rate, data) = ai_api::speak::read_wav(wav).unwrap();
+    assert_eq!(rate, 24_000);
+    data.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+}
+
+/// An error reply's status, code and message.
+async fn refusal(r: reqwest::Response) -> (u16, String, String) {
+    let status = r.status().as_u16();
+    let v: Value = r.json().await.unwrap();
+    let text = |k: &str| v["error"][k].as_str().unwrap_or("").to_string();
+    (status, text("code"), text("message"))
+}
+
+#[tokio::test]
+async fn speech_is_spoken_piece_by_piece_with_the_engines_key_and_voice() {
+    let env = setup().await;
+    let key = env.app_key(Some(vec!["voice"]));
+    // 300 characters in two sentences: two pieces.
+    let first = format!("{}.", "a".repeat(199));
+    let second = format!("{}.", "b".repeat(99));
+    let body = json!({"model": "voice", "input": format!("{first} {second}"), "voice": "alloy"});
+    let r = env.post("/v1/audio/speech", &key, body).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "audio/wav");
+    let samples = spoken(&r.bytes().await.unwrap());
+    // 200 ms between the pieces: 4,800 samples at 24,000 a second.
+    assert_eq!(samples.len(), 200 + 4800 + 100);
+    assert!(samples[..200].iter().all(|&s| s == 1000) && samples[5000..].iter().all(|&s| s == 1000));
+    assert!(samples[200..5000].iter().all(|&s| s == 0));
+
+    let asked = env.engine.requests("/tts");
+    assert_eq!(asked.len(), 2);
+    for (seen, piece) in asked.iter().zip([&first, &second]) {
+        assert_eq!(seen.header("authorization"), Some(format!("Bearer {ENGINE_KEY}").as_str()));
+        assert!(!seen.contains(&key), "the app key never reaches the engine");
+        let body: Value = serde_json::from_slice(&seen.body).unwrap();
+        assert_eq!(body, json!({"input": piece, "voice": "default", "response_format": "wav", "n_predict": 1000}));
+    }
+    assert_eq!(env.engine.last("/props").header("authorization"), Some(format!("Bearer {ENGINE_KEY}").as_str()));
+
+    // The bare samples, for pcm.
+    let body = json!({"model": "voice", "input": "Hi.", "response_format": "pcm"});
+    let r = env.post("/v1/audio/speech", &key, body).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "audio/pcm;rate=24000;encoding=signed-int;bits=16;channels=1");
+    assert_eq!(&r.bytes().await.unwrap()[..], &[0xe8, 0x03, 0xe8, 0x03, 0xe8, 0x03][..]);
+    env.running.stop().await;
+}
+
+#[tokio::test]
+async fn speech_refuses_what_llama_server_cant_make_and_names_why() {
+    let env = setup().await;
+    let speak = |body: Value| env.post("/v1/audio/speech", OWNER, body).send();
+    let (status, code, msg) =
+        refusal(speak(json!({"model": "voice", "input": "Hi.", "response_format": "mp3"})).await.unwrap()).await;
+    assert_eq!((status, code.as_str()), (400, "invalid_request"));
+    assert_eq!(msg, "response_format mp3 is not supported here; ask for wav or pcm");
+    let (status, _, msg) =
+        refusal(speak(json!({"model": "voice", "input": "Hi.", "voice": "Brian"})).await.unwrap()).await;
+    assert_eq!(status, 400);
+    assert!(msg.starts_with("voice Brian is not one this model speaks with: its voices are default"), "{msg}");
+    let (status, _, msg) = refusal(speak(json!({"model": "voice", "input": ""})).await.unwrap()).await;
+    assert_eq!((status, msg.as_str()), (400, "input is empty: give the text to speak"));
+    let (status, _, msg) = refusal(speak(json!({"model": "voice", "input": "x".repeat(4097)})).await.unwrap()).await;
+    assert_eq!((status, msg.as_str()), (400, "input has 4097 characters, more than the 4096 one request takes"));
+    // The engine's refusal comes back as provider_refused, with its words.
+    let (status, code, msg) = refusal(speak(json!({"model": "voice", "input": "Hi. FAIL."})).await.unwrap()).await;
+    assert_eq!((status, code.as_str()), (502, "provider_refused"));
+    assert_eq!(msg, "the speech engine refused: failed to process TTS prompt");
+    // Pieces that each fit, and together pass the 64 MiB a reply holds,
+    // stop at the piece that passes it.
+    let big: Vec<String> = (0..17).map(|i| format!("BIG{i:02} {}.", "x".repeat(190))).collect();
+    let (status, code, msg) = refusal(speak(json!({"model": "voice", "input": big.join(" ")})).await.unwrap()).await;
+    assert_eq!((status, code.as_str()), (502, "provider_refused"));
+    assert!(msg.contains("longer than 4096 bytes"), "{msg}");
+    let input =
+        |r: &Seen| serde_json::from_slice::<Value>(&r.body).unwrap()["input"].as_str().unwrap_or("").to_string();
+    assert_eq!(env.engine.requests("/tts").iter().filter(|r| input(r).starts_with("BIG")).count(), 17);
+    // Only a text-to-speech model answers, and only for a key that names it.
+    let (status, code, msg) = refusal(speak(json!({"model": "llama", "input": "Hi."})).await.unwrap()).await;
+    assert_eq!((status, code.as_str(), msg.as_str()), (404, "model_not_found", "no text-to-speech model named llama"));
+    let other = env.app_key(Some(vec!["llama"]));
+    let r = env.post("/v1/audio/speech", &other, json!({"model": "voice", "input": "Hi."})).send().await.unwrap();
+    assert_eq!(error_code(r).await, (403, "scope_denied".into()));
+    let anyone =
+        env.client.post(format!("{}/v1/audio/speech", env.api)).json(&json!({"model": "voice", "input": "Hi."}));
+    assert_eq!(error_code(anyone.send().await.unwrap()).await, (401, "invalid_api_key".into()));
+    env.running.stop().await;
+}
+
+#[tokio::test]
+async fn speech_upstream_gets_the_request_with_its_model_name_and_key() {
+    let env = setup().await;
+    let key = env.app_key(None);
+    let body = json!({"model": "gpt-tts", "input": "Hi.", "voice": "alloy", "response_format": "mp3"});
+    let r = env.post("/v1/audio/speech", &key, body).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "audio/mpeg");
+    assert_eq!(r.text().await.unwrap(), "not really mp3");
+    let seen = env.upstream.last("/v1/audio/speech");
+    assert_eq!(seen.header("authorization"), Some(format!("Bearer {UPSTREAM_KEY}").as_str()));
+    assert!(!seen.contains(&key));
+    let sent: Value = serde_json::from_slice(&seen.body).unwrap();
+    assert_eq!(sent, json!({"model": "tts-real", "input": "Hi.", "voice": "alloy", "response_format": "mp3"}));
+    env.running.stop().await;
 }
 
 #[tokio::test]

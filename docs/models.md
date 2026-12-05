@@ -101,6 +101,53 @@ the same file as `cpu-catalog.toml`'s `qwen3-4b`. On the network a
 registry model's ID is its manifest's SHA-256, so it is a model of its
 own, apart from the catalog's.
 
+## Text to speech
+
+The registry's `chatterbox-turbo` reads text aloud, and the chat page uses
+it to read a reply. No config under `deploy/aws/` names it; serve it by
+name, with **Fetch and serve** on the Provider screen or
+`6529-ai-cli registry serve chatterbox-turbo`, beside a chat model.
+
+| Model | Does | Engine | License | Size |
+| --- | --- | --- | --- | --- |
+| `chatterbox-turbo` | Text to speech, in English, in one voice | llama.cpp | MIT | 1.0 GB |
+
+It is Resemble AI's Chatterbox Turbo as ggml-org converted it to GGUF.
+The model takes 482 MB in `Q8_0`. Its speech file takes 555 MB in `F16`,
+and holds the voice encoder, the code predictor and the vocoder. llama.cpp
+b12110 answers for it at `/tts`, and the service at `/v1/audio/speech`
+([specification.md](specification.md), 2.2). Its one voice is called
+`default`, and it speaks at 24,000 samples a second.
+
+It ran on a c7i.4xlarge, 16 vCPUs and no GPU, on 5 December 2026. It
+spoke a sentence of 67 characters as 5.0 seconds of audio in 3.6
+seconds, and 250 characters as 14.3 seconds in 8.9 seconds. Served with
+`-c 4096 -np 1`, as the service serves it, it held 2,599 MiB resident
+once it had spoken. Whisper large-v3-turbo wrote both back word for word.
+Through the service on Windows Server 2022, on the same instance type,
+it spoke 357 characters in two pieces as 21.0 seconds of audio in 21.2
+seconds, at most 2,212 MiB resident. Whisper wrote them back word for
+word too.
+
+Three more speech models in the registry run on llama.cpp's speech code,
+and the service refuses two of them, with the reason, as it refuses a
+model it can't start:
+
+- `chatterbox`, the multilingual model: llama.cpp b12110's server
+  answers each request for it with "failed to process TTS prompt", on
+  the same c7i.4xlarge.
+- `qwen3-tts-1.7b-base`: it has no voice of its own. Without a recording
+  of a speaker, which the speech route doesn't take, it speaks in a voice
+  it picks at random for each request. Its words were right: Whisper
+  wrote both sentences back word for word, in about the time they take
+  to say, at 11 GB resident with llama-server's own context.
+
+The registry's other speech models run on PyTorch, which the service
+doesn't serve from the registry: `ming-3.0-tts-0.5b`, `moss-tts-v1.5`,
+`moss-tts-local-v1.5`, `qwen3-tts-1.7b-customvoice`,
+`qwen3-tts-1.7b-voicedesign`, `vibevoice-1.5b` and
+`vibevoice-realtime-0.5b`.
+
 ## A vLLM model beside a llama.cpp model
 
 On Linux the service gives llama-server a context of 16,384 tokens, or
@@ -359,10 +406,25 @@ catalog:
 Two files in models.tsv are ones the configs serve.
 `Qwen3-4B-Q4_K_M.gguf`, under `qwen3-4b-gguf`, is `qwen3-4b` in
 `cpu-test.toml`. `ggml-large-v3-turbo-q5_0.bin`, under `whisper-ggml`, is
-`whisper-large-v3-turbo`.
+`whisper-large-v3-turbo`. The registry holds `qwen3-4b-mlx-4bit` too
+(MLX on a Mac, below).
 
-MLX is not built. The service refuses a `[[serve]]` entry whose model's
-engine is MLX, so nothing loads the MLX files.
+## MLX on a Mac
+
+The Mac app serves a model whose engine is `mlx` in MLX, through
+mlx-lm's server, on Apple silicon with macOS 14 or later. The registry
+holds one: `qwen3-4b-mlx-4bit`, Qwen's own 4-bit MLX build of Qwen3-4B,
+2.2 GB. It is the same model as `qwen3-4b-gguf`, which llama.cpp serves
+on every system. The Windows and Linux apps, and a Mac with macOS 13,
+refuse it before anything is fetched, and the page says why.
+
+A catalog can list more, from a repository in MLX's format such as
+Qwen's or mlx-community's. Its entry has `engine = "mlx"` and `modality
+= "chat"`. Its weights are named `model*.safetensors`, with role `model`
+or `shard`, `config.json` has role `config`, and the tokenizer's files
+role `tokenizer`. mlx-lm 0.32.2 has a model class for 122
+architectures; a repository that needs its own Python code doesn't run,
+because the service never passes `--trust-remote-code`.
 
 ## Closed models
 

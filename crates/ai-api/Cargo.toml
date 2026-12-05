@@ -18,6 +18,7 @@ ai-engines = { path = "../ai-engines" }
 ai-guard = { path = "../ai-guard" }
 ai-host = { path = "../ai-host" }
 ai-keys = { path = "../ai-keys" }
+ai-receipts = { path = "../ai-receipts" }
 # MCP: the /mcp server's checks, and the client of the person's servers.
 ai-mcp = { path = "../ai-mcp" }
 ai-models = { path = "../ai-models" }
@@ -29,6 +30,9 @@ ai-storage = { path = "../ai-storage" }
 ai-store = { path = "../ai-store" }
 ai-types.workspace = true
 ai-web = { path = "../ai-web" }
+# A typed receipt's CE in the x6529 object, and the images the network
+# tests' stand-in for sd-server makes.
+base64 = "=0.22.1"
 bytes = "=1.12.1"
 # Checkpoints are encrypted before they go to IPFS: XChaCha20-Poly1305
 # under STREAM, the crate's `stream` feature. libp2p's Noise already brings
@@ -67,8 +71,6 @@ ai-net = { path = "../ai-net", features = ["ts"] }
 ai-storage = { path = "../ai-storage", features = ["ts"] }
 ai-store = { path = "../ai-store", features = ["ts"] }
 ai-types = { path = "../ai-types", features = ["ts"] }
-# The images the network tests' stand-in for sd-server makes.
-base64 = "=0.22.1"
 # A local HTTPS server for credential routes: its certificate is made at
 # test time, so no private key sits in the repository.
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }

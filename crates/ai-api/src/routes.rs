@@ -35,6 +35,7 @@ use crate::registry_routes;
 use crate::replies::{CreatedKeyReply, EngineReply, List, StatusReply};
 use crate::reply::{bad_request, error, json, not_found, with_type, Body, BoxError, Reply};
 use crate::setup;
+use crate::speak::{self, SpeechRequest};
 use crate::speech;
 use crate::upstream_routes;
 use crate::upstreams;
@@ -179,6 +180,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             held(busy(ctx), json_route(req, ctx, &caller, Route::Images, tag).await)
         }
         (&Method::POST, "/v1/audio/transcriptions") => held(busy(ctx), transcription(req, ctx, &caller, tag).await),
+        (&Method::POST, "/v1/audio/speech") => held(busy(ctx), speech_route(req, ctx, &caller, tag).await),
         (&Method::GET, "/ai/v1/status") => status(ctx).await,
         (_, p) if p == "/ai/v1/update" || p.starts_with("/ai/v1/update/") => {
             let rest = p["/ai/v1/update".len()..].to_string();
@@ -187,6 +189,9 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::GET, "/ai/v1/network") => network::status(ctx),
         (&Method::POST, "/ai/v1/network") => setup::set_network(req, ctx).await,
         (&Method::POST, "/ai/v1/territory") => setup::set_territory(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/settings") => setup::set_network_settings(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers") => setup::add_provider(req, ctx).await,
+        (&Method::POST, "/ai/v1/network/providers/remove") => setup::remove_provider(req, ctx).await,
         (_, p) if p.starts_with("/ai/v1/network/") => {
             let rest = p["/ai/v1/network/".len()..].to_string();
             network_offers::route(req, ctx, &rest).await
@@ -451,6 +456,7 @@ fn pick(
             Modality::Embeddings => "embeddings",
             Modality::Image => "image",
             Modality::SpeechToText => "speech-to-text",
+            Modality::TextToSpeech => "text-to-speech",
         };
         error(StatusCode::NOT_FOUND, "model_not_found", format!("no {what} model named {model}"))
     })?;
@@ -493,7 +499,8 @@ async fn json_route(
     if !lora_asked.is_empty() && !ctx.local() {
         return Err(lora_not_local("LoRAs apply on this computer's own API, and a gateway serves others"));
     }
-    if ctx.local() && ctx.state.engines.find(&model).is_none() {
+    let tier = network::tier_asked(&value)?;
+    if tier != network::TierAsked::Network && ctx.local() && ctx.state.engines.find(&model).is_none() {
         if let Some(target) = ctx.state.upstreams.find(&model) {
             tag.model(&model);
             if !caller.allows_model(&model) {
@@ -507,7 +514,7 @@ async fn json_route(
             return upstream_routes::chat(ctx, target, value).await;
         }
     }
-    if let Some(net) = network::takes(ctx, &model, route) {
+    if let Some(net) = network::takes(ctx, &model, route, tier)? {
         tag.model(&model);
         if !lora_asked.is_empty() {
             return Err(lora_not_local(&format!(
@@ -684,7 +691,7 @@ async fn transcription(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: 
     if ctx.state.engines.find(&model).is_some() {
         tag.model(&model);
     }
-    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions) {
+    if let Some(net) = network::takes(ctx, &model, Route::Transcriptions, network::TierAsked::Auto)? {
         tag.model(&model);
         let (request, upload) = speech::call_of(&parts).map_err(bad_request)?;
         return network::forward(caller, net, Route::Transcriptions, request, Some(upload)).await;
@@ -721,6 +728,96 @@ async fn transcription(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: 
         Ok((ct, body)) => Ok(with_type(StatusCode::OK, ct, body)),
         Err(why) => Err(error(StatusCode::BAD_GATEWAY, "provider_refused", why)),
     }
+}
+
+/// OpenAI's speech request. An upstream gets it as it came, under its own
+/// model name. llama-server gets one `/tts` request for each piece of the
+/// text, in turn, in the voice [`speak::voice_for`] picks, and the client
+/// gets their audio joined into one reply. Speech goes to no provider on
+/// the network.
+async fn speech_route(req: Request<Incoming>, ctx: &Ctx, caller: &Caller, tag: &crate::metrics::Tag) -> Reply {
+    let body = read_body(req, ctx.body_limit()).await?;
+    let asked = SpeechRequest::parse(&body).map_err(bad_request)?;
+    if ctx.state.engines.find(&asked.model).is_some() {
+        tag.model(&asked.model);
+    }
+    let (handle, status) = pick(ctx, caller, &asked.model, Modality::TextToSpeech)?;
+    let base = status.base_url.clone().unwrap_or_default();
+    if handle.is_upstream() {
+        let body = SpeechRequest::upstream_body(&body, status.upstream_model.as_deref()).map_err(bad_request)?;
+        let url = format!("{base}/audio/speech");
+        return forward(ctx, &handle, &url, status.auth.as_ref(), "application/json", Bytes::from(body)).await;
+    }
+    let format = asked.local_format().map_err(bad_request)?;
+    let refused = |why: String| error(StatusCode::BAD_GATEWAY, "provider_refused", why);
+    let props = engine_get(ctx, &handle, &format!("{base}/props"), status.auth.as_ref()).await?;
+    let voice = speak::voice_for(asked.voice.as_deref(), &speak::voices_of(&props)).map_err(bad_request)?;
+    // One budget for the whole reply: each piece may take what the pieces
+    // before it left, and a WAV header's few bytes more.
+    let too_long = || format!("the audio comes to more than the {} bytes one reply holds", speak::MAX_AUDIO_BYTES);
+    let mut left = speak::MAX_AUDIO_BYTES;
+    let mut audio = Vec::new();
+    for piece in speak::pieces(&asked.input, speak::PIECE_CHARS) {
+        let body = Bytes::from(speak::engine_body(&piece, voice.as_deref()));
+        let reply = send(ctx, &handle, &format!("{base}/tts"), status.auth.as_ref(), "application/json", body).await;
+        let reply = unless_gpu_fault(&handle, status.gpu_faults, reply, false).await?;
+        let ok = reply.status().is_success();
+        let mut bytes = read_reply(reply, left + 4096).await.map_err(refused)?;
+        if !ok {
+            let why = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
+            let why: String = why.chars().take(300).collect();
+            return Err(refused(format!("the speech engine refused: {why}")));
+        }
+        let (rate, data) = speak::wav_data(&bytes).map_err(refused)?;
+        left = left.checked_sub(data.len()).ok_or_else(|| refused(too_long()))?;
+        bytes.truncate(data.end);
+        bytes.drain(..data.start);
+        // What the budget counts is all a piece keeps.
+        bytes.shrink_to_fit();
+        audio.push((rate, bytes));
+    }
+    let (rate, samples) = speak::join(&audio).map_err(refused)?;
+    let (ct, bytes) = speak::reply(format, rate, samples);
+    Ok(with_type(StatusCode::OK, &ct, bytes))
+}
+
+/// A local engine's JSON for a GET, such as llama-server's `/props`, with
+/// the engine's own key.
+async fn engine_get(
+    ctx: &Ctx,
+    handle: &EngineHandle,
+    url: &str,
+    auth: Option<&Secret>,
+) -> Result<Value, Response<Body>> {
+    let mut rb = ctx.state.local_client.get(url);
+    if let Some(k) = auth {
+        rb = rb.bearer_auth(k.expose());
+    }
+    let unavailable = |why: String| {
+        log::warn!("{}: {why}", handle.model_id);
+        error(StatusCode::SERVICE_UNAVAILABLE, "no_provider", format!("{} did not answer", handle.model_id))
+    };
+    let reply = rb.send().await.map_err(|e| unavailable(format!("no answer: {e}")))?;
+    if !reply.status().is_success() {
+        return Err(unavailable(format!("GET {url} answered {}", reply.status())));
+    }
+    let bytes = read_reply(reply, 1 << 20).await.map_err(unavailable)?;
+    serde_json::from_slice(&bytes).map_err(|e| unavailable(format!("GET {url} answered with no JSON: {e}")))
+}
+
+/// An engine's whole reply, refused past `most` bytes.
+async fn read_reply(mut reply: reqwest::Response, most: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reply.chunk().await.map_err(|e| format!("the engine's reply broke off: {e}"))? {
+        if bytes.len() + chunk.len() > most {
+            return Err(format!("the engine's reply is longer than {most} bytes"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 async fn status(ctx: &Ctx) -> Reply {

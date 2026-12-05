@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 
 import {
   NETWORK_SECTIONS, SERVE_ANYWAY, cantRunWords, doesNotFit, fitBudget, lacksWords, licenseWords, networkBody, networkRow, noChatModelWords, notStartedWords, offerMeaning,
-  pageSections, parseTerritory, servesChat, startAnswer, startModels, territoryWords, tooBig, tooBigBeside, wayOf, wayWarning,
+  pageSections, parseTerritory, servesChat, startAnswer, startModels, territoryWords, tooBig, tooBigBeside, TWINS, wayOf, wayWarning,
 } from "../static/first-run.js";
 import { registryWhat } from "../static/format.js";
 import { usable } from "../static/models.js";
@@ -141,6 +141,18 @@ test("the short list holds chat models this install runs and that fit, biggest f
   assert.deepEqual(startModels(served, 5.5e9).map((m) => m.name), ["mine", "fits", "small"]);
   const many = Array.from({ length: 9 }, (_, i) => model({ name: `m${i}`, totalBytes: (i + 1) * 1e8 }));
   assert.equal(startModels(many, 5e9).length, 5);
+  // On a Mac both builds of Qwen3-4B serve, and the short list keeps the
+  // one TWINS names first; elsewhere the MLX build can't be served.
+  const [kept, other] = TWINS[0];
+  const twins = [model({ name: kept, totalBytes: 2.5e9 }), model({ name: other, totalBytes: 2.2e9 })];
+  assert.deepEqual(startModels(twins, 5.5e9).map((m) => m.name), [kept]);
+  const off = [twins[0], model({ name: other, totalBytes: 2.2e9, cannotServe: "its engine, MLX, runs on a Mac" })];
+  assert.deepEqual(startModels(off, 5.5e9).map((m) => m.name), [kept]);
+  const alone = [model({ name: other, totalBytes: 2.2e9 })];
+  assert.deepEqual(startModels(alone, 5.5e9).map((m) => m.name), [other], "alone, the other shows");
+  // Served or on disk, it shows whatever TWINS says.
+  const onDisk = [twins[0], model({ name: other, totalBytes: 2.2e9, onDisk: true })];
+  assert.deepEqual(startModels(onDisk, 5.5e9).map((m) => m.name), [other, kept]);
   assert.equal(servesChat(model({ cannotServe: "this install has no llama.cpp program; it needs [engines] llama_server in the config" })), false);
   assert.equal(tooBig(model({ totalBytes: 9e9 }), 5.5e9), "Bigger than this computer's estimate of 5.5 GB.");
   assert.equal(tooBig(model({ totalBytes: 1e9 }), 5.5e9), null);
@@ -332,7 +344,7 @@ test("on a processor the engines can't run on, Start says so in one sentence and
   // Models from other providers need no engine here either.
   assert.deepEqual(startAnswer([], { use: true, serve: false, models: 2 }, true, false), {
     headline: "Chat uses models from other providers.",
-    lede: "Pick one in Chat: its name ends in (network).",
+    lede: "Pick one in Chat: its name ends in (on another computer).",
     chat: true,
   });
   // A model served before the processor was read fails with the service's
@@ -405,16 +417,20 @@ test("the network's ways, their bodies, and what is said before joining", () => 
 
 test("the network's row says how it stands, and why it waits or failed", () => {
   /** @param {Partial<NetworkChoiceView>} over @returns {NetworkChoiceView} */
-  const choice = (over) => ({ use: true, serve: false, fromPage: true, name: "6529-ai", providers: 2, transport: "tor", failed: null, ...over });
+  const choice = (over) => ({
+    use: true, serve: false, fromPage: true, name: "6529-ai", providers: 2, added: 0, transport: "tor", transportFromPage: false,
+    allowDirect: false, offer: null, offerFromPage: false, models: [], whom: { requireAccount: false, allowAccounts: [] }, whomFromPage: false,
+    list: [{ key: "a", source: "config", contact: ["/ip4/198.51.100.7/tcp/4529"], account: null }], removed: [], failed: null, ...over,
+  });
   assert.deepEqual(networkRow(choice({ use: false }), null), { tone: "off", word: "Off", words: "Nothing goes on the network." });
   assert.equal(networkRow(choice({}), null).word, "Starting");
   const failed = networkRow(choice({ failed: "the network didn't start: cannot listen on /ip4/0.0.0.0/udp/4529/quic-v1" }), null);
   assert.equal(failed.tone, "bad");
   assert.match(failed.words, /^The network didn't start: cannot listen/);
-  assert.equal(networkRow(choice({ providers: 0 }), { peers: 0, providers: 0, waiting: null }).words, "The config lists no provider, so requests have nowhere to go.");
+  assert.equal(networkRow(choice({ providers: 0, list: [] }), { peers: 0, providers: 0, waiting: null }).words, "No provider is listed yet; add one under Network.");
   assert.equal(networkRow(choice({}), { peers: 0, providers: 0, waiting: null }).words, "No peer is connected yet.");
   assert.equal(networkRow(choice({}), { peers: 2, providers: 0, waiting: null }).words, "No listed provider has answered yet.");
-  const alone = networkRow(choice({ serve: true, providers: 0 }), { peers: 1, providers: 0, waiting: null });
+  const alone = networkRow(choice({ serve: true, providers: 0, list: [] }), { peers: 1, providers: 0, waiting: null });
   assert.deepEqual(alone, { tone: "ok", word: "Serving", words: "Computers that list this one can reach it." }, "a provider needs no list");
   assert.deepEqual(networkRow(choice({}), { peers: 3, providers: 1, waiting: null }), { tone: "ok", word: "On", words: "Other providers are in reach." });
   const waiting = networkRow(choice({ serve: true }), { peers: 1, providers: 1, waiting: "no signed authorization lists this computer's serving key: link it on the Keys screen" });

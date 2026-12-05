@@ -30,7 +30,10 @@
 //! | [`doc`] | Provider documents, standing offers, model IDs |
 //! | [`book`] | The documents and offers a computer holds, and the rules for taking new ones |
 //! | `listed` | The providers list, dialing it, and fetching each provider's document |
+//! | [`sources`] | Where the list comes from: the config, the page and later the chain, put together and followed while the host runs |
 //! | [`frames`] | The inference stream's frames, quotes, receipts and account proofs |
+//! | [`receipts`] | Typed receipts: signed by a provider, checked and kept by a requester, and their paths on `/6529/ai/1/receipt` |
+//! | [`tabs`] | Vouchers for 0 on tabs in place of the chain's channels |
 //! | [`policy`] | A provider's allowlist, denylist and rate limits |
 //! | [`wire`] | Length-prefixed JSON frames on a stream |
 //! | `host` | The swarm and the state the protocols share |
@@ -48,8 +51,9 @@
 //!
 //! On Tor, a provider publishes an onion service and gives its address in
 //! its document, and a requester dials it through Tor, in an isolation
-//! group for each provider. Not built: reading the providers from chain
-//! records, payment, and the first-contact proofs that need balances.
+//! group for each provider. Not built: payment, and the first-contact
+//! proofs that need balances. The chain's provider records plug in as a
+//! [`ProviderSource`], which the chain's reader implements.
 
 pub mod book;
 pub mod call;
@@ -64,13 +68,16 @@ pub mod network;
 pub mod onion;
 pub mod peer_key;
 pub mod policy;
+pub mod receipts;
 pub mod route;
 mod serve;
 pub mod services;
 pub mod session;
 pub mod session_secrets;
 pub mod signed;
+pub mod sources;
 pub mod status;
+pub mod tabs;
 pub mod tor;
 pub mod transport;
 pub mod wire;
@@ -99,9 +106,10 @@ pub use libp2p::{Multiaddr, PeerId};
 pub use listed::{ProviderEntry, MAX_CONTACT, MAX_CONTACT_BYTES};
 pub use network::{NetworkId, DEFAULT_NETWORK};
 pub use policy::Policy;
-pub use route::{ChatEvent, ChatOptions, RouteError};
+pub use route::{ChatEvent, ChatOptions, RouteError, Typed};
 pub use services::{BoxIo, Compat, Io, IpfsPeer, NetServices, RemoteError, Requester};
 pub use session::{SessionCall, SessionError, SessionHost};
+pub use sources::{ProviderSource, Providers, Source};
 pub use status::NetStatus;
 pub use transport::{Dialing, Transport};
 
@@ -169,7 +177,7 @@ impl Net {
     /// A listen address it can't use, or a provider whose contact
     /// [`ProviderEntry::check`] refuses.
     pub async fn start(cfg: NetConfig) -> Result<Net, String> {
-        let listed = listed::ProviderList::new(cfg.providers.clone())?;
+        let listed = listed::ProviderList::new(cfg.providers.iter().map(|e| (e.clone(), Source::Config)).collect())?;
         let secrets = session_secrets::Secrets::open(cfg.data_dir.as_deref())?;
         let tor = match (cfg.dialing.transport.uses_tor(), &cfg.data_dir) {
             (false, _) => None,
@@ -188,6 +196,7 @@ impl Net {
         let host::Built { swarm, onion } = host::build_swarm(&cfg, tor.as_ref())?;
         let control = swarm.behaviour().stream.new_control();
         let local_peer = *swarm.local_peer_id();
+        let receipts = receipts::Receipts::open(cfg.data_dir.as_deref(), *cfg.network.id(), &local_peer)?;
         let (cmd, commands) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
         let inner = Arc::new(Inner {
@@ -217,6 +226,7 @@ impl Net {
             ttfts: Mutex::default(),
             rates: Mutex::default(),
             listed,
+            sources: Mutex::default(),
             ext: services::ServiceState::default(),
             secrets,
             dialing: cfg.dialing,
@@ -227,6 +237,9 @@ impl Net {
             dial_private_addrs: cfg.dial_private_addrs,
             unadmitted: Mutex::default(),
             wrong_receipts: std::sync::atomic::AtomicBool::new(false),
+            wrong_typed: std::sync::atomic::AtomicBool::new(false),
+            v1_only: std::sync::atomic::AtomicBool::new(false),
+            receipts,
         });
         let mut tasks = host::accept_streams(&inner)?;
         tasks.extend(services::accept_streams(&inner)?);
@@ -237,6 +250,8 @@ impl Net {
         let swarm = tokio::spawn(task.run());
         tasks.push(tokio::spawn(serve::publisher(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(listed::keep(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_leaves(inner.clone(), stop_rx.clone())));
+        tasks.push(tokio::spawn(receipts::keep_paths(inner.clone(), stop_rx.clone())));
         tasks.push(tokio::spawn(route::keep_warm(inner.clone(), stop_rx)));
         let want = if cfg.dialing.listens_direct() { cfg.listen.len() } else { 0 } + usize::from(inner.onion.is_some());
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -381,6 +396,43 @@ impl Net {
         self.inner.wrong_receipts.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Signs each typed receipt over an output other than the reply sent:
+    /// for tests of what a requester does with a typed receipt that doesn't
+    /// check.
+    #[doc(hidden)]
+    pub fn sign_wrong_typed_receipts(&self, on: bool) {
+        self.inner.wrong_typed.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Opens `/6529/ai/1/infer` to every provider, with no voucher, as
+    /// 0.1.0-rc.9.1 does: for tests of a provider serving such a requester.
+    #[doc(hidden)]
+    pub fn speak_v1_only(&self, on: bool) {
+        self.inner.v1_only.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Runs the minute's receipt work as at `now_ms`: signs the leaves of
+    /// the hours ended by then, and asks for the paths of the receipts due
+    /// then. For tests that can't wait for an hour to end.
+    #[doc(hidden)]
+    pub async fn receipt_work_at(&self, now_ms: u64) {
+        receipts::once(&self.inner, now_ms).await;
+    }
+
+    /// The typed receipts this computer keeps, and the requests since it
+    /// started whose provider sent none or one that didn't check, newest
+    /// first: what `GET /ai/v1/network/receipts` answers.
+    pub fn receipts(&self, limit: usize) -> Vec<receipts::ReceiptView> {
+        let now = now_ms();
+        let book = lock(&self.inner.book);
+        self.inner.receipts.list(limit, |m| book.model_name(m, now))
+    }
+
+    /// The typed receipt kept with digest `digest`.
+    pub fn receipt(&self, digest: &[u8; 32]) -> Option<ai_receipts::held::HeldReceipt> {
+        self.inner.receipts.held.get(digest)
+    }
+
     /// Holds back each `accepted` this computer sends by `delay`, as a slow
     /// Tor circuit does: for tests of what a requester waits for.
     #[doc(hidden)]
@@ -474,6 +526,52 @@ impl Net {
             Ok(a)
         };
         tokio::time::timeout(Duration::from_secs(10), work).await.map_err(|_| "no answer in 10 s".to_string())?
+    }
+
+    /// Puts `entries` in the providers list's place while the host runs,
+    /// with `sources`, what the page shows of where they came from. An entry
+    /// already listed keeps its connection and its document. A provider that
+    /// left the list loses its document and offers, so no new request goes
+    /// to it; a request to it under way goes on to its end. Its connections
+    /// stay, since it can use them to reach this computer. New entries are
+    /// dialed at once, and one that comes back fetches its document at once.
+    ///
+    /// # Errors
+    ///
+    /// An entry whose contact [`ProviderEntry::check`] refuses. The list
+    /// stays as it was.
+    pub fn set_providers(
+        &self,
+        entries: Vec<(ProviderEntry, Source)>,
+        sources: Vec<sources::SourceView>,
+    ) -> Result<(), String> {
+        let changed = self.inner.listed.replace(entries)?;
+        *lock(&self.inner.sources) = sources;
+        let gone: Vec<PeerId> = changed.gone.into_iter().filter(|p| *p != self.inner.local_peer).collect();
+        let mut book = lock(&self.inner.book);
+        for p in &gone {
+            book.drop_peer(p);
+        }
+        drop(book);
+        // A provider back on the list is asked for its document at once,
+        // on the connection it may still have.
+        let mut peers = lock(&self.inner.peers);
+        for p in &changed.back {
+            if let Some(s) = peers.get_mut(p) {
+                s.synced = None;
+            }
+        }
+        drop(peers);
+        self.inner.listed.wake.notify_one();
+        for p in gone {
+            log::info!("network: {p} left the providers list; its document is dropped");
+        }
+        Ok(())
+    }
+
+    /// Changes to true when the host stops.
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
     }
 
     /// What the page shows.

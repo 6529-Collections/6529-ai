@@ -160,8 +160,15 @@ shaders into the program, and these flags:
 | whisper.cpp | `-DGGML_METAL=ON -DWHISPER_BUILD_TESTS=OFF` |
 | stable-diffusion.cpp | `-DSD_METAL=ON -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_WEBP=OFF -DSD_WEBM=OFF` |
 
-MLX is not built: `pins/engines.tsv` records its sources, and the
-service has no MLX engine.
+MLX isn't compiled here. `install_mlx` in `deploy/release/build.sh`
+makes the app's `engines/mlx`: the Python runtime of `pins/binaries.tsv`'s
+row `python-darwin-arm64`, the wheels of `pins/mlx.tsv`, each checked by
+its SHA-256 and size, mlx-lm from its source in `pins/engines.tsv`, and
+`deploy/release/macos/mlx/serve.py`. MLX's Metal kernels build only with
+Xcode's Metal compiler, so MLX comes as its own wheels, `mlx` and
+`mlx-metal`. `python -I scripts/pin_mlx.py > pins/mlx.tsv` resolves
+the wheels again for the versions `pins/engines.tsv` names, and stops at
+a license with GPL in it.
 
 ## Install vLLM
 
@@ -497,10 +504,11 @@ providers = ["/ip4/127.0.0.1/udp/45291/quic-v1"]
    test-wallet`.
 3. Start the requester. Its `/v1/models` lists the model as
    `qwen3-4b@<8 hex>` with `owned_by` `network`, and chat lists it with
-   "(network)" after the name.
+   "(on another computer)" after the name.
 4. The Provider screen's Network section, on either computer, shows the
-   peers, the providers the config lists with each one's state, the
-   models and the counts of requests.
+   peers, the providers on the list with each one's state and round
+   trip, the models and the counts of requests. It adds and removes
+   providers too, with no restart.
 
 `offer` names models from `[[serve]]`, from the catalog or the registry,
 of any modality: a chat model also answers `/v1/completions`, and an

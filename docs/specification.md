@@ -359,10 +359,12 @@ built:
 | `ai-guest` | `ai6529-init`, the init and guest agent inside a Firecracker session's image (13.7) |
 | `ai-storage` | The IPFS offer: Kubo as a child process, pins by CID within a size limit, proofs of holding (1.4) |
 | `ai-egress` | The internet access offer: the recording outbound proxy, its policies and its records (1.4, 13.7) |
-| `ai-net` | The network without the chain: its own libp2p host over direct QUIC and TCP, provider documents and offers, and the quote, infer, session, hold and egress protocols with failover (4.1-4.6). Not built: the Arti client and onion services |
-| `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder. Not built: the OS keystore, and voucher and ticket keys |
+| `ai-net` | The network without the chain: its own libp2p host over Tor, QUIC and TCP, provider documents and offers, the quote, infer, receipt, session, hold and egress protocols with failover, and typed receipts and vouchers for 0 (4.1-4.6) |
+| `ai-pay` | Part A's `AiVoucher` and `AiChannelClose`, the pay keys that sign them, and the sums inside a stream: the payer's credit window and the provider's meter (6.4). Not built: channels, claims, tickets, spend policy |
+| `ai-receipts` | Part B's `AiReceipt` and `AiHourLeaf`, the hourly tree, a provider's hour book, and a requester's kept receipts and their inclusion checks (5.1-5.3). Not built: anchors, challenges |
+| `ai-keys` | The account's authorization: serving keys, the EIP-712 ServingGrant and its checks, and join codes (2.4). Keys sit in the data folder, the pay key that signs vouchers among them (`keys/pay.key`). Not built: the OS keystore, and ticket keys |
 | `ai-store` | SQLite storage for app keys and API keys |
-| `ai-web` | The chat page the API serves: chat, images and speech |
+| `ai-web` | The chat page the API serves: chat, images, speech to text, and chat replies read aloud |
 | `ai-guard` | Below-normal CPU priority, and the back-off while a validator on the same computer reports pressure (1.7) |
 | `ai-service` | The service binary, `6529-ai`: reads the config, fetches missing model files, starts the engines and the offers, and serves the API |
 | `ai-cli` | The command-line binary, `6529-ai-cli` |
@@ -373,8 +375,6 @@ These crates are not built; the network needs them:
 | --- | --- |
 | `ai-router` | Tier choice (4.4). Provider choice and failover without the chain are built in `ai-net` |
 | `ai-market` | Offer book, requests for bids, quotes, negotiation (6.2) |
-| `ai-pay` | Channels, vouchers, claim batching, tickets, spend policy (section 6) |
-| `ai-receipts` | Receipt signing and checking, hourly trees and leaves, inclusion proofs (5.1-5.3) |
 | `ai-audit` | Draws, replays, canaries, challenges, proof jobs, the panel member, commitment checks (5.4-5.7) |
 | `ai-chain` | Chain reads with state proofs, transaction building and submission (1.6) |
 
@@ -516,12 +516,12 @@ The adapter contract (not built):
 
 | Engine | Built | Modalities | Platforms | Launch | Deterministic mode | Class |
 | --- | --- | --- | --- | --- | --- | --- |
-| llama.cpp (`llama-server`) | Yes | Text, vision, embeddings | CPU, CUDA, Metal, Vulkan | `--host 127.0.0.1 --port P --alias <model> -m <file> --flash-attn auto`, then `--jinja`, or `--embeddings` for an embedding model. A key in `LLAMA_API_KEY` | None upstream; the CUDA deterministic change is a draft [C]. Replays use one slot and no prompt cache | Float |
+| llama.cpp (`llama-server`) | Yes | Text, vision, embeddings, text to speech | CPU, CUDA, Metal, Vulkan | `--host 127.0.0.1 --port P --alias <model> -m <file>`, `--mmproj <file>` for a vision or speech file, `--flash-attn auto`, then `--jinja`, or `--embeddings` for an embedding model. A text-to-speech model gets `-c 4096 -np 1` unless the config says. A key in `LLAMA_API_KEY` | None upstream; the CUDA deterministic change is a draft [C]. Replays use one slot and no prompt cache | Float |
 | whisper.cpp (`whisper-server`) | Yes | Speech to text | Every OS | `--host 127.0.0.1 --port P -m <file> --convert` | Single thread for replay | Float |
 | stable-diffusion.cpp (`sd-server`) | Yes | Images | CPU, CUDA, Metal, Vulkan | `--listen-ip 127.0.0.1 --listen-port P`, then each file by its role; no plugins | Same stack only | Float |
 | PyTorch, a model's own Python code | Partly: catalog image models that take no prompt | Images | Linux in gVisor tested; CPU | No child process: a loopback engine in the service, with a key of its own, that runs each request in the model's session of the VM offer, whose policy allows no host | The model's own; the runner seeds Python's, NumPy's and PyTorch's random numbers | Float |
 | Upstream (a closed provider's API: OpenAI, Anthropic, Google and others) | Yes | Whatever the upstream serves | Any machine with internet access | No child process: an HTTPS client in the service, with the provider's own upstream key | None: the upstream decides | Upstream |
-| MLX (`mlx_lm`) | No | Text | Apple Silicon | Loopback, random port, no key option | None | Float |
+| MLX (`mlx_lm` 0.32.2, MLX 0.32.5) | Yes, for chat | Text, from MLX's safetensors | A Mac with Apple silicon and macOS 14 or later | The Mac app's Python with `-I -B serve.py --model <folder> --served-model-name <model> --host 127.0.0.1 --port P --context N --parallel N --prompt-cache-bytes B`. A key in `MLX_API_KEY` | None | Float |
 | vLLM (`vllm serve`), 0.34.0 | Yes, for chat | Text, and images for a model that reads them, from safetensors. Not built: embeddings, transcription | Linux with NVIDIA GPUs, CUDA 13, NVIDIA's driver 580 or later. Not built: ROCm | `serve <folder> --host 127.0.0.1 --port P --served-model-name <model> --tensor-parallel-size N --gpu-memory-utilization 0.900 --max-model-len <context or auto> --enable-prefix-caching --load-format safetensors --disable-uvicorn-access-log`, then `--max-num-seqs` with `parallel`. A key in `VLLM_API_KEY` | `VLLM_BATCH_INVARIANT=1`, beta [C] | Float; TEE label in confidential-computing mode |
 | SGLang | No | Text | Linux, CUDA | `--api-key K` | `--enable-deterministic-inference`, 24-55% slower [C] | Float; TEE label |
 | `intref` (new, for the proved class) | No | Text | CUDA first | In-process library or child | Bit-exact by construction: the registry's integer arithmetic, fixed accumulation order | Proved |
@@ -555,6 +555,36 @@ as the tool-call parser a model needs (`--enable-auto-tool-choice
 can pass vLLM those two flags and `--reasoning-parser`, and no other
 (3.2).
 
+The Mac app carries MLX in `engines/mlx`: a Python runtime pinned in
+`pins/binaries.tsv`, the wheels `pins/mlx.tsv` pins by SHA-256, MLX's
+own among them, mlx-lm copied from its source in `pins/engines.tsv`, and
+`serve.py`. `[engines] mlx` names that folder, and the app's own copy is
+the default. `serve.py` runs mlx-lm's server for the one model the
+service starts it with. It checks the key on every path but `/health`,
+which answers 503 until the model is loaded. It refuses a request that
+names another model, an adapter or a draft model, and an image given by
+URL, so the engine loads no other file and fetches nothing. No browser
+origin gets CORS headers. The requests it serves at once, `parallel` or
+4 of them, share `context`'s tokens. Each counts its prompt and its
+`max_tokens`. mlx-lm pads a batch to its longest request, so N requests
+take N times the longest. A request waits while the others
+leave it too little, for 10 minutes at most, and one that alone needs
+more is refused. A request without `max_tokens` can write until the
+context is full, so it takes the whole context and runs alone. A
+request without its own sampling gets llama-server's defaults: a
+temperature of 0.8, top-k 40, top-p 0.95 and min-p 0.05. A catalog or
+config entry's `args` can pass mlx-lm's flags for the chat template,
+sampling, `--max-tokens` and `--prompt-cache-size`, by their whole
+names. `serve.py` refuses any other: mlx-lm's parser would take a
+flag's prefix, such as `--trust`, as the flag. The service's own flags
+come after them. The service
+starts MLX only on a Mac with Apple silicon and macOS 14 or later.
+Elsewhere an MLX model fails before anything is fetched and counts no
+memory. A `[[serve]]` entry for one in the catalog stops the service at
+its start, and the registry's serve route refuses one with HTTP 409.
+Its environment turns off the Hugging Face hub and puts its home folder
+in the model's working folder, as vLLM's does.
+
 Some stable-diffusion.cpp models have a text encoder of their own: a
 file with the role `llm`, `clip_l`, `clip_g` or `t5xxl`. On a Mac, such
 a model whose files are more than 85% of the GPU's part of memory (1.4)
@@ -581,7 +611,8 @@ starts even when it doesn't fit this computer's memory (2.3).
   `LLAMA_API_KEY`, and sends it with every request. A process of another
   user on the same computer can't use the engine; a process of the same
   user can read the key from the engine's environment. vLLM gets a key
-  the same way, in `VLLM_API_KEY`. vLLM checks it on `/v1`, `/v2`,
+  the same way, in `VLLM_API_KEY`, and so does MLX, in `MLX_API_KEY`,
+  which `serve.py` checks on every path but `/health`. vLLM checks it on `/v1`, `/v2`,
   `/inference` and `/cohere` alone: `/invocations`, which runs the same
   inference, and `/metrics` answer any local process on its loopback
   port. whisper.cpp and stable-diffusion.cpp have no key
@@ -1228,7 +1259,13 @@ because every other path touches prompts or money.
   caller. `network` is false when the config's `[network]
   show_in_page` is false: the page then leaves out the network's
   choice, its sections and the account's linking, and the network's
-  routes answer as before. `POST /ai/v1/session/logout` ends the
+  routes answer as before. The release's configs set it to true.
+  `0.1.0-rc.1` to `0.1.0-rc.9.1` wrote one `[network]` section with
+  `show_in_page = false` under a comment of their own, which
+  `SHIPPED_HIDDEN_NETWORK` in `crates/ai-service/src/config.rs` lists. A
+  config whose section matches it line for line, each line trimmed,
+  reads as true, so an install updated from one of those releases shows
+  the network, still off. A section its owner changed stays hidden. `POST /ai/v1/session/logout` ends the
   session. At most 64 sessions are kept, with at most 16 unused links.
   The sessions outlast a restart. The service keeps them in
   `ui/sessions.json` in the data folder, mode 0600 on Linux and macOS.
@@ -1294,6 +1331,7 @@ models are not built.
 | `POST /v1/completions` | Yes | As above, plain prompt |
 | `POST /v1/embeddings` | Yes | |
 | `POST /v1/audio/transcriptions` | Yes | Multipart. For whisper.cpp, the service passes `file`, `language`, `prompt` and `temperature` to the engine's `/inference`. It takes `response_format` `json` (the default), `text`, `srt`, `vtt` or `verbose_json` |
+| `POST /v1/audio/speech` | Yes | JSON: `model`, `input` of at most 4,096 characters, `voice` and `response_format`. llama.cpp's `/tts` speaks it piece by piece, as below. An upstream gets it under its own model name. Not on the network |
 | `POST /v1/images/generations` | Yes | stable-diffusion.cpp, or a pytorch model (below). `x6529.lora` applies LoRAs kept on this computer (below) |
 | `POST /v1/responses` | No | With the open network: stateless only (`store: false`); `previous_response_id` is refused on the network |
 
@@ -1306,6 +1344,24 @@ steps, the seconds, its session, its image and its PyTorch version.
 `pytorch_timeout_secs` is stopped, its session is ended, and the request
 gets HTTP 504 with `timeout`. Session IDs starting `pt-` are the
 engines': the VM offer refuses one from an app key or another computer.
+
+Speech from a llama.cpp model is built. The service splits `input` into
+pieces of at most 250 characters, each ending at the end of a sentence
+where one comes in time, else after a word. It sends llama-server's
+`/tts` one piece at a time, with `n_predict` 1,000 audio frames, and
+joins the 16-bit WAV replies with 200 ms of silence between pieces.
+`voice` is one of the voices llama-server lists in `GET /props`. One of
+OpenAI's voice names, such as `alloy`, or no voice, speaks with the
+model's first voice. Any other name gets HTTP 400 with the model's
+voices. `response_format` is `wav`, the default for a llama.cpp model, or `pcm`, the same
+samples without the WAV header, with the sample rate in the content
+type. `mp3`, `opus`, `aac` and `flac` get HTTP 400, and so do a `speed`
+other than 1, `instructions` and `stream_format` `sse`. A refusal from
+the engine answers HTTP 502 `provider_refused` with the engine's words.
+The registry's `chatterbox-turbo` has one voice, `default`, and speaks
+at 24,000 samples a second. A registry model's speech file is the file
+its manifest gives the role `projector`, unless `fileRoles` names an
+engine role for it.
 
 On the local surface, `GET /v1/models` lists the upstreams added in the
 page after the models here and before the network's. Each entry is
@@ -1329,8 +1385,9 @@ page's own tools run through the management API instead (2.4, 9.1). A
 request body over 64 MiB is refused with HTTP 413.
 
 **On the network** (partly built), every endpoint above but
-`/v1/responses` goes to a provider when no engine here serves the model
-for that route (4.6). Built: the request goes to the provider's engine as
+`/v1/responses` and `/v1/audio/speech` goes to a provider when no engine
+here serves the model for that route (4.6). A provider offers no
+text-to-speech model. Built: the request goes to the provider's engine as
 the caller sent it, so the fields that engine supports are the fields
 that work. A chat or completion goes with `stream` and
 `stream_options.include_usage` set; an embedding, an image or a
@@ -1362,8 +1419,9 @@ doesn't stream holds the tool calls put together, in
 output.
 
 **The `x6529` request object** (partly built). Built: `provider`, a peer
-ID on the network without the chain, which that provider tries first,
-and `lora` on `/v1/images/generations` (below). The service removes the
+ID on the network without the chain, which that provider tries first;
+`tier`, `auto`, `local` or `network` on the JSON routes, `devices`
+refused (below); and `lora` on `/v1/images/generations` (below). The service removes the
 object before the request goes on. Not built: the
 other fields, and the `X-6529-*` headers. It sits at the top level, or
 in `extra_body` in the SDKs, and each field also has an `X-6529-*`
@@ -1412,8 +1470,16 @@ the gateway's callers nor requests from the network apply this
 computer's LoRAs, and no LoRA leaves it.
 
 `auto` means: this computer if the model is loaded, else your devices if
-one of them has it, else the network if the key allows it. `class: any`
-means float, proved or TEE. The upstream class sends the prompt to a
+one of them has it, else the network if the key allows it. Built without
+paired devices:
+- `auto` is this computer when an engine here serves the model, else a
+  closed model added in Settings by that name, else the network;
+- `local` is this computer, and the closed models added in Settings,
+  whose requests go to their companies (1.4);
+- `network` is the network only, even when an engine here serves the
+  model. It answers 404 `model_not_found` when no provider offers it.
+
+`class: any` means float, proved or TEE. The upstream class sends the prompt to a
 company outside the network, so a caller gets it only by asking for
 `upstream` by name (1.4).
 
@@ -1424,11 +1490,15 @@ bytes in base64 and its digest). It holds `salts` only for the owner token
 or for the key that asked. In a non-streaming reply it sits at the top
 level. Built, on the network without the chain: `tier` (`network`),
 `provider` as the peer ID and the account, `class`, `modelId`, and
-`receipts`, each provider's signed receipt (4.6). A whole reply that is a
+`receipts`, each provider's signed receipt (4.6). `receipt` is the last
+provider's typed receipt (5.1), `{"ce", "sig", "digest"}` with the CE in
+base64, with its `charge` and `cumulative`, both `"0"`. When that
+provider sent none, or one that didn't check, `receipt` is null and
+`noReceipt` says why. A whole reply that is a
 JSON object holds it at the top level; any other, such as a transcript as
 plain text, carries it in the `X-6529` header as JSON. A streamed reply
 that moves to another provider sends a chunk whose object has
-`continued: true`. Not built: `charge`, `cumulative` and `salts`.
+`continued: true`. Not built: `salts`.
 
 ### 2.3 Model management (local only)
 
@@ -1475,7 +1545,11 @@ counted from the flags the service passes that engine
   takes more when the GPU's free memory allows: without `-c`, on an L4,
   `qwen3-0.6b` got its 40,960 tokens and a KV cache of 4,480 MiB. The compute buffers count 1.4 times a batch's logits: 512 tokens,
   or what `-ub` names, times the vocabulary times 4 bytes. A vision
-  projector's work isn't counted.
+  projector's work isn't counted. A text-to-speech model gets 4,096
+  tokens. Its speech file counts 1 GiB more, for its voice encoder, code
+  predictor and vocoder. On a c7i.4xlarge, `chatterbox-turbo` with
+  `-c 4096 -np 1` held 2,599 MiB resident once it had spoken, its files
+  989 MiB.
 - vLLM: its part of the GPUs it runs on, less its files. At its start
   vLLM takes `--gpu-memory-utilization` of each GPU of its group, 0.90
   unless the model's or the config's flags give another, and keeps its
@@ -1489,6 +1563,15 @@ counted from the flags the service passes that engine
   and a linear-attention layer nothing a token. When they don't fit,
   the check counts what the GPUs would need for them at that part, which
   is more than they have.
+- MLX: twice the KV cache of its context, which the requests it serves
+  at once share, and 1 GiB for Python, MLX and its buffers. One cache is
+  the running requests'; the other is the caches of earlier prompts it
+  keeps to use again, which `--prompt-cache-bytes` bounds to the same
+  size. Each request's cache grows in steps of 256 tokens, so the context
+  counts 256 more tokens for each of `parallel` requests. The KV cache
+  takes each layer's keys and values from the model's `config.json`, 2
+  bytes each. On an M1, `qwen3-4b-mlx-4bit` peaked at 7.35 GB with a
+  request of 15,708 tokens, and the check counts 8.36 GB.
 - stable-diffusion.cpp: 2 GiB, the largest compute reserve its own
   planner keeps for one part of a model. Each request names its own
   image size, so the check doesn't count by size.
@@ -1497,7 +1580,7 @@ counted from the flags the service passes that engine
 
 Until a registry model's files are here, 128 KiB for each token of
 context and Qwen3's vocabulary of 151,936 tokens stand in for its
-headers, or for a vLLM model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
+headers, or for a vLLM or MLX model's `config.json`. Dense models of 0.6B to 14B parameters keep 112 KiB to 160 KiB
 a token. Once the files are fetched, the service reads the headers and
 checks the model again before it starts the engine.
 
@@ -1576,7 +1659,9 @@ run, with HTTP 409 and `cannot_serve`. The message is "`<name>` can't be
 served here: " and the first of these reasons that holds:
 
 1. The engine `pins/engines.tsv` pins stops with an error as it starts
-   this model. `ENGINE_ABORTS` in `ai-models` lists these models.
+   this model, or can't speak for it on the speech route.
+   `ENGINE_ABORTS` and `SPEECH_REFUSALS` in `ai-models` list these
+   models.
 2. None of the model's engines is one this service starts, or the
    service has no route for what the model makes.
 3. The processor lacks the instructions the engines are built for (1.3).
@@ -1678,7 +1763,10 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/egress/routes`, `POST /ai/v1/egress/routes`, `DELETE /ai/v1/egress/routes/{name}` | List credential routes without their secrets; add one `{name, base, inject, secret}`; remove one and take it from every session (13.7) |
 | `GET /ai/v1/egress/sessions/{id}`, `DELETE /ai/v1/egress/sessions/{id}` | The records' head and the last 50 records; end the credentials and return the final head (13.7) |
 | `GET /ai/v1/session`, `POST /ai/v1/session/logout`, `POST /ai/v1/session/login-url` | The page's sign-in (2.1) |
-| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, its peers and its request counts (4.6). `{"enabled": false}` while `[network]` is off |
+| `GET /ai/v1/network` | The network as this computer sees it: whether it serves and why not, the models other providers offer, the documents it holds, each listed provider with its source, key, state and ping round trip, each source's count and problem, its peers and its request counts (4.6). `status` is null while the network is off. `choice` gives what the page set: use and serve, the transport, the models offered (null for every model), whom it serves, the models served here, and the providers list from every source with the ones the page removed |
+| `POST /ai/v1/network` `{use, serve}` | Use the network, and serve on it, or neither: kept in `network.json`, and the network starts again as chosen. Serving uses it too. When what `network.json` holds doesn't start at the next start, the network stays off, and `choice.failed` says why |
+| `POST /ai/v1/network/settings` `{transport, offer, whom}` | Each field given replaces the one in force: `tor`, `direct` or `both`; the models to offer while serving, by name, or `["*"]` for every model served here; `{requireAccount, allowAccounts}`, at most 64 accounts. Kept in `network.json`, and the network starts again with them while it runs. A transport that can't reach a provider the page added is refused |
+| `POST /ai/v1/network/providers` `{contact, account}`, `POST /ai/v1/network/providers/remove` `{key}` | Add a provider to use, 1 to 3 contact addresses its transport dials, or put back one the page removed; remove one by the `key` that `GET /ai/v1/network` lists. A provider the page added goes; one from another source is left out on this computer. Each changes the list at once, with no restart, and is kept in `network.json` (4.6) |
 | `GET /ai/v1/account` | This computer's serving key, made the first time, the network drafts name, and the authorization signed last here |
 | `POST /ai/v1/account/draft` | Draft an authorization for this computer's network `{account, keys, revoke}`: each key a public key or a join code |
 | `POST /ai/v1/account/authorization`, `GET /ai/v1/account/authorization` | Keep the wallet's signature `{account, authVersion, signature}` when it recovers to the account; return the authorization signed last for this network, whole |
@@ -1798,7 +1886,7 @@ HTTP 403. It answers `GET` only.
 | `ai6529_egress_bytes_total` | counter | | Bytes the internet access offer's proxy carried for sessions, both ways, since it started |
 
 `route` is one of `chat`, `completions`, `embeddings`, `images`,
-`transcriptions`, `models`, `other` for any other path under `/v1`, and
+`transcriptions`, `speech`, `models`, `other` for any other path under `/v1`, and
 `management` for paths under `/ai/`. `model` is the request's model ID
 when an engine here, a closed model or the network serves that model.
 For any other name, and for a request with no model, it is empty.
@@ -2989,11 +3077,14 @@ paid`. A CLOSED channel is deleted after `CH_RETAIN` (30 days) by
 EXPIRY_APPLY.
 
 **Vouchers** (off-chain), signed by one of the channel's voucher keys:
-`AiVoucher(bytes32 channelId,uint128 cumulative,uint64 seq,bytes32 lastReceipt,uint64 issuedAt)`.
+`AiVoucher(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 cumulative,uint128 increase,uint64 seq,bytes32 lastReceipt,uint64 issuedAt,uint64 issuedAtSeconds)`.
+No message carries `provider`, `networkId` or `issuedAtSeconds`: each
+verifier fills in the channel's provider, its own NETWORK_ID and the time
+in whole seconds.
 `cumulative` is the total the payer authorizes the provider to take from the
 channel, ever. `lastReceipt` is the digest of the newest receipt the payer
 has checked and accepted. **A cooperative close** is
-`AiChannelClose(bytes32 channelId,uint128 finalPaid)`, signed by a voucher
+`AiChannelClose(bytes32 channelId,bytes32 provider,bytes32 networkId,uint128 finalPaid,uint64 validUntil,uint64 validUntilSeconds)`, signed by a voucher
 key and by a serving key of the provider.
 
 | Code | Operation | Body | Signer | Checks (error) | Effects |
@@ -3066,11 +3157,13 @@ differs from it in two ways:
   provider. A provider runs up to 64 machines that share no counter.
 
 **AiHourLeaf** (off-chain), signed by the serving key:
-`AiHourLeaf(bytes32 provider,uint16 keyIndex,uint32 hour,uint32 count,bytes32 receiptsRoot,uint128 gross)`.
+`AiHourLeaf(bytes32 provider,bytes32 networkId,uint16 keyIndex,uint32 hour,uint32 count,bytes32 receiptsRoot,uint128 gross)`.
 - `receiptsRoot` is the list tree over the key's receipts of that hour, by
-  their `index` field, `0..count-1` (5.1). Each tree leaf is
-  `H("6529.AI.ReceiptLeaf.v1", receiptDigest, keccak256(signature))`.
-- The leaf's own hash is `H("6529.AI.HourLeaf.v1", leafDigest, keccak256(signature))`.
+  their `index` field, `0..count-1` (5.1), under the root class
+  `6529.AI.HourReceipts.v1`. Each tree leaf is
+  `H("6529.AI.ReceiptLeaf.v2", receiptDigest)`, so a receipt signed twice
+  is one leaf.
+- The leaf's own hash, in a batch, is `H("6529.AI.HourLeaf.v2", leafDigest)`.
 - A serving key that served nothing in an hour signs no leaf.
 - Off chain a leaf with its signature is about 160 bytes; an own post is
   about 320 bytes and a batch post about 360 bytes on chain [D].
@@ -4067,9 +4160,12 @@ The limits:
 
 ### 4.3 The inference stream
 
-Partly built: the frames without payment, in JSON, on the network without
-the chain (4.6). Not built: channels, tickets, the free-quota token,
-`Voucher` and `Ack`, and payment inside a stream. The request is plain
+Partly built: the frames, in JSON, on the network without the chain
+(4.6). On `/6529/ai/2/infer` an opening voucher, `Voucher`, the signed
+AiReceipt after `Final` and `Ack` run too, each voucher for 0 on a tab
+in place of a channel. Not built: channels, tickets, the free-quota
+token, prices, and a provider that waits for a voucher: at a price of 0
+nothing is owed. The request is plain
 JSON, not zstd-compressed. The network without the chain adds what the
 frames below leave out for routes other than chat (4.6). `Open` names
 its route, and `Tokens` carries tool-call deltas. Two more frames,
@@ -4201,10 +4297,11 @@ Partly built, without the chain: the third column says what runs.
 
 ### 4.6 The network without the chain
 
-Built. `ai-net` runs it, and `[network]` in the config turns it on. It
-stands in for the chain where 4.1 to 4.5 read chain state, so providers
-serve and requesters route before the chain exists. Nothing here is paid
-or audited.
+Built. `ai-net` runs it, and `[network]` in the config or the page's
+Network section turns it on. It stands in for the chain where 4.1 to
+4.5 read chain state, so providers serve and requesters route before
+the chain exists. Nothing here is paid or audited: vouchers authorize 0,
+and receipts are checked and kept by the requester alone.
 
 **The network's name.** Without a genesis, NETWORK_ID comes from a name
 of 1 to 64 lowercase letters, digits, `-` and `.`. It is derived as the
@@ -4311,15 +4408,34 @@ A document with a newer authorization drops the documents held from keys
 it no longer lists, with their offers. No status, bond or posted
 SERVING_GRANT is checked. A computer holds at most 4,096 documents.
 
-**The providers list.** `providers` in `[network]` stands in for the
-chain's provider records (3.3). Each entry is one contact address, or a
-table with `contact`, 1 to 3 multiaddrs of at most 64 bytes each, and
-`account`, the wallet address its documents must carry. A contact
-address that ends in `/p2p/<peer ID>` names the only peer taken.
-Without one, whichever peer answers at the address is the provider: an
-onion address proves its service's key, and libp2p's handshake gives
-the peer ID. A direct address proves nothing of who answers there. A
-computer that only serves needs no list.
+**The providers list.** The list stands in for the chain's provider
+records (3.3). Its entries come from sources, each an
+`ai_net::ProviderSource`: `providers` in `[network]`, the providers the
+page adds, and the chain's records once a source reads them, which is
+not built. Each entry is a contact of 1 to 3 multiaddrs of at most 64
+bytes each, and, when known, `account`: the wallet address its
+documents must carry. In the config an entry is one contact address, or
+a table with `contact` and `account`. A contact address that ends in
+`/p2p/<peer ID>` names the only peer taken. Without one, whichever peer
+answers at the address is the provider: an onion address proves its
+service's key, and libp2p's handshake gives the peer ID. A direct
+address proves nothing of who answers there. A computer that only serves
+needs no list.
+
+The list puts the sources' entries together in turn, the config's
+first, each identical entry once, at most 256 in all. The page removes
+an entry on this computer by its key: the peer ID its contact names, or
+else its contact addresses joined by spaces. A source that can't be read
+keeps its last entries on the list, and its problem shows on the page.
+A source's entry whose contact fails the checks above is left out, and
+the source's problem says how many. The list changes while the network
+runs. An entry that stays keeps its connection and its document. A
+provider that leaves loses its document and offers, so no new request
+goes to it, and a request to it under way goes on to its end. Its
+connections stay, since it can use them to reach this computer. An
+entry that comes back takes the peer it had, and its document is asked
+for at once. A new entry is dialed at once. A dial to a listed provider
+takes a new local port.
 
 **Dialing a provider.** A computer dials a listed provider at its
 contact addresses, whatever they are, when it has no connection to it.
@@ -4384,18 +4500,24 @@ loses the document held from it.
 
 **Frames.** Each frame on every protocol here is a 4-byte big-endian
 length, then JSON. The inference stream's frames are 4.3's, named by a
-`frame` field, and two more, `reply` and `data`, which 4.3 lacks:
+`frame` field, and two more, `reply` and `data`, which 4.3 lacks. The
+stream runs on `/6529/ai/1/infer`, as 0.1.0-rc.9.1 and earlier speak it,
+or on `/6529/ai/2/infer`, where `open` carries `version` 2 and the
+frames for typed receipts and vouchers run too (below):
 
 | Frame | Fields |
 | --- | --- |
-| `open` | `version` (1), `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, and `requester` when it proves an account |
+| `open` | `version` (1, or 2 on `/6529/ai/2/infer`), `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, `requester` when it proves an account, and on `/6529/ai/2/infer` `voucher`, the opening voucher, when it opens a tab |
 | `accepted` | `queue`, the requests the provider runs now, and `key`, the serving key that serves |
-| `refused` | `code`: `policy`, `capacity`, `context`, `model` or `offer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
+| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check on `/6529/ai/2/infer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
 | `tokens` | `from`, `count`, `text`, `reasoning`, and `tools`, the tool-call deltas as the engine streamed them in `delta.tool_calls`. The engines' OpenAI streams carry text, not token IDs |
 | `reply` | `status`, `contentType` and `bytes`: a whole reply's HTTP status, content type and size, at most 64 MiB, whose bytes follow in `data` frames |
 | `data` | `from`, the offset of its first byte, and `data`, at most 128 KiB in base64 |
 | `final` | `usage`, `finish` and `receipt` |
 | `cancel` | `reason` |
+| `voucher` | On `/6529/ai/2/infer`, from the requester: `voucher` |
+| `receipt` | On `/6529/ai/2/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex |
+| `ack` | On `/6529/ai/2/infer`, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
 
 `route` is the OpenAI path under `/v1/`: `chat/completions`,
 `completions`, `embeddings`, `images/generations` or
@@ -4439,6 +4561,99 @@ requester checks the signature, the key, the route and both commitments
 against what it sent
 and received, and logs a mismatch. It gives the receipts to its caller in
 the `x6529` object (2.2). Nothing collects, posts or audits them.
+
+**Typed receipts.** A requester opens `/6529/ai/2/infer` to a provider
+whose identify lists it, and `/6529/ai/1/infer` to any other. On
+`/6529/ai/2/infer` the provider's serving key signs 5.1's AiReceipt
+after `final` and sends it in `receipt`. It fills in the fields so:
+- `provider` and `keyIndex`: the account of the provider's document,
+  and the key's place in the authorization the document carries, in
+  place of the chain's ServingKey records;
+- `hour` and `index`: the hour at signing and the next place in the
+  key's hour book, written to disk with the whole receipt before it
+  goes out;
+- `channelId` and `prevReceipt`: the opening voucher's tab and the
+  tab's last receipt, or zero when `open` carried no voucher;
+- `class`: 1 for float, 3 for upstream;
+- `engineBuild`: SHA-256 of the program and version, a newline and the
+  model's name on the provider, such as `6529-ai/0.1.0-rc.10`, whose
+  release pins each engine's build;
+- `decodeMode`, `temperatureMilli`, `seed` and `samplerHash`: from the
+  request, as 5.2 says;
+- the commitments: 5.2's byte forms. `requestCommit` and `inputCommit`
+  hash the request's RFC 8785 canonical JSON as the provider got it,
+  each number written as ECMAScript writes it. `outputCommit` hashes the
+  reply's bytes: `text || 0x00 || reasoning`, with `|| 0x00 || JCS(tools)`
+  in the same form when the reply holds tool calls, or `0xff || body` for
+  a whole reply. The JSON receipt's own commitments refuse fractional
+  numbers in that form and fall back to plain JSON, as 0.1.0-rc.9.1
+  peers do; the typed receipt doesn't;
+- `nIn`: the engine's count of prompt tokens. `nOut`: the `count`s of
+  the `tokens` frames added up, or the engine's count for a whole reply;
+- prices, `charge` and `cumulative`: 0, since offers carry no price;
+- `startedAt`, `ttftMs` and `durationMs`: when the engine got the
+  request, the time to its first piece, and the time to its end.
+
+The requester checks the signature against the offer's serving key, and
+each field it can against what it sent and got:
+- the account and key place against the document;
+- the request, the model and class, and the sampler fields;
+- the reply's bytes, and `nOut` against the counts it saw;
+- `nIn` against `final`, and at most the request's bytes, its upload's
+  and 4,096;
+- the finish reason;
+- the times and hour against its own clock, 5 minutes either way;
+- the money fields against its tab, or that all are zero without one.
+
+It keeps a receipt that passes in `receipts/held.jsonl` in the data
+folder, up to 100,000 and for 30 days, and only then, on a tab,
+acknowledges it with `ack`. One that doesn't pass, or that the file
+can't take, is logged and recorded as `unchecked`, and the reply reaches
+the caller as before. A
+request a provider on `/6529/ai/1/infer` served is recorded as `without`
+a typed receipt, with the provider's identify agent, such as
+`6529-ai/0.1.0-rc.9.1`. The requester waits 10 s for `receipt`, and a
+provider whose stream has a tab 10 s for `ack`.
+
+**Hourly leaves and paths.** Each serving key keeps an hour book in
+`receipts/hours/` in the data folder, which holds its signed receipts and
+no prompt or reply, for 37 days. Once an hour ends the provider signs
+3.6's AiHourLeaf over it, checking each minute, after a restart too. A
+book opened from disk only to answer a path, of a key other than the one
+it serves with, signs nothing. From 10 minutes after a
+receipt's hour ends, the requester asks the provider for the receipt's
+path on `/6529/ai/1/receipt`, and again 15 minutes after a try that got
+no answer. It records what the answer shows:
+- `included`: the path checks;
+- `missing`: the key's signed leaf leaves the receipt out;
+- `conflict`: the key signed two leaves for the hour;
+- `refused`: a path that doesn't check;
+- `expired`: no path 48 hours after the hour's end.
+
+ The request is
+`{"version", "key", "provider", "keyIndex", "hour", "digest"}`, the
+receipt's own fields, which name the hour book. The answer is `path` with the
+leaf, the index and the siblings, `unknown` with the leaf, `notYet`,
+`noHour`, or `busy` past 16 answers a second to one peer. No chain holds
+a leaf, so the leaf is the provider's own word, and nothing reads the
+evidence.
+
+**Vouchers.** A requester signs part A's AiVoucher (3.5) with its pay
+key, `keys/pay.key` in the data folder, an Ed25519 key (keyType 2) made
+on the computer. On the stream a voucher is `{"channelId",
+"cumulative", "increase", "seq", "lastReceipt", "issuedAt", "keyType",
+"key", "sig"}`, amounts as decimal strings. A tab stands in for a
+channel: its ID is 32 random bytes the requester draws, which name no
+channel on any chain, so nothing can redeem a voucher signed on it. The
+requester runs a tab as 6.4 runs a channel, one stream at a time, and up
+to 16 tabs with one serving key; a request past that carries no voucher.
+It keeps a tab for the next request only once the typed receipt that
+ended its last one passed. The provider takes an opening voucher only
+once it has admitted the request and the voucher's signature checks
+against the key it names. It binds a tab to the first pay key that signs
+on it, checks each voucher as CHANNEL_CLAIM would, and keeps the highest,
+in memory, for at most 4,096 tabs. Every voucher authorizes
+0. No money moves.
 
 **A quote** is `{"version", "nonce", "modelId", "requester"}`, the last
 two optional. The answer is the provider's standing offers, with the
@@ -4642,10 +4857,12 @@ open at once on one provider.
 - reading the providers from their records, and documents stored on
   IPFS;
 - the record's ACTIVE status, its bond and its keys;
-- prices, channels, vouchers, tickets and providers' free quotas;
+- prices, channels, vouchers that move money, tickets and providers'
+  free quotas;
 - requests for bids and sealed offers;
 - first-contact proofs that read TDH, NIC or balances, and stamps;
-- hourly leaves, verdicts, receipts on chain and audits;
+- anchored hourly leaves, challenges, verdicts, receipts on chain and
+  audits;
 - standing offers with limits and prices for the VM, hosting, IPFS and
   internet access offers, receipts for sessions, and the serving key's
   signature on proofs of holding and egress records.
@@ -4654,14 +4871,20 @@ Tor and onion services (4.2) need no chain, and are built.
 
 ## 5. Receipts and audits
 
-Not built: this needs the chain. The service signs no receipts today.
+Partly built, on the network without the chain (4.6): providers sign
+typed receipts and hourly leaves, and requesters check and keep the
+receipts and their paths to the leaves. Anchors, draws, canaries,
+challenges and verdicts need the chain, and are not built.
 
 ### 5.1 The receipt
 
-Not built: this needs the chain.
+Partly built: the network signs and checks AiReceipt as below, filled in
+as 4.6 says. `networkId` sits in the typed data after `provider`, and
+not in the CE: whoever checks a signature fills in the NETWORK_ID of
+its network.
 
 ```text
-AiReceipt(uint16 v,bytes32 provider,uint16 keyIndex,uint32 hour,uint32 index,
+AiReceipt(uint16 v,bytes32 provider,bytes32 networkId,uint16 keyIndex,uint32 hour,uint32 index,
   bytes32 channelId,bytes32 requestId,bytes32 prevReceipt,bytes32 modelId,uint8 class,
   bytes32 engineBuild,uint8 decodeMode,uint32 temperatureMilli,uint64 seed,
   bytes32 samplerHash,bytes32 requestCommit,bytes32 inputCommit,bytes32 outputCommit,
@@ -4690,7 +4913,16 @@ for images, a perceptual hash.
 
 ### 5.2 Commitments
 
-Not built: this needs the chain.
+Partly built: `requestCommit` as below, and the upstream class's byte
+forms for every class, since no engine on the network shows token IDs
+(4.6). The salts are 32 random bytes for each request: the client keeps
+no channel secret yet. `samplerHash` is
+`H("6529.AI.SamplerHash.v1", keccak256(JCS(settings)))`, with `settings`
+the request's `frequency_penalty`, `logit_bias`, `min_p`,
+`presence_penalty`, `repeat_penalty`, `top_k`, `top_p` and `typical_p`
+that it gives. `decodeMode` is 0 at a temperature of 0, and the
+temperature is 1 when the request leaves it out. Not built: the token
+forms.
 
 - `inputCommit = H("6529.AI.InputCommit.v1", saltIn, nIn, keccak256(input tokens as 32-bit big-endian words))`.
   The input tokens are the model's actual input: the request rendered
@@ -4713,7 +4945,16 @@ Not built: this needs the chain.
 
 ### 5.3 The life of a receipt
 
-Not built: this needs the chain.
+Partly built, on the network without the chain (4.6):
+- step 1's checks that need no chain, with the price at 0, and the
+  tab's chain of receipts in place of a channel's;
+- step 2's `Ack`;
+- step 3's leaf, with no batch or root posted;
+- step 4 against the provider's signed leaf, with no anchored root, from
+  10 minutes to 48 hours after the hour's end.
+
+Not built: the tokenization checks, pausing a channel, anchors,
+challenges, and step 6.
 
 1. **On `Final`, the requester's client checks:**
    - the signature and key, from chain state;
@@ -4933,7 +5174,7 @@ review with bonds (section 12).
 ## 6. Payments
 
 Not built: this needs the chain. Nothing in 6529 AI pays or is paid
-today.
+today: the network's vouchers authorize 0 (6.4).
 
 ### 6.1 The flow
 
@@ -5009,7 +5250,10 @@ Expiry: at `expiresAt` the provider stops serving. It can claim until
 
 ### 6.4 Vouchers
 
-Not built: this needs the chain.
+Partly built, with no money: on the network without the chain a
+requester signs AiVouchers for 0 on tabs in place of channels. The
+provider checks each one as a claim would, and keeps the highest.
+Nothing redeems them (4.6).
 
 - **Cumulative.** Each voucher authorizes a total, never an increment. The
   provider keeps only the highest. A lost or replayed voucher can't pay
@@ -5647,9 +5891,11 @@ computer's provider record, serving key grant and model entries for the
 account's wallet (3.2, 3.3), and nothing unless the chain's currency is
 $fake6529.
 
-With `[network]` on, it also runs the network without the chain (4.6):
-providers offer chat models on a named network, and requesters route chat
-requests to them over direct QUIC and TCP, with failover. Providers also
+With the network on, it also runs the network without the chain (4.6).
+Providers offer chat models on a named network, and requesters route
+chat requests to them over Tor or direct QUIC and TCP, with failover. The page's Network section sets the
+transport, the models offered and whom a provider serves, and adds and
+removes the providers this computer uses while the network runs. Providers also
 make the VM, hosting, IPFS and internet access offers there: requesters
 start and use sessions on them, check their pins, and send sessions'
 connections out through their proxies.
@@ -5669,8 +5915,8 @@ the interim registry built from them.
   - **The API** refuses a foreign Host header, answers the identity
     challenge without a key, and serves the page without a key while the
     API needs one. It makes, uses and revokes keys. It routes chat,
-    completions, embeddings, images and speech to their engines, each with
-    the engine's own key. It gives an upstream its own key and model name,
+    completions, embeddings, images, speech to text and text to speech
+    to their engines, each with the engine's own key. It gives an upstream its own key and model name,
     and never the client's key. It passes streams through event by event.
     Errors carry 2.5's codes. As a gateway it takes only issued keys and
     hides the management API.
@@ -5777,7 +6023,8 @@ the interim registry built from them.
 - **The AWS end-to-end test,** on a CPU instance
   (`deploy/aws/smoke-test.sh`). It sends real requests through the API:
   the chat page, status, chat with each model, code, an image and a
-  question about it, speech to text, and a request without a key. It pins
+  question about it, speech to text, and a request without a key. It
+  checks speech from text by its length, its level and its transcript. It pins
   a file through Kubo and proves it. It runs a gVisor work session that
   fetches a page through the recording proxy, and finds the request in
   the session's records. It checks that a direct connection from the
@@ -5805,7 +6052,6 @@ with tier 2's onion service up, and on every validator in the open
 network's devnet (11.3). No release waits on it.
 
 **Off chain, still to build:**
-- MLX, for Macs (question 46).
 - The desktop client's chat screen (question 42).
 - Signing for the installers, which are built: Apple's Developer ID and
   notarization, Windows code signing, and a key for 6529 AI's own release
@@ -6198,7 +6444,7 @@ each upstream it names; that is no gate of the protocol.
 | 43 | **The chat page as an open read.** The service serves the page's static files without a key (2.1); every other path needs one | **Keep it.** The files carry no data, and every call the page makes still needs a key |
 | 44 | **Where builds run, and who signs.** No CI runs on every change yet. The validator measurement (11.1) also needs two machines: a Mac laptop with 16 GiB of unified memory and a desktop with 64 GiB | See below the table |
 | 45 | **Whisper's file format.** whisper.cpp reads only its own GGML format. Section 1.3 accepts only safetensors and GGUF, and 3.2's list of formats has no GGML. The service already serves Whisper from a GGML file | **Amend 1.3, and 3.2's list of formats, to accept GGML for whisper.cpp only,** with a check of each file's format header before it loads. Like GGUF, it holds tensors and settings and no code |
-| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources. Until MLX ships, Macs run llama.cpp with Metal | See below the table |
+| 46 | **How MLX ships.** The MLX engine, `mlx_lm`, is a Python program, and its dependencies include compiled packages. Engines build from their pinned sources | **Settled.** See below the table |
 
 **Question 44.** GitHub-hosted runners build and test Windows, macOS and
 Linux on every change. The validator's signing step signs the binaries
@@ -6206,10 +6452,17 @@ afterwards, so code-signing certificates never reach a hosted runner. A
 key of its own signs only 6529 AI's release list (updates.md, section
 3).
 
-**Question 46.** One exception to building from source. MLX and mlx-lm
-build from their pinned sources. A pinned, relocatable Python runtime for
-Apple Silicon, and mlx-lm's other dependencies, come as upstream wheels
-pinned by SHA-256. Each is listed with its URL and size before download.
+**Question 46.** Built, with one change from the recommendation that
+stood here. mlx-lm comes from its pinned source. A pinned, relocatable
+Python runtime for Apple silicon and mlx-lm's other dependencies come as
+upstream wheels pinned by SHA-256. `pins/mlx.tsv` lists each wheel with
+its URL, size and license. MLX itself comes as its own
+wheels too, `mlx` and `mlx-metal`, because its Metal kernels build only
+with the Metal compiler of Xcode, and 6529's build Mac has the command
+line tools alone. Not built: MLX from its source, which needs Xcode on
+the build Mac. The Mac app carries the engine. A server without Python
+isn't built; what it would save, Python's share of the package, the
+start and the memory, was measured (`docs/install/macos.md`).
 
 **Champions' wakes, memory and caches** (section 13):
 

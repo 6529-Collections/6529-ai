@@ -167,7 +167,7 @@ This install has no engine for the model. Its row says why:
 | Reason | Means |
 | --- | --- |
 | It runs on pytorch, which this service doesn't run. | No engine of 6529 AI runs that model |
-| This service has no route for speech. | The model makes something no route of the API serves, such as speech or labels |
+| This service has no route for video. | The model makes something no route of the API serves, such as video or labels |
 | This install has no llama.cpp program; it needs [engines] llama_server in the config. | The engine exists, but this install doesn't name its program |
 | This processor can't run 6529 AI's engines, which need an ARM processor with dot-product instructions (ARMv8.2), such as a Raspberry Pi 5; it lacks asimddp, fphp and asimdhp. | No engine runs on this processor, as the next section says |
 
@@ -322,7 +322,7 @@ address the last one held, and stayed off until 6529 AI started again.
 Restart 6529 AI. If it fails at start too, another program holds the
 port: close it, or name another port in `listen` in `[network]`.
 
-### A model "(network)" fails in chat
+### A model "(on another computer)" fails in chat
 
 The provider refused, stopped or dropped off, and no other provider of
 the model took the request. Pick another model, or try again later.

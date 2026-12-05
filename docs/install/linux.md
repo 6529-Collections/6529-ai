@@ -75,6 +75,10 @@ keeps them while the other package is installed, and says so.
   room for the models you serve, from 0.6 GB to over 100 GB.
 - Speech to text needs ffmpeg. The `.deb` recommends it, so apt installs
   it unless told not to.
+- Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
+  and needs no other program. On a c7i.4xlarge, 16 x86_64 vCPUs on AWS,
+  its engine held 2.7 GB of memory once it had spoken, and spoke faster
+  than the words take to say.
 - The place for chats' folders needs `setfacl`, from the `acl` package,
   which the server images of Ubuntu 22.04 and 24.04 and Debian 12 lack. The `.deb` recommends it, so apt
   installs it unless told not to; without it the install says how to add
@@ -189,15 +193,13 @@ chat with a model on this computer. In short:
   a model and **Serve here**. The first model you serve turns inference
   on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
   then its engine starts.
-- **Chat.** Models served here are listed in chat. In `0.1.0-rc.9.1` that
-  is all: the page leaves the 6529 AI network out, and everything runs
-  on this computer. With `show_in_page = true` under `[network]`, the
-  page shows the network, and models other computers offer join the
-  list once you turn it on, as [use-the-network.md](use-the-network.md)
-  says. A network model's name ends in "(network)".
+- **Chat.** Models served here are listed in chat. Models that other
+  computers offer join the list once you turn the 6529 AI network on in
+  the page, as [use-the-network.md](use-the-network.md) says. Their
+  names end in "(on another computer)".
 - **Offer to others.** 6529 AI offers nothing to others until you turn
-  an offer on in the page, and in `0.1.0-rc.9.1` nothing goes on the
-  network. [link-account.md](link-account.md) links this
+  an offer on in the page, and nothing goes on the network until you
+  turn it on. [link-account.md](link-account.md) links this
   computer to your 6529 account, which serving on the network needs.
 - **Run sessions.** A session is a sandbox on this computer for
   commands of yours or of an agent of yours. [Run sessions](#run-sessions)

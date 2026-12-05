@@ -17,6 +17,7 @@
 export const MODEL_KINDS = [
   { kind: "image", label: "Images", hints: ["image", "images", "image-generation", "text-to-image"], names: ["z-image"] },
   { kind: "speech", label: "Speech to text", hints: ["speech-to-text", "speech", "audio", "transcription", "asr"], names: ["whisper"] },
+  { kind: "voice", label: "Text to speech", hints: ["text-to-speech", "tts"], names: ["chatterbox"] },
   { kind: "embeddings", label: "Embeddings", hints: ["embeddings", "embedding"], names: [] },
   // Anything that matches nothing above is a chat model.
   { kind: "chat", label: "Chat", hints: ["chat", "text", "completion", "llm", "vlm"], names: [] },
@@ -193,9 +194,19 @@ export function modelLabel(m) {
     if (m.retired) return `${name} (no longer offered by ${m.upstream})`;
     return `${name} (${[m.upstream, m.vision ? "reads images" : ""].filter(Boolean).join(", ")})`;
   }
-  const notes = [m.vision ? "reads images" : "", m.tools ? "uses tools" : "", m.network ? "network" : ""].filter(Boolean);
+  const notes = [m.vision ? "reads images" : "", m.tools ? "uses tools" : "", m.network ? NETWORK_MARK : ""].filter(Boolean);
   return modelName(m.id) + (notes.length ? ` (${notes.join(", ")})` : "");
 }
+
+/** What marks a model another computer serves, in the model lists. */
+export const NETWORK_MARK = "on another computer";
+
+/**
+ * The line under Chat's message box while a model another computer serves
+ * is picked: what that provider can do with the chat. The README's privacy
+ * note says the same.
+ */
+export const NETWORK_NOTE = "Another computer on the 6529 AI network serves this model. Its provider reads every prompt you send it, and nothing checks its reply.";
 
 /**
  * Whether a model from the list takes requests now. The service lists its
