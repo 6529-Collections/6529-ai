@@ -30,9 +30,10 @@ and not built.
 
 ### Models on your own computer
 
-One service serves chat, code, vision, images, speech to text and
-embeddings. Apps reach it through an OpenAI-compatible API on 127.0.0.1,
-and you chat with it in your browser. The models run in llama.cpp,
+One service serves chat, code, vision, images, speech to text, text to
+speech and embeddings. Apps reach it through an OpenAI-compatible API on
+127.0.0.1, and you chat with it in your browser, which can read a reply
+aloud. The models run in llama.cpp,
 whisper.cpp and stable-diffusion.cpp, on the GPU through Metal, CUDA or
 Vulkan, or on the CPU. On Linux with NVIDIA GPUs, chat models in
 safetensors can also run in vLLM, which installs separately.

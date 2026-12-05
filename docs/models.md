@@ -101,6 +101,49 @@ the same file as `cpu-catalog.toml`'s `qwen3-4b`. On the network a
 registry model's ID is its manifest's SHA-256, so it is a model of its
 own, apart from the catalog's.
 
+## Text to speech
+
+The registry's `chatterbox-turbo` reads text aloud, and the chat page uses
+it to read a reply. No config under `deploy/aws/` names it; serve it by
+name, with **Fetch and serve** on the Provider screen or
+`6529-ai-cli registry serve chatterbox-turbo`, beside a chat model.
+
+| Model | Does | Engine | License | Size |
+| --- | --- | --- | --- | --- |
+| `chatterbox-turbo` | Text to speech, in English, in one voice | llama.cpp | MIT | 1.0 GB |
+
+It is Resemble AI's Chatterbox Turbo as ggml-org converted it to GGUF.
+The model takes 482 MB in `Q8_0`. Its speech file takes 555 MB in `F16`,
+and holds the voice encoder, the code predictor and the vocoder. llama.cpp
+b12110 answers for it at `/tts`, and the service at `/v1/audio/speech`
+([specification.md](specification.md), 2.2). Its one voice is called
+`default`, and it speaks at 24,000 samples a second.
+
+It ran on a c7i.4xlarge, 16 vCPUs and no GPU, on 5 December 2026. It
+spoke a sentence of 67 characters as 5.0 seconds of audio in 3.6
+seconds, and 250 characters as 14.3 seconds in 8.9 seconds. Served with
+`-c 4096 -np 1`, as the service serves it, it peaked at 2,599 MiB
+resident. Whisper large-v3-turbo wrote both back word for word.
+
+Three more speech models in the registry run on llama.cpp's speech code,
+and the service refuses two of them, with the reason, as it refuses a
+model it can't start:
+
+- `chatterbox`, the multilingual model: llama.cpp b12110's server
+  answers each request for it with "failed to process TTS prompt", on
+  the same c7i.4xlarge.
+- `qwen3-tts-1.7b-base`: it has no voice of its own. Without a recording
+  of a speaker, which the speech route doesn't take, it speaks in a voice
+  it picks at random for each request. Its words were right: Whisper
+  wrote both sentences back word for word, in about the time they take
+  to say, at 11 GB resident with llama-server's own context.
+
+The registry's other speech models run on PyTorch, which the service
+doesn't serve from the registry: `ming-3.0-tts-0.5b`, `moss-tts-v1.5`,
+`moss-tts-local-v1.5`, `qwen3-tts-1.7b-customvoice`,
+`qwen3-tts-1.7b-voicedesign`, `vibevoice-1.5b` and
+`vibevoice-realtime-0.5b`.
+
 ## A vLLM model beside a llama.cpp model
 
 On Linux the service gives llama-server a context of 16,384 tokens, or
@@ -283,6 +326,14 @@ index before it,
 `qwen3.8-27b-uncensored-cyber-safetensors`: in this one they run on
 vLLM, and in the one before on PyTorch, which the registry doesn't
 serve.
+
+[pins/registry/](../pins/registry/) now holds a newer index,
+`bafkreiffwbzwtkvmw3azwgdneknrre6kw3z4pfa7v64z3kyxjktc4fkrni`, which this release's default
+config names. It differs in one entry, `chatterbox-turbo`, whose speech
+file has the engine role `speech`, so llama.cpp loads it. The origin
+holds neither that index nor that manifest yet. The configs under
+`deploy/aws/` name the index above, and serve every other model the
+same.
 
 A config whose `[registry]` names that CID, with a gateway or a Kubo
 that reaches the origin, serves any entry with no catalog entry. Name it

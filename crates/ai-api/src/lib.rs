@@ -39,6 +39,7 @@ pub mod reply;
 mod routes;
 pub mod session;
 pub mod setup;
+pub mod speak;
 pub mod speech;
 pub mod tools;
 pub mod update;

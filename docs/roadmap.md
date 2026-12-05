@@ -50,9 +50,15 @@ where the two disagree.
 - Images over the network. Chat sends images to a model with a vision
   file on this computer. The plan is a test that a request with an image
   reaches a provider's model on the network and back.
-- Speech from text. `pins/ipfs.tsv` holds a text-to-speech model's
-  files, and no route serves speech. The plan is `POST /v1/audio/speech`
-  with an engine that runs it.
+- Speech from text. Built: `POST /v1/audio/speech`, which llama.cpp's
+  `/tts` answers, and the registry's `chatterbox-turbo`, which the chat
+  page uses to read a reply aloud ([models.md](models.md)). The plan:
+  - a voice from a recording of a speaker, for the models that take one,
+    such as `qwen3-tts-1.7b-base`, which the service refuses today;
+  - MP3 and Opus replies: the service makes WAV and bare samples;
+  - speech on the network: a provider offers no text-to-speech model;
+  - more languages: `chatterbox`, the multilingual model, fails each
+    request in llama.cpp b12110's server.
 - Request rates per app key. An app key limits the models, days and web
   origins it names, not how many requests it sends. The egress proxy
   already limits requests per minute for its clients.

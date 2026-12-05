@@ -9,6 +9,7 @@ import { splitThinking, splitToolCalls, toolCallNote } from "./markdown.js";
 import { openSection } from "./provider.js";
 import { asObject, modelLabel, modelName, stepCap, toolsWarning } from "./models.js";
 import { $, autosize, canCall, copyText, el, events, flash, icon, newId, readStored, setMarkdown, showView, state, writeStored } from "./page.js";
+import { isReading, readAloud, readingModel, stopReading } from "./read-aloud.js";
 import { readEvents } from "./stream.js";
 import { allowWords, callView, cutNote, definitionsFor, placeFolder, placeWords, runWords, stoppedText, systemText, toolLoop, turnMessages } from "./tools.js";
 import { folderPlace, folderReady, readyDefinitions, runHosts, stepLimit, toolsNote } from "./tools-settings.js";
@@ -403,6 +404,7 @@ function updateReplyView(chat, node, msg) {
     const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
     copy.addEventListener("click", () => copyText(answer, copy));
     meta.append(copy);
+    if (readingModel()) meta.append(readAloudButton(chat, msg, answer));
   }
   const last = chat.messages[chat.messages.length - 1] === msg;
   if (last && msg.cut && !chats.streaming) {
@@ -416,6 +418,23 @@ function updateReplyView(chat, node, msg) {
     retry.addEventListener("click", () => retryReply(chat, msg));
     meta.append(retry);
   }
+}
+
+/**
+ * The reply's Read aloud button, which says "Stop reading" while the
+ * reply is read.
+ * @param {Chat} chat
+ * @param {Message} msg
+ * @param {string} answer
+ */
+function readAloudButton(chat, msg, answer) {
+  const on = isReading(msg.id);
+  const button = el("button", { type: "button", className: "copy" }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  button.addEventListener("click", () => {
+    if (isReading(msg.id)) stopReading();
+    else readAloud(msg.id, answer, () => showReply(chat, msg));
+  });
+  return button;
 }
 
 /**

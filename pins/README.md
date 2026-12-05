@@ -321,6 +321,14 @@ gateway served them from this folder. The models' files came from
 Hugging Face at the manifests' revisions, each kept only when its
 SHA-256 matched.
 
+The index in `registry/` now is
+`bafkreiffwbzwtkvmw3azwgdneknrre6kw3z4pfa7v64z3kyxjktc4fkrni`. In it `chatterbox-turbo`'s
+speech file has the engine role `speech`, which passes it to llama.cpp
+with `--mmproj`. Only that manifest and the index changed. The origin
+holds neither yet, and the configs under [deploy/aws/](../deploy/aws/)
+still name the index above. On the speech tests a stand-in gateway
+served the two, and the origin the model's files.
+
 ## The cache
 
 Each model and each engine has its own folder in the cache, made new when
