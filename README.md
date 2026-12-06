@@ -28,8 +28,8 @@ of a reply it served, and the computer that asked keeps it. Section 3
 of the specification, [On-chain
 objects](docs/specification.md#3-on-chain-objects), sets out the chain's
 records and operations. Its client side for provider records and the
-model registry is partly built, behind `[chain]`. That section is off
-unless the config turns it on. `0.1.0-rc.10`'s release test read
+model registry is partly built, behind the config's `[chain]` section,
+which is off unless the config turns it on. `0.1.0-rc.10`'s release test read
 provider records on the 6529 chain's test network. Payments, receipts on the
 chain, challenges and bonds are not built.
 

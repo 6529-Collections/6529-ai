@@ -1716,7 +1716,7 @@ Today the code does this:
   | `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz` | 1,228,414,646 | `c541fb133382cdcc3d69ff4a94e0d7d60b71fb885290bab14fa0df045c7de5e8` |
   | `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb` | 1,033,794,868 | `7cdaa235857d64006767046d591528d61df61f3f76e86e6570343d281cff5adf` |
 - **`0.1.0-rc.10`** puts the 6529 AI network in the page, with a receipt
-  the provider signs for each reply it serves. Provider, Network sets
+  the provider signs for the part of each reply it serves. Provider, Network sets
   what only the config set before: the transport, the models this
   computer offers, whom it serves and the providers it uses, and it shows
   each provider's state and round trip. The network stays off until it is
