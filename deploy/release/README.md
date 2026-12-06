@@ -905,7 +905,10 @@ folder.
 
 On the Mac, Gatekeeper and `spctl` accepted the disk image and the app
 copied from it as "Notarized Developer ID", and both carry a stapled
-ticket. `bin/6529-ai-vm` carried one entitlement,
+ticket. From this release, 6529's signing workflow signs the 36 Mach-O
+files of MLX's engine, each named by its path. Before the release's own
+run, the changed workflow signed, notarized and stapled a test build of
+the app. `bin/6529-ai-vm` carried one entitlement,
 `com.apple.security.virtualization`. The menu bar icon's menu read "6529
 AI is running", "Serving ...", Open page, Stop 6529 AI and Quit menu,
 and `6529-ai-cli stop` and `start`, which the menu runs, stopped and
