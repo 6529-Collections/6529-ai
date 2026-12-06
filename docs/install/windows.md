@@ -344,12 +344,14 @@ the registry. The programs you run elevated read those, so it can reach
 the administrators' rights through them, or through a flaw in UAC.
 
 The service listens on 127.0.0.1 only, so other computers can't reach the
-page or the API. On the network, with the Tor transport it uses unless
-you choose another, it connects out through Tor and listens on no port.
-On `direct` or `both` it listens on TCP and UDP port 4529, and with
-IPFS on, Kubo takes peers on port 4001. The
-providers it uses see a Tor relay's address instead of yours, and still
-read every prompt you send them.
+page or the API. On the network
+it uses the Tor transport unless you choose another. Over Tor it
+connects out and listens on no port, and the providers it uses see a
+Tor relay's address instead of yours. On `direct` or `both` it listens
+on TCP and UDP port 4529, and every computer it connects to sees this
+computer's IP address. Either way, the providers it uses read every
+prompt you send them. With IPFS on, whatever the transport, Kubo takes
+peers on port 4001, and those peers see this computer's IP address.
 
 The config holds the installer's choices and changes only when you edit
 it; the service reads it at start. To change your answer to the

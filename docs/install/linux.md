@@ -481,12 +481,14 @@ An attacker who exploits a flaw in an engine through a model file or a
 request gets that user's rights. Those reach the data folder, with its
 keys, but not your home folder, which the unit hides from the service. The service
 listens on 127.0.0.1 only, so other computers can't reach the page or
-the API. On the network, with the Tor transport it uses unless you
-choose another, it connects out through Tor and listens on no port. On
-`direct` or `both` it listens on TCP and UDP port 4529, and with IPFS
-on, Kubo takes peers on port 4001. The
-providers it uses see a Tor relay's address instead of yours, and still
-read every prompt you send them.
+the API. On the network
+it uses the Tor transport unless you choose another. Over Tor it
+connects out and listens on no port, and the providers it uses see a
+Tor relay's address instead of yours. On `direct` or `both` it listens
+on TCP and UDP port 4529, and every computer it connects to sees this
+computer's IP address. Either way, the providers it uses read every
+prompt you send them. With IPFS on, whatever the transport, Kubo takes
+peers on port 4001, and those peers see this computer's IP address.
 
 The config holds the install's choice, and an upgrade keeps it. The
 service reads it at start: after an edit, `sudo systemctl restart
