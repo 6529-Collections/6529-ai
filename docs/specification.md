@@ -1644,13 +1644,17 @@ that fits by the estimates and not by its headers is held once its
 files are here. A model whose engine failed counts for nothing. When a model stops being served, each
 model held this way is checked again, and starts if it fits.
 
-Once a llama.cpp chat model's files are here, and before its engine
-starts, the check counts it again with its speed settings (1.3). A draft
+A llama.cpp chat model's KV cache type (1.3) counts from the first
+check. Once its files are here, and before its engine starts, the check
+counts it again by its headers, with its draft and its slots. A draft
 that doesn't fit beside the models started before it is left out. When
 slots are sized, the check takes the largest of 32, 16, 8 and 4 slots
 that fits. Their cache beyond 4 slots' takes at most half of the room
 that 4 slots leave, so another model still finds room. A model that
-starts without the check gets llama-server's 4 slots.
+doesn't fit even with 4 slots and no draft is held, as a registry model
+is. A model that starts without the check gets llama-server's 4 slots.
+A served model's fetch and a draft's fetch of the same catalog model
+take turns.
 
 Three kinds of model start without the check. One is in
 `start-anyway.json` in the data folder, which a serve with `force` adds

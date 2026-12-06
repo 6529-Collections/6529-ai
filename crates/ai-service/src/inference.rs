@@ -69,6 +69,8 @@ pub struct Inference {
     fit: Arc<Fit>,
     /// Where draft models come from.
     drafts: Arc<Drafts>,
+    /// The lock on each catalog model's files.
+    fetch_gates: FetchGates,
     /// The config's switches for llama.cpp's speed, and the device whose
     /// defaults apply.
     speed: SpeedConfig,
@@ -158,12 +160,14 @@ impl Inference {
             }
         }
         serves.sort_by_key(|(_, e)| e.total_bytes());
+        let fetch_gates = FetchGates::default();
         let drafts = Drafts {
             catalog: s.catalog.models.iter().map(|m| (m.model.id.clone(), m.clone())).collect(),
             registry: s.registry.clone(),
             fetcher: s.fetcher.clone(),
             offers: s.offers.clone(),
             downloads: s.downloads.clone(),
+            gates: fetch_gates.clone(),
         };
         Inference {
             engines: s.engines,
@@ -185,6 +189,7 @@ impl Inference {
             engines_refused: s.engines_refused,
             fit: Arc::new(s.fit),
             drafts: Arc::new(drafts),
+            fetch_gates,
             speed: s.speed,
             device: s.device,
             mac: cfg!(target_os = "macos"),
@@ -316,6 +321,8 @@ impl Inference {
             downloads: self.downloads.clone(),
             launcher: self.launcher(),
             force,
+            gates: self.fetch_gates.clone(),
+            held: running.held.clone(),
         };
         running.tasks.insert(m.id.clone(), tokio::spawn(job.run()));
         Ok(())
@@ -562,6 +569,19 @@ struct Launcher {
     engines: Engines,
 }
 
+/// One lock for each catalog model's files, which a served model's fetch
+/// and a draft's fetch both take, so two fetches of one model never write
+/// its files at once. The registry has its own lock for each model.
+#[derive(Clone, Default)]
+struct FetchGates(Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+
+impl FetchGates {
+    async fn enter(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let gate = lock(&self.0).entry(id.to_string()).or_default().clone();
+        gate.lock_owned().await
+    }
+}
+
 /// Where a draft model's files come from: the catalog, else the registry.
 struct Drafts {
     catalog: HashMap<String, CatalogEntry>,
@@ -569,6 +589,7 @@ struct Drafts {
     fetcher: Arc<Fetcher>,
     offers: Arc<Offers>,
     downloads: Arc<Semaphore>,
+    gates: FetchGates,
 }
 
 impl Drafts {
@@ -584,6 +605,8 @@ impl Drafts {
     ) -> Result<Draft, String> {
         let (entry, dir) = match (self.catalog.get(name), &self.registry) {
             (Some(e), _) => {
+                // The gate first: a fetch never holds a permit while it waits.
+                let _gate = self.gates.enter(name).await;
                 let _permit = self.downloads.acquire().await.map_err(|e| e.to_string())?;
                 let dir = self.fetcher.ensure(&e.model, report).await.map_err(|e| e.to_string())?;
                 (e.clone(), dir)
@@ -687,10 +710,23 @@ impl Launcher {
     /// What `entry` takes when `serve` serves it: its files, and what its
     /// engine holds beside them with those flags (`ai_engines::launch::working`).
     /// `shape` is from a llama.cpp model's headers or a vLLM model's
-    /// config.json, once they are here. Before its engine starts, the
-    /// service counts it again with its speed settings ([`Launcher::tune`]).
+    /// config.json, once they are here. It counts the KV cache's type from
+    /// the start; before its engine starts, the service counts it again
+    /// with its draft and its slots ([`Launcher::tune`]).
     fn need(&self, entry: &CatalogEntry, serve: &Serve, shape: Option<&Shape>) -> Need {
-        self.need_tuned(entry, serve, shape, &Tuning::default())
+        let t = Tuning { kv_cache: self.wanted(entry, serve).and_then(|w| w.kv_cache), ..Tuning::default() };
+        self.need_tuned(entry, serve, shape, &t)
+    }
+
+    /// The speed settings the config and the defaults choose for a
+    /// llama.cpp chat model (`ai_engines::speed`); None for any other.
+    fn wanted(&self, entry: &CatalogEntry, serve: &Serve) -> Option<speed::Speed> {
+        let m = &entry.model;
+        if m.engine != Engine::LlamaCpp || m.modality != Modality::Chat {
+            return None;
+        }
+        let sha = entry.file("model").map(|f| f.sha256.as_str());
+        Some(speed::resolve(sha, self.device, &serve.switches(&self.speed)))
     }
 
     /// What `entry` takes with the speed settings `t`: a draft model's files
@@ -705,18 +741,21 @@ impl Launcher {
 
     /// Settles what the service passes llama-server for speed for a chat
     /// model whose files are in `dir` (`ai_engines::speed`), and counts the
-    /// model again with it. A draft model that is missing, can't be
-    /// fetched or doesn't fit is left out, and the model starts without it.
-    /// Slots are sized from the room unless the model starts anyway
-    /// (`force`), which the check doesn't hold to the room.
-    async fn tune(&self, slot: &Slot, entry: &CatalogEntry, serve: &Serve, dir: &Path, force: bool) -> Tuning {
-        let m = &entry.model;
-        if m.engine != Engine::LlamaCpp || m.modality != Modality::Chat {
-            return Tuning::default();
-        }
-        let id = &m.id;
-        let sha = entry.file("model").map(|f| f.sha256.as_str());
-        let want = speed::resolve(sha, self.device, &serve.switches(&self.speed));
+    /// model again with it, by its headers. A draft model that is missing,
+    /// can't be fetched or doesn't fit is left out, and the model starts
+    /// without it. Slots are sized from the room unless the model starts
+    /// anyway (`force`), which the check doesn't hold to the room. Err when
+    /// the model doesn't fit even without them, and doesn't start anyway.
+    async fn tune(
+        &self,
+        slot: &Slot,
+        entry: &CatalogEntry,
+        serve: &Serve,
+        dir: &Path,
+        force: bool,
+    ) -> Result<Tuning, TooBig> {
+        let Some(want) = self.wanted(entry, serve) else { return Ok(Tuning::default()) };
+        let id = &entry.model.id;
         let mut t = Tuning { kv_cache: want.kv_cache, cache_reuse: want.cache_reuse, ..Tuning::default() };
         let shape = read_shape(entry, dir.to_path_buf()).await;
         let failed = |n: &str| failed(&self.engines, n);
@@ -743,38 +782,41 @@ impl Launcher {
         } else {
             Vec::new()
         };
-        match self.fit.admit_largest(id, &needs, failed) {
-            Ok(n) if n > 4 => t.slots = Some(n),
-            // Four slots, or none sized: counted as it starts.
-            _ => {
-                let need = self.need_tuned(entry, serve, shape.as_ref(), &t);
-                let _ = self.fit.admit(id, need, true, failed);
-            }
+        if sized {
+            let n = self.fit.admit_largest(id, &needs, failed)?;
+            t.slots = (n > 4).then_some(n);
+        } else {
+            let need = self.need_tuned(entry, serve, shape.as_ref(), &t);
+            self.fit.admit(id, need, force, failed)?;
         }
         let words = t.words();
         if !words.is_empty() {
             log::info!("{id}: llama-server with {words}");
         }
-        t
+        Ok(t)
     }
 
     /// Starts the engine for `entry` from the files in `dir`, once a
     /// llama.cpp model's GGUF headers agree with the pinned llama.cpp.
-    /// `force` says the model starts whether it fits or not.
-    async fn run(self, slot: Slot, entry: CatalogEntry, serve: Serve, dir: PathBuf, force: bool) {
+    /// `force` says the model starts whether it fits or not. Err, with the
+    /// slot dropped, when the fit check holds the model back once its
+    /// headers and speed settings are counted ([`Launcher::tune`]).
+    async fn run(self, slot: Slot, entry: CatalogEntry, serve: Serve, dir: PathBuf, force: bool) -> Result<(), TooBig> {
         let id = entry.model.id.clone();
         if entry.model.engine == Engine::PyTorch {
-            return self.run_pytorch(slot, entry, dir).await;
+            self.run_pytorch(slot, entry, dir).await;
+            return Ok(());
         }
         if entry.model.engine == Engine::LlamaCpp {
             slot.preparing("checking its GGUF headers");
             if let Err(e) = check_gguf(&entry, &dir).await {
                 log::error!("{id}: {e}");
-                return slot.fail(e);
+                slot.fail(e);
+                return Ok(());
             }
             log::info!("{id}: tensor layout matches llama.cpp {}", gguf::LLAMA_CPP_TAG);
         }
-        let tuning = self.tune(&slot, &entry, &serve, &dir, force).await;
+        let tuning = self.tune(&slot, &entry, &serve, &dir, force).await?;
         let mut opts = self.options(&serve, &id);
         tuning.apply(&mut opts);
         let mut dir = dir;
@@ -786,7 +828,8 @@ impl Launcher {
                 Ok(folder) => dir = folder,
                 Err(e) => {
                     log::error!("{id}: {e}");
-                    return slot.fail(e);
+                    slot.fail(e);
+                    return Ok(());
                 }
             }
         }
@@ -798,6 +841,7 @@ impl Launcher {
             }
             Ok(launch)
         });
+        Ok(())
     }
 
     /// Serves a pytorch model through its engine in this process, which
@@ -901,11 +945,17 @@ struct Job {
     launcher: Launcher,
     /// Start it whether it fits or not.
     force: bool,
+    /// The lock on its files, which a draft's fetch of the same model
+    /// takes too.
+    gates: FetchGates,
+    /// The models held back for want of memory, where it goes when its
+    /// headers and speed settings don't fit.
+    held: Arc<Mutex<Vec<String>>>,
 }
 
 impl Job {
     async fn run(self) {
-        let Job { slot, entry, serve, fetcher, downloads, launcher, force } = self;
+        let Job { slot, entry, serve, fetcher, downloads, launcher, force, gates, held } = self;
         let id = entry.model.id.clone();
         if let Some(url) = serve.url {
             log::info!("{id}: using the engine at {url}");
@@ -934,10 +984,12 @@ impl Job {
         }
 
         slot.preparing("waiting to check its files");
+        let gate = gates.enter(&id).await;
         let Ok(permit) = downloads.acquire().await else { return };
         slot.preparing("checking its files");
         let fetched = fetcher.ensure(&entry.model, &reporter(&slot, &id)).await;
         drop(permit);
+        drop(gate);
         let dir = match fetched {
             Ok(dir) => dir,
             Err(e) => {
@@ -946,7 +998,12 @@ impl Job {
             }
         };
         log::info!("{id}: files checked");
-        launcher.run(slot, entry, serve, dir, force).await;
+        let (engines, fit, offers) = (launcher.engines.clone(), launcher.fit.clone(), launcher.offers.clone());
+        if let Err(too_big) = launcher.run(slot, entry, serve, dir, force).await {
+            engines.remove(&id).await;
+            fit.release(&id);
+            hold(&offers, &held, &id, &too_big, "add start_anyway = true to its [[serve]] entry to start it anyway");
+        }
     }
 }
 
@@ -1039,7 +1096,11 @@ impl RegistryJob {
                         return hold(&offers, &held, &name, &too_big, &how);
                     }
                 }
-                launcher.run(slot, entry, serve, dir, force).await;
+                if let Err(too_big) = launcher.run(slot, entry, serve, dir, force).await {
+                    engines.remove(&name).await;
+                    fit.release(&name);
+                    hold(&offers, &held, &name, &too_big, &how);
+                }
             }
             Err(e) => slot.fail(e),
         }
@@ -1131,7 +1192,7 @@ mod tests {
         // The program doesn't exist: the check must refuse before it runs.
         let bins = EngineBins { llama_server: Some(dir.join("llama-server")), ..EngineBins::default() };
         let launcher = test_launcher(bins, dir.clone(), engines.clone());
-        launcher.run(slot, entry, Serve::named("m"), dir.clone(), false).await;
+        launcher.run(slot, entry, Serve::named("m"), dir.clone(), false).await.unwrap();
 
         let status = engines.find("m").unwrap().status();
         assert_eq!(status.state, EngineState::Failed);
@@ -1191,6 +1252,7 @@ mod tests {
             fetcher: fetcher.clone(),
             offers: launcher.offers.clone(),
             downloads: Arc::new(Semaphore::new(1)),
+            gates: FetchGates::default(),
         });
         let m = catalog.get("m").unwrap().clone();
         let slot = engines.add("m", m.model.modality, m.model.engine, Vec::new()).unwrap();
@@ -1199,7 +1261,7 @@ mod tests {
 
         // Without a budget the draft is kept, and goes on the command line
         // with the kind of decoding that uses it.
-        let t = launcher.tune(&slot, &m, &serve, &mdir, false).await;
+        let t = launcher.tune(&slot, &m, &serve, &mdir, false).await.unwrap();
         let d = t.draft.clone().expect("the draft");
         assert_eq!(d.model, fetcher.model_dir("d").join("d.gguf"));
         assert_eq!(d.bytes, gguf.len() as u64);
@@ -1220,16 +1282,48 @@ mod tests {
         fit.admit("other", other, false, |_| false).unwrap();
         fit.admit("m", alone, false, |_| false).unwrap();
         let tight = Launcher { fit: fit.clone(), ..launcher.clone() };
-        let t = tight.tune(&slot, &m, &serve, &mdir, false).await;
+        let t = tight.tune(&slot, &m, &serve, &mdir, false).await.unwrap();
         assert_eq!(t.draft, None);
         assert_eq!(fit.usage(|_| false).unwrap().all_used, room - 1);
 
         // draft = false, and a draft nobody has: the model starts without one.
         let off = Serve { draft: Some(Toggle::On(false)), ..Serve::named("m") };
-        assert_eq!(launcher.tune(&slot, &m, &off, &mdir, false).await, Tuning::default());
+        assert_eq!(launcher.tune(&slot, &m, &off, &mdir, false).await, Ok(Tuning::default()));
         let gone = Serve { draft: Some(Toggle::Value("nobody".into())), ..Serve::named("m") };
-        assert_eq!(launcher.tune(&slot, &m, &gone, &mdir, false).await, Tuning::default());
+        assert_eq!(launcher.tune(&slot, &m, &gone, &mdir, false).await, Ok(Tuning::default()));
+
+        // The config's cache type counts from the first check: q8_0 less
+        // than 16 bits, f32 more.
+        let q8 = Serve { kv_cache: Some("q8_0".into()), ..Serve::named("m") };
+        let f32 = Serve { kv_cache: Some("f32".into()), ..Serve::named("m") };
+        let plain = launcher.need(&m, &Serve::named("m"), None);
+        assert!(launcher.need(&m, &q8, None).working < plain.working);
+        assert!(launcher.need(&m, &f32, None).working > plain.working);
+        // A model that fits by its first count and not once its files are
+        // here is refused, unless it starts anyway.
+        let fit = Arc::new(Fit::new(&crate::fit::tests::mac(8)));
+        let other = Need { files: 0, working: room - plain.files - plain.working };
+        fit.admit("other", other, false, |_| false).unwrap();
+        fit.admit("m", plain, false, |_| false).unwrap();
+        let tight = Launcher { fit: fit.clone(), ..launcher.clone() };
+        let err = tight.tune(&slot, &m, &f32, &mdir, false).await.unwrap_err();
+        assert!(err.working, "{}", err.words());
+        assert_eq!(tight.tune(&slot, &m, &f32, &mdir, true).await.map(|t| t.kv_cache), Ok(Some("f32".into())));
+        assert!(fit.usage(|_| false).unwrap().all_used > room, "a start anyway counts what it takes");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn two_fetches_of_one_model_take_turns_and_other_models_dont_wait() {
+        let gates = FetchGates::default();
+        let first = gates.enter("d").await;
+        let other = tokio::time::timeout(Duration::from_secs(1), gates.enter("m")).await;
+        assert!(other.is_ok(), "another model's fetch doesn't wait");
+        let second = tokio::time::timeout(Duration::from_millis(100), gates.enter("d")).await;
+        assert!(second.is_err(), "the same model's second fetch waits for the first");
+        drop(first);
+        let second = tokio::time::timeout(Duration::from_secs(1), gates.enter("d")).await;
+        assert!(second.is_ok());
     }
 
     /// A launcher with no GPU, no draft source but an empty catalog, and
@@ -1242,6 +1336,7 @@ mod tests {
             fetcher: Arc::new(Fetcher::new(run_dir.join("models"), 0).unwrap()),
             offers: offers.clone(),
             downloads: Arc::new(Semaphore::new(1)),
+            gates: FetchGates::default(),
         };
         Launcher {
             bins,
