@@ -43,7 +43,7 @@ use crate::speech;
 /// Runs requests from the network on this computer's engines.
 pub struct LocalEngines {
     engines: Engines,
-    /// To engines on loopback: no proxy, no redirects.
+    /// To engines on loopback ([`crate::engine_client`]).
     local: reqwest::Client,
     /// To upstreams: no redirects, so a key never follows one to another host.
     upstream: reqwest::Client,
@@ -54,12 +54,7 @@ impl LocalEngines {
     ///
     /// The HTTP clients can't be built.
     pub fn new(engines: Engines) -> Result<LocalEngines, String> {
-        let local = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let local = crate::engine_client()?;
         let upstream = ai_models::tls::internet_client()?
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
