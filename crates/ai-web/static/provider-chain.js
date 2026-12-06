@@ -2,7 +2,8 @@
 // Provider › Network, the 6529 chain's cards: the chain as this computer
 // read it last, the wallet this computer keeps for $fake6529, this
 // computer's provider record with the setup that puts it there, and the
-// providers and models the chain lists, each provider's models with Try.
+// providers and models the chain lists, each provider's models with Try,
+// and the payment channels this computer opened and those that pay it.
 // The wallet signs only what the service drafted and checked; the page
 // sends the passphrase to the service on this computer and keeps nothing.
 
@@ -17,7 +18,8 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  * @typedef {{ api: string, node: string | null, network: string | null, ruleVersion: number | null,
  *   runs: { providers: boolean, models: boolean, channels: boolean }, currencyIsFake6529: boolean,
  *   currencyLine: string | null, finalized: { height: number, timeMs: number } | null, problem: string | null,
- *   modelsProblem: string | null, providers: number | null, models: number | null }} ChainStatus
+ *   modelsProblem: string | null, providers: number | null, models: number | null,
+ *   prices?: { inPerMText: string, outPerMText: string, inPerM: string, outPerM: string } | null }} ChainStatus
  * @typedef {{ index: number, publicKey: string, activeFrom: number, retiredAt: number, activeNow: boolean }} ChainKey
  * @typedef {{ number: number, account: string, status: string, contact: string[], keys: ChainKey[],
  *   skipped: string | null }} ChainProvider
@@ -37,6 +39,13 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  *   chainProblem?: string | null, error?: unknown }} WalletView
  * @typedef {{ runs: boolean, providers?: ChainProvider[], models?: ChainModel[], problem?: string | null,
  *   ruleVersion?: number | null }} ChainListing
+ * @typedef {{ channelId: string, provider: string, state: string, problem: string | null, depositedText: string,
+ *   spentText: string, authorizedText: string, paidText: string, expiresAt: number, settleAt: number,
+ *   closeHeld: boolean, closeFinalText: string | null, closeTx: string | null }} PayingChannel
+ * @typedef {{ channelId: string, payer: string, depositedText: string, chargedText: string, bestText: string,
+ *   paidText: string, claimableText: string, expiresAt: number, settleAt: number, claimTx: string | null,
+ *   ended: boolean }} ServedChannel
+ * @typedef {{ paying: PayingChannel[], served: ServedChannel[] }} ChannelList
  */
 
 /** What the person typed here and hasn't sent yet, kept across redraws. */
@@ -53,13 +62,17 @@ const draft = {
   sent: null,
   /** Try's answer, by model. @type {Record<string, string>} */
   tried: {},
+  /** The channel being opened: provider, amount and days. */
+  openTo: "",
+  openAmount: "1",
+  openDays: "7",
 };
 
 /** Whether a wallet change is being typed, so the poll leaves the cards be. */
 export function chainBusy() {
   const active = document.activeElement;
   const typing = (active instanceof HTMLInputElement) && !!active.closest("[data-chain]");
-  return !!(draft.open || draft.passphrase || draft.secret || draft.to || draft.amount || typing);
+  return !!(draft.open || draft.passphrase || draft.secret || draft.to || draft.amount || draft.openTo || typing);
 }
 
 /**
@@ -270,6 +283,11 @@ function thisProviderCard(c, w, s, ctx) {
   } else if (w.exists) {
     rows.push(setrow("Provider record", "The wallet's account has none yet.", mark("off", "None")));
   }
+  if (c.prices && (c.prices.inPerM !== "0" || c.prices.outPerM !== "0")) {
+    rows.push(setrow("Its prices", "What requesters pay for this computer's models, from [network] in the config. They pay only through a channel.", el("b", { textContent: priceWords(c.prices.inPerM, c.prices.outPerM) })));
+  } else if (c.prices) {
+    rows.push(setrow("Its prices", "Its models are free. price_in_per_m and price_out_per_m under [network] in the config set prices in $fake6529.", mark("off", "Free")));
+  }
   if (w.exists) {
     const key = w.keyListed
       ? (w.keyActiveNow ? mark("ok", "Active") : mark("wait", `From ${formatUtc(/** @type {number} */ (w.keyActiveFrom))}`))
@@ -383,7 +401,7 @@ function providersCard(l, s, ctx) {
       if (!TRIED.includes(m.modality)) return setrow(name, `${m.modality}: Try sends chat and embeddings only.`, mark("off", "No Try"));
       const go = btn("Try", "btn-sm btn-ghost", null);
       go.addEventListener("click", () => pressed(go, () => tryModel(m.id, m.modality, ctx)));
-      return setrow(name, draft.tried[m.id] || `${m.modality}, ${m.class} class`, go);
+      return setrow(name, draft.tried[m.id] || `${m.modality}, ${priceWords(m.priceInPerM, m.priceOutPerM)}`, go);
     }) : [];
     return el("div", {},
       setrow(`Provider ${p.number}`, `${shortHash(p.account)}, ${count(active, "key", "keys")} active.`, state,
@@ -391,6 +409,95 @@ function providersCard(l, s, ctx) {
       ...models);
   }),
   howBox("Requests go to a provider the chain lists once its record is active and one of its keys is, and its document is signed by such a key for the record's account.", "Which ones it uses"));
+}
+
+/**
+ * A price per million tokens in base units, as the page says it.
+ * @param {string | null | undefined} inPerM
+ * @param {string | null | undefined} outPerM
+ */
+export function priceWords(inPerM, outPerM) {
+  if (!inPerM && !outPerM) return "Free";
+  const at = (/** @type {string | null | undefined} */ v) => fake(amountOf(BigInt(v || "0")));
+  return `${at(outPerM)} per million tokens out, ${at(inPerM)} in`;
+}
+
+/** @type {Record<string, ["ok" | "wait" | "off" | "bad", string]>} */
+const CHANNEL_STATES = {
+  opening: ["wait", "Opening"], open: ["ok", "Open"], closing: ["wait", "Closing"], closed: ["off", "Closed"], failed: ["bad", "Failed"],
+};
+
+/**
+ * The payment channels: one to open, those this computer opened with what
+ * each spent and its close, and those that pay this computer with what
+ * each can collect.
+ * @param {ChainStatus} c
+ * @param {WalletView} w
+ * @param {ChainListing} providers
+ * @param {ChannelList | null} list
+ * @param {SectionContext} ctx
+ */
+function channelsCard(c, w, providers, list, ctx) {
+  if (!c.runs.channels) {
+    return card("Payment channels", el("p", { className: "cap", textContent: `Paying a provider through a channel waits for a rule version that runs them; the chain runs ${c.ruleVersion ?? "none"}.` }),
+      howBox("A channel locks an amount of $fake6529 for one provider until an end date. Each request then pays with vouchers signed by this computer's pay key, and the provider claims the newest. A close returns the rest at once; without one, the chain returns it after the end date and a day's grace.", "How it works"));
+  }
+  const rows = [];
+  for (const p of (list ? list.paying : [])) {
+    const [tone, word] = CHANNEL_STATES[p.state] || ["off", p.state];
+    let action = null;
+    if (p.state === "open" && p.closeHeld && w.unlocked) {
+      const go = btn("Close", "btn-sm btn-ghost", null);
+      go.addEventListener("click", () => pressed(go, () => act("channels", () => callJson("/ai/v1/chain/wallet/send", "POST", { action: "close", channel: p.channelId }), ctx)));
+      action = go;
+    }
+    const words = `To ${shortHash(p.provider)}: ${fake(p.spentText)} spent of ${fake(p.depositedText)}, ${fake(p.paidText)} claimed. Ends ${formatUtc(p.expiresAt)}.`;
+    const how = [`Channel ${p.channelId}.`,
+      p.closeHeld ? `Close sends the provider ${fake(p.closeFinalText)} and the rest back to this wallet.` : "No close from the provider yet: it signs one after each paid request.",
+      p.settleAt ? `Without a close, the rest comes back after ${formatUtc(p.settleAt)}.` : "",
+      p.problem ? `Problem: ${p.problem}.` : ""].filter(Boolean).join(" ");
+    rows.push(setrow("Paying", words, [mark(tone, word), ...(action ? [action] : [])], howBox(how, "Details")));
+  }
+  for (const r of (list ? list.served : [])) {
+    let action = null;
+    if (!r.ended && w.unlocked && r.claimableText !== "0") {
+      const go = btn("Collect now", "btn-sm btn-ghost", null);
+      go.addEventListener("click", () => pressed(go, () => act("channels", () => callJson("/ai/v1/chain/wallet/send", "POST", { action: "collect", channel: r.channelId }), ctx)));
+      action = go;
+    }
+    const words = `From ${shortHash(r.payer)}: ${fake(r.chargedText)} charged, ${fake(r.paidText)} collected of ${fake(r.depositedText)}.`;
+    rows.push(setrow("Paid to this computer", words, [r.ended ? mark("off", "Ended") : mark("ok", `${fake(r.claimableText)} to collect`), ...(action ? [action] : [])],
+      howBox(`Channel ${r.channelId}. This computer collects by itself once the requests pause, every few minutes at most. Ends ${formatUtc(r.expiresAt)}.${r.claimTx ? ` Last claim ${r.claimTx}.` : ""}`, "Details")));
+  }
+  const others = (providers.providers || []).filter((p) => !w.address || p.account.toLowerCase() !== w.address.toLowerCase());
+  let form = null;
+  if (w.exists && w.unlocked && others.length) {
+    const pick = el("select", { id: "chain-open-to" }, el("option", { value: "", textContent: "Choose a provider" }),
+      ...others.map((p) => el("option", { value: p.account, textContent: `Provider ${p.number}, ${shortHash(p.account)}`, selected: draft.openTo === p.account })));
+    pick.addEventListener("change", () => { draft.openTo = pick.value; });
+    const amount = el("input", { id: "chain-open-amount", value: draft.openAmount, autocomplete: "off" });
+    amount.addEventListener("input", () => { draft.openAmount = amount.value; });
+    const days = el("input", { id: "chain-open-days", value: draft.openDays, autocomplete: "off", inputMode: "numeric" });
+    days.addEventListener("input", () => { draft.openDays = days.value; });
+    const go = btn("Open the channel", "btn-sm btn-primary", null);
+    go.addEventListener("click", () => pressed(go, () => act("channels", () => callJson("/ai/v1/chain/wallet/send", "POST",
+      { action: "open", to: draft.openTo, amount: draft.openAmount.trim(), days: Number(draft.openDays) || 7 }), ctx)
+      .then(() => { if (!draft.error) draft.openTo = ""; })));
+    form = el("div", { className: "mt16" }, el("b", { textContent: "Open a channel" }),
+      el("div", { className: "ai-form mt8" },
+        field("Provider", pick, "Requests to it then pay from the channel, at the prices its offers name."),
+        field("Amount", amount, "$fake6529 locked for this provider, 0.1 to 10."),
+        field("Days", days, "Until the end date, 1 to 90. The rest comes back a day after it, or at once with a close.")),
+      el("div", { className: "btns mt12" }, go));
+  } else if (!w.unlocked) {
+    form = el("p", { className: "cap mt8", textContent: "Unlock the wallet to open a channel." });
+  }
+  return card("Payment channels",
+    ...(rows.length ? rows : [el("p", { className: "cap", textContent: "No channel yet." })]),
+    sentLine("channels"),
+    failed("channels"),
+    form,
+    howBox("Each request to a provider you hold a channel with pays from it: this computer signs vouchers with its pay key, a little ahead of what the reply costs, and the provider claims the newest. After each paid request the provider's wallet signs a close at what it charged, and Close sends it. Without a close, the chain returns the rest a day after the end date.", "How it works"));
 }
 
 /**
@@ -428,7 +535,7 @@ export async function chainCards(s, ctx) {
     }
     return [card("6529 chain", errorRow(err))];
   }
-  const [w, providers, models] = await Promise.all([
+  const [w, providers, models, list] = await Promise.all([
     // A wallet that can't be read is said in its own card; the rest shows.
     callJson("/ai/v1/chain/wallet").catch((/** @type {unknown} */ err) => {
       if (isAbort(err)) throw err;
@@ -436,8 +543,10 @@ export async function chainCards(s, ctx) {
     }),
     callJson("/ai/v1/chain/providers").catch((/** @type {unknown} */ err) => ({ runs: false, problem: err instanceof Error ? err.message : String(err) })),
     callJson("/ai/v1/chain/models").catch((/** @type {unknown} */ err) => ({ runs: false, problem: err instanceof Error ? err.message : String(err) })),
+    callJson("/ai/v1/chain/channels").catch(() => null),
   ]);
   const box = el("div", { dataset: { chain: "" } },
-    statusCard(c), walletCard(w, ctx), thisProviderCard(c, w, s, ctx), providersCard(providers, s, ctx), modelsCard(models));
+    statusCard(c), walletCard(w, ctx), thisProviderCard(c, w, s, ctx), providersCard(providers, s, ctx),
+    channelsCard(c, w, providers, list, ctx), modelsCard(models));
   return [box];
 }

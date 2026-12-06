@@ -15,8 +15,14 @@
 //!
 //! A draft's `action` may also be `claim`, a PENDING_CLAIM of the credits
 //! the chain holds for the account, or `transfer` with `{to, amount}`, a
-//! BALANCE_TRANSFER of $fake6529. The wallet this computer keeps signs and
-//! sends drafts itself ([`crate::chain_wallet`]).
+//! BALANCE_TRANSFER of $fake6529. With the stage 1 draft's channels:
+//! `open` with `{to, amount, days}`, a CHANNEL_OPEN to a provider's account
+//! under this computer's pay key; `collect` with `{channel}`, a
+//! CHANNEL_CLAIM of the best voucher held; and `close` with `{channel}`, a
+//! CHANNEL_CLOSE_COOP with the close the provider signed. The wallet this
+//! computer keeps signs and sends drafts itself ([`crate::chain_wallet`]),
+//! and `GET /ai/v1/chain/channels` lists the channels
+//! ([`crate::chain_channels`]).
 //!
 //! Every draft comes from the node's `/v1/draft` and is checked against
 //! this computer's own encoding (`ai_chain::register::prepare`), so a wallet
@@ -140,6 +146,8 @@ pub struct ChainDesk {
     drafts: Mutex<Vec<Pending>>,
     /// The wallet this computer keeps, and what it is doing.
     pub(crate) wallet: crate::chain_wallet::WalletDesk,
+    /// The payment channels this computer opened and those that pay it.
+    pub(crate) channels: crate::chain_channels::ChannelBook,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -158,8 +166,10 @@ impl ChainDesk {
     pub fn new(settings: ChainSettings, http: reqwest::Client) -> Arc<ChainDesk> {
         let api = ChainApi::new(&settings.api, http, settings.network);
         let wallet = crate::chain_wallet::WalletDesk::new(settings.data_dir.as_deref());
+        let channels = crate::chain_channels::ChannelBook::open(settings.data_dir.as_deref());
         Arc::new(ChainDesk {
             wallet,
+            channels,
             settings,
             api: Mutex::new(api),
             snap: Mutex::new(Snapshot::default()),
@@ -171,6 +181,30 @@ impl ChainDesk {
 
     pub(crate) fn api(&self) -> ChainApi {
         lock(&self.api).clone()
+    }
+
+    pub(crate) fn settings(&self) -> &ChainSettings {
+        &self.settings
+    }
+
+    /// Reads the chain, and follows and claims the payment channels, until
+    /// the task is aborted.
+    pub fn spawn_all(self: &Arc<Self>, state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
+        let reads = self.spawn_reads();
+        let claims = tokio::spawn(crate::chain_channels::claims(Arc::downgrade(state), self.clone()));
+        tokio::spawn(async move {
+            // Ends both when this task is aborted.
+            struct Both(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>);
+            impl Drop for Both {
+                fn drop(&mut self) {
+                    self.0.abort();
+                    self.1.abort();
+                }
+            }
+            let both = Both(reads, claims);
+            std::future::pending::<()>().await;
+            drop(both);
+        })
     }
 
     /// Reads the chain once: the node's status, the operations it runs,
@@ -416,6 +450,12 @@ pub(crate) fn status(ctx: &Ctx) -> Reply {
             "modelsProblem": s.models_problem,
             "providers": s.providers.as_ref().map(|l| l.count),
             "models": s.models.as_ref().map(|l| l.count),
+            // What this computer charges for its models on the network.
+            "prices": ctx.state.network().map(|n| n.prices()).map(|p| json!({
+                "inPerM": p.in_per_m.to_string(), "outPerM": p.out_per_m.to_string(),
+                "inPerMText": ai_chain::wallet::amount_text(p.in_per_m),
+                "outPerMText": ai_chain::wallet::amount_text(p.out_per_m),
+            })),
         }),
     ))
 }
@@ -601,6 +641,10 @@ struct DraftBody {
     to: Option<String>,
     #[serde(default)]
     amount: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    days: Option<u64>,
 }
 
 /// What a draft is for.
@@ -612,8 +656,12 @@ pub(crate) struct Action {
     pub model: Option<String>,
     /// For `transfer`: the address that gets the amount.
     pub to: Option<String>,
-    /// For `transfer`: the amount of $fake6529, such as "1.5".
+    /// For `transfer` and `open`: the amount of $fake6529, such as "1.5".
     pub amount: Option<String>,
+    /// For `collect` and `close`: the channel's ID.
+    pub channel: Option<String>,
+    /// For `open`: the days until the channel's end date, 7 unless given.
+    pub days: Option<u64>,
 }
 
 impl Action {
@@ -733,7 +781,8 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
     let account = address(&b.account)?;
-    let action = Action { action: b.action, model: b.model, to: b.to, amount: b.amount };
+    let action =
+        Action { action: b.action, model: b.model, to: b.to, amount: b.amount, channel: b.channel, days: b.days };
     let (prepared, op) = prepare_action(&ctx.state, &d, &action, &account).await?;
     let reply = json!({
         "op": op,
@@ -871,11 +920,88 @@ pub(crate) async fn prepare_action(
             };
             (body, "BALANCE_TRANSFER")
         }
-        other => return Err(bad_request(format!("action {other:?}: provider, grant, model, claim or transfer"))),
+        "open" => {
+            if !ops.contains(&CHANNELS) {
+                return Err(refuse("the chain's rule version doesn't run payment channels yet"));
+            }
+            let to =
+                address(a.to.as_deref().ok_or_else(|| bad_request("a channel names `to`, the provider's account"))?)?;
+            let text = a.amount.as_deref().ok_or_else(|| bad_request("a channel names `amount`, such as \"1\""))?;
+            let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
+            let days = a.days.unwrap_or(7);
+            if !(1..=90).contains(&days) {
+                return Err(bad_request("a channel lasts 1 to 90 days"));
+            }
+            let (_, provider) = read::provider_of(&api, &to).await.map_err(unreachable)?;
+            match &provider {
+                Some(p)
+                    if p.record.status == records::ACTIVE && p.record.offers & 1 == 1 && !p.record.keys.is_empty() => {}
+                Some(_) => {
+                    return Err(refuse(format!("{to}'s provider record is paused, offers no inference, or has no key")))
+                }
+                None => return Err(refuse(format!("{to} has no provider record on the chain"))),
+            }
+            let key = d.pay_key().ok_or_else(|| refuse("this computer has no pay key: it needs a data folder"))?;
+            let ai_pay::messages::PayKey::Ed25519(key) = key else { unreachable!("the pay key is Ed25519") };
+            let body = Body::ChannelOpen {
+                provider: ai_chain::tx::address_word(&to),
+                amount,
+                expires_at: now_ms().saturating_add(days * 86_400_000),
+                key_type: 2,
+                key,
+            };
+            (body, "CHANNEL_OPEN")
+        }
+        "collect" => {
+            let id = channel_of(a)?;
+            let (v, paid) = d.claimable(&id).ok_or_else(|| refuse("this computer holds no voucher on that channel"))?;
+            if v.voucher.cumulative <= paid {
+                return Err(holds_it("the channel has paid out its best voucher already"));
+            }
+            let x = v.voucher;
+            let body = Body::ChannelClaim {
+                channel_id: id,
+                cumulative: x.cumulative,
+                increase: x.increase,
+                seq: x.seq,
+                last_receipt: x.last_receipt,
+                issued_at: x.issued_at,
+                signature: v.sig,
+            };
+            (body, "CHANNEL_CLAIM")
+        }
+        "close" => {
+            let id = channel_of(a)?;
+            let (final_paid, valid_until, sig) = d.held_close(&id).ok_or_else(|| {
+                refuse("the provider hasn't signed a close for this channel yet: it signs one after each paid request")
+            })?;
+            if valid_until <= now_ms() {
+                return Err(refuse("the provider's close has lapsed: the channel settles by itself now"));
+            }
+            let body = Body::ChannelCloseCoop {
+                channel_id: id,
+                final_paid,
+                payer_sig: Vec::new(),
+                provider_sig: sig,
+                valid_until,
+            };
+            (body, "CHANNEL_CLOSE_COOP")
+        }
+        other => {
+            return Err(bad_request(format!(
+                "action {other:?}: provider, grant, model, claim, transfer, open, collect or close"
+            )))
+        }
     };
     let limits = register::Limits { max_fee: d.settings.max_fee, ..register::Limits::default() };
     let prepared = register::prepare(&api, &network, &account, body, limits).await.map_err(refuse)?;
     Ok((prepared, op))
+}
+
+/// The channel an action names.
+fn channel_of(a: &Action) -> Result<B32, hyper::Response<crate::reply::Body>> {
+    let c = a.channel.as_deref().ok_or_else(|| bad_request("the action names `channel`, a channel's ID"))?;
+    hex::decode_fixed::<32>(c).map_err(|e| bad_request(format!("channel: {e}")))
 }
 
 /// The credits one claim takes: the chain's set, ascending and each once,

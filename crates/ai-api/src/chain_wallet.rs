@@ -82,10 +82,10 @@ pub(crate) struct Setup {
 
 /// A transaction the wallet sent.
 #[derive(Clone, Debug)]
-struct Sent {
-    op: &'static str,
-    tx_id: B32,
-    max_fee: u128,
+pub(crate) struct Sent {
+    pub op: &'static str,
+    pub tx_id: B32,
+    pub max_fee: u128,
 }
 
 /// The wallet's file, the key while unlocked, and the setup's progress.
@@ -339,11 +339,15 @@ struct SendBody {
     to: Option<String>,
     #[serde(default)]
     amount: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    days: Option<u64>,
 }
 
 /// Drafts `a` for `account`, signs it with the wallet while that is still
 /// unlocked, and sends it.
-async fn send_one(
+pub(crate) async fn send_one(
     state: &crate::ApiState,
     d: &ChainDesk,
     account: &Address,
@@ -359,6 +363,15 @@ async fn send_one(
     }
     log::info!("chain wallet: sent {op} for {account}, txId {}", hx(&id));
     d.wallet.forget_view();
+    match &prepared.tx.body {
+        ai_chain::tx::Body::ChannelOpen { provider, amount, expires_at, .. } => {
+            let to = Address(provider[12..].try_into().unwrap_or([0; 20]));
+            d.note_open(&id, &account, &to, *amount, *expires_at);
+        }
+        ai_chain::tx::Body::ChannelClaim { channel_id, .. }
+        | ai_chain::tx::Body::ChannelCloseCoop { channel_id, .. } => d.note_sent(op, channel_id, &id),
+        _ => {}
+    }
     Ok(Sent { op, tx_id: id, max_fee: prepared.tx.header.max_fee })
 }
 
@@ -368,7 +381,7 @@ pub(crate) async fn send(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: SendBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad send request: {e}")))?;
     let account = d.wallet.unlocked().ok_or_else(locked)?;
-    let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount };
+    let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount, channel: b.channel, days: b.days };
     let sent = send_one(&ctx.state, &d, &account, &a).await?;
     Ok(json(
         StatusCode::OK,
@@ -423,7 +436,7 @@ pub(crate) async fn provider(ctx: &Ctx) -> Reply {
 }
 
 /// The error code and message of a refusal.
-async fn refusal(r: Response<Body>) -> (String, String) {
+pub(crate) async fn refusal(r: Response<Body>) -> (String, String) {
     use http_body_util::BodyExt;
     let code = r.extensions().get::<crate::metrics::ErrorCode>().map(|c| c.0.clone()).unwrap_or_default();
     let bytes = r.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();

@@ -242,6 +242,8 @@ fn offer_for(key: &ServingKey, account: &str, peer: &libp2p::PeerId, n: &Net) ->
         require_account: false,
         issued: now,
         valid_until: now + 600_000,
+        price_in_per_m: None,
+        price_out_per_m: None,
     };
     Signed::sign(body, key, n.network()).unwrap()
 }
@@ -1055,6 +1057,134 @@ async fn a_refused_requesters_voucher_adds_no_tab() {
     }
     let seen = p.status().receipts;
     assert_eq!((seen.tabs, seen.vouchers_taken, seen.vouchers_refused), (1, 1, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// One chain channel both sides see, as the service's channel book would
+/// give it: the requester pays on it, the provider reads it, and each keeps
+/// its progress here.
+struct OneChannel {
+    channel: ai_net::tabs::ChainChannel,
+    /// The provider's wallet secret, which signs its closes.
+    provider_wallet: [u8; 32],
+    st: Mutex<ChannelSt>,
+}
+
+#[derive(Default)]
+struct ChannelSt {
+    payer: ai_pay::tab::Progress,
+    provider: ai_pay::tab::Progress,
+    best: Option<ai_pay::tab::SignedVoucher>,
+    close: Option<(ai_pay::messages::AiChannelClose, Vec<u8>)>,
+}
+
+impl ai_net::tabs::Channels for OneChannel {
+    fn payer_channel(
+        &self,
+        provider: &[u8; 32],
+        _now: u64,
+    ) -> Option<(ai_net::tabs::ChainChannel, ai_pay::tab::Progress)> {
+        (*provider == self.channel.provider).then(|| (self.channel.clone(), self.st.lock().unwrap().payer.clone()))
+    }
+    fn payer_progress(&self, _id: &[u8; 32], p: &ai_pay::tab::Progress) {
+        self.st.lock().unwrap().payer = p.clone();
+    }
+    fn payer_close(&self, close: &ai_pay::messages::AiChannelClose, sig: &[u8]) {
+        self.st.lock().unwrap().close = Some((close.clone(), sig.to_vec()));
+    }
+    fn provider_channel<'a>(
+        &'a self,
+        id: &'a [u8; 32],
+    ) -> ai_net::services::BoxFuture<'a, Option<ai_net::tabs::ServedChannel>> {
+        Box::pin(async move {
+            let st = self.st.lock().unwrap();
+            (*id == self.channel.channel_id).then(|| ai_net::tabs::ServedChannel {
+                channel: self.channel.clone(),
+                progress: st.provider.clone(),
+                best: st.best.clone(),
+            })
+        })
+    }
+    fn provider_progress(&self, _id: &[u8; 32], p: &ai_pay::tab::Progress, best: Option<&ai_pay::tab::SignedVoucher>) {
+        let mut st = self.st.lock().unwrap();
+        st.provider = p.clone();
+        st.best = best.cloned();
+    }
+    fn provider_close(&self, close: &ai_pay::messages::AiChannelClose) -> Option<Vec<u8>> {
+        ai_keys::eip712::sign(&self.provider_wallet, &close.digest(&self.channel.network_id)).ok().map(|s| s.to_vec())
+    }
+}
+
+/// A priced model is paid on a chain channel: the offer names the price,
+/// the vouchers carry real totals signed for the chain's network, the
+/// receipt charges the request at the price, the provider keeps its best
+/// voucher, and it signs a close at what it charged, which the requester
+/// keeps. A requester with no channel is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_close() {
+    const CHAIN: [u8; 32] = [0xc4; 32];
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x31, 71);
+    let prices = ai_pay::tab::Prices { in_per_m: 1_000_000_000_000, out_per_m: 1_000_000_000_000_000 };
+    p.set_prices(prices);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    let provider = Address::parse(&pa.grant.account).unwrap();
+    let mut word = [0u8; 32];
+    word[12..].copy_from_slice(&provider.0);
+    let one = Arc::new(OneChannel {
+        channel: ai_net::tabs::ChainChannel {
+            network_id: CHAIN,
+            channel_id: [5; 32],
+            payer: [0; 32],
+            provider: word,
+            deposited: 1_000_000_000_000_000_000,
+            paid: 0,
+            key: r.pay_key(),
+            expires_at: ai_net::now_ms() + 3_600_000,
+            settle_at: ai_net::now_ms() + 7_200_000,
+        },
+        provider_wallet: [0x31; 32],
+        st: Mutex::default(),
+    });
+    p.set_channels(Some(one.clone()));
+    wait_for_providers(&r, 1).await;
+    let model = r.models().into_iter().find(|g| g.name == "m").unwrap();
+    assert_eq!(model.prices, prices, "the offer names the price");
+    // Without a channel, the priced model refuses the request.
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(!matches!(events.last(), Some(ChatEvent::Done { .. })), "served unpaid: {events:?}");
+    r.set_channels(Some(one.clone()));
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{events:?}") };
+    let x = &t.receipt;
+    assert_eq!(x.channel_id, [5; 32], "on the chain's channel");
+    let charge = prices.charge(u64::from(x.n_in), u64::from(x.n_out));
+    assert!(charge > 0);
+    assert_eq!((x.charge, x.cumulative, x.price_out_per_m), (charge, charge, prices.out_per_m));
+    wait_receipts(&p, |c| c.acks == 1).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while one.st.lock().unwrap().close.is_none() {
+        assert!(Instant::now() < deadline, "no close reached the requester");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let st = one.st.lock().unwrap();
+    assert_eq!(st.payer.charged, charge, "the requester keeps what it was charged");
+    assert!(st.payer.authorized >= charge);
+    let best = st.best.as_ref().expect("the provider keeps its best voucher");
+    assert_eq!(best.voucher.cumulative, st.payer.authorized, "the best voucher is the newest total");
+    assert!(r.pay_key().verifies(&best.voucher.digest(&CHAIN), &best.sig), "signed for the chain's network");
+    let (close, sig) = st.close.clone().unwrap();
+    assert_eq!((close.channel_id, close.final_paid), ([5; 32], charge), "a close at what it charged");
+    let sig = <[u8; 65]>::try_from(sig.as_slice()).unwrap();
+    assert_eq!(ai_keys::eip712::recover(&close.digest(&CHAIN), &sig).unwrap(), provider);
+    drop(st);
     for n in [r, p] {
         n.stop().await;
     }

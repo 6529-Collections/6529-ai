@@ -37,6 +37,11 @@ pub struct Prices {
 }
 
 impl Prices {
+    /// No price: every request is free.
+    pub fn is_free(&self) -> bool {
+        self.in_per_m == 0 && self.out_per_m == 0
+    }
+
     /// A request's charge: `floor((nIn x priceIn + nOut x priceOut) /
     /// 1,000,000)`, as part B's vectors compute it.
     pub fn charge(&self, n_in: u64, n_out: u64) -> u128 {
@@ -87,6 +92,20 @@ pub struct ReceiptMoney {
     pub cumulative: u128,
 }
 
+/// How far one side got on a channel, which it keeps across restarts so
+/// that its vouchers' totals only rise and its receipts go on chaining.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The newest voucher's `cumulative`.
+    pub authorized: u128,
+    /// The newest receipt's `cumulative`.
+    pub charged: u128,
+    /// The newest voucher's `seq`.
+    pub seq: u64,
+    /// The newest receipt's digest.
+    pub last_receipt: B32,
+}
+
 /// The payer's side of one channel.
 pub struct PayerTab {
     pub channel_id: B32,
@@ -132,6 +151,30 @@ impl PayerTab {
             stream_in: 0,
             voucher_at: 0,
         }
+    }
+
+    /// A tab on a channel this payer used before, from where it got.
+    pub fn resume(
+        channel_id: B32,
+        provider: B32,
+        deposited: u128,
+        terms: Terms,
+        network_id: B32,
+        signer: PaySigner,
+        at: &Progress,
+    ) -> PayerTab {
+        PayerTab {
+            authorized: at.authorized,
+            charged: at.charged,
+            seq: at.seq,
+            last_receipt: at.last_receipt,
+            ..PayerTab::new(channel_id, provider, deposited, terms, network_id, signer)
+        }
+    }
+
+    /// How far the tab got.
+    pub fn progress(&self) -> Progress {
+        Progress { authorized: self.authorized, charged: self.charged, seq: self.seq, last_receipt: self.last_receipt }
     }
 
     pub fn authorized(&self) -> u128 {
@@ -312,6 +355,27 @@ impl ProviderMeter {
 
     pub fn charged(&self) -> u128 {
         self.charged
+    }
+
+    /// How far the meter got: the newest voucher taken and receipt signed.
+    pub fn progress(&self) -> Progress {
+        Progress { authorized: self.authorized, charged: self.charged, seq: self.seq, last_receipt: self.last_receipt }
+    }
+
+    /// The meter of a channel this provider served before, from where it
+    /// got, with the best voucher it held.
+    pub fn resume(
+        channel: ChannelView,
+        terms: Terms,
+        network_id: B32,
+        at: &Progress,
+        best: Option<SignedVoucher>,
+    ) -> ProviderMeter {
+        let mut m = ProviderMeter::new(channel, terms, network_id, at.charged, at.last_receipt);
+        m.authorized = m.authorized.max(at.authorized);
+        m.seq = at.seq;
+        m.best = best;
+        m
     }
 
     /// The voucher to claim: the highest taken.

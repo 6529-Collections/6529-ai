@@ -207,6 +207,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::POST, "/ai/v1/chain/draft") => chain::draft(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/submit") => chain::submit(req, ctx).await,
         (&Method::GET, "/ai/v1/chain/wallet") => chain_wallet::view(ctx).await,
+        (&Method::GET, "/ai/v1/chain/channels") => crate::chain_channels::list(ctx),
         (&Method::POST, "/ai/v1/chain/wallet/create") => chain_wallet::create(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/import") => chain_wallet::import(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/unlock") => chain_wallet::unlock(req, ctx).await,

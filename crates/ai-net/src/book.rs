@@ -92,6 +92,9 @@ pub struct ModelGroup {
     /// [`crate::call::MODALITIES`].
     pub modality: String,
     pub providers: usize,
+    /// The lowest prices any of its providers asks, per million tokens in
+    /// base units: 0 when one serves it free.
+    pub prices: ai_pay::tab::Prices,
 }
 
 /// The latest authorization known for an account.
@@ -376,7 +379,7 @@ impl Book {
     pub fn models(&self, now: u64, skip: Option<&PeerId>) -> Vec<ModelGroup> {
         // Per model: how many offers give each name, class and modality.
         type Tally = BTreeMap<String, usize>;
-        let mut groups: BTreeMap<B32, (Tally, Tally, Tally, usize)> = BTreeMap::new();
+        let mut groups: BTreeMap<B32, (Tally, Tally, Tally, usize, Option<ai_pay::tab::Prices>)> = BTreeMap::new();
         for h in self.offers.values() {
             let o = &h.signed.body;
             if o.valid_until <= now || skip == Some(&h.checked.peer) {
@@ -387,6 +390,11 @@ impl Book {
             *g.1.entry(o.class.clone()).or_default() += 1;
             *g.2.entry(o.modality.clone()).or_default() += 1;
             g.3 += 1;
+            // The cheapest by its output price, then its input price.
+            let p = o.prices().unwrap_or_default();
+            if g.4.is_none_or(|q| (p.out_per_m, p.in_per_m) < (q.out_per_m, q.in_per_m)) {
+                g.4 = Some(p);
+            }
         }
         // The most given; on a tie, the first in order.
         let most = |t: &Tally| {
@@ -394,7 +402,7 @@ impl Book {
         };
         let mut out: Vec<ModelGroup> = groups
             .into_iter()
-            .map(|(model_id, (names, classes, modalities, providers))| {
+            .map(|(model_id, (names, classes, modalities, providers, prices))| {
                 let name = most(&names);
                 ModelGroup {
                     id: network_model_id(&name, &model_id),
@@ -404,6 +412,7 @@ impl Book {
                     class: most(&classes),
                     modality: most(&modalities),
                     providers,
+                    prices: prices.unwrap_or_default(),
                 }
             })
             .collect();
@@ -575,6 +584,8 @@ mod tests {
             require_account: false,
             issued,
             valid_until: issued + LIFETIME_MS,
+            price_in_per_m: None,
+            price_out_per_m: None,
         };
         Signed::sign(body, &m.key, net).unwrap()
     }

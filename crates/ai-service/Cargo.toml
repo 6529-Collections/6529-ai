@@ -32,6 +32,8 @@ ai-host = { path = "../ai-host" }
 ai-keys = { path = "../ai-keys" }
 ai-models = { path = "../ai-models" }
 ai-net = { path = "../ai-net" }
+# The network's prices.
+ai-pay = { path = "../ai-pay" }
 ai-probe = { path = "../ai-probe" }
 # The release list, its check and the update words (docs/updates.md).
 ai-releases = { path = "../ai-releases" }

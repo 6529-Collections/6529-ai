@@ -140,6 +140,14 @@ pub struct NetworkConfig {
     /// keeps here. Past it, its checkpoints are refused.
     #[serde(default = "default_checkpoint_mb_each")]
     pub checkpoint_mb_each: u64,
+    /// What a million input tokens of any model this computer offers cost,
+    /// in $fake6529, such as "0.01". A priced model is served only on a
+    /// payment channel of the 6529 chain. Free unless set.
+    #[serde(default)]
+    pub price_in_per_m: Option<String>,
+    /// What a million output tokens cost, as `price_in_per_m`.
+    #[serde(default)]
+    pub price_out_per_m: Option<String>,
 }
 
 impl Default for NetworkConfig {
@@ -167,6 +175,8 @@ impl Default for NetworkConfig {
             dial_private_addrs: false,
             session_uids: default_session_uids(),
             checkpoint_mb_each: default_checkpoint_mb_each(),
+            price_in_per_m: None,
+            price_out_per_m: None,
         }
     }
 }
@@ -393,6 +403,22 @@ impl NetworkConfig {
     }
 
     /// What sessions that other computers start here may do.
+    /// The prices `price_in_per_m` and `price_out_per_m` set, in base units.
+    ///
+    /// # Errors
+    ///
+    /// A price that isn't an amount with at most 18 decimals.
+    pub fn prices(&self) -> Result<ai_pay::tab::Prices, String> {
+        let base = |name: &str, v: &Option<String>| match v {
+            None => Ok(0),
+            Some(t) => ai_chain::wallet::parse_amount(t).map_err(|e| format!("[network] {name} {e}")),
+        };
+        Ok(ai_pay::tab::Prices {
+            in_per_m: base("price_in_per_m", &self.price_in_per_m)?,
+            out_per_m: base("price_out_per_m", &self.price_out_per_m)?,
+        })
+    }
+
     pub fn session_rules(&self) -> SessionRules {
         SessionRules {
             uids: self.session_uids.clone(),
@@ -613,6 +639,9 @@ impl NetworkRuntime {
         })
         .await?;
         let net = Arc::new(net);
+        net.set_prices(cfg.prices()?);
+        // The chain's payment channels, while [chain] is on.
+        net.set_channels(state.chain().map(|c| c as Arc<dyn ai_net::tabs::Channels>));
         let c = providers.current();
         net.set_providers(c.entries, c.sources)?;
         let follow = tokio::spawn(providers.follow(net.clone()));

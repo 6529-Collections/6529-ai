@@ -595,7 +595,9 @@ async fn attempt(
         + TEMPLATE_TOKENS;
     let opened_ms = now_ms();
     let provider_word = ai_receipts::typed::address_word(&cand.account);
-    let mut tab: Option<TabUse<'_>> = if v2 { inner.receipts.payer.use_tab(cand.key, provider_word) } else { None };
+    let prices = cand.offer.prices().unwrap_or_default();
+    let mut tab: Option<TabUse<'_>> =
+        if v2 { inner.receipts.payer.use_priced(cand.key, provider_word, prices) } else { None };
     let voucher = tab.as_mut().and_then(|u| u.tab()).and_then(|t| t.open(n_in_bound, opened_ms).ok());
     if voucher.is_none() {
         tab = None;
@@ -930,10 +932,12 @@ async fn take_typed(
             // Kept before it is acknowledged: a receipt this computer
             // couldn't keep gets no ack, and its tab goes.
             keep(&r)?;
-            u.chained = true;
             if let Err(e) = write_frame(wr, &Frame::Ack { voucher: ack }, 4096).await {
                 log::info!("network: sending {}'s ack: {e}", cand.peer);
+            } else if t.on_chain() {
+                take_close(cand, rd, t).await;
             }
+            u.chained = true;
         }
         None => {
             check_no_money(&r).map_err(|w| (w, Some(digest)))?;
@@ -941,6 +945,43 @@ async fn take_typed(
         }
     }
     Ok(r)
+}
+
+/// How long a requester waits after its `ack` for the provider's close.
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
+
+/// Reads the close the provider may send after the `ack` of a request paid
+/// on a chain channel, and keeps it once it recovers to the provider's
+/// account and closes at no more than the tab's charged total.
+async fn take_close(cand: &Candidate, rd: &mut (impl futures::io::AsyncRead + Unpin), t: &crate::tabs::TakenTab) {
+    // A chain channel's close is signed for the chain's network.
+    let net = &t.tab.network_id;
+    let w = match read_with(rd, CLOSE_WAIT).await {
+        Ok(Frame::Close { close }) => close,
+        Ok(_) => return log::info!("network: {} sent a frame other than a close after the ack", cand.peer),
+        Err(e) => return log::debug!("network: no close from {}: {e}", cand.peer),
+    };
+    let parsed = (|| {
+        let close = ai_pay::messages::AiChannelClose {
+            channel_id: parse32(&w.channel_id)?,
+            provider: ai_receipts::typed::address_word(&cand.account),
+            final_paid: w.final_paid.parse().map_err(|_| "finalPaid".to_string())?,
+            valid_until: w.valid_until,
+        };
+        let sig = ai_keys::hex::decode_fixed::<65>(&w.sig)?;
+        Ok::<_, String>((close, sig))
+    })();
+    let (close, sig) = match parsed {
+        Ok(p) => p,
+        Err(e) => return log::info!("network: {}'s close doesn't parse: {e}", cand.peer),
+    };
+    if close.channel_id != t.channel_id() || close.final_paid > t.tab.charged().max(t.tab.authorized()) {
+        return log::info!("network: {}'s close is for another channel or closes at more than authorized", cand.peer);
+    }
+    match ai_keys::eip712::recover(&close.digest(net), &sig) {
+        Ok(by) if by == cand.account => t.take_close(&close, &sig),
+        _ => log::info!("network: {}'s close isn't its account's signature", cand.peer),
+    }
 }
 
 /// The key place a typed receipt may name: the one in the document the
