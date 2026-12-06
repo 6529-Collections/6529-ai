@@ -325,10 +325,11 @@ qwen3-0.6b:
 | llama.cpp's own | 2 | 162.9 (162.0 to 163.8) | 294.5 (293.7 to 295.3) | 303.0 (300.5 to 305.4) | 5.17 (5.15 to 5.18) | 0.27 (0.26 to 0.27) | 521 | - | 2 |
 | 8-bit cache, q8_0 | 2 | 157.3 (155.5 to 159.1) | 281.3 (279.3 to 283.3) | 279.2 (274.8 to 283.6) | 5.61 (5.54 to 5.67) | 0.32 | 533 | - | 1 |
 
-On the c7g.2xlarge, 10 chat requests failed with HTTP 503 "did not
-answer", with every setting llama.cpp's own among them: the service
-couldn't reach its own llama-server. The c8i.2xlarge and the L4 had
-none.
+On the c7g.2xlarge, 9 of the 2,079 requests failed with HTTP 503
+"did not answer": the service couldn't reach its own llama-server.
+Each was sent in the moment the previous streamed reply ended, with
+llama.cpp's own settings, the 8-bit cache or prompt reuse. The
+c8i.2xlarge and the L4 had none.
 
 ### g6.xlarge, an NVIDIA L4
 
