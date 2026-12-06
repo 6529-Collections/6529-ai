@@ -195,6 +195,9 @@ done
 lingered=""
 if kill -0 "$opener" 2>/dev/null; then
   lingered=1
+  # open_app's subshell runs the app's program and its script as
+  # children: every process run from the copy ends too.
+  pkill -U "$(id -u)" -f "$img/mnt/6529 AI.app" 2>/dev/null
   kill "$opener" 2>/dev/null
 fi
 wait "$opener" 2>/dev/null
