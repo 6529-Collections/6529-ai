@@ -11,9 +11,8 @@ challenges and bonds are designed and not built.
 
 In the design, anyone in the 6529 network can serve AI models or
 compute, with no sign-up and no approval, and anyone can use them. Any
-computer in the network can offer its spare GPUs and CPUs to the others.
-Computers connect to each other over Tor or directly, with no central
-server between them.
+computer in the network can offer its spare GPUs and CPUs to the others,
+over Tor or directly.
 
 In the design, the 6529 chain holds a public registry of providers,
 their keys and their models. Users pay providers per request, and signed
@@ -28,12 +27,14 @@ objects](docs/specification.md#3-on-chain-objects), sets out the chain's
 records and operations. Their client side is partly built, behind the
 config's `[chain]` section, which is off unless the config turns it on.
 With it on, the service reads provider records, serving keys and model
-entries from a validator's chain API. The CLI and the management API
-draft a provider's PROVIDER_REGISTER, PROVIDER_UPDATE and SERVING_GRANT,
-and a model's MODEL_REGISTER, for the account's wallet to sign.
+entries from a validator's chain API, and lists the model entries at
+`GET /ai/v1/chain/models`. Its own model list still comes from the
+registry on IPFS. The CLI and the management API draft a provider's
+`PROVIDER_REGISTER`, `PROVIDER_UPDATE` and `SERVING_GRANT`, and a
+model's `MODEL_REGISTER`, for the account's wallet to sign.
 `0.1.0-rc.10`'s release test read provider records on the 6529 chain,
-which runs on $fake6529 and has no separate test network. Payments,
-receipts on the chain, challenges and bonds are not built.
+which runs on $fake6529, a test currency of no value, and has no
+separate test network.
 
 ## What works today
 
@@ -109,9 +110,8 @@ MCP server gets its call's arguments.
 
 ### Computers serving each other
 
-Computers that run 6529 AI can serve each other with no central server
-between them. The page's Network section, under Provider, sets how this
-computer takes part:
+Computers that run 6529 AI can serve each other. The page's Network
+section, under Provider, sets how this computer takes part:
 
 - whether it uses other providers' models, and whether it serves its
   own;
@@ -235,9 +235,9 @@ each change of `0.1.0-rc.10` ran in its release test.
 - The fit check's numbers are estimates, from the engine's flags and
   the model file's headers, so a model it lets through can still run
   short of memory.
-- Chain registration of models, payment, provider bonds and requests
-  for bids are not built. Until the chain carries them, a registry on
-  IPFS whose index nobody signs stands in for the model list.
+- Payment, provider bonds and requests for bids are not built. The
+  service takes its model list from a registry on IPFS whose index
+  nobody signs, not from the chain's model entries.
 - The builds are not reproducible. The updater trusts the key in
   `RELEASE_KEYS`, in `crates/ai-releases/src/lib.rs`, so a change merged
   there reaches every build made after it.
