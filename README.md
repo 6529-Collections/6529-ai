@@ -1,8 +1,8 @@
 # 6529 AI
 
-6529 AI runs AI models on your own computer, gives AI agents sandboxes
-to work in, and lets computers in the 6529 network serve models and
-compute to each other, with no central server between them. In the
+6529 AI runs AI models on your own computer and gives AI agents
+sandboxes to work in. It lets computers in the 6529 network serve models
+and compute to each other, with no central server between them. In the
 design, the 6529 chain holds the registry of providers, their payments
 and the receipts of their work. Payments, receipts on the chain,
 challenges and bonds are designed and not built.
