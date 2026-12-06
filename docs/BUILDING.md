@@ -58,8 +58,9 @@ No real engine and no Kubo has run there.
   the build ran on also had CMake on its PATH, so a build there without
   CMake is untested.
 - Git, to get the source.
-- For the engines, on Linux only: CMake, Ninja, and for GPUs the NVIDIA
-  driver and the CUDA toolkit with `nvcc`. whisper-server needs ffmpeg.
+- For the engines, on Linux and macOS: CMake and Ninja, on macOS from
+  Homebrew, and on Linux for GPUs the NVIDIA driver and the CUDA toolkit
+  with `nvcc`. whisper-server needs ffmpeg.
 - For the VM and hosting offers, on Linux only: gVisor's `runsc`, or
   Firecracker with KVM and a guest kernel and image, and iproute2,
   nftables, and e2fsprogs 1.43 or later. Root runs them: the service
@@ -98,8 +99,8 @@ bootstrap.sh builds only these two packages, with
 
 ## Build the engines
 
-These steps are Linux only. They are what bootstrap.sh runs on Ubuntu
-24.04, for the machine it runs on. The release packages build the same
+These steps are what bootstrap.sh runs on Ubuntu 24.04, for the
+machine it runs on. The release packages build the same
 engines on Windows, macOS and Linux for any machine of their system,
 static and without OpenMP; [deploy/release/build.sh](../deploy/release/build.sh)
 holds those flags, and its README the reasons.

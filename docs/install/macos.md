@@ -9,19 +9,21 @@ the service up to run in the background whenever you are logged in, with
 an icon in the menu bar that stops and starts it. It needs no
 administrator password.
 
-These steps install `0.1.0-rc.9.1`, a fix of the ninth release
-candidate, a test release. 6529 signed its disk image and Apple
-notarized it on 5 December 2026. On an EC2 Mac with an Apple M1 and
-macOS 15.8.3, Gatekeeper accepted the downloaded disk image and the app
-in it as "Notarized Developer ID". Copied to Applications and set up
-from Terminal, the app ran the service as a LaunchAgent and the menu bar
-icon, and a model served there answered a chat request. A session ran
-in a Linux VM from the guest 6529 publishes, and made and restored a
-checkpoint, and a session slept and woke where it left off (Sessions,
-below). On a Mac with Xcode's command line tools, Update
-now over `0.1.0-rc.9` from 6529.io installed `0.1.0-rc.9.1`, and kept
-the models, the settings and the page's sign-in. Without the tools, a
-release before `0.1.0-rc.9` can't update itself (Updates, below). An earlier build of the disk image,
+These steps install `0.1.0-rc.10`, the tenth release candidate, a test
+release. 6529 signed its disk image and Apple notarized it on 6
+December 2026. On an EC2 Mac with an Apple M1 and macOS 15.8.3,
+Gatekeeper accepted the downloaded disk image and the app in it as
+"Notarized Developer ID". Copied to Applications and set up from
+Terminal, the app ran the service as a LaunchAgent and the menu bar
+icon. A model served there answered a chat request, on llama.cpp and on
+MLX (MLX, below), and the page read a reply aloud. A session ran in
+a Linux VM from the guest 6529 publishes, and made and restored a
+checkpoint. A session slept and woke where it left off at an unlocked
+screen, and its sleep was refused at a locked one (Sessions, below).
+Update now over `0.1.0-rc.9.1` from 6529.io installed `0.1.0-rc.10`,
+and kept the models, the settings and the page's sign-in. Without
+Xcode's command line tools, a release before `0.1.0-rc.9` can't update
+itself (Updates, below). An earlier build of the disk image,
 opened by a script that clicks as a person would, asked its question in
 a dialog and opened the page signed in. Nobody has run it on an older
 macOS yet.
@@ -31,17 +33,19 @@ macOS yet.
 - A Mac with Apple silicon, M1 or later. Macs with Intel processors
   can't run it.
 - macOS 13.3 or later.
-- 0.2 GB of disk for 6529 AI, 0.7 GB with MLX (below), and room for
+- 0.7 GB of disk for 6529 AI, 0.46 GB of it MLX (below), and room for
   the models you serve: from
   0.6 GB for a small one to over 100 GB for the largest. A model must
   fit in the Mac's memory beside everything else that runs.
 - Speech to text needs `ffmpeg`, which the app doesn't carry: `brew
-  install ffmpeg` with Homebrew.
-- Reading chat replies aloud, which `0.1.0-rc.9.1` lacks and builds
-  from `main` have, takes `chatterbox-turbo`, 1.0 GB of disk, and needs
-  no other program. In a build from `main` on an EC2 Mac with an M1 and
-  16 GB, its engine held 2.2 GB of memory at most, and spoke 23 seconds
-  of audio in 19 seconds.
+  install ffmpeg` with Homebrew. Without it, whisper-server exits as it
+  starts, and the service starts it again every minute, with "engine
+  restarting: exited (exit status: 0)" in the log.
+- Reading chat replies aloud takes `chatterbox-turbo`, 1.0 GB of disk,
+  and needs no other program. In a build from `main` on an EC2 Mac with
+  an M1 and 16 GB, its engine held 2.2 GB of memory at most, and spoke
+  23 seconds of audio in 19 seconds. With `0.1.0-rc.10` on the same kind
+  of Mac it spoke 21.9 seconds in 17.8 seconds.
 
 If you installed a 6529 AI release candidate from a `.pkg` before,
 remove it first: `sudo /usr/local/6529-ai/share/uninstall.sh`. The app
@@ -49,14 +53,14 @@ refuses to set up beside it and says so.
 
 ## Download and check the disk image
 
-Download `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg` and `SHA256SUMS` from the same
+Download `6529-ai-0.1.0-rc.10-macos-arm64.dmg` and `SHA256SUMS` from the same
 release. In Terminal, in the folder you saved them to:
 
 ```bash
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-It must print `6529-ai-0.1.0-rc.9.1-macos-arm64.dmg: OK`. If it prints
+It must print `6529-ai-0.1.0-rc.10-macos-arm64.dmg: OK`. If it prints
 `FAILED`, delete the file and don't open it.
 
 6529 signs the disk image and the app with its Developer ID, and Apple
@@ -251,7 +255,8 @@ proxy failed at once. Its checkpoint and suspend worked, and the proxy's
 records held both requests. On 29 November 2026 a session also ran
 from `0.1.0-rc.7`'s signed disk image on the same kind of Mac, and on
 30 November from `0.1.0-rc.8`'s, and on 4 December from
-`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s.
+`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s, and on 6
+December from `0.1.0-rc.10`'s.
 
 On 5 December 2026, `0.1.0-rc.9.1`'s signed, notarized app slept and
 woke a session through its API, on an EC2 Mac with an Apple M1 and macOS
@@ -264,7 +269,12 @@ counting on from where it stopped and the guest's clock 29 ms from the
 Mac's. A second wake of the same sleep was refused, and a second sleep
 took 0.41 seconds and its wake 0.30 seconds.
 At a locked screen on the same Mac, a build with the refusal refused a
-session's sleep, and the session's process counted on. Sessions haven't
+session's sleep, and the session's process counted on. On 6 December
+2026, `0.1.0-rc.10`'s app passed the same test at an unlocked screen, a
+sleep taking 494 ms. After a reboot left its user at a locked screen, it
+refused a session's sleep with HTTP 400: "this Mac's screen is locked,
+or this service's user isn't logged in at it ...". The session ran on.
+Sessions haven't
 run on macOS 13 or 14. Every call to the Virtualization framework the
 runner makes is in macOS 12 and later.
 
@@ -372,15 +382,15 @@ served, the updater goes back to the release before.
   through Tor, and this computer's file of each newer release. Nothing that
   names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.9.1` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
 as above, over it; it updates itself from then on.
 
 On a Mac without Xcode's command line tools, `0.1.0-rc.5` to
 `0.1.0-rc.8` can't update themselves. Their updater checks the disk
 image with `xcrun stapler`, which comes only with the tools, and refuses
-the release for good: "0.1.0-rc.9.1 couldn't be installed: its disk image
+the release for good: "0.1.0-rc.10 couldn't be installed: its disk image
 carries no stapled notarization". The disk image is notarized and
-stapled. Install `0.1.0-rc.9.1` by hand, as above, over the old app; the
+stapled. Install `0.1.0-rc.10` by hand, as above, over the old app; the
 models and settings stay, and the page signs in once more. From
 `0.1.0-rc.9` on, the updater checks a disk image with Gatekeeper alone,
 which every Mac has, so later
@@ -395,14 +405,22 @@ standard account the page says updates install by hand.
 
 ## MLX
 
-The app built from this repository carries MLX, Apple's machine learning
+From `0.1.0-rc.10` on, the app carries MLX, Apple's machine learning
 library, and serves a model whose engine is `mlx` with it, on macOS 14
-or later; `0.1.0-rc.9.1` doesn't carry it. In the registry that is
+or later. In the registry that is
 `qwen3-4b-mlx-4bit`, Qwen3-4B in Qwen's 4-bit MLX build, 2.2 GB: choose
 it under Models and **Serve here**. On macOS 13 the page says the model
 can't be served here, and why. Nobody has run it on macOS 13 yet.
 `qwen3-4b-gguf`, the same model in llama.cpp's Q4_K_M build, stays in
 the Start section's short list, and MLX's build doesn't show there.
+
+On 6 December 2026, `0.1.0-rc.10`'s signed app on an EC2 Mac with an
+M1 and macOS 15.8.3 served `qwen3-4b-mlx-4bit` on its own Python,
+`engines/mlx/bin/python3`, and the model answered a chat. With
+`context = 65536` in its `[[serve]]` entry, the fit check held it back:
+"with its working memory it needs about 22.9 GB, and this Mac has about
+11.5 GB for models". No MLX engine started. MLX hasn't run on macOS 14,
+or on a Mac other than an M1.
 
 On the test M1 with 16 GB, one chat wrote 22.2 tokens a second on MLX
 and 22.5 on llama.cpp. MLX wrote 24% more in all with 4 requests at
@@ -424,8 +442,8 @@ kernels too, 54 MB of the 162 MB that the engine adds to the disk image.
 On the M1 Python took 4.5 s of an engine's cold start, about 10 s, and
 140 MB of the memory beside qwen3-4b-mlx-4bit's 2.2 GB. A server of its
 own would need code for each of the 122 model architectures mlx-lm runs,
-their chat templates and their tool calls. With MLX the disk image grew
-from 101 MB to 263 MB before signing.
+their chat templates and their tool calls. With MLX, `0.1.0-rc.10`'s
+disk image is 264 MB, where `0.1.0-rc.9.1`'s was 101 MB.
 
 The service starts the engine as it starts llama.cpp: a program of its
 own, on 127.0.0.1 at a port it draws, with a key it makes at each start.

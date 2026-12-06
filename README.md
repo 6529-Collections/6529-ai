@@ -125,9 +125,9 @@ on from the second provider when the first was killed mid-stream.
 
 The network has these limits today:
 
-- Requests are free. Payment, and every part that needs the 6529 chain,
-  isn't built. The providers list comes from the config and the page;
-  the chain's provider records aren't read yet.
+- Requests are free: payment isn't built. The providers list comes from
+  the config and the page, and with `[chain]` on, from the 6529 chain's
+  provider records too. `[chain]` is off unless the config turns it on.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.
@@ -174,8 +174,8 @@ linked.
 
 ## Status
 
-`0.1.0-rc.9.1`, a fix of the ninth release candidate, is a test release,
-published on 5 December 2026. It has had no security audit. The VM and
+`0.1.0-rc.10`, the tenth release candidate, is a test release,
+published on 6 December 2026. It has had no security audit. The VM and
 hosting offers run other people's code on your machine, so read
 [SECURITY.md](SECURITY.md#known-limits) before you offer a machine to
 anyone.
@@ -185,26 +185,29 @@ anyone.
 [6529.io/ai](https://6529.io/ai) has the packages and their notes, from
 6529's signed release list, which carries each file's size and SHA-256.
 
-| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.9.1` ran |
+| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.10` ran |
 | --- | --- | --- | --- | --- |
-| macOS 13.3 or later, Apple silicon | `.dmg`, 101 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
-| Windows 10 1809, Windows Server 2019 or later, x64 | Setup `.exe`, 100 MB, signed | The CPU, or the GPU through Vulkan, which no test has run | A Linux VM, through OpenVMM | EC2 `c8i.xlarge`, Windows Server 2025 with nested virtualization, no GPU |
-| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 91 to 143 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, an NVIDIA L4 and a T4G |
+| macOS 13.3 or later, Apple silicon | `.dmg`, 264 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
+| Windows 10 1809, Windows Server 2019 or later, x64 | Setup `.exe`, 101 MB, signed | The CPU, or the GPU through Vulkan, which no test has run | A Linux VM, through OpenVMM | EC2 `c8i.xlarge`, Windows Server 2025 with nested virtualization, no GPU |
+| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 92 to 145 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, an NVIDIA L4 and a T4G |
 
-On 5 December 2026 a fresh install of `0.1.0-rc.9.1` on each of these
-fetched `qwen3-0.6b` from the registry. Its first chat answer came 10
-to 21 seconds after the request to serve it, its download included,
-except on the T4G, where it took 93 and 95 seconds. A session ran on
-each system, the Mac's from the signed disk image, and the update from
-`0.1.0-rc.9` installed on Linux, the Mac and Windows. No package has
-run on Windows 10 or 11, on a GPU on Windows, on a Mac older than macOS
-15.8, or on a Linux other than Ubuntu, and no Mac session has slept.
+On 6 December 2026 a fresh install of `0.1.0-rc.10` on each of these
+served a model from the registry, which answered a chat. A session ran
+on each system, the Mac's from the signed disk image, and the update
+from `0.1.0-rc.9.1` installed on Linux, the Mac and Windows. Read aloud
+played a reply's audio in a browser on each system. On the Mac,
+`qwen3-4b-mlx-4bit` answered on MLX, and a session slept and woke at an
+unlocked screen. Two Linux computers on this release served each other
+over the network, set up through the page's routes, and each reply
+carried a signed receipt. No package has run on Windows 10 or 11, on a
+GPU on Windows, on a Mac older than macOS 15.8, or on a Linux other
+than Ubuntu.
 [deploy/release/README.md](deploy/release/README.md#the-packages-tests)
 has every test of every package. The guides for each system are in
 [docs/install/](docs/install/getting-started.md).
 
 [CHANGELOG.md](CHANGELOG.md) lists what each release changed, and where
-each change of `0.1.0-rc.9.1` ran in its release test.
+each change of `0.1.0-rc.10` ran in its release test.
 
 ## Limits
 

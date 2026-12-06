@@ -1189,7 +1189,11 @@ names, it passed all 26 checks without the sandbox helper and with it.
 The images were Docker Hub's Alpine 3.21 and Debian 12's slim image, by
 the digests their tags named that day. A pull and both images took 3.0
 to 6.9 seconds, a gVisor session started in 4.4 to 4.5 seconds, and a
-Firecracker one in 0.8 to 1.0 seconds.
+Firecracker one in 0.8 to 1.0 seconds. On 6 December 2026, the
+`6529-ai` and runsc of `0.1.0-rc.10`'s x86_64 CPU `.tar.gz` passed all
+26 checks again, without the helper and with it, with the same two
+images by digest. That ran on a `c8i.2xlarge` with nested
+virtualization and Ubuntu 24.04.
 
 ### GPU sessions
 
@@ -2181,8 +2185,16 @@ registry index to `0.1.0-rc.7`'s before the update, and checks that the
 new release reads its own. It makes a checkpoint on the old release,
 restores it on the new one, and checks that a checkpoint of it has the
 same SHA-256. A checkpoint with pax headers is refused by the old release
-and restored by the new one. deploy/release/README.md, under each "Where
-VERSION ran", gives the times.
+and restored by the new one. For `0.1.0-rc.10` it also checks where the
+network shows. With the `[network]` section that `0.1.0-rc.9.1` wrote,
+`GET /ai/v1/session` says `network` false before the update and true
+after, and the page shows the network screens with the network off. A
+fourth computer on `0.1.0-rc.9.1`, whose `[network]` section was changed
+for the network test, takes the same update, and its page shows no
+Network section and no network card. On Linux and the Mac, `0.1.0-rc.9.1`'s checkpoint
+and its checkpoint with pax headers restore on the new release.
+deploy/release/README.md, under each "Where VERSION ran", gives the
+times.
 
 ## The Linux guest's download, end to end
 
@@ -2271,14 +2283,19 @@ dialog. Then it checks:
 8. `uninstall.sh --data`, which leaves no agent, data folder, log or
    process behind, the menu bar icon's included.
 
-Steps 2 and 8 came with the menu bar icon, after the runs above, and
-haven't run as part of the whole script: it needs the release's disk
-image, which hasn't been built since.
-
 It prints one line a check and exits 1 at the first that fails. On an
 EC2 Mac with macOS 15.8.2 it passed with `alone` and with `validator`,
 in 40 and 49 seconds, `qwen3-0.6b`'s download included, and again with
 `alone` on the app that 6529 signed and Apple notarized.
+
+On 6 December 2026, on an EC2 Mac with macOS 15.8.3, the whole script,
+steps 2 and 8 included, passed in 327 seconds on `0.1.0-rc.10`'s signed
+app, with one change. Step 7 waited 30 seconds for the copy on the
+disk image to say it runs from there. With that release's larger app,
+the copy's alert came about 2 minutes after the open, and the script
+waited until the alert was closed by hand. The run that passed used a
+copy of the script that waits up to 300 seconds, as step 7 does since
+#36.
 
 The dialog, Gatekeeper's prompts and the drag to Applications need a
 person at the screen, or something that clicks as one. On that Mac, a
@@ -2316,6 +2333,13 @@ that Mac printed, locked and unlocked. On the same day, on the same Mac
 at a locked screen, a build of this branch with the app's VM runner
 refused a session's sleep with HTTP 400, and the session's process
 counted on.
+
+On 6 December 2026, on the same Mac, `0.1.0-rc.10`'s signed app passed
+every check at an unlocked screen. It slept in 494 ms and woke in about
+10 seconds, refused the second wake, slept again as generation 2, and
+refused the sleep without a policy. After a reboot left its user at a
+locked screen, with `autoLoginUserScreenLocked` set to 1, the same app
+refused a session's sleep with HTTP 400, and the session ran on.
 
 ## The menu bar and tray icons
 
@@ -2373,3 +2397,43 @@ account's desktop typed an administrator's name and password at
 Windows' prompt. The script then checked the tasks, each process's token
 and that no console window showed, and clicked the tray icon's Stop and
 Start. Those scripts aren't in the repository either.
+
+On 6 December 2026 a script clicked the tray icon of `0.1.0-rc.10`'s
+signed installer on a fresh Windows Server 2025 on AWS. It read the
+menu, and Stop 6529 AI and Start 6529 AI, clicked with the mouse,
+stopped and started 6529 AI; Open page opened the page.
+
+## A release's checks beyond the install tests
+
+`0.1.0-rc.10`'s installed packages went through more checks than
+`test-install.sh`, `test-install.ps1` and `test-macos-app.sh` make, on
+AWS computers and the EC2 Mac. Scripts outside the repository ran them:
+
+- `POST /v1/audio/speech` with `chatterbox-turbo` speaks two texts, of
+  14 and 66 words. The check measures each WAV's length and loudness,
+  and Whisper writes the audio back as words to compare with the text.
+  Windows had no `ffmpeg.exe`, so a Linux computer wrote its WAVs back.
+- The page runs in headless Chromium on Linux, in Playwright's Chromium
+  on the Mac and in Edge on Windows. It signs in and shows the network
+  screens with the network off, and Read aloud plays a reply's audio.
+- The network runs between three computers on one AWS network, with
+  the direct transport. Two run the new release, set up through the
+  page's routes, and one runs `0.1.0-rc.9.1`, set up through its config.
+  Each links its serving key to a throwaway account. Requests go each
+  way, whole and streamed, and the check reads each reply's receipt, the
+  provider's counts of receipts, acks and vouchers, and the receipts in
+  each page.
+- With `[chain]` off, as installed, the chain's three routes answer HTTP
+  503 `chain_off`, and a watch of the service's connections and DNS
+  queries sees nothing go to the chain API. With it on, the service
+  reads the chain API's network, rule version and provider records. The
+  config is then put back byte for byte, and the routes answer
+  `chain_off` again.
+- On the Mac, `qwen3-4b-mlx-4bit` answers a chat on MLX, through the
+  app's own Python, and the fit check holds it back with a context of
+  65,536 tokens.
+- After a reboot leaves the Mac's user at a locked screen, a session's
+  sleep gets HTTP 400 and the session runs on.
+
+deploy/release/README.md, under "Where 0.1.0-rc.10 ran", has the
+results.

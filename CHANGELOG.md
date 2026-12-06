@@ -5,8 +5,8 @@ newest first. Versions follow Semantic Versioning from the first release.
 
 ## Unreleased: 0.1.0
 
-There is no release yet. The first one is 0.1.0. Nine of its release
-candidates, `0.1.0-rc.1` to `0.1.0-rc.9`, and `0.1.0-rc.9.1`, a fix of
+There is no release yet. The first one is 0.1.0. Ten of its release
+candidates, `0.1.0-rc.1` to `0.1.0-rc.10`, and `0.1.0-rc.9.1`, a fix of
 the ninth, are published as test releases. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
@@ -73,8 +73,8 @@ Today the code does this:
   Mac with Apple silicon and macOS 14 or later: `engine = "mlx"` in a
   catalog or a registry entry, such as `qwen3-4b-mlx-4bit`. The Mac app
   carries it in `engines/mlx`, a Python runtime with the wheels
-  `pins/mlx.tsv` pins by SHA-256, and its disk image grows from 101 MB
-  to 263 MB. `serve.py` puts a key, a check of each request and a context
+  `pins/mlx.tsv` pins by SHA-256, and its disk image grew from 101 MB
+  in `0.1.0-rc.9.1` to 264 MB in `0.1.0-rc.10`. `serve.py` puts a key, a check of each request and a context
   its requests share in front of mlx-lm's server. The fit check counts
   twice its cache for the context. Windows, Linux and macOS 13 refuse an
   MLX model before anything is fetched. On an M1 one chat wrote 22.2
@@ -1715,3 +1715,108 @@ Today the code does this:
   | `6529-ai_0.1.0-rc.9.1_arm64.deb` | 90,973,072 | `973f9e569c90176864015a0d30ce476baf9c9149249d14c66ef6c06d751d3c21` |
   | `6529-ai-0.1.0-rc.9.1-linux-arm64-cuda.tar.gz` | 1,228,414,646 | `c541fb133382cdcc3d69ff4a94e0d7d60b71fb885290bab14fa0df045c7de5e8` |
   | `6529-ai-cuda_0.1.0-rc.9.1_arm64.deb` | 1,033,794,868 | `7cdaa235857d64006767046d591528d61df61f3f76e86e6570343d281cff5adf` |
+- **`0.1.0-rc.10`** puts the 6529 AI network in the page, with a receipt
+  the provider signs for each reply it serves. Provider, Network sets
+  what only the config set before: the transport, the models this
+  computer offers, whom it serves and the providers it uses, and it shows
+  each provider's state and round trip. The network stays off until it is
+  turned on there. An update keeps the config: the page shows the network
+  screens when the config's `[network]` section is the one earlier
+  releases wrote, and keeps them hidden when its owner changed that
+  section. Between two computers on this release, each reply carries a
+  receipt the provider signs, with the model it names, the tokens in and
+  out, and the times. The requester keeps it and checks it later, and it
+  doesn't prove which model wrote the reply. The Network section's
+  Receipts card lists them, and Chat marks a reply another computer
+  served. Vouchers are signed for 0, so no money moves. A computer on
+  `0.1.0-rc.9.1` serves this release and is served by it, with no
+  receipt. Chat reads a reply aloud with `chatterbox-turbo`, a
+  text-to-speech model from the registry, in llama.cpp's server on this
+  computer, and apps can ask `POST /v1/audio/speech`. The Mac app carries
+  MLX, as above. llama.cpp reuses prompts on the CPU, and on NVIDIA GPUs
+  sizes its request slots from the memory free and uses a draft model for
+  `qwen3-vl-8b`; each is a switch in the config's `[speed]` table. Each
+  request to an engine on this computer opens its own connection. On
+  64-bit ARM, a streamed request sent as the one before it ended
+  sometimes failed with HTTP 503 "did not answer": 9 of 2,079 with
+  `0.1.0-rc.9.1` in a benchmark on an AWS `c7g.2xlarge`. On Linux a
+  session can start from a container image named by its digest, in
+  gVisor or Firecracker, and a name with a tag alone is refused. On a Mac
+  a session sleeps and wakes while its person is at an unlocked screen,
+  and its sleep is refused while the screen is locked. With `[chain]` on,
+  6529 AI reads the provider records and the model list of the 6529
+  chain, which runs on $fake6529, a test currency of no value. `[chain]`
+  is off unless the config turns it on, and off, no chain code runs. The
+  tray icon on Windows and the menu bar icon on the Mac use tao 0.38 and
+  tray-icon 0.28. 6529's signing workflow refuses an app that holds a
+  link, or a program built for any processor but arm64. MLX's Python
+  runtime brought three links and protobuf's universal
+  `_message.abi3.so`, so `build.sh` names the runtime's program
+  `bin/python3`, drops `lib/pkgconfig` and keeps the arm64 half of each
+  universal file (#34). Its `check_signable` stops a macOS build at a
+  link, or at a program not built for arm64 alone, once the stage is
+  complete (#35). The signing workflow changed too: it signs MLX's 36
+  Mach-O files under `engines/mlx`, which it lists by path. The workspace
+  version is `0.1.0-rc.10`, and dpkg orders its `.deb`'s `0.1.0~rc.10`
+  after `0.1.0~rc.9.1` and before `0.1.0`. Over `0.1.0-rc.3` and later it
+  installs by itself, in the cases of `0.1.0-rc.9`'s notes. Its packages
+  pin a new Linux guest, built from `b1fa13d`, the commit that set the
+  version.
+- **`0.1.0-rc.10` is published** in the releases bucket on 6 December
+  2026. 6529.io serves `feed/releases.bundle.json` at sequence
+  1796556443, signed with the release key at 11:27 UTC and published at
+  11:32 UTC. It lists `0.1.0-rc.10` first on the channel `test`, with its
+  13 files, and the ten release candidates before it unchanged. 6529.io
+  served the list and its signature byte for byte with the pair
+  `b234f61cdf853e850d0df7be48a7d599`, and the signature checked.
+  6529.io/ai names `0.1.0-rc.10` and links its files, and six of them
+  downloaded from there matched: the installer, the disk image, the amd64
+  `.deb`, `SHA256SUMS`, `manifest.json` and `NOTES.md`. The command line
+  of `0.1.0-rc.9.1`, `6529-ai-cli update check --feed`, accepted the
+  served list and listed `0.1.0-rc.10` first. A fresh install of the
+  published `.deb` of `0.1.0-rc.9.1`, with its config as shipped,
+  offered `0.1.0-rc.10` from 6529.io's list at that sequence. Its ten packages were built
+  on 6 December from commit `6012f4f5cb4abd8652152626d4fb3df12788b3cd`,
+  the head of #35; main's squash merge of it, `12dcad3`, has the same
+  tree, `ac553c2`. No change was left uncommitted and no test feed was
+  used. `release.py manifest` wrote `manifest.json` and `SHA256SUMS` with
+  neither `--allow-dirty` nor `--allow-mixed`. They pin the Linux guest
+  built from `b1fa13d`, whose folder 6529 publishes as
+  `bafybeielbrvwwoceilolhfom7sokitr5cbbj7jtsbnwi7pzztlotzlj5ry`. 6529's
+  signing workflow signed the Windows installer, its uninstaller and the
+  programs it installs. It signed and notarized the macOS disk image and
+  the app in it, and signed the app's 43 Mach-O files: the seven programs
+  and MLX's 36. Each package went onto a computer with no 6529 AI on it
+  and served a model from the registry, which answered a chat. On Linux,
+  the Mac and Windows, `0.1.0-rc.9.1` from 6529.io installed
+  `0.1.0-rc.10` with Update now and kept the models, the settings and the
+  page's sign-in, and the page showed the network screens with the
+  network off. deploy/release/README.md, under The packages' tests, says
+  what each test showed. Where each change ran in its release test:
+
+  | Change | Systems | Where it ran |
+  | --- | --- | --- |
+  | The network in the page, with signed receipts | Every system | Two computers on this release, the amd64 `.deb` and the x86_64 `.tar.gz`, set up through the page's routes, and a third on `0.1.0-rc.9.1`; the page in Chromium on Linux and the Mac |
+  | Read aloud and `POST /v1/audio/speech` | Every system | The amd64 `.deb`, the CUDA `.deb` on an NVIDIA L4, the disk image and the installer; Read aloud in Chromium on Linux and the Mac, and in Edge on Windows |
+  | MLX | macOS 14 or later | The signed disk image on an M1 with macOS 15.8.3: `qwen3-4b-mlx-4bit` answered, and the fit check held it back with a context of 65,536 tokens |
+  | A connection per request to an engine, and llama.cpp's `[speed]` switches at their defaults | Every system | `bench` with `qwen3-0.6b`: 245 requests on the arm64 `.deb`, 98 on the amd64 `.deb` and 98 on the L4, none failed |
+  | Sessions from container images | Linux | `deploy/aws/oci-test.sh` with the `6529-ai` and runsc of the x86_64 `.tar.gz`, 26 of 26 checks with and without the sandbox helper; a gVisor session on the amd64 `.deb` |
+  | A Mac session's sleep, refused at a locked screen | macOS 14 or later | `test-macos-sleep.sh` with the signed app at an unlocked screen, and a sleep refused at a locked one |
+  | `[chain]` | Every system | The amd64 `.deb`: off, no connection to the chain; on, the chain's provider records read |
+  | tao 0.38 and tray-icon 0.28 | macOS, Windows | The menu bar icon's menu on the Mac; the tray icon's Stop and Start, clicked, on Windows |
+  | A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; `deploy/aws/sleep-test.sh` with Firecracker under its jailer on a `c8i.2xlarge` with nested virtualization |
+
+  The SHA-256s:
+
+  | Package | Bytes | SHA-256 |
+  | --- | --- | --- |
+  | `6529-ai-0.1.0-rc.10-macos-arm64.dmg` | 263,749,288 | `79d0211248f9f3484b9be83201f6250cded8bc20e4217f750ca20892f0d0148e` |
+  | `6529-ai-0.1.0-rc.10-windows-x64-setup.exe` | 100,791,088 | `356c69f9d028f57812a31ef8aec347a5ef22cfcdf29fcfc2abca830ef54ff27a` |
+  | `6529-ai-0.1.0-rc.10-linux-x86_64-cpu.tar.gz` | 144,716,729 | `06e0f85aba0be89e3617ec8fd82c715f3dc53019fbc1b1212682a7a9b40eb963` |
+  | `6529-ai_0.1.0-rc.10_amd64.deb` | 111,756,088 | `0c9f60578d6be494e330d84834396b94f58b30ed5ebf1006031956b6986f3acd` |
+  | `6529-ai-0.1.0-rc.10-linux-x86_64-cuda.tar.gz` | 1,258,127,635 | `ad59436d3267c64d8e2acc2b83ad98b14f89f14648baf320931a3ff87b134c6c` |
+  | `6529-ai-cuda_0.1.0-rc.10_amd64.deb` | 1,051,416,804 | `ba5ee78c500aa18ff53312c63d9b8b0595baf8dbd63e3eca9880757dd9263ca4` |
+  | `6529-ai-0.1.0-rc.10-linux-arm64-cpu.tar.gz` | 122,933,642 | `9c4fef26adb07fe46f2d3ef1e26f438df0a77a888d84cf83a45fe64ecde3c6c3` |
+  | `6529-ai_0.1.0-rc.10_arm64.deb` | 91,577,060 | `5800c1ec266dd97d1c1570da1d8654fb7b004355d521e52cefac595d8423a6fc` |
+  | `6529-ai-0.1.0-rc.10-linux-arm64-cuda.tar.gz` | 1,229,556,638 | `f67e6ebf9349ae210d68e2a4e9aa722f154ada127b7c68a4f3b48afda65d799b` |
+  | `6529-ai-cuda_0.1.0-rc.10_arm64.deb` | 1,034,081,224 | `1d5dbcd77dde9d7e40776ea4b8623c3e45245874bfc149371ee414f2b37200fa` |
