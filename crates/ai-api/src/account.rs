@@ -107,7 +107,11 @@ impl AccountDesk {
             .filter_map(|k| k.public())
             .map(|p| KeySpec::Key(hex::encode0x(&p)))
             .collect();
-        keys.push(KeySpec::Key(hex::encode0x(&mine)));
+        // Its own last one may list this computer's key already, while
+        // another account's is in force.
+        if !last.as_ref().is_some_and(|a| a.lists(&mine)) {
+            keys.push(KeySpec::Key(hex::encode0x(&mine)));
+        }
         let rd = provisional::registry_domain();
         let req = DraftRequest { account: *account, keys, revoke: false };
         let (_, drafted) = grant::draft(&dir, &rd, nid, &key, &req, now()).map_err(|e| fail_text(&e))?;
@@ -360,4 +364,39 @@ pub(crate) async fn join_code(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let code = grant::join_code(&key, &provisional::registry_domain(), ctx.state.grant_network().id(), &account);
     let text = serde_json::to_string(&code).map_err(|e| bad_request(e.to_string()))?;
     Ok(json(StatusCode::OK, &JoinCodeReply { code: text }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An authorization is signed when another account's is in force, and
+    /// lists this computer's key once even when the account's own last one
+    /// listed it already.
+    #[test]
+    fn a_wallet_authorizes_this_computer_again_after_another_did() {
+        let dir = std::env::temp_dir().join(format!("ai-api-authorize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let nid = [7u8; 32];
+        let (sa, sb) = ([0x11u8; 32], [0x22u8; 32]);
+        let a = ai_keys::eip712::address_of_secret(&sa).unwrap();
+        let b = ai_keys::eip712::address_of_secret(&sb).unwrap();
+        let by = |s: [u8; 32]| move |d: &[u8; 32]| ai_keys::eip712::sign(&s, d).map_err(|e| e.to_string());
+        // The one signed last counts, by the second it was signed in.
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(true));
+        assert!(desk.authorized(&nid, &a));
+        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(false), "in force already");
+        tick();
+        assert_eq!(desk.authorize_with(&nid, &b, by(sb)), Ok(true));
+        assert!(!desk.authorized(&nid, &a) && desk.authorized(&nid, &b));
+        tick();
+        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(true), "A again, its own last one listing the key");
+        assert!(desk.authorized(&nid, &a));
+        let mine = desk.key().unwrap().public();
+        let shown = grant::latest_signed_for(&dir.join("account"), &nid).unwrap();
+        assert_eq!(shown.keys.iter().filter(|k| k.public() == Some(mine)).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
