@@ -363,7 +363,7 @@ and no crate allows it.
 | `ai-keys` | This computer's Ed25519 serving key, and the account's authorization of serving keys: EIP-712 hashing, secp256k1 recovery of the signing wallet, drafts and signed authorizations in `account/`. Copied from the 6529 validator's code, with the changes `copied.tsv` lists |
 | `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain. `ai-net` signs and checks its vouchers, each for 0 |
 | `ai-receipts` | Receipts in the form the chain's part B checks. `ai-net` signs them as a provider, and checks and keeps them as a requester |
-| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, and the drafts of this computer's provider record, serving key and model entries |
+| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, the drafts of this computer's provider record, serving key and model entries, and the wallet that signs them, sealed under a passphrase |
 | `ai-api` | The HTTP server: the OpenAI-compatible `/v1` routes, the management API under `/ai/v1/`, the page's sign-in and the account routes, the chat page, the Host, key, Origin and CSRF checks, and the running state of each offer |
 | `ai-mcp` | The Model Context Protocol: JSON-RPC messages, a server's checks of each POST, a client over HTTP or as a command, and the stdio bridge of `6529-ai-cli mcp` |
 | `ai-web` | The chat page: HTML, CSS and JavaScript modules with no build step, compiled into the binary |

@@ -1,4 +1,5 @@
-//! Transactions of module 0x10, the chain's `SignedTx v1`.
+//! Transactions of module 0x10, and the two of the bank a wallet needs,
+//! as the chain's `SignedTx v1`.
 //!
 //! A transaction is a [`TxHeader`] and a [`Body`]. Its txId is the EIP-712
 //! digest of both under the chain's domain, `EIP712Domain(string
@@ -355,6 +356,13 @@ pub enum Body {
     ModelRegister(ModelRegister),
     /// 0x1002: the registrant withdraws an entry.
     ModelWithdraw { model_id: B32 },
+    /// 0x0901: moves `amount` of an asset to a holder; `recipient_kind` 2
+    /// is an address, as its address word. CE writes `memo` as an option,
+    /// and EIP-712 writes zero for none.
+    BalanceTransfer { asset_id: B32, amount: u128, recipient_kind: u8, recipient: B32, memo: Option<B32> },
+    /// 0x0903: the signer's address takes the credits held for it, 1 to
+    /// 16, in ascending order.
+    PendingClaim { pending_ids: Vec<B32> },
 }
 
 /// MODEL_REGISTER's body.
@@ -428,6 +436,14 @@ const MODEL_REGISTER_MEMBERS: &[(&str, &str)] = &[
     ("AuditRef[]", "auditRef"),
 ];
 const MODEL_WITHDRAW_MEMBERS: &[(&str, &str)] = &[("bytes32", "modelId")];
+const BALANCE_TRANSFER_MEMBERS: &[(&str, &str)] = &[
+    ("bytes32", "assetId"),
+    ("uint128", "amount"),
+    ("uint8", "recipientKind"),
+    ("bytes32", "recipient"),
+    ("bytes32", "memo"),
+];
+const PENDING_CLAIM_MEMBERS: &[(&str, &str)] = &[("bytes32[]", "pendingIds")];
 
 /// `keccak256` over each item's hash: an EIP-712 `bytes[]`.
 fn word_bytes_list<T: AsRef<[u8]>>(items: &[T]) -> B32 {
@@ -492,6 +508,8 @@ impl Body {
             Body::ProviderRegister { .. } => 0x1004,
             Body::ProviderUpdate { .. } => 0x1005,
             Body::ServingGrantPost { .. } | Body::ServingGrantOwn { .. } => 0x1009,
+            Body::BalanceTransfer { .. } => 0x0901,
+            Body::PendingClaim { .. } => 0x0903,
         }
     }
 
@@ -503,6 +521,8 @@ impl Body {
             Body::ProviderRegister { .. } => "PROVIDER_REGISTER",
             Body::ProviderUpdate { .. } => "PROVIDER_UPDATE",
             Body::ServingGrantPost { .. } | Body::ServingGrantOwn { .. } => "SERVING_GRANT",
+            Body::BalanceTransfer { .. } => "BALANCE_TRANSFER",
+            Body::PendingClaim { .. } => "PENDING_CLAIM",
         }
     }
 
@@ -515,6 +535,8 @@ impl Body {
             Body::ProviderUpdate { .. } => "ProviderUpdate",
             Body::ServingGrantPost { .. } => "ServingGrantPost",
             Body::ServingGrantOwn { .. } => "ServingGrantOwn",
+            Body::BalanceTransfer { .. } => "BalanceTransfer",
+            Body::PendingClaim { .. } => "PendingClaim",
         }
     }
 
@@ -526,6 +548,8 @@ impl Body {
             Body::ProviderUpdate { .. } => PROVIDER_UPDATE_MEMBERS,
             Body::ServingGrantPost { .. } => GRANT_POST_MEMBERS,
             Body::ServingGrantOwn { .. } => GRANT_OWN_MEMBERS,
+            Body::BalanceTransfer { .. } => BALANCE_TRANSFER_MEMBERS,
+            Body::PendingClaim { .. } => PENDING_CLAIM_MEMBERS,
         }
     }
 
@@ -641,6 +665,14 @@ impl Body {
                 w.finish()
             }
             Body::ModelWithdraw { model_id } => Writer::new().fixed(model_id).finish(),
+            Body::BalanceTransfer { asset_id, amount, recipient_kind, recipient, memo } => Writer::new()
+                .fixed(asset_id)
+                .u128(*amount)
+                .u8(*recipient_kind)
+                .fixed(recipient)
+                .opt32(memo.as_ref())
+                .finish(),
+            Body::PendingClaim { pending_ids } => Writer::new().list32(pending_ids).finish(),
         }
     }
 
@@ -727,6 +759,10 @@ impl Body {
                 ]
             }
             Body::ModelWithdraw { model_id } => vec![*model_id],
+            Body::BalanceTransfer { asset_id, amount, recipient_kind, recipient, memo } => {
+                vec![*asset_id, word_uint(*amount), u((*recipient_kind).into()), *recipient, memo.unwrap_or([0; 32])]
+            }
+            Body::PendingClaim { pending_ids } => vec![word_b32_list(pending_ids)],
         }
     }
 
@@ -781,6 +817,11 @@ impl Body {
                 "auditRef": m.audit_ref.iter().map(AuditRef::json).collect::<Vec<_>>(),
             }),
             Body::ModelWithdraw { model_id } => json!({ "modelId": hx(model_id) }),
+            Body::BalanceTransfer { asset_id, amount, recipient_kind, recipient, memo } => json!({
+                "assetId": hx(asset_id), "amount": amount.to_string(), "recipientKind": recipient_kind,
+                "recipient": hx(recipient), "memo": hx(&memo.unwrap_or([0; 32])),
+            }),
+            Body::PendingClaim { pending_ids } => json!({ "pendingIds": hex_list(pending_ids) }),
         }
     }
 }
@@ -923,5 +964,22 @@ mod tests {
         assert_eq!(&h.key_id[12..], &a.0);
         assert_eq!(h.key_id[..12], [0; 12]);
         assert_eq!(h.fee_mode, FEE_MODE_SIGNER);
+    }
+
+    #[test]
+    fn the_bank_bodies_have_the_chains_type_hashes() {
+        // The chain's specification, 1.10: PendingClaim's typeHash.
+        let claim = Body::PendingClaim { pending_ids: vec![[1; 32]] };
+        assert_eq!(
+            ai_keys::hex32(&type_hash(&claim.encode_type())),
+            "0x66536801abc866d79dc35cc1c4dd233d8e4f5ef82b2d6c6c73d91371c2bb3eed"
+        );
+        assert_eq!(claim.ce(), [vec![0, 0, 0, 1], vec![1; 32]].concat());
+        let t =
+            Body::BalanceTransfer { asset_id: [2; 32], amount: 5, recipient_kind: 2, recipient: [3; 32], memo: None };
+        assert_eq!(t.op_type(), 0x0901);
+        // As the chain API's draft wrote it: no memo is one zero byte.
+        assert_eq!(t.ce(), [vec![2; 32], 5u128.to_be_bytes().to_vec(), vec![2], vec![3; 32], vec![0]].concat());
+        assert!(t.encode_type().starts_with("BalanceTransfer(TxHeader header,BalanceTransferBody body)"));
     }
 }

@@ -64,6 +64,60 @@ impl AccountDesk {
         self.key()
     }
 
+    /// Whether the authorization signed last here for the network `nid`
+    /// is `account`'s and lists this computer's serving key.
+    pub(crate) fn authorized(&self, nid: &[u8; 32], account: &Address) -> bool {
+        let Ok(key) = self.key() else { return false };
+        let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
+        grant::latest_signed_for(&self.dir(), nid)
+            .is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&key.public()))
+    }
+
+    /// Has `sign`, the account's wallet, sign an authorization of this
+    /// computer's serving key for the network `nid`, keeping the keys the
+    /// account's last authorization here for it lists. False when that one
+    /// lists this computer's key already, so nothing was signed.
+    ///
+    /// # Errors
+    ///
+    /// The key or the folder can't be used, or the signature isn't kept.
+    pub(crate) fn authorize_with(
+        &self,
+        nid: &[u8; 32],
+        account: &Address,
+        sign: impl FnOnce(&[u8; 32]) -> Result<[u8; 65], String>,
+    ) -> Result<bool, String> {
+        let key = self.key().map_err(|_| "this computer's serving key can't be read".to_string())?;
+        let mine = key.public();
+        let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = self.dir();
+        let last = grant::latest_signed_for(&dir, nid).filter(|a| a.account.eq_ignore_ascii_case(&account.to_string()));
+        if last.as_ref().is_some_and(|a| a.lists(&mine)) {
+            return Ok(false);
+        }
+        let mut keys: Vec<KeySpec> = last
+            .iter()
+            .flat_map(|a| a.keys.iter())
+            .filter_map(|k| k.public())
+            .map(|p| KeySpec::Key(hex::encode0x(&p)))
+            .collect();
+        keys.push(KeySpec::Key(hex::encode0x(&mine)));
+        let rd = provisional::registry_domain();
+        let req = DraftRequest { account: *account, keys, revoke: false };
+        let (_, drafted) = grant::draft(&dir, &rd, nid, &key, &req, now()).map_err(|e| fail_text(&e))?;
+        let digest = hex::decode_fixed::<32>(&drafted.digest).map_err(|e| format!("the draft's digest: {e}"))?;
+        let signature = sign(&digest)?;
+        let signed = grant::import(&dir, &rd, nid, account, Some(drafted.auth_version), signature, now())
+            .map_err(|e| fail_text(&e))?;
+        log::info!(
+            "kept authorization {} for {} ({} keys), signed by this computer's chain wallet",
+            signed.auth_version,
+            signed.account,
+            signed.keys.len()
+        );
+        Ok(true)
+    }
+
     /// The serving key, made and kept the first time it is needed.
     fn key(&self) -> Result<Arc<ServingKey>, Response<Body>> {
         let mut k = self.key.lock().unwrap_or_else(|p| p.into_inner());
@@ -94,6 +148,12 @@ fn fail(e: Fail) -> Response<Body> {
             log::error!("account folder: {m}");
             error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", m)
         }
+    }
+}
+
+fn fail_text(e: &Fail) -> String {
+    match e {
+        Fail::Usage(m) | Fail::Conflict(m) | Fail::Io(m) => m.clone(),
     }
 }
 

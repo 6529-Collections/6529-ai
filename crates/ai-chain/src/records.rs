@@ -24,6 +24,10 @@ pub const PROVIDER: u16 = 0x1202;
 pub const SERVING_KEY: u16 = 0x1203;
 /// ServingKeyOwner: the provider and index a public key belongs to.
 pub const SERVING_KEY_OWNER: u16 = 0x1211;
+/// Balance: a holder's amount of one asset.
+pub const BALANCE: u16 = 0x0901;
+/// A Balance's holder kind 2: an address, as its address word.
+pub const HOLDER_ADDRESS: u8 = 2;
 
 /// Number kind 11: providers.
 pub const KIND_PROVIDER: u8 = 11;
@@ -80,6 +84,12 @@ pub fn model_entry_key(model_id: &B32) -> Vec<u8> {
     Writer::new().u16(MODEL_ENTRY).fixed(model_id).finish()
 }
 
+/// `Balance`'s key for an address holder: `0x0901 || 2 || addressWord ||
+/// assetId`.
+pub fn balance_key(holder: &ai_keys::Address, asset: &B32) -> Vec<u8> {
+    Writer::new().u16(BALANCE).u8(HOLDER_ADDRESS).fixed(&crate::tx::address_word(holder)).fixed(asset).finish()
+}
+
 /// `DerivedId(parent, index, kind) = H("6529.DerivedId.v1", parent, index,
 /// kind)`.
 pub fn derived_id(parent: &B32, index: u64, kind: u64) -> B32 {
@@ -121,6 +131,14 @@ pub fn decode_number_to_id(value: &[u8]) -> Result<(B32, u64), DecodeError> {
     let height = r.u64("assignedHeight")?;
     r.end("NumberToId")?;
     Ok((id, height))
+}
+
+/// `Balance`'s value: the amount, in base units.
+pub fn decode_balance(value: &[u8]) -> Result<u128, DecodeError> {
+    let mut r = open(value, BALANCE, "Balance")?;
+    let amount = r.u128("amount")?;
+    r.end("Balance")?;
+    Ok(amount)
 }
 
 /// `IdToNumber`'s value: the number and the height it was assigned at.
@@ -343,5 +361,17 @@ mod tests {
         let r = ServingKey { retired_at: 20, ..k };
         assert!(r.counts_at(19));
         assert!(!r.counts_at(20));
+    }
+
+    #[test]
+    fn a_balance_has_the_chains_key_and_value() {
+        let holder = ai_keys::Address([0xab; 20]);
+        let key = balance_key(&holder, &[0xcd; 32]);
+        let want = format!("0x090102{}{}{}", "00".repeat(12), "ab".repeat(20), "cd".repeat(32));
+        assert_eq!(ai_keys::hex::encode0x(&key), want);
+        // A value the chain API gave for 1.9904992 of the currency.
+        let v = ai_keys::hex::decode("0x0901000100000000000000001b9fac79edb30000").unwrap();
+        assert_eq!(decode_balance(&v).unwrap(), 1_990_499_200_000_000_000);
+        assert!(decode_balance(&v[..v.len() - 1]).is_err(), "cut short");
     }
 }

@@ -228,6 +228,21 @@ pub async fn models(api: &ChainApi) -> Result<Listing<ChainModel>, ApiError> {
     listing(api, records::KIND_MODEL, MAX_MODELS, |m: &ChainModel| m.number, |n, h| model_at(api, n, h)).await
 }
 
+/// An address's balance of `asset` at the finalized block, 0 with no
+/// record.
+///
+/// # Errors
+///
+/// The API's failure, or a value that isn't a Balance.
+pub async fn balance(api: &ChainApi, address: &Address, asset: &B32) -> Result<(Read, u128), ApiError> {
+    let (read, v) = api.state(&records::balance_key(address, asset)).await?;
+    let amount = match v {
+        None => 0,
+        Some(v) => records::decode_balance(&v).map_err(|e| ApiError::Shape(e.to_string()))?,
+    };
+    Ok((read, amount))
+}
+
 /// The provider record of `account` at the finalized block, with the keys
 /// it lists, or `None` without one.
 ///
