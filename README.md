@@ -23,7 +23,11 @@ receipts of the work are anchored on the chain. Anyone can challenge a
 provider that lies about its work, and the provider then loses its bond.
 
 Of these parts, computers serving each other over Tor or directly is
-built. The registry, payments, receipts, challenges and bonds are not.
+built, and from `0.1.0-rc.10` each reply between two such computers
+carries a receipt its provider signs, kept on the computer that asked.
+Behind `[chain]`, off unless the config turns it on, 6529 AI reads and
+writes provider records on the 6529 chain's test network. Payments,
+receipts on the chain, challenges and bonds are not built.
 Section 3 of the specification, [On-chain
 objects](docs/specification.md#3-on-chain-objects), sets out the chain's
 records and operations, and none of them is built.
