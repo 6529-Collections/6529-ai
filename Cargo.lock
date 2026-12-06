@@ -67,6 +67,7 @@ dependencies = [
 name = "ai-api"
 version = "0.1.0-rc.9.1"
 dependencies = [
+ "ai-chain",
  "ai-egress",
  "ai-engines",
  "ai-guard",
@@ -103,6 +104,19 @@ dependencies = [
  "tokio-rustls",
  "ts-rs",
  "winapi-util",
+]
+
+[[package]]
+name = "ai-chain"
+version = "0.1.0-rc.9.1"
+dependencies = [
+ "ai-keys",
+ "futures",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -361,6 +375,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "log",
+ "reqwest",
  "rustix",
  "rustls",
  "serde",

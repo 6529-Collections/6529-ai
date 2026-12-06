@@ -289,6 +289,45 @@ tested".
   Receipts past the keep go while the store runs, and from its file. A
   receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
+- `crates/ai-chain/tests/vectors.rs`: transactions and records of
+  module 0x10 from the proposals' test vectors, copied into
+  `crates/ai-chain/tests/first-cut.json` (PROVIDER_REGISTER,
+  PROVIDER_UPDATE and SERVING_GRANT in both forms) and
+  `crates/ai-chain/tests/part-a-models.json` (MODEL_REGISTER and
+  MODEL_WITHDRAW), each with the commit it comes from. For 63
+  transactions it rebuilds the header's and the body's canonical
+  encoding, the type string, both EIP-712 hashes, the txId, the signed
+  bytes and their size from the fields. Where a vector's signature
+  recovers to its signer, signing the txId with the signer's test secret
+  gives it again, byte for byte. Each transaction's unsigned bytes parse
+  back into it. Every record a vector writes decodes into its fields and
+  encodes back, its state key is rebuilt from its key, and each model
+  entry's fields hash to its `modelId`. Every admitted model body passes
+  the client's own checks.
+- `crates/ai-chain/tests/api.rs`: the chain API client and the reader
+  against a stand-in API over HTTP on loopback, which serves the
+  vectors' final state as a validator's `/v1/state` does. The reader
+  lists the three providers newest first, with every key record, and the
+  five model entries, each hashing to its ID. It reads one provider by
+  its account, and finds none for an account with no record. An API
+  that names another network is refused. A draft whose bytes are the
+  client's own encoding is taken, signed and submitted. A draft with one
+  byte changed, one whose txId isn't its bytes', and one whose `maxFee`
+  passes the limit are each refused before any wallet sees them.
+- `crates/ai-chain`'s unit tests: the canonical encoding refuses a
+  short or long `bytes`, a bad option tag, a set whose items don't rise
+  and bytes left over. They also cover a record of another family, a
+  serving key's times, the five contact forms and their refusals, the
+  record and grant bodies the client drafts from a record, and
+  `filesRoot`'s order and count.
+- `crates/ai-api/src/chain.rs`'s unit tests: the providers list takes
+  ACTIVE records with a key active at the block's time. It takes each
+  address once, for the oldest record, and nobody from a read more than
+  `max_lag` old. After a failed read it keeps the last list and says
+  why.
+  `crates/ai-service/src/chain.rs`'s check `[chain]`: off unless
+  enabled, the API's URL HTTPS or plain HTTP to loopback, each field's
+  range, and amounts with 18 decimals.
 - `crates/ai-api/tests/offers.rs`: the offers' management routes against
   stand-ins: a Kubo RPC API served from a map of blocks, a sandbox backend
   that records its calls, and the real egress proxy on loopback. A

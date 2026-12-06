@@ -363,6 +363,7 @@ and no crate allows it.
 | `ai-keys` | This computer's Ed25519 serving key, and the account's authorization of serving keys: EIP-712 hashing, secp256k1 recovery of the signing wallet, drafts and signed authorizations in `account/`. Copied from the 6529 validator's code, with the changes `copied.tsv` lists |
 | `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain. `ai-net` signs and checks its vouchers, each for 0 |
 | `ai-receipts` | Receipts in the form the chain's part B checks. `ai-net` signs them as a provider, and checks and keeps them as a requester |
+| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, and the drafts of this computer's provider record, serving key and model entries |
 | `ai-api` | The HTTP server: the OpenAI-compatible `/v1` routes, the management API under `/ai/v1/`, the page's sign-in and the account routes, the chat page, the Host, key, Origin and CSRF checks, and the running state of each offer |
 | `ai-mcp` | The Model Context Protocol: JSON-RPC messages, a server's checks of each POST, a client over HTTP or as a command, and the stdio bridge of `6529-ai-cli mcp` |
 | `ai-web` | The chat page: HTML, CSS and JavaScript modules with no build step, compiled into the binary |
@@ -385,11 +386,11 @@ provider's hour book, which numbers each receipt on disk before it signs
 it, and a requester's store of held receipts and their checks.
 
 Most crates use `ai-types`; `ai-keys`, `ai-pay`, `ai-receipts`,
-`ai-net`, `ai-guest` and `ai-mac-app` don't.
+`ai-chain`, `ai-net`, `ai-guest` and `ai-mac-app` don't.
 Beside it, the crates below `ai-api` use another crate of the workspace
-in four places. `ai-engines` reads catalog entries from `ai-models`.
+in five places. `ai-engines` reads catalog entries from `ai-models`.
 `ai-net` checks authorizations with `ai-keys`, and proofs of holding
-with `ai-storage`. `ai-host` takes the proxy's certificate authority
+with `ai-storage`. `ai-chain` hashes and signs with `ai-keys`. `ai-host` takes the proxy's certificate authority
 from `ai-egress`. `ai-guest`, the guest's init, uses `ai-host` for the
 agent protocol and the checkpoint's tar writer. `ai-api` uses every
 library crate, and `ai-service` uses every crate but `ai-web`, `ai-cli`,
@@ -601,17 +602,21 @@ computer serves for that route goes to the 6529 AI network: chat,
 completions, embeddings, images or speech to text. The specification's
 section 4.6 has the protocol; this is the path through the code.
 
-The providers come from `providers` in `[network]`, the one source of
-the list (`provider_entries()` in `crates/ai-service/src/network.rs`).
+The providers come from three sources: `providers` in `[network]`, the
+providers the page adds, and with `[chain]` on the chain's provider
+records (`ChainDesk` in `crates/ai-api/src/chain.rs`). `ai-net`'s
+`sources` module puts them together and follows them while the host
+runs.
 Each entry has the shape of the chain's provider record: a contact of 1
 to 3 addresses, `/p2p/<peer ID>` optional, and the account when known.
+An entry from the chain also lists the record's keys active at the
+finalized block's time in `keys`, and a document signed by another key
+is refused.
 `ai-net`'s `listed` module dials each entry at its contact every 10
 seconds while no connection is up. It asks the provider on
 `/6529/ai/1/docs` for its own document and offers on each new
 connection and every 5 minutes, and keeps them when the document names
-the peer that answered and the entry's account. When the chain carries provider records, its reader
-fills the same `ProviderEntry` type, with the record's active keys in
-`keys`.
+the peer that answered and the entry's account.
 
 1. The request passes the same Host, key, Origin and size checks as any
    request on its route. `crates/ai-api/src/network.rs` finds the model
@@ -1835,6 +1840,7 @@ The examples are in [deploy/aws/](../deploy/aws/):
 | `[offers.internet_access]` | `enabled`, `listen`, and `policy` with `deny_hosts`, `deny_ports`, `allow_ports`, `refuse_non_public`, `max_kept_body_bytes`, `max_session_records_bytes` (256 MiB unless set), `max_session_kept_bytes` (1 GiB) and `allow_tls_recording` |
 | `[guard]` | `low_priority`, `pressure_url`, `poll_seconds` |
 | `[metrics]` | `enabled` turns `GET /metrics` on, for the owner token, the page's session and app keys with the `metrics` scope; `without_key` also answers a request with no key. Both off unless set |
+| `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names; drafts for a wallet need it set. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
 | `[network]` | `enabled`, `show_in_page` (on unless set), `name` (`6529-ai-test-1` unless set), `listen`, `announce`, `providers`, `offer` (models from `[[serve]]`, registry models served from the page, or `"*"` for all), `offers` (any of `vm`, `hosting`, `ipfs` and `internet-access`), `prove_account`, `dial_private_addrs` (off unless set) |
 | `[network]`, a provider's lists and limits | `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, and `max_concurrent`, `max_concurrent_each` and `requests_per_minute`, 8, 2 and 30 unless set. `session_uids`, `[1000]` unless set, and `checkpoint_mb_each`, 8,192 |
 
