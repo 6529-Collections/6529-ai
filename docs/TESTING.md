@@ -2413,16 +2413,17 @@ AWS computers and the EC2 Mac. Scripts outside the repository ran them:
   14 and 66 words. The check measures each WAV's length and loudness,
   and Whisper writes the audio back as words to compare with the text.
   Windows had no `ffmpeg.exe`, so a Linux computer wrote its WAVs back.
-- The page runs in headless Chromium on Linux, in Playwright's Chromium
-  on the Mac and in Edge on Windows. It signs in and shows the network
+- The page runs in headless browsers that Playwright drives: Chromium on
+  Linux and on the Mac, and Edge on Windows. It signs in and shows the network
   screens with the network off, and Read aloud plays a reply's audio.
 - The network runs between three computers on one AWS network, with
   the direct transport. Two run the new release, set up through the
   page's routes, and one runs `0.1.0-rc.9.1`, set up through its config.
   Each links its serving key to a throwaway account. Requests go each
-  way, whole and streamed, and the check reads each reply's receipt, the
-  provider's counts of receipts, acks and vouchers, and the receipts in
-  each page.
+  way, whole and streamed. The check reads the receipt of each reply
+  from a computer on the new release, and records that the reply from
+  the one on `0.1.0-rc.9.1` came with none. It also reads the provider's
+  counts of receipts, acks and vouchers, and the receipts in each page.
 - With `[chain]` off, as installed, the chain's three routes answer HTTP
   503 `chain_off`, and a watch of the service's connections and DNS
   queries sees nothing go to the chain API. With it on, the service

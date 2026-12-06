@@ -63,7 +63,7 @@ machine:
 | This computer has | The estimate |
 | --- | --- |
 | An NVIDIA or AMD GPU | 85% of the GPUs' memory together |
-| A Mac with Apple silicon | 85% of the memory macOS gives the GPU: two thirds of the Mac's memory up to 32 GB, three quarters above |
+| A Mac with Apple silicon | 85% of the GPU's share of memory, or of the memory less 5 GiB if that is less: about 9.7 GB on a 16 GB Mac. The GPU's share is two thirds up to 32 GB, three quarters above |
 | No GPU | 5.5 GB, or half the memory when that is less. The page says such models run slowly |
 
 The list holds up to five general chat models from the model registry
@@ -142,8 +142,10 @@ machine with no GPU. **Fetch and serve** fetched `qwen3-4b-gguf` from a
 stand-in IPFS gateway on loopback and started its engine. The engine was
 a stand-in for llama-server that loads no model and answers with fixed
 words, so no real model answered. A model the gateway lacked showed
-**Download failed** with the gateway's answer. Nobody has run this flow
-on macOS or Linux, or with a real llama-server on Windows.
+**Download failed** with the gateway's answer. Nobody has clicked
+**Fetch and serve** on macOS or Linux, or with a real llama-server on
+Windows. The release tests serve registry models from a script through
+the API.
 
 `chatterbox-turbo` and `/v1/audio/speech` ran with a real llama-server
 on AWS instances with Linux, Windows and macOS. In `0.1.0-rc.10`'s

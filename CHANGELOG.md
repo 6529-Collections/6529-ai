@@ -5,9 +5,9 @@ newest first. Versions follow Semantic Versioning from the first release.
 
 ## Unreleased: 0.1.0
 
-There is no release yet. The first one is 0.1.0. Ten of its release
-candidates, `0.1.0-rc.1` to `0.1.0-rc.10`, and `0.1.0-rc.9.1`, a fix of
-the ninth, are published as test releases. The commits this page names up to `0.1.0-rc.7` come from the
+There is no release yet. The first one is 0.1.0. Eleven of its release
+candidates are published as test releases: `0.1.0-rc.1` to
+`0.1.0-rc.10`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
 The repository, for its public start:

@@ -3,11 +3,12 @@
 6529 AI runs AI models on your own computer, gives AI agents sandboxes
 to work in, and lets computers serve models to each other, with no
 central server between them. It is the software for a network of AI and
-compute in the 6529 network. In the design, anyone can serve or use
-models and compute with no sign-up and no approval, and the 6529 chain
-holds the registry of providers, their payments and the receipts of
-their work. The parts that need the 6529 chain are designed and not
-built.
+compute in the 6529 network. In the design, the 6529 chain holds the
+registry of providers, their payments and the receipts of their work. Of
+the parts that need the chain, the client side for provider records and
+the model registry is partly built, and off unless the config turns it
+on. Payments, receipts on the chain, challenges and bonds are designed
+and not built.
 
 ## The network
 
@@ -22,8 +23,8 @@ their keys and their models. Users pay providers per request, and signed
 receipts of the work are anchored on the chain. Anyone can challenge a
 provider that lies about its work, and the provider then loses its bond.
 
-Of these parts, computers serving each other over Tor or directly is
-built. From `0.1.0-rc.10`, a provider on it signs a receipt for the part
+Of these parts, the network itself is built: computers serve each other
+over Tor or directly. From `0.1.0-rc.10`, a provider on it signs a receipt for the part
 of a reply it served, and the computer that asked keeps it. Section 3
 of the specification, [On-chain
 objects](docs/specification.md#3-on-chain-objects), sets out the chain's
@@ -133,6 +134,10 @@ The network has these limits today:
 - Requests are free: payment isn't built. The providers list comes from
   the config and the page, and with `[chain]` on, from the 6529 chain's
   provider records too. `[chain]` is off unless the config turns it on.
+  `0.1.0-rc.10`'s release test read those records and sent no request to
+  a provider listed there. On 5 December 2026, a build of the change that
+  added `[chain]` listed provider 1 from the chain, reached it over Tor
+  and got an embedding.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.
@@ -313,9 +318,10 @@ build the engines as [BUILDING.md](docs/BUILDING.md) describes.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately,
-as [SECURITY.md](SECURITY.md#report-a-vulnerability) describes.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a bug and send
+a change, and everyone who takes part follows the [code of
+conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as
+[SECURITY.md](SECURITY.md#report-a-vulnerability) describes.
 
 ## License
 

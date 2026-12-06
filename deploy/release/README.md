@@ -9,8 +9,8 @@ the commits in [pins/engines.tsv](../../pins/engines.tsv), then write a
 checksum file and a manifest of every package. A maintainer runs them for
 each release.
 
-Eleven release candidates, `0.1.0-rc.1` to `0.1.0-rc.10` and
-`0.1.0-rc.9.1`, are published as test releases at 6529.io/ai (Release checklist, below). 6529 signs
+Eleven release candidates, `0.1.0-rc.1` to `0.1.0-rc.10`, and
+`0.1.0-rc.9.1`, a fix of the ninth, are published as test releases at 6529.io/ai (Release checklist, below). 6529 signs
 the Windows installer and the macOS disk image with its own identities,
 which this repository never holds (Signing, below). A build of yours is
 unsigned unless you sign it with identities of your own.
@@ -965,9 +965,10 @@ service starts it again every minute, with "engine restarting: exited
 (exit status: 0)" in the log. The guides say speech to text needs
 ffmpeg.
 
-**The page**, in headless Chromium 159 on the amd64 `.deb` and in
-Playwright's Chromium 148 on the Mac, signed in and showed the network
-screens with the network off, and Read aloud played a reply. On Linux
+**The page** ran in headless browsers that Playwright drove: Chromium
+159 on the amd64 `.deb`, Chromium 148 on the Mac and Edge on Windows. It
+signed in and showed the network screens with the network off, and Read
+aloud played a reply. On Linux
 the reply's audio came as HTTP 200, `audio/wav`, 120,988 bytes, and
 played for 2.5 seconds. On the Mac, and in Edge on Windows, it played
 for 2.2 seconds; there the test couldn't read the response's body.

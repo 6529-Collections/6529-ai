@@ -24,8 +24,9 @@ and the page's sign-in.
 
 - Windows 10 version 1809 or later, Windows 11, or Windows Server 2019 or
   later, on a 64-bit Intel or AMD processor. Windows on ARM can't run it.
-  Every test so far ran on Windows Server 2025: none on Windows 10 or
-  11, on a GPU, or by clicking through Setup's screens.
+  Every package test so far ran on Windows Server 2025, none on Windows
+  10 or 11, on a GPU, or by clicking through Setup's screens. A build
+  from `main` ran speech on Windows Server 2022.
 - A processor with AVX2: Intel since 2013, AMD since 2015. The installer
   doesn't check. From `0.1.0-rc.5` on, Provider, Start
   then says "This processor can't run models.", and models from other
@@ -96,7 +97,7 @@ If it names another publisher, or "Unknown publisher", don't run it.
    is installed, and **On the CPU only** otherwise. Microsoft's Basic
    Display Adapter, which Windows uses when no GPU driver is installed,
    and the adapter of a remote session don't count. The page says what
-   it found. Keep its choice unless you know better.
+   it found.
 5. **Select Additional Tasks**, from `0.1.0-rc.5` on.
    Tick **Turn on Windows Hypervisor Platform** to run sessions, each in
    a Linux VM of its own (see Sessions below). The box is unticked unless
@@ -123,7 +124,7 @@ chat with a model on this computer. In short:
   Start menu entry also shows the tray icon when it doesn't show.
 - **Serve a model.** On the page's Provider screen, under Models, choose
   a model and **Serve here**. The first model you serve turns inference
-  on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
+  on. `qwen3-4b-gguf` is a chat model of 2.5 GB; it downloads,
   then its engine starts.
 - **Chat.** Models served here are listed in chat. Models that other
   computers offer join the list once you turn the 6529 AI network on in
@@ -343,7 +344,10 @@ the registry. The programs you run elevated read those, so it can reach
 the administrators' rights through them, or through a flaw in UAC.
 
 The service listens on 127.0.0.1 only, so other computers can't reach the
-page or the API. On the network it connects out through Tor and listens on no port. The
+page or the API. On the network, with the Tor transport it uses unless
+you choose another, it connects out through Tor and listens on no port.
+On `direct` or `both` it listens on TCP and UDP port 4529, and with
+IPFS on, Kubo takes peers on port 4001. The
 providers it uses see a Tor relay's address instead of yours, and still
 read every prompt you send them.
 
@@ -407,9 +411,9 @@ served, the updater goes back to the release before.
 - The **Update** screen, which the indicator beside the tabs opens, says
   what is happening and when. **Update now** installs the newest release
   at once.
-- What leaves this computer: two requests an hour to 6529.io for the list,
-  through Tor, and this computer's file of each newer release. Nothing that
-  names this computer.
+- What leaves this computer: each hour's check, two requests to 6529.io
+  for the list and its signature, through Tor, and this computer's file
+  of each newer release. Nothing that names this computer.
 
 If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
 as above, over it; it updates itself from then on.
