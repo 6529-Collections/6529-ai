@@ -31,8 +31,9 @@ objects](docs/specification.md#3-on-chain-objects), sets out the chain's
 records and operations. Its client side for provider records and the
 model registry is partly built, behind the config's `[chain]` section,
 which is off unless the config turns it on. `0.1.0-rc.10`'s release test read
-provider records on the 6529 chain's test network. Payments, receipts on the
-chain, challenges and bonds are not built.
+provider records on the 6529 chain, which runs on $fake6529 and has no
+separate test network. Payments, receipts on the chain, challenges and
+bonds are not built.
 
 ## What works today
 
