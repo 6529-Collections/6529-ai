@@ -372,7 +372,11 @@ impl ProviderMeter {
         best: Option<SignedVoucher>,
     ) -> ProviderMeter {
         let mut m = ProviderMeter::new(channel, terms, network_id, at.charged, at.last_receipt);
+        // The receipts' total is the provider's own, as the payer's tab
+        // holds it. A claim pays out a voucher's total, a credit window
+        // ahead of it, which counts as authorized and not as charged.
         m.authorized = m.authorized.max(at.authorized);
+        m.charged = at.charged;
         m.seq = at.seq;
         m.best = best;
         m
@@ -462,5 +466,37 @@ impl ProviderMeter {
     pub fn signed(&mut self, money: &ReceiptMoney, digest: B32) {
         self.charged = money.cumulative;
         self.last_receipt = digest;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resumed_meter_charges_from_its_own_receipts_after_a_claim() {
+        let key = PaySigner::from_secret([3; 32]);
+        let channel = ChannelView {
+            channel_id: [1; 32],
+            provider: [2; 32],
+            deposited: 1_000_000,
+            // A claim paid out the newest voucher: 900, a credit window
+            // over the 500 the receipts charged.
+            paid: 900,
+            keys: vec![KeySlot { key: key.pay_key(), remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let at = Progress { authorized: 900, charged: 500, seq: 4, last_receipt: [7; 32] };
+        let m = ProviderMeter::resume(
+            channel,
+            Terms::new(Prices { in_per_m: 0, out_per_m: 1_000_000 }),
+            [9; 32],
+            &at,
+            None,
+        );
+        assert_eq!((m.charged(), m.authorized()), (500, 900));
+        assert_eq!(m.progress(), at);
     }
 }
