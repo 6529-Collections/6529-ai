@@ -22,8 +22,8 @@ checkpoint. A session slept and woke where it left off at an unlocked
 screen, and its sleep was refused at a locked one (Sessions, below).
 Update now over `0.1.0-rc.9.1` from 6529.io installed `0.1.0-rc.10`,
 and kept the models, the settings and the page's sign-in. Without
-Xcode's command line tools, a release before `0.1.0-rc.9` can't update
-itself (Updates, below). An earlier build of the disk image,
+Xcode's command line tools, `0.1.0-rc.5` to `0.1.0-rc.8` can't update
+themselves (Updates, below). An earlier build of the disk image,
 opened by a script that clicks as a person would, asked its question in
 a dialog and opened the page signed in. Nobody has run it on an older
 macOS yet.
@@ -117,7 +117,7 @@ chat with a model on this computer. In short:
   app also starts the service if it isn't running.
 - **Serve a model.** On the page's Provider screen, under Models, choose
   a model and **Serve here**. The first model you serve turns inference
-  on. `qwen3-4b-gguf`, 2.5 GB, is a good first chat model; it downloads,
+  on. `qwen3-4b-gguf` is a chat model of 2.5 GB; it downloads,
   then its engine starts on the GPU.
 - **Chat.** Models served here are listed in chat. Models that other
   computers offer join the list once you turn the 6529 AI network on in
@@ -340,9 +340,16 @@ your rights. An attacker who
 exploits a flaw in an engine through a model file or a request gets them
 too, and can change the config, which is yours. The service listens on
 127.0.0.1 only, so other computers can't reach the page or the API. On
-the network it connects out through Tor and listens on no port. The
-providers it uses see a Tor relay's address instead of yours, and still
-read every prompt you send them.
+the network it uses the Tor transport unless you choose another. Over Tor it
+connects out and listens on no port, and the providers it uses see a
+Tor relay's address instead of yours. On `direct` or `both` it listens
+where `listen` in `[network]` says, or, with no `listen`, on TCP and
+UDP port 4529 while it serves. On `direct` every computer it connects to sees this
+computer's IP address, and on `both` every one it reaches without Tor
+does. Either way, the providers it uses read every prompt you send
+them. With IPFS on, whatever the transport, Kubo takes peers on port
+4001, or the one `swarm_port` names, and those peers see this
+computer's IP address.
 
 The config holds your answer to 6529 AI's question, and the app keeps
 it each time it opens. The service reads it at start: after an edit,
@@ -378,9 +385,9 @@ served, the updater goes back to the release before.
 - The **Update** screen, which the indicator beside the tabs opens, says
   what is happening and when. **Update now** installs the newest release
   at once.
-- What leaves this computer: two requests an hour to 6529.io for the list,
-  through Tor, and this computer's file of each newer release. Nothing that
-  names this computer.
+- What leaves this computer: each hour's check, two requests to 6529.io
+  for the list and its signature, through Tor, and this computer's file
+  of each newer release. Nothing that names this computer.
 
 If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
 as above, over it; it updates itself from then on.

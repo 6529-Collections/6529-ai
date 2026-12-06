@@ -42,9 +42,11 @@ Linux guest the first time it starts, as
 [ARCHITECTURE.md](ARCHITECTURE.md#the-linux-guest) says. On
 another system it fails with "Sandboxes run on Linux, macOS and Windows;
 this system runs none." The session routes answer HTTP 501 with it. Inference, IPFS and internet access have no
-operating-system check. On Windows the service has run with internet
-access, and with inference from stand-in engines it reached by `url`.
-No real engine and no Kubo has run there.
+operating-system check. Built from source on Windows, the service has
+run with internet access, and with inference from stand-in engines it
+reached by `url`; no engine or Kubo built from source has run there. The
+signed installer, which carries them, ran llama-server and Kubo on
+Windows Server 2025, as [install/windows.md](install/windows.md) says.
 
 ## Prerequisites
 
@@ -84,13 +86,14 @@ cargo build --release --locked
 `--locked` makes Cargo use `Cargo.lock` as it is. A build that would
 change the lock file fails instead. The first build downloads the crates
 from crates.io. The two programs land in `target/release/`: `6529-ai`
-and `6529-ai-cli`, with `.exe` on Windows. Check them:
+and `6529-ai-cli`, with `.exe` on Windows. Each prints its name and the
+version in `Cargo.toml`:
 
 ```text
 $ target/release/6529-ai --version
-6529-ai 0.1.0-rc.2
+6529-ai 0.1.0-rc.10
 $ target/release/6529-ai-cli --version
-6529-ai-cli 0.1.0-rc.2
+6529-ai-cli 0.1.0-rc.10
 ```
 
 `6529-ai --help` and `6529-ai-cli --help` list every flag and command.
@@ -734,7 +737,8 @@ On Windows:
 - With `[guard] low_priority = true`, the service runs PowerShell to set
   its own priority class to below normal.
 - The IPFS offer looks for `ipfs.exe` on the PATH, or where `kubo` says.
-  On Windows it has run only against the stand-in `ipfs` in the tests.
+  A build from source has run it on Windows only against the stand-in
+  `ipfs` in the tests; the installer's own Kubo ran in its release tests.
 
 ## Use the command line
 
