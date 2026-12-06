@@ -822,6 +822,26 @@ fn say(said: &mut String, line: String) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn prices_are_free_unless_set_and_read_in_fake6529() {
+        assert!(NetworkConfig::default().prices().unwrap().is_free());
+        let c: NetworkConfig = toml::from_str(
+            "price_in_per_m = \"0.001\"
+price_out_per_m = \"0.01\"
+",
+        )
+        .unwrap();
+        let p = c.prices().unwrap();
+        assert_eq!((p.in_per_m, p.out_per_m), (1_000_000_000_000_000, 10_000_000_000_000_000));
+        let bad: NetworkConfig = toml::from_str(
+            "price_out_per_m = \"-1\"
+",
+        )
+        .unwrap();
+        assert!(bad.prices().unwrap_err().contains("price_out_per_m"));
+    }
+
     use super::*;
 
     fn spec(contact: &[&str]) -> ProviderSpec {
