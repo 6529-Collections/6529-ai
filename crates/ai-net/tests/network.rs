@@ -1174,17 +1174,18 @@ async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_clos
         assert!(Instant::now() < deadline, "no close reached the requester");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let st = one.st.lock().unwrap();
-    assert_eq!(st.payer.charged, charge, "the requester keeps what it was charged");
-    assert!(st.payer.authorized >= charge);
-    let best = st.best.as_ref().expect("the provider keeps its best voucher");
-    assert_eq!(best.voucher.cumulative, st.payer.authorized, "the best voucher is the newest total");
-    assert!(r.pay_key().verifies(&best.voucher.digest(&CHAIN), &best.sig), "signed for the chain's network");
-    let (close, sig) = st.close.clone().unwrap();
-    assert_eq!((close.channel_id, close.final_paid), ([5; 32], charge), "a close at what it charged");
-    let sig = <[u8; 65]>::try_from(sig.as_slice()).unwrap();
-    assert_eq!(ai_keys::eip712::recover(&close.digest(&CHAIN), &sig).unwrap(), provider);
-    drop(st);
+    {
+        let st = one.st.lock().unwrap();
+        assert_eq!(st.payer.charged, charge, "the requester keeps what it was charged");
+        assert!(st.payer.authorized >= charge);
+        let best = st.best.as_ref().expect("the provider keeps its best voucher");
+        assert_eq!(best.voucher.cumulative, st.payer.authorized, "the best voucher is the newest total");
+        assert!(r.pay_key().verifies(&best.voucher.digest(&CHAIN), &best.sig), "signed for the chain's network");
+        let (close, sig) = st.close.clone().unwrap();
+        assert_eq!((close.channel_id, close.final_paid), ([5; 32], charge), "a close at what it charged");
+        let sig = <[u8; 65]>::try_from(sig.as_slice()).unwrap();
+        assert_eq!(ai_keys::eip712::recover(&close.digest(&CHAIN), &sig).unwrap(), provider);
+    }
     for n in [r, p] {
         n.stop().await;
     }

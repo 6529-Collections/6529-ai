@@ -1094,6 +1094,23 @@ page has no chain section yet.
   which release packages leave out. Whoever reads the file can sign for
   that account on every network, so it must be a throwaway account that
   holds nothing.
+- **Payment channels follow a draft the chain hasn't adopted.** The
+  channel operations and record are the stage 1 draft's, checked against
+  its vectors, and no rule version in force runs them. A provider reads
+  a channel at the head block, so it can serve against a channel a later
+  block replaces, and then go unpaid. A requester signs vouchers a credit
+  window ahead of what it was charged, 256 output tokens at the offer's
+  price, which a provider can claim without serving them. The chain
+  checks a claim's signature, not whether the service came, and the
+  client checks no price against any other provider's.
+- **A channel's vouchers and totals sit in the data folder.**
+  `chain/channels.json` keeps each channel's progress and the provider's
+  best voucher, so a voucher total is never signed lower after a
+  restart and a provider can still claim. A copy of the file lets
+  whoever holds it claim that voucher for the provider, which pays only
+  the provider. Losing it loses the unclaimed vouchers. The requester's
+  vouchers are signed with `keys/pay.key`, which can sign for every
+  channel this computer opened, up to what each holds.
 - **A provider record is public for good.** PROVIDER_REGISTER puts the
   account, its offers, and its contact addresses in chain state, and no
   rule of the chain deletes them. The service drafts the onion address
