@@ -180,12 +180,30 @@ before_agent=$(shasum -a 256 "$AGENT")
 running=$(pid)
 open_app "$img/mnt/6529 AI.app" &
 opener=$!
-for _ in $(seq 1 30); do grep -q 'runs from the disk image' "$LOGFILE" && break; sleep 1; done
-# Its alert waits for an OK nobody clicks here.
-pkill -U "$(id -u)" -x osascript 2>/dev/null
+# The app's script can start minutes after the open: with 0.1.0-rc.10's
+# app on an M1, its alert came about 2 minutes after it.
+for _ in $(seq 1 300); do grep -q 'runs from the disk image' "$LOGFILE" && break; sleep 1; done
+# Its alert waits for an OK nobody clicks here. It can show after the log
+# line, so the test closes it until the app has ended. It ends every
+# osascript of this person's, so run the test where no other one runs.
+for _ in $(seq 1 120); do
+  pkill -U "$(id -u)" -x osascript 2>/dev/null
+  kill -0 "$opener" 2>/dev/null || break
+  sleep 1
+done
+# An app still running after that is stopped, so the wait has an end.
+lingered=""
+if kill -0 "$opener" 2>/dev/null; then
+  lingered=1
+  # open_app's subshell runs the app's program and its script as
+  # children: every process run from the copy ends too.
+  pkill -U "$(id -u)" -f "$img/mnt/6529 AI.app" 2>/dev/null
+  kill "$opener" 2>/dev/null
+fi
 wait "$opener" 2>/dev/null
 hdiutil detach -quiet "$img/mnt" || hdiutil detach -quiet -force "$img/mnt"
 rm -rf "$img"
+[ -z "$lingered" ] || fail "the copy on the disk image still ran 2 minutes after its alert was closed"
 grep -q 'runs from the disk image' "$LOGFILE" || fail "the copy on the disk image did not say it runs from the disk image"
 [ "$(shasum -a 256 "$AGENT")" = "$before_agent" ] && [ "$(pid)" = "$running" ] || fail "the copy on the disk image changed the agent"
 ok "a copy on a disk image set nothing up and said to drag it to Applications"
