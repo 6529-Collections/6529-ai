@@ -5,10 +5,10 @@ kernel-config-arm64	v1.18.0	https://raw.githubusercontent.com/firecracker-microv
 debian	trixie	https://snapshot.debian.org/archive/debian/20261110T000000Z/dists/trixie/InRelease	0584fba32e13e0ab8285fb16c27adea1ec03a73669c18702821094fd6ca86675	140421	-	recorded	-
 debian-security	trixie	https://snapshot.debian.org/archive/debian-security/20261110T000000Z/dists/trixie-security/InRelease	8cfb86ff1190b904539e1c8c2069e9b373ec8add28f59cdab7f4839edb0cb5b6	43409	-	recorded	-
 vmlinux	6.18.63	-	37574689ffd5d456f5cf12b0d05ce469e683ef52b8fa7bb6f6a5b791834a9cf4	27788648	GPL-2.0-only	built	-
-rootfs.ext4	trixie	-	4d4f673a8a0478883e4129f7b489800b41b5cce5a42bbbf4656c5b44f75b8160	430964736	per package, see manifest.txt	built	-
+rootfs.ext4	trixie	-	0c71459f995c33cfb06e2a9a87bfe58be9fc7fa7ad58584d52dac56d774363ba	430964736	per package, see manifest.txt	built	-
 Image-arm64	6.18.63	-	972034a3cd3d7221a780c9dafa81e0b4ca67afcaec71f7dec771e7c0f33fc508	18094592	GPL-2.0-only	built	-
-rootfs-arm64.ext4	trixie	-	220f298f4f11d690c1d5c5e5f5f4d623c375da65717427d26600861ff297dac1	465567744	per package, see manifest.txt	built	-
-6529-ai-guest-x86_64.tar.zst	6.18.63	-	5f0075f854b4d6eaeef6211912d2083f4b07538676b9f26e57b8ba1114f75d8d	75262390	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeiaawmrhs2zayi27tbrrkacrpoz46nuqk7ebkktynpqr3bfji3tzje
-6529-ai-guest-arm64.tar.zst	6.18.63	-	da8004daf792fdecbae518933d1dc065b03a31a86bc1f0a3b182459cdd1f397c	74612924	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeibr7gvxhb3jdgpaiwsu6fa6ucdfzsgrbfjbbukty3krgqlmj3yqaa
-guest-source	trixie	-	-	560991181	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeieilrsvcp4jt75u64wwkw6wzuct766qnvufrb5lzrpokta3mbzauq
-guest-folder	trixie	-	-	710933462	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeih3yii3ls22s2hcj3xmrl4wtiobaqhp6kugjvima6h4vd4u7ctvci
+rootfs-arm64.ext4	trixie	-	ca0f094542d9176dc1bd85e90a17e89fe172be119be457ba150d34caaef64a67	465567744	per package, see manifest.txt	built	-
+6529-ai-guest-x86_64.tar.zst	6.18.63	-	e4638b45a546d56a34f80a9fa3ce559315cf7ff57a2f4910509cc24a3f3b17e4	75259817	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeidjpejjrarax2x3zhsgatnuxncqedvxaapaltbkpkhk4lkpxdi5kq
+6529-ai-guest-arm64.tar.zst	6.18.63	-	155b8a272be0b1113d23368888ecbb0161a7fbc6201c11e13457e7745146b1c0	74609002	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeifqunms5jnqbmmvwky5hhoyxludoac73f4myw7mms7ytvxsrwejoa
+guest-source	trixie	-	-	560991115	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeiahnf4pdqbz2mlafgvkc7vntrns3obqtlvmi3gwcio34c7zikc53y
+guest-folder	trixie	-	-	710926901	GPL-2.0-only and per package, see LICENSES.txt in the folder	built	bafybeielbrvwwoceilolhfom7sokitr5cbbj7jtsbnwi7pzztlotzlj5ry

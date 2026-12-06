@@ -489,10 +489,12 @@ EOF
 # --- What 6529's signing workflow refuses in the macOS app. -----------------------
 # The workflow that signs the app with 6529's Developer ID refuses a link
 # anywhere in the app and a program built for any processor but arm64,
-# so the build stops here at either, not at the signing.
+# so the build stops at either once the stage is complete, not at the
+# signing.
 check_signable() {
   local links f
-  links=$(find "$STAGE" -type l)
+  [ -d "$STAGE" ] && [ -r "$STAGE" ] || die "check_signable: can't read $STAGE"
+  links=$(find "$STAGE" -type l) || die "check_signable: find failed in $STAGE"
   [ -z "$links" ] || die "the app would hold links, which the signing workflow refuses: $links"
   while IFS= read -r -d '' f; do
     case "$(file -b "$f")" in
@@ -617,13 +619,14 @@ main() {
   build_engines
   build_service
   install_kubo
-  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm && install_mlx && check_signable ;; windows-*) install_windows_vm ;; esac
+  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm && install_mlx ;; windows-*) install_windows_vm ;; esac
   case "$TARGET" in *-cuda) install_cuda_libs ;; esac
   stage_licenses
   stage_configs
   "$PY" -I "$(native "$REPO/deploy/release/release.py")" deps --target "$TARGET" --stage "$(native "$STAGE")"
   "$PY" -I "$(native "$REPO/deploy/release/release.py")" info --target "$TARGET" --stage "$(native "$STAGE")" \
     --kubo "$(cat "$WORK/kubo-$TARGET.release")" --gvisor "$(cat "$WORK/gvisor-$TARGET.release" 2>/dev/null)"
+  case "$TARGET" in macos-*) check_signable ;; esac
   log "$TARGET: staged in $STAGE"
 }
 
