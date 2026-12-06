@@ -180,9 +180,16 @@ before_agent=$(shasum -a 256 "$AGENT")
 running=$(pid)
 open_app "$img/mnt/6529 AI.app" &
 opener=$!
-for _ in $(seq 1 30); do grep -q 'runs from the disk image' "$LOGFILE" && break; sleep 1; done
-# Its alert waits for an OK nobody clicks here.
-pkill -U "$(id -u)" -x osascript 2>/dev/null
+# The app's script can start minutes after the open: with 0.1.0-rc.10's
+# app on an M1, its alert came about 2 minutes after it.
+for _ in $(seq 1 300); do grep -q 'runs from the disk image' "$LOGFILE" && break; sleep 1; done
+# Its alert waits for an OK nobody clicks here. It can show after the log
+# line, so the test closes it until the app has ended.
+for _ in $(seq 1 120); do
+  pkill -U "$(id -u)" -x osascript 2>/dev/null
+  kill -0 "$opener" 2>/dev/null || break
+  sleep 1
+done
 wait "$opener" 2>/dev/null
 hdiutil detach -quiet "$img/mnt" || hdiutil detach -quiet -force "$img/mnt"
 rm -rf "$img"
