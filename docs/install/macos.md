@@ -342,9 +342,9 @@ too, and can change the config, which is yours. The service listens on
 127.0.0.1 only, so other computers can't reach the page or the API. On
 the network it uses the Tor transport unless you choose another. Over Tor it
 connects out and listens on no port, and the providers it uses see a
-Tor relay's address instead of yours. On `direct` or `both`, while it
-serves, it listens on TCP and UDP port 4529, or where `listen` in
-`[network]` says. On `direct` every computer it connects to sees this
+Tor relay's address instead of yours. On `direct` or `both` it listens
+where `listen` in `[network]` says, or, with no `listen`, on TCP and
+UDP port 4529 while it serves. On `direct` every computer it connects to sees this
 computer's IP address, and on `both` every one it reaches without Tor
 does. Either way, the providers it uses read every prompt you send
 them. With IPFS on, whatever the transport, Kubo takes peers on port
