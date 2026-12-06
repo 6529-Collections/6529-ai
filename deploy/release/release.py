@@ -2319,6 +2319,25 @@ def cmd_publish(a):
     publish_bundle(a)
 
 
+def require_cosignature(data):
+    """A real publish never sends a list with the ECDSA signature alone: the
+    list must carry a post-quantum co-signature by the key in
+    release-key-pq.pub that verifies; or die."""
+    public, kid = pq_pinned()
+    body, member = pq_split(data)
+    for e in pq_entries(member) if member is not None else []:
+        if e["algorithm"] != PQ_ALGORITHM or e["key"].lower() != kid:
+            continue
+        try:
+            signature = base64.b64decode(e["signature"], validate=True)
+        except ValueError:
+            continue
+        if pq_verify(public, pq_message(body), signature):
+            return
+    die(f"the bundle's list has no post-quantum co-signature by {kid} that verifies: a real publish refuses it "
+        "(run sign-feed again)")
+
+
 def publish_bundle(a):
     """One put-object of the bundle, once it verifies and its sequence is
     above both the one the bucket holds, which verifies too, and the one
@@ -2329,6 +2348,8 @@ def publish_bundle(a):
     blob = (Path(a.feed) / "releases.bundle.json").read_bytes()
     data, sig = parse_bundle(blob)
     feed = verify_pair(data, sig, pub, address)
+    if not (a.test_key or a.secret_file or a.dry_run):
+        require_cosignature(data)
     held, etag = bucket_list(a, pub, address)
     served = 0 if a.first else served_sequence(a.served_url)
     if feed["sequence"] <= max(held, served):
@@ -2888,9 +2909,9 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
     def bundle(feed):
         return (feed / "releases.bundle.json").read_bytes()
 
-    def args(feed, first=False):
+    def args(feed, first=False, **kw):
         return ns(feed=str(feed), bucket="made-up", profile="made-up", key=BUNDLE_KEY, served_url=SERVED_URL,
-                  dry_run=False, first=first)
+                  dry_run=False, first=first, **kw)
 
     def publish(fake, feed, reason=None, **kw):
         with fake:
@@ -2927,6 +2948,17 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
          publish(f, feed3, "changed in the bucket after it was read") and f.body == four)
     f = FakeBucket(None, urllib.error.HTTPError(SERVED_URL, 404, "Not Found", {}, None))
     test("an empty bucket without --first: refused", publish(f, feed3, "pass --first") and not f.puts)
+    # A real publish (the release key, not a dry run) of a list without the
+    # co-signature: refused before the bucket is read. The test key stands
+    # in for the release key here.
+    real_pinned = globals()["pinned"]
+    globals()["pinned"] = lambda test_key=False, secret_file=None: real_pinned(True)
+    try:
+        real = FakeBucket(one, served1)
+        test("a real publish of a list without the co-signature: refused, nothing put",
+             publish(real, feed3, "no post-quantum co-signature", test_key=False) and not real.puts)
+    finally:
+        globals()["pinned"] = real_pinned
     test("--first into an empty bucket, on the condition that it holds none",
          publish(f, feed3, first=True) and f.body == three and f.puts[0][-2:] == ["--if-none-match", "*"])
     test("--first over a list: refused", publish(FakeBucket(one, served1), feed3, "is for the first list alone", first=True))

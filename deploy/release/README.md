@@ -710,7 +710,7 @@ header `X-Release-List-Pair`, and each release's files at
 | `sign-feed ... --pq-secret-file PEM` | With `--test-key` or `--secret-file`: co-signs with a test ML-DSA-87 key, as `openssl genpkey -algorithm ML-DSA-87` writes it. A test list has no co-signature without it |
 | `verify-feed --feed FEED [--files DIR]` | Checks the signature, the rules and the canonical bytes, and the co-signature's form, then each file of the release found in DIR. `6529-ai-cli update check --feed` checks the co-signature itself |
 | `feed-bundle --feed FEED` | Writes `releases.bundle.json`, checked to decode back to the exact pair |
-| `publish --feed FEED --bucket B --profile P` | Refuses from 23:00 to 01:30 UTC, the validator's vote window, and a sequence not above the one 6529.io serves; then one `put-object` with S3's SHA-256 check |
+| `publish --feed FEED --bucket B --profile P` | Refuses the vote window (23:00 to 01:30 UTC), a sequence not above 6529.io's, and a real list without a valid co-signature; then one `put-object` with S3's SHA-256 check |
 | `served --feed FEED` | Fetches both files from 6529.io with a fresh query string until both carry the bundle's pair header and its exact bytes, and the signature verifies |
 
 `--test-key` signs and checks with the test secret `[0x65; 32]`, and
