@@ -21,12 +21,19 @@ async fn counting_server() -> (String, Arc<AtomicUsize>) {
             let Ok((mut conn, _)) = listener.accept().await else { return };
             count.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                // One reply for each request read, until the client closes.
-                while let Ok(n) = conn.read(&mut buf).await {
-                    if n == 0 {
-                        return;
-                    }
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                // One reply for each whole request, however the reads split
+                // it, until the client closes.
+                loop {
+                    let Some(len) = request_len(&buf) else {
+                        match conn.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                        continue;
+                    };
+                    buf.drain(..len);
                     let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}";
                     if conn.write_all(reply.as_bytes()).await.is_err() {
                         return;
@@ -36,6 +43,29 @@ async fn counting_server() -> (String, Arc<AtomicUsize>) {
         }
     });
     (url, accepted)
+}
+
+/// The bytes of the first whole request in `buf`, its head and the body
+/// its `Content-Length` gives, once all of them have arrived.
+fn request_len(buf: &[u8]) -> Option<usize> {
+    let head_end = buf.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+    let head = std::str::from_utf8(&buf[..head_end]).ok()?;
+    let body = head
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    (buf.len() >= head_end + body).then_some(head_end + body)
+}
+
+#[test]
+fn a_request_is_whole_only_with_its_head_and_its_body() {
+    let req = b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
+    assert_eq!(request_len(req), Some(req.len()));
+    assert_eq!(request_len(&req[..req.len() - 1]), None, "the body's last byte is missing");
+    assert_eq!(request_len(b"POST / HTTP/1.1\r\nContent-Le"), None, "the head is cut");
+    assert_eq!(request_len(b"GET / HTTP/1.1\r\n\r\nGET"), Some(18), "no body, and the next request waits");
 }
 
 async fn two_requests(client: &reqwest::Client, url: &str) {
