@@ -66,6 +66,9 @@ machine:
 | A Mac with Apple silicon | 85% of the GPU's share of memory, or of the memory less 5 GiB if that is less: about 9.7 GB on a 16 GB Mac. The GPU's share is two thirds up to 32 GB, three quarters above |
 | No GPU | 5.5 GB, or half the memory when that is less. The page says such models run slowly |
 
+On a Mac where `sysctl iogpu.wired_limit_mb` sets the GPU's share, the
+estimate uses that share.
+
 The list holds up to five general chat models from the model registry
 that fit the estimate, biggest first, each with its size and license. It
 leaves out models made for one task, such as reading documents, and
