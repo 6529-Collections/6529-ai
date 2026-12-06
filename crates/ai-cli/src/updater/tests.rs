@@ -356,7 +356,9 @@ fn a_good_release_installs_is_watched_and_kept() {
     f.now.set(f.now.get() + 25 * 3600);
     assert_eq!(run(&f).unwrap(), Ran::Nothing);
     assert_eq!(f.state().phase, Phase::Idle);
-    assert!(f.lines.borrow().iter().any(|l| l == "release list 10: no post-quantum co-signature"));
+    // Said once a list, not on every run.
+    let said: Vec<String> = f.lines.borrow().iter().filter(|l| l.starts_with("release list 10: ")).cloned().collect();
+    assert_eq!(said, ["release list 10: no post-quantum co-signature"]);
 }
 
 /// A post-quantum co-signature that doesn't verify changes nothing

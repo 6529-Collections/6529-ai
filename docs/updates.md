@@ -355,8 +355,9 @@ and the sizes of section 3.4 don't change.
 service checks the co-signature. It logs what it found once for each new
 list it holds: verified, none, or a key it doesn't know. A co-signature
 that doesn't verify or can't be read is logged as a warning. The updater
-logs the same line on each run. **Nothing depends on the result yet**: the
-service and the updater take, keep and act on a list exactly as before,
+logs the same line once for each newer list it reads. **Nothing depends
+on the result yet**: the service and the updater take, keep and act on a
+list exactly as before,
 whatever the check finds. A later release refuses a list without a valid
 co-signature.
 
