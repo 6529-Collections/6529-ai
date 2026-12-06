@@ -218,7 +218,10 @@ impl Held {
             waiting.push(HeldCredit {
                 pending_id: word(id, &format!("held.waitingForYou[{i}].pendingId"))?,
                 amount: u128_of(&c["amount"], &format!("held.waitingForYou[{i}].amount"))?,
-                expires_ms: u64_of(&c["expiresMs"], &format!("held.waitingForYou[{i}].expiresMs")).unwrap_or(0),
+                expires_ms: u64_of(
+                    c.get("expiresAt").or_else(|| c.get("expiresMs")).unwrap_or(&Value::Null),
+                    &format!("held.waitingForYou[{i}].expiresAt"),
+                )?,
             });
         }
         let claim_max = d["claimMaxItems"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(16).clamp(1, 16);
@@ -405,9 +408,11 @@ impl ChainApi {
         self.get_opt(&format!("providers/keys/{}", ai_keys::hex32(public_key))).await
     }
 
-    /// `GET /v1/held/{address}`: the credits held for an address.
+    /// `GET /v1/held/{address}?at=head`: the credits held for an address at
+    /// the head block, where a claim's admission looks for them, so a credit
+    /// can be claimed once it is in a block.
     pub async fn held(&self, address: &ai_keys::Address) -> Result<Held, ApiError> {
-        let (read, d) = self.get(&format!("held/{address}")).await?;
+        let (read, d) = self.get(&format!("held/{address}?at=head")).await?;
         Held::parse(read, &d)
     }
 
@@ -514,7 +519,8 @@ mod tests {
     fn held_credits_parse_from_the_apis_answer() {
         let r = read(1);
         let d = json!({ "usedChain": false, "claimMaxItems": 16, "waitingForYou": [
-            { "pendingId": ai_keys::hex32(&[4; 32]), "amount": "1000000000000000000", "expiresMs": "99" },
+            { "pendingId": ai_keys::hex32(&[4; 32]), "amount": "1000000000000000000", "expiresAt": "99",
+              "sender": ai_keys::hex32(&[5; 32]), "sentAt": "98", "txId": ai_keys::hex32(&[6; 32]) },
         ]});
         let h = Held::parse(r.clone(), &d).unwrap();
         assert!(!h.proven);
