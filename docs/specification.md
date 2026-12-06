@@ -596,7 +596,39 @@ that sd-server does by default (2.2, LoRAs). After those flags come the
 catalog entry's own `args`, then the config's `args` for the model; a
 `te=` in a later `--backend` wins, and so does a later
 `--lora-apply-mode`. A `[[serve]]` entry with
-`context` adds `-c`, and one with `parallel` adds `-np`. With `gpus`,
+`context` adds `-c`, and one with `parallel` adds `-np`.
+
+A llama.cpp chat model also gets the settings that answer sooner
+(`ai_engines::speed`), before the catalog's and the config's `args`, so
+theirs win. Each one is on by default only where the benchmark kept it
+for that model, by its `model` file's SHA-256, and that kind of computer:
+Linux on the CPU, or Linux with CUDA ([benchmarks.md](benchmarks.md)).
+A Mac and Windows get none by default. `[speed]` turns each off for
+every model, and a `[[serve]]` entry sets or turns off its own:
+
+- `kv_cache`: the KV cache's type, `-ctk` and `-ctv`, such as `q8_0`.
+  An 8-bit cache changes the numbers the model computes with, so it is a
+  default only for a model whose answers stayed the same in the tests.
+- `cache_reuse`: `--cache-reuse` with the shortest run of tokens, 64
+  unless set, that llama-server moves within its cache to reuse it.
+  llama-server turns it off for a model with a vision file, and for a
+  cache it can't shift.
+- `draft`: a draft model, a catalog ID or a registry name, with
+  `--model-draft` and `--spec-type draft-simple`. llama.cpp `b12110`
+  loads a draft from `--model-draft` alone and frees it again, so the
+  second flag is what makes it draft. The service fetches the draft's
+  files and checks its GGUF headers as a served model's. A draft that
+  can't be fetched, or doesn't fit (2.3), is left out, and the model
+  starts without it. A default draft must have the `model` file the
+  benchmark ran.
+- slots: an entry without `parallel` gets `-np N -kvu
+  --kv-unified-per-slot C` when the room allows more than llama-server's
+  own 4 slots (2.3). C is the request's context, and the cache holds C
+  tokens for every 4 slots.
+
+The service logs the settings each model starts with, such as
+"qwen3-4b-gguf: llama-server with the draft model qwen3-0.6b". They
+apply to every request the engine serves, the network's included. With `gpus`,
 the engine gets `CUDA_VISIBLE_DEVICES`. Every engine gets
 `CUDA_DEVICE_ORDER=PCI_BUS_ID`, so an index in `gpus` is nvidia-smi's.
 A `[[serve]]` entry with `url` starts no engine: the service sends that model's requests to an engine
@@ -744,7 +776,8 @@ the engines.
 
 | Config table | Turns on | Its main keys |
 | --- | --- | --- |
-| `[[serve]]` | Inference, one model per entry. A model the catalog lacks is a registry model | `model`, `gpus`, `context`, `parallel`, `args`, `url` (a catalog model's only), `start_anyway` |
+| `[[serve]]` | Inference, one model per entry. A model the catalog lacks is a registry model | `model`, `gpus`, `context`, `parallel`, `args`, `url` (a catalog model's only), `start_anyway`, `draft` (a model, or `false`), `kv_cache` (a type, or `f16` for none), `cache_reuse` (`true`, `false` or tokens) |
+| `[speed]` | Nothing: each of llama.cpp's settings that answer sooner is on where the benchmark kept it (1.3) | `draft`, `kv_cache`, `cache_reuse`, `slots`, each `true` unless set |
 | `[registry]` | The interim registry (3.2) | `index` (the index's CID) or `index_file`, `gateways`, `peers` |
 | `[offers.inference]` | Inference on or off without emptying `[[serve]]` | `enabled` |
 | `[offers.ipfs]` | IPFS. The page's `ipfs.json` wins over `storage_gb` and `announce` | `enabled`, `kubo`, `storage_gb` (10 unless set), `announce`, `announce_addrs`, `api_port`, `gateway_port`, `swarm_port`, `filestore` (on unless `false`) |
@@ -1549,7 +1582,11 @@ counted from the flags the service passes that engine
   tokens. Its speech file counts 1 GiB more, for its voice encoder, code
   predictor and vocoder. On a c7i.4xlarge, `chatterbox-turbo` with
   `-c 4096 -np 1` held 2,599 MiB resident once it had spoken, its files
-  989 MiB.
+  989 MiB. A draft model (1.3) adds its files to
+  the model's. Its working memory is its own KV cache of the same
+  context, 2 bytes a value unless `-ctkd` and `-ctvd` say, and its
+  compute buffers by the same rule. Until the draft's files are here,
+  its files count a second time in place of its working memory.
 - vLLM: its part of the GPUs it runs on, less its files. At its start
   vLLM takes `--gpu-memory-utilization` of each GPU of its group, 0.90
   unless the model's or the config's flags give another, and keeps its
@@ -1606,6 +1643,18 @@ together, and this Mac has about 11.5 GB for models". A registry model
 that fits by the estimates and not by its headers is held once its
 files are here. A model whose engine failed counts for nothing. When a model stops being served, each
 model held this way is checked again, and starts if it fits.
+
+A llama.cpp chat model's KV cache type (1.3) counts from the first
+check. Once its files are here, and before its engine starts, the check
+counts it again by its headers, with its draft and its slots. A draft
+that doesn't fit beside the models started before it is left out. When
+slots are sized, the check takes the largest of 32, 16, 8 and 4 slots
+that fits. Their cache beyond 4 slots' takes at most half of the room
+that 4 slots leave, so another model still finds room. A model that
+doesn't fit even with 4 slots and no draft is held, as a registry model
+is. A model that starts without the check gets llama-server's 4 slots.
+A served model's fetch and a draft's fetch of the same catalog model
+take turns.
 
 Three kinds of model start without the check. One is in
 `start-anyway.json` in the data folder, which a serve with `force` adds

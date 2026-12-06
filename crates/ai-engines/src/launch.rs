@@ -56,6 +56,32 @@ pub struct ServeOptions {
     /// The memory one session of the VM offer may use, for a pytorch
     /// model, whose session takes all of it.
     pub session_bytes: Option<u64>,
+    /// A small model that proposes tokens for a llama.cpp model to check
+    /// (`--model-draft`).
+    pub draft: Option<Draft>,
+    /// The type of a llama.cpp model's KV cache, keys and values (`-ctk`,
+    /// `-ctv`), such as `q8_0`; None leaves llama.cpp's 16-bit default.
+    pub kv_cache: Option<String>,
+    /// `--cache-reuse`: the shortest run of tokens llama-server moves
+    /// within its cache to reuse it; None leaves it off.
+    pub cache_reuse: Option<u32>,
+    /// Slots the service sized from the room the fit check found
+    /// ([`sized_slots_flags`]); None leaves llama-server's 4, or the
+    /// config's `parallel`.
+    pub slots: Option<u32>,
+}
+
+/// A draft model's files, as llama-server and the fit check need them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// Its catalog ID or registry name, for the log.
+    pub name: String,
+    /// Its `model` file, the first shard of a split one.
+    pub model: PathBuf,
+    /// The bytes of its files.
+    pub bytes: u64,
+    /// Its shape from its GGUF headers, once its files are here.
+    pub shape: Option<ai_models::gguf::ModelShape>,
 }
 
 /// A program to run.
@@ -331,16 +357,95 @@ fn last_value<'a>(args: impl Iterator<Item = &'a String>, flags: &[&str]) -> Opt
     found
 }
 
-/// The context llama-server gets for `entry`, as [`launch_for`] builds
-/// its command line: the last `-c` among the catalog's and the config's
-/// flags, else the one the service passes. None when it gets none, or
-/// `-c 0`, the model's own.
+/// The context of one request to llama-server for `entry`: the config's,
+/// else the service's default. None for one with none, as an embeddings
+/// model.
+fn request_context(entry: &CatalogEntry, opts: &ServeOptions, mac: bool) -> Option<u32> {
+    opts.context.or_else(|| default_context(entry.model.modality, mac, opts))
+}
+
+/// The tokens llama-server's cache holds for `entry`, as [`launch_for`]
+/// builds its command line: the last `-c` among the catalog's and the
+/// config's flags, else the one the service passes, which with slots
+/// sized from the room is the request's context for every 4 slots. None
+/// when it gets none, or `-c 0`, the model's own.
 fn llama_context(entry: &CatalogEntry, opts: &ServeOptions, mac: bool) -> Option<u32> {
     let c = match last_value(entry.args.iter().chain(opts.args.iter()), &["-c", "--ctx-size"]) {
         Some(v) => v.parse().ok(),
-        None => opts.context.or_else(|| default_context(entry.model.modality, mac, opts)),
+        None => request_context(entry, opts, mac).map(|c| pool_context(c, sized(opts))),
     };
     c.filter(|&c| c > 0)
+}
+
+/// The slots the service sized, unless the config's `parallel` sets the
+/// slots itself.
+fn sized(opts: &ServeOptions) -> Option<u32> {
+    opts.slots.filter(|_| opts.parallel.is_none())
+}
+
+/// The cache's tokens for slots sized from the room: the request's
+/// `context` for every 4 slots, so each slot keeps the share it has with
+/// llama-server's own 4 slots, and any one request can still take
+/// `context`.
+fn pool_context(context: u32, slots: Option<u32>) -> u32 {
+    match slots {
+        Some(n) if n > 4 => context.saturating_mul(n) / 4,
+        _ => context,
+    }
+}
+
+/// The flags of slots sized from the room: `n` slots in one cache that
+/// they share (`-kvu`), each request held to `context` tokens. With `-np`
+/// given and no `-kvu`, llama-server would split the cache into `n`
+/// equal parts, each a fraction of `context`.
+pub fn sized_slots_flags(n: u32, context: u32) -> Vec<String> {
+    vec!["-np".into(), n.to_string(), "-kvu".into(), "--kv-unified-per-slot".into(), context.to_string()]
+}
+
+/// The flags the service passes llama-server for speed, before the
+/// catalog's and the config's own, so theirs win: the KV cache's type,
+/// prompt reuse, and the draft model with the speculative decoding that
+/// uses it. llama.cpp `b12110` loads a draft from `--model-draft` alone
+/// and then frees it again: it decodes with a draft only when
+/// `--spec-type draft-simple` names that kind.
+pub fn speed_flags(opts: &ServeOptions) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(t) = &opts.kv_cache {
+        args.extend(["-ctk".into(), t.clone(), "-ctv".into(), t.clone()]);
+    }
+    if let Some(n) = opts.cache_reuse {
+        args.extend(["--cache-reuse".into(), n.to_string()]);
+    }
+    if let Some(d) = &opts.draft {
+        args.extend(["--model-draft".into(), path_arg(&d.model), "--spec-type".into(), "draft-simple".into()]);
+    }
+    args
+}
+
+/// What a draft model holds while it drafts, as the fit check counts it:
+/// llama-server gives the draft the model's context, slots and batch,
+/// and its own KV cache, 16-bit unless `-ctkd` and `-ctvd` say, so its
+/// KV cache counts the same tokens at the draft's width. Then its compute
+/// buffers, by the rule [`working_on`] gives the model. Without its
+/// headers, its files are counted a second time.
+fn draft_working(draft: &Draft, tokens: u64, batch: u64, args: &[&String]) -> u64 {
+    let Some(s) = &draft.shape else { return draft.bytes };
+    let type_of = |flags: &[&str]| last_value(args.iter().copied(), flags).and_then(cache_type_bytes).unwrap_or((2, 1));
+    let ((kn, kd), (vn, vd)) = (
+        type_of(&["-ctkd", "--cache-type-k-draft", "--spec-draft-type-k"]),
+        type_of(&["-ctvd", "--cache-type-v-draft", "--spec-draft-type-v"]),
+    );
+    let per_token = |(k, v): (u64, u64)| k * kn / kd + v * vn / vd;
+    let window = s.window.map_or(tokens, |w| tokens.min(w + batch));
+    let kv = tokens * per_token(s.full) + window * per_token(s.windowed);
+    let vocab = if s.vocab > 0 { s.vocab } else { VOCAB_ESTIMATE };
+    kv + batch * vocab * 4 * 14 / 10
+}
+
+/// The bytes of the draft model's files, which the fit check counts with
+/// the model's.
+pub fn draft_files(opts: &ServeOptions) -> u64 {
+    opts.draft.as_ref().map_or(0, |d| d.bytes)
 }
 
 /// What `entry`'s engine holds beside its files while it serves, with the
@@ -374,7 +479,8 @@ pub fn working_on(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&Shap
         Engine::LlamaCpp => {
             let shape = shape.and_then(Shape::gguf);
             let ctx = llama_context(entry, opts, mac).unwrap_or(FIT_MIN_CONTEXT);
-            let args = || entry.args.iter().chain(opts.args.iter());
+            let speed = speed_flags(opts);
+            let args = || speed.iter().chain(entry.args.iter()).chain(opts.args.iter());
             let type_of = |flags: &[&str]| last_value(args(), flags).and_then(cache_type_bytes).unwrap_or((2, 1));
             let ((kn, kd), (vn, vd)) = (type_of(&["-ctk", "--cache-type-k"]), type_of(&["-ctv", "--cache-type-v"]));
             let per_token = |(k, v): (u64, u64)| k * kn / kd + v * vn / vd;
@@ -393,7 +499,9 @@ pub fn working_on(entry: &CatalogEntry, opts: &ServeOptions, shape: Option<&Shap
             let compute = batch * vocab * 4 * 14 / 10;
             let speech =
                 if entry.file(ai_models::catalog::SPEECH_ROLE).is_some() { SPEECH_FILE_WORKING_BYTES } else { 0 };
-            Working { bytes: kv + compute + speech, context: Some(ctx) }
+            let all: Vec<&String> = args().collect();
+            let draft = opts.draft.as_ref().map_or(0, |d| draft_working(d, tokens, batch, &all));
+            Working { bytes: kv + compute + speech + draft, context: Some(ctx) }
         }
         Engine::StableDiffusionCpp => Working { bytes: IMAGE_WORKING_BYTES, context: None },
         Engine::WhisperCpp => Working { bytes: SPEECH_WORKING_BYTES, context: None },
@@ -748,15 +856,17 @@ pub fn launch_for(
                 Modality::Embeddings => args.push("--embeddings".into()),
                 _ => args.push("--jinja".into()),
             }
-            if let Some(c) =
-                opts.context.or_else(|| default_context(entry.model.modality, cfg!(target_os = "macos"), opts))
-            {
-                args.extend(["-c".into(), c.to_string()]);
+            let context = request_context(entry, opts, cfg!(target_os = "macos"));
+            if let Some(c) = context {
+                args.extend(["-c".into(), pool_context(c, sized(opts)).to_string()]);
             }
             let speech = (entry.model.modality == Modality::TextToSpeech).then_some(SPEECH_PARALLEL);
-            if let Some(n) = opts.parallel.or(speech) {
-                args.extend(["-np".into(), n.to_string()]);
+            match (opts.parallel.or(speech), sized(opts), context) {
+                (Some(n), _, _) => args.extend(["-np".into(), n.to_string()]),
+                (None, Some(n), Some(c)) if n > 4 => args.extend(sized_slots_flags(n, c)),
+                _ => {}
             }
+            args.extend(speed_flags(opts));
             (need_bin(&bins.llama_server, "llama-server")?, args)
         }
         Engine::WhisperCpp => {
@@ -916,6 +1026,10 @@ mod tests {
             gpu_bytes: None,
             nvidia_gpus: vec![],
             session_bytes: None,
+            draft: None,
+            kv_cache: None,
+            cache_reuse: None,
+            slots: None,
         };
         let l = launch_for(c.get("qwen").unwrap(), Path::new("/m/qwen"), &opts, &bins(), 40123).unwrap();
         assert_eq!(l.program, PathBuf::from("/bin/llama-server"));
@@ -1676,5 +1790,86 @@ mod tests {
             panic!("a pytorch model got a command line")
         };
         assert!(err.contains("starts no program"), "{err}");
+    }
+
+    fn draft() -> Draft {
+        let Shape::Gguf(shape) = qwen3_0_6b() else { unreachable!() };
+        let model = Path::new("/m/d").join("qwen3-0.6b.gguf");
+        Draft { name: "qwen3-0.6b".into(), model, bytes: 639 * MIB, shape: Some(shape) }
+    }
+
+    fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.iter().position(|a| a == flag).map(|i| args[i + 1].as_str())
+    }
+
+    /// llama.cpp b12110 loads a draft from --model-draft alone and frees it
+    /// again: only --spec-type draft-simple makes it draft.
+    #[test]
+    fn a_draft_comes_with_its_kind_and_the_cache_type_and_reuse_before_the_configs_flags() {
+        let c = catalog();
+        let opts = ServeOptions {
+            draft: Some(draft()),
+            kv_cache: Some("q8_0".into()),
+            cache_reuse: Some(64),
+            args: vec!["-ctk".into(), "f16".into()],
+            ..ServeOptions::default()
+        };
+        let l = launch_for(c.get("qwen").unwrap(), Path::new("/m"), &opts, &bins(), 1).unwrap();
+        assert_eq!(after(&l.args, "--model-draft"), Some(p("/m/d", "qwen3-0.6b.gguf").as_str()));
+        assert_eq!(after(&l.args, "--spec-type"), Some("draft-simple"));
+        assert_eq!(after(&l.args, "-ctv"), Some("q8_0"));
+        assert_eq!(after(&l.args, "--cache-reuse"), Some("64"));
+        // The config's -ctk comes later, and llama-server takes the last.
+        let ctk: Vec<&str> = l.args.windows(2).filter(|w| w[0] == "-ctk").map(|w| w[1].as_str()).collect();
+        assert_eq!(ctk, ["q8_0", "f16"]);
+        let none = launch_for(c.get("qwen").unwrap(), Path::new("/m"), &ServeOptions::default(), &bins(), 1).unwrap();
+        for flag in ["--model-draft", "--spec-type", "-ctk", "-ctv", "--cache-reuse", "-np", "-kvu"] {
+            assert!(!none.args.iter().any(|a| a == flag), "{flag} in {:?}", none.args);
+        }
+    }
+
+    #[test]
+    fn sized_slots_share_one_cache_of_the_context_for_every_4_and_the_config_parallel_wins() {
+        let c = catalog();
+        let qwen = c.get("qwen").unwrap();
+        let eight = ServeOptions { slots: Some(8), context: Some(16_384), ..ServeOptions::default() };
+        let l = launch_for(qwen, Path::new("/m"), &eight, &bins(), 1).unwrap();
+        assert_eq!(after(&l.args, "-c"), Some("32768"));
+        assert_eq!(after(&l.args, "-np"), Some("8"));
+        assert!(l.args.contains(&"-kvu".to_string()), "{:?}", l.args);
+        assert_eq!(after(&l.args, "--kv-unified-per-slot"), Some("16384"), "a request still gets 16K tokens");
+        let w = working_on(qwen, &eight, Some(&qwen3_0_6b()), false);
+        assert_eq!(w.context, Some(32_768));
+        assert_eq!(w.bytes, 2 * 1792 * MIB + QWEN_COMPUTE, "twice the cache of 4 slots");
+        // The config's parallel is its own: -np as given, no shared cache.
+        let set = ServeOptions { parallel: Some(2), ..eight.clone() };
+        let l = launch_for(qwen, Path::new("/m"), &set, &bins(), 1).unwrap();
+        assert_eq!(after(&l.args, "-np"), Some("2"));
+        assert_eq!(after(&l.args, "-c"), Some("16384"));
+        assert!(!l.args.contains(&"-kvu".to_string()));
+        // Four slots are llama-server's own: no flag.
+        let four = ServeOptions { slots: Some(4), ..eight };
+        let l = launch_for(qwen, Path::new("/m"), &four, &bins(), 1).unwrap();
+        assert_eq!(after(&l.args, "-c"), Some("16384"));
+        assert!(!l.args.contains(&"-np".to_string()));
+    }
+
+    #[test]
+    fn the_check_counts_a_drafts_cache_at_the_models_context_and_an_8_bit_cache_at_17_of_32() {
+        let c = catalog();
+        let qwen = c.get("qwen").unwrap();
+        let base = ServeOptions { context: Some(16_384), ..ServeOptions::default() };
+        let alone = working_on(qwen, &base, Some(&qwen3_0_6b()), false).bytes;
+        assert_eq!(alone, 1792 * MIB + QWEN_COMPUTE);
+        let with = ServeOptions { draft: Some(draft()), ..base.clone() };
+        assert_eq!(working_on(qwen, &with, Some(&qwen3_0_6b()), false).bytes, 2 * alone, "the same shape again");
+        assert_eq!(draft_files(&with), 639 * MIB);
+        assert_eq!(draft_files(&base), 0);
+        // A draft whose headers aren't here yet counts its files again.
+        let unread = ServeOptions { draft: Some(Draft { shape: None, ..draft() }), ..base.clone() };
+        assert_eq!(working_on(qwen, &unread, Some(&qwen3_0_6b()), false).bytes, alone + 639 * MIB);
+        // q8_0 keeps 34 bytes for every 32 values.
+        let q8 = ServeOptions { kv_cache: Some("q8_0".into()), ..base };
+        assert_eq!(working_on(qwen, &q8, Some(&qwen3_0_6b()), false).bytes, 1792 * MIB * 17 / 32 + QWEN_COMPUTE);
     }
 }

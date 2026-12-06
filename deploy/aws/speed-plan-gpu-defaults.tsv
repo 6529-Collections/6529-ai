@@ -1,0 +1,10 @@
+# The GPU plan for the service built from this repository (BUILD_SERVICE=1): its defaults, everything off, and slots set by hand.
+off	qwen3-vl-8b	draft = false ; cache_reuse = false ; [speed] ; slots = false
+defaults	qwen3-vl-8b	
+no-draft	qwen3-vl-8b	draft = false
+slots16	qwen3-vl-8b	parallel = 16 ; context = 65536 ; draft = false ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
+slots16-draft	qwen3-vl-8b	parallel = 16 ; context = 65536 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
+off	qwen3-4b-gguf	cache_reuse = false ; [speed] ; slots = false
+defaults	qwen3-4b-gguf	
+slots32	qwen3-4b-gguf	parallel = 32 ; context = 131072 ; args = ["-kvu", "--kv-unified-per-slot", "16384"]
+slots32-q8_0	qwen3-4b-gguf	parallel = 32 ; context = 131072 ; kv_cache = "q8_0" ; args = ["-kvu", "--kv-unified-per-slot", "16384"]

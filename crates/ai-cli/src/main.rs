@@ -114,11 +114,16 @@ Commands:
   bench [--out FILE] [--chat M,M] [--image M] [--speech M] [--audio WAV]
         [--streams 1,8,32] [--tokens N] [--sessions N] [--wakes N]
         [--build-info FILE] [--no-serve] [--skip chat,image,speech,sessions]
+        [--turns N] [--answers] [--label NAME]
                                run the benchmark suite against the service
                                and write its results to one JSON file
                                (docs/benchmarks.md); it serves each model,
                                one at a time, unless --no-serve. --wakes 0
-                               starts sessions and puts none to sleep
+                               starts sessions and puts none to sleep.
+                               --turns has each chat model hold a
+                               conversation of N turns, up to 6, and
+                               --answers asks it 50 fixed questions;
+                               --label names the run's settings
   bench table FILE...          the results of bench files as Markdown
                                tables; needs no service
 

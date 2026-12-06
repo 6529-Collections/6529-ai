@@ -1625,6 +1625,8 @@ pub(crate) mod tests {
             engines_refused: None,
             fit: crate::fit::Fit::new(&ai_types::MachineProfile::default()),
             pytorch: Default::default(),
+            speed: Default::default(),
+            device: ai_engines::speed::Device::Other,
         };
         Inference::new(serve, setup)
     }
@@ -1979,15 +1981,7 @@ pub(crate) mod tests {
     }
 
     fn attached_model() -> Vec<Serve> {
-        vec![Serve {
-            model: "tiny".into(),
-            gpus: None,
-            context: None,
-            parallel: None,
-            args: vec![],
-            url: Some("http://127.0.0.1:9".into()),
-            start_anyway: false,
-        }]
+        vec![Serve { url: Some("http://127.0.0.1:9".into()), ..Serve::named("tiny") }]
     }
 
     async fn wait_for(offers: &Offers, offer: Offer, pred: impl Fn(&OfferState) -> bool) -> OfferState {

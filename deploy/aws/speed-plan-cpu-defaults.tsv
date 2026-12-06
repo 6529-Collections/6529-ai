@@ -1,0 +1,3 @@
+# The CPU plan for the service built from this repository (BUILD_SERVICE=1): its defaults, and everything off.
+off	qwen3-4b-gguf	cache_reuse = false ; [speed] ; slots = false
+defaults	qwen3-4b-gguf	
