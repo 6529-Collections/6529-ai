@@ -13,6 +13,11 @@
 //! | `POST /ai/v1/chain/submit` | `{txId, signature}`: the wallet's signature for a draft; sent to the chain when it recovers to the account |
 //! | `GET /ai/v1/chain/tx/{txId}` | Where a transaction stands: pending, in a block or final, with its result code |
 //!
+//! A draft's `action` may also be `claim`, a PENDING_CLAIM of the credits
+//! the chain holds for the account, or `transfer` with `{to, amount}`, a
+//! BALANCE_TRANSFER of $fake6529. The wallet this computer keeps signs and
+//! sends drafts itself ([`crate::chain_wallet`]).
+//!
 //! Every draft comes from the node's `/v1/draft` and is checked against
 //! this computer's own encoding (`ai_chain::register::prepare`), so a wallet
 //! signs only bytes this computer built. The desk drafts nothing while the
@@ -73,6 +78,8 @@ pub struct ChainSettings {
     pub max_lag: Duration,
     /// The most fee, in base units, one drafted transaction may name.
     pub max_fee: u128,
+    /// The data folder, where the wallet's file is kept.
+    pub data_dir: Option<std::path::PathBuf>,
 }
 
 /// What the desk read last.
@@ -131,13 +138,15 @@ pub struct ChainDesk {
     /// The providers list as [`ChainDesk::changed`] last announced it.
     announced: Mutex<Result<Vec<ProviderEntry>, String>>,
     drafts: Mutex<Vec<Pending>>,
+    /// The wallet this computer keeps, and what it is doing.
+    pub(crate) wallet: crate::chain_wallet::WalletDesk,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -148,7 +157,9 @@ impl ChainDesk {
     /// A desk that reads the API `settings` name through `http`.
     pub fn new(settings: ChainSettings, http: reqwest::Client) -> Arc<ChainDesk> {
         let api = ChainApi::new(&settings.api, http, settings.network);
+        let wallet = crate::chain_wallet::WalletDesk::new(settings.data_dir.as_deref());
         Arc::new(ChainDesk {
+            wallet,
             settings,
             api: Mutex::new(api),
             snap: Mutex::new(Snapshot::default()),
@@ -158,7 +169,7 @@ impl ChainDesk {
         })
     }
 
-    fn api(&self) -> ChainApi {
+    pub(crate) fn api(&self) -> ChainApi {
         lock(&self.api).clone()
     }
 
@@ -361,7 +372,7 @@ pub fn entry_of(p: &ChainProvider, now: u64) -> Result<ProviderEntry, String> {
     Ok(e)
 }
 
-fn desk(ctx: &Ctx) -> Result<Arc<ChainDesk>, hyper::Response<crate::reply::Body>> {
+pub(crate) fn desk(ctx: &Ctx) -> Result<Arc<ChainDesk>, hyper::Response<crate::reply::Body>> {
     ctx.state.chain().ok_or_else(|| {
         error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -371,7 +382,7 @@ fn desk(ctx: &Ctx) -> Result<Arc<ChainDesk>, hyper::Response<crate::reply::Body>
     })
 }
 
-fn hx(b: &[u8]) -> String {
+pub(crate) fn hx(b: &[u8]) -> String {
     hex::encode0x(b)
 }
 
@@ -409,7 +420,7 @@ pub(crate) fn status(ctx: &Ctx) -> Reply {
     ))
 }
 
-fn provider_view(p: &ChainProvider, now: u64) -> Value {
+pub(crate) fn provider_view(p: &ChainProvider, now: u64) -> Value {
     let r = &p.record;
     json!({
         "number": p.number,
@@ -578,32 +589,55 @@ fn hex_of(b: &[u8]) -> String {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct DraftBody {
-    /// `provider`, `grant` or `model`.
-    action: String,
     /// The wallet's address.
     account: String,
-    /// For `model`: the registry model's name.
+    /// `provider`, `grant`, `model`, `claim` or `transfer`.
+    action: String,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+    #[serde(default)]
+    amount: Option<String>,
 }
 
-fn address(s: &str) -> Result<Address, hyper::Response<crate::reply::Body>> {
+/// What a draft is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Action {
+    /// `provider`, `grant`, `model`, `claim` or `transfer`.
+    pub action: String,
+    /// For `model`: the registry model's name.
+    pub model: Option<String>,
+    /// For `transfer`: the address that gets the amount.
+    pub to: Option<String>,
+    /// For `transfer`: the amount of $fake6529, such as "1.5".
+    pub amount: Option<String>,
+}
+
+impl Action {
+    /// An action that names nothing more.
+    pub(crate) fn bare(action: &str) -> Action {
+        Action { action: action.to_string(), ..Action::default() }
+    }
+}
+
+pub(crate) fn address(s: &str) -> Result<Address, hyper::Response<crate::reply::Body>> {
     Address::parse(s).map_err(|e| bad_request(format!("account: {e}")))
 }
 
-fn refuse(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
+pub(crate) fn refuse(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
     error(StatusCode::CONFLICT, "chain_refused", e)
 }
 
 /// A draft refused because the chain holds what it would set already: a
 /// caller's sign that there is nothing to send.
-fn holds_it(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
+pub(crate) fn holds_it(e: impl Into<String>) -> hyper::Response<crate::reply::Body> {
     error(StatusCode::CONFLICT, "chain_holds_it", e)
 }
 
-fn unreachable(e: impl std::fmt::Display) -> hyper::Response<crate::reply::Body> {
+pub(crate) fn unreachable(e: impl std::fmt::Display) -> hyper::Response<crate::reply::Body> {
     error(StatusCode::BAD_GATEWAY, "chain_unreachable", e.to_string())
 }
 
@@ -622,9 +656,8 @@ fn offers_bits(models: bool, offers: &[String]) -> u8 {
 /// This computer's provider record, from the running network: its onion
 /// address, then the addresses its document gives, of the five forms a
 /// record takes, at most 3.
-fn this_provider(ctx: &Ctx) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
-    let net = ctx
-        .state
+pub(crate) fn this_provider(state: &crate::ApiState) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
+    let net = state
         .network()
         .ok_or_else(|| refuse("the network is off here, so this computer has no address to register"))?;
     let st = net.status();
@@ -700,17 +733,52 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
     let account = address(&b.account)?;
-    let s_network = lock(&d.snap).network;
-    // The wallet signs for the network the operator named, never one the
-    // API chose.
+    let action = Action { action: b.action, model: b.model, to: b.to, amount: b.amount };
+    let (prepared, op) = prepare_action(&ctx.state, &d, &action, &account).await?;
+    let reply = json!({
+        "op": op,
+        "txId": hx(&prepared.tx_id),
+        "typedData": prepared.typed_data,
+        "maxFee": prepared.tx.header.max_fee.to_string(),
+        "nonce": prepared.tx.header.nonce,
+        "expiresAt": prepared.tx.header.expires_at,
+        "currencyLine": FAKE6529_LINE,
+    });
+    log::info!("chain: drafted {op} for {account}, txId {}", hx(&prepared.tx_id));
+    let mut drafts = lock(&d.drafts);
+    let now = now_ms();
+    drafts.retain(|p| now.saturating_sub(p.made_ms) < DRAFT_KEEP_MS);
+    if drafts.len() >= MAX_DRAFTS {
+        drafts.remove(0);
+    }
+    drafts.push(Pending { prepared, account, op, made_ms: now });
+    Ok(json(StatusCode::OK, &reply))
+}
+
+/// The network a wallet signs for: the one the operator named, never one
+/// the API chose, once the chain has been read on it.
+pub(crate) fn signing_network(d: &ChainDesk) -> Result<B32, hyper::Response<crate::reply::Body>> {
     let Some(network) = d.settings.network else {
         return Err(refuse(
             "[chain] network_id isn't set: name the chain's NETWORK_ID in the config before drafting for a wallet",
         ));
     };
-    if s_network != Some(network) {
+    if lock(&d.snap).network != Some(network) {
         return Err(refuse("the chain hasn't been read yet; try again in a minute"));
     }
+    Ok(network)
+}
+
+/// Drafts `a` for `account`'s wallet through the node, checked against
+/// this computer's own encoding: the transaction and its name.
+pub(crate) async fn prepare_action(
+    state: &crate::ApiState,
+    d: &ChainDesk,
+    a: &Action,
+    account: &Address,
+) -> Result<(Prepared, &'static str), hyper::Response<crate::reply::Body>> {
+    let network = signing_network(d)?;
+    let account = *account;
     let api = d.api();
     // The operations and currency as the chain has them now, not as the
     // last read found them.
@@ -720,12 +788,12 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             "the chain's currency isn't $fake6529, so this computer drafts nothing that would spend it",
         ));
     }
-    let (body, op): (Body, &'static str) = match b.action.as_str() {
+    let (body, op): (Body, &'static str) = match a.action.as_str() {
         "provider" => {
             if !FIRST_CUT.iter().all(|o| ops.contains(o)) {
                 return Err(refuse("the chain's rule version doesn't run provider records yet"));
             }
-            let me = this_provider(ctx)?;
+            let me = this_provider(state)?;
             let (_, current) = read::provider_of(&api, &account).await.map_err(unreachable)?;
             match register::provider_body(current.as_ref().map(|p| &p.record), &me) {
                 Some(body) => {
@@ -742,8 +810,7 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             let (read, current) = read::provider_of(&api, &account).await.map_err(unreachable)?;
             let current =
                 current.ok_or_else(|| refuse("the account has no provider record yet: draft `provider` first"))?;
-            let key = ctx
-                .state
+            let key = state
                 .account
                 .as_ref()
                 .ok_or_else(|| refuse("this service has no data folder for its serving key"))?
@@ -764,9 +831,8 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             if !MODEL_LIST.iter().all(|o| ops.contains(o)) {
                 return Err(refuse("the chain's rule version doesn't run the model registry yet"));
             }
-            let name = b.model.as_deref().ok_or_else(|| bad_request("a model draft names its registry model"))?;
-            let registry =
-                ctx.state.offers.registry().ok_or_else(|| refuse("this computer reads no model registry"))?;
+            let name = a.model.as_deref().ok_or_else(|| bad_request("a model draft names its registry model"))?;
+            let registry = state.offers.registry().ok_or_else(|| refuse("this computer reads no model registry"))?;
             let (entry, manifest) =
                 registry.manifest(name, None).await.map_err(|e| refuse(format!("the registry model {name}: {e:?}")))?;
             let body = model_body(&entry, &manifest).map_err(|e| refuse(format!("the registry model {name}: {e}")))?;
@@ -779,28 +845,47 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             }
             (Body::ModelRegister(body), "MODEL_REGISTER")
         }
-        other => return Err(bad_request(format!("action {other:?}: provider, grant or model"))),
+        "claim" => {
+            let held = api.held(&account).await.map_err(unreachable)?;
+            if held.waiting.is_empty() {
+                return Err(holds_it("the chain holds no credits for the account"));
+            }
+            (Body::PendingClaim { pending_ids: claim_ids(&held) }, "PENDING_CLAIM")
+        }
+        "transfer" => {
+            let to = address(a.to.as_deref().ok_or_else(|| bad_request("a transfer names `to`, an address"))?)?;
+            let text = a.amount.as_deref().ok_or_else(|| bad_request("a transfer names `amount`, such as \"1.5\""))?;
+            let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
+            if amount == 0 {
+                return Err(bad_request("a transfer moves more than 0"));
+            }
+            if to == account {
+                return Err(bad_request("a transfer goes to another address than the account's own"));
+            }
+            let body = Body::BalanceTransfer {
+                asset_id: register::fake6529(),
+                amount,
+                recipient_kind: records::HOLDER_ADDRESS,
+                recipient: ai_chain::tx::address_word(&to),
+                memo: None,
+            };
+            (body, "BALANCE_TRANSFER")
+        }
+        other => return Err(bad_request(format!("action {other:?}: provider, grant, model, claim or transfer"))),
     };
     let limits = register::Limits { max_fee: d.settings.max_fee, ..register::Limits::default() };
     let prepared = register::prepare(&api, &network, &account, body, limits).await.map_err(refuse)?;
-    let reply = json!({
-        "op": op,
-        "txId": hx(&prepared.tx_id),
-        "typedData": prepared.typed_data,
-        "maxFee": prepared.tx.header.max_fee.to_string(),
-        "nonce": prepared.tx.header.nonce,
-        "expiresAt": prepared.tx.header.expires_at,
-        "currencyLine": FAKE6529_LINE,
-    });
-    log::info!("chain: drafted {op} for {account}, txId {}", hx(&prepared.tx_id));
-    let mut drafts = lock(&d.drafts);
-    let now = now_ms();
-    drafts.retain(|p| now.saturating_sub(p.made_ms) < DRAFT_KEEP_MS);
-    if drafts.len() >= MAX_DRAFTS {
-        drafts.remove(0);
-    }
-    drafts.push(Pending { prepared, account, op, made_ms: now });
-    Ok(json(StatusCode::OK, &reply))
+    Ok((prepared, op))
+}
+
+/// The credits one claim takes: the chain's set, ascending and each once,
+/// at most as many as a claim holds.
+fn claim_ids(held: &ai_chain::api::Held) -> Vec<B32> {
+    let mut ids: Vec<B32> = held.waiting.iter().map(|c| c.pending_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.truncate(held.claim_max);
+    ids
 }
 
 #[derive(Deserialize)]
@@ -901,6 +986,7 @@ mod tests {
             refresh: Duration::from_secs(60),
             max_lag: Duration::from_secs(3_600),
             max_fee: 1,
+            data_dir: None,
         };
         let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
         let read = Read {

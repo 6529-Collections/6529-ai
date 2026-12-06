@@ -17,6 +17,7 @@ import {
 } from "./format.js";
 import { loadModels } from "./key.js";
 import { btn, el } from "./page.js";
+import { chainBusy, chainCards } from "./provider-chain.js";
 import { networkCard } from "./provider-start.js";
 import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } from "./ui.js";
 
@@ -523,7 +524,7 @@ export const networkSection = {
   id: "network",
   label: "Network",
   poll: true,
-  busy: editing,
+  busy: () => editing() || chainBusy(),
   async load(box, ctx) {
     // The newest receipts load beside the network's state; the card says
     // why when they don't.
@@ -543,12 +544,14 @@ export const networkSection = {
     }
     const got = s ? await newest : { list: null, why: "", aborted: false };
     if (got.aborted) return;
+    const chain = await chainCards(s, ctx);
     box.dataset.network = "";
     box.replaceChildren(
       ...(c ? [networkCard(reply, ctx)] : []),
       ...[thisComputer(s, c, ctx), c && c.serve ? servingCard(c, ctx) : null].filter((x) => x !== null),
       ...(s ? [models(s), requests(s), receipts(s, got.list, got.why), ...[served(s)].filter((x) => x !== null)] : []),
       providers(s, c, ctx),
+      ...chain,
       ...(s ? [peers(s)] : []),
     );
   },

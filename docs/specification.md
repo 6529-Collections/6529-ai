@@ -426,6 +426,7 @@ folder plus `6529-ai`: `%LOCALAPPDATA%` on Windows,
 | `host/images/`, `host/sessions/`, `host/checkpoints/` | Session images, each session's workspace and sandbox files, and checkpoints by SHA-256 (13.7) |
 | `host/checkpoints.json` | Which checkpoints here belong to requesters on the network: a hash of each key that opens one, and whom it counts against (13.7) |
 | `keys/checkpoint.key` | The key the checkpoints of this computer's own sessions are encrypted under on IPFS (13.7) |
+| `keys/chain-wallet.json` | The chain wallet's secp256k1 key, sealed under the owner's passphrase (3.1) |
 | `host/egress/` | The egress proxy's records (13.7) |
 
 Not built: `tor/` (6529 AI's own Arti state; Arti locks the folder, so it
@@ -1824,6 +1825,11 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/chain`, `GET /ai/v1/chain/providers`, `GET /ai/v1/chain/models` | With `[chain]` on, the chain as read last: its network, rule version, finalized block and currency, which of module 0x10's operations it runs, and the provider records and model registry entries (3.2, 3.3). HTTP 503 `chain_off` while `[chain]` is off |
 | `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3). HTTP 409 `chain_holds_it` when the chain holds what the draft would set already |
 | `POST /ai/v1/chain/submit` `{txId, signature}`, `GET /ai/v1/chain/tx/{txId}` | Send a draft the wallet signed, once the signature recovers to the account; where a transaction stands: pending, in a block or final, with its result code |
+| `POST /ai/v1/chain/draft` `{action: "claim"}`, `{action: "transfer", to, amount}` | Draft a PENDING_CLAIM of the credits the chain holds for the account, up to 16, or a BALANCE_TRANSFER of `amount` $fake6529 to the address `to` |
+| `GET /ai/v1/chain/wallet` | The chain wallet: whether this computer has one, its address, whether it is unlocked, its $fake6529 balance at the finalized block and the credits held for it at the head block, the account's provider record, whether it lists this computer's serving key and from when, and where the provider setup stands |
+| `POST /ai/v1/chain/wallet/create` `{passphrase}`, `POST /ai/v1/chain/wallet/import` `{secret, passphrase}`, `POST /ai/v1/chain/wallet/unlock` `{passphrase}`, `POST /ai/v1/chain/wallet/lock` | Make a new key or seal an existing one in `keys/chain-wallet.json`, and hold it unlocked; unlock it after a restart; forget the unlocked key (3.1) |
+| `POST /ai/v1/chain/wallet/send` `{action, model, to, amount}` | Draft one transaction as `POST /ai/v1/chain/draft` does, for the wallet's account, sign it with the wallet, and send it. HTTP 409 `wallet_locked` until the wallet is unlocked |
+| `POST /ai/v1/chain/wallet/provider` | Put this computer on the chain with the wallet: the account's authorization of this computer's serving key (2.4), then PROVIDER_REGISTER or PROVIDER_UPDATE, then SERVING_GRANT, each sent once the one before is final; a step the chain or the account folder holds already is skipped. HTTP 202 with the steps, which `GET /ai/v1/chain/wallet` follows |
 
 A run of code takes at most 256 KiB of code and 300 seconds, and answers
 with up to 32 KiB of each output. The chat's session, made at its first
@@ -2213,8 +2219,21 @@ Partly built: `crates/ai-chain` encodes transactions as the chain's
 `SignedTx v1`, their bodies in the chain's canonical encoding and their
 txId as EIP-712 under the chain's domain, for the five operations of
 3.2 and 3.3. The service drafts four of them, all but MODEL_WITHDRAW.
-Its tests rebuild the proposals' test vectors byte for byte. Nothing
-else here is built.
+Its tests rebuild the proposals' test vectors byte for byte. It also
+encodes the chain's own BALANCE_TRANSFER and PENDING_CLAIM, so a wallet
+can claim the credits held for an address that never signed, and send
+$fake6529.
+
+Built for $fake6529: a wallet in the service. `keys/chain-wallet.json`
+holds one secp256k1 key, the chain's keyType 1, sealed under the
+owner's passphrase. PBKDF2-HMAC-SHA256 with 600,000 rounds and a random
+16-byte salt gives the sealing key. XChaCha20-Poly1305 under it seals
+the secret, with the address as associated data. The service holds
+it unlocked in memory until it stops or the owner locks it, and signs
+only the drafts it checked, as `POST /ai/v1/chain/draft` checks them.
+The design in 6.2 keeps the wallet out of `6529-ai`; this wallet is for
+the test currency, and a later release takes the design's signer.
+Nothing else here is built.
 
 **Numbers.** The chain's specification already reserves some numbers for
 6529 AI, under the names below. They are module 0x10, family group 0x12,
@@ -5611,6 +5630,7 @@ but a join code's proof.
 | Key | Held by | Can | If stolen |
 | --- | --- | --- | --- |
 | Wallet (secp256k1) | The client's signer process, in the OS keystore; never `6529-ai` | Everything the principal can | As for any wallet |
+| Chain wallet for $fake6529 (built) | `keys/chain-wallet.json` in the data folder, sealed under the owner's passphrase; unlocked in the service's memory until it stops or is locked (3.1) | Sign any transaction of its account, on the chain the config names, that the service drafted and checked | What the account holds. The service drafts nothing while the chain's currency is anything but $fake6529, and no fee over `[chain] max_fee` |
 | Agent's key (Ed25519) | `6529-ai`: the OS keystore, or an encrypted keystore file on headless servers | Sign vouchers and tickets for the channels and deposits that name it, and requests for bids and first-contact proofs if its grant lists them | At most the unpaid balances of those channels and deposits, to their providers, served or not. Remove it with PAY_KEYS_UPDATE and revoke its grant (7.3) |
 | Voucher key | An agent's key, or a key `6529-ai` keeps for the principal's own channels | Pay one channel's provider | At most that channel's unpaid deposit, to that provider. Remove it with PAY_KEYS_UPDATE |
 | Serving key (Ed25519), one per machine | `6529-ai` on the provider's machine | Sign receipts, leaves, offers, documents | Conflicting signatures cost the provider's bond (equivocation). Retire it at once with a SERVING_GRANT that leaves it out. Never copy a serving key to a second machine |

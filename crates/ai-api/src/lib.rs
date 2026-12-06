@@ -16,6 +16,7 @@ pub mod anthropic;
 pub mod asleep;
 pub mod auth;
 pub mod chain;
+pub mod chain_wallet;
 pub mod checkpoint_cipher;
 pub mod checkpoints;
 mod cors;

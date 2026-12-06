@@ -23,6 +23,8 @@ test-exit-at-start = []
 
 [dependencies]
 ai-api = { path = "../ai-api" }
+# The chain's amounts in [chain].
+ai-chain = { path = "../ai-chain" }
 ai-egress = { path = "../ai-egress" }
 ai-engines = { path = "../ai-engines" }
 ai-guard = { path = "../ai-guard" }

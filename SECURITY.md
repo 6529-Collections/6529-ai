@@ -1052,10 +1052,10 @@ page has no chain section yet.
   specification's design asks. It dials each address once in a read,
   for the oldest record that names it, and reads at most the newest 256
   records.
-- **The wallet signs every transaction, and the service holds no wallet
-  key.** `POST /ai/v1/chain/draft` asks the node for a draft and encodes
-  the same transaction itself. It refuses the draft unless the node's
-  bytes and txId are its own. It also refuses a draft signed by any key
+- **The wallet signs every transaction.** `POST /ai/v1/chain/draft`
+  and the chain wallet's sends ask the node for a draft and encode
+  the same transaction themselves. They refuse the draft unless the node's
+  bytes and txId are their own. They also refuse a draft signed by any key
   but the account's wallet, or one with a sponsor, a tip, a `nonceLane`
   other than 0 or an Ethereum reference. It refuses a `maxFee` over `max_fee`,
   0.1 unless set. It refuses a validity window over a day, or one not
@@ -1065,6 +1065,22 @@ page has no chain section yet.
   that shows typed data shows each field. It can't tell that the
   service picked the right contact addresses or key, so the person who
   signs trusts this computer's service for those.
+- **The chain wallet keeps its key in the data folder.** With
+  `[chain]` on, the page and `6529-ai-cli chain wallet` make or import a
+  secp256k1 key. The service seals it in `keys/chain-wallet.json` under
+  the owner's passphrase: PBKDF2-HMAC-SHA256 with 600,000 rounds, then
+  XChaCha20-Poly1305. A copy of the file alone
+  gives the key only to whoever guesses the passphrase; PBKDF2 slows each
+  guess, and a short or common passphrase still falls. Once unlocked, the
+  key stays in the service's memory until it stops or the owner locks it,
+  so whoever runs code as the service's user, or reads its memory, can
+  sign with it then. It signs only drafts the service checked, as above,
+  but those include transfers of everything the account holds: keep in it
+  only the $fake6529 its fees need. The passphrase reaches the service in
+  a request on the local API. Only the owner token or the page's session
+  can call it. The CLI reads it from standard input and shows it as it is
+  typed. No reply or log line carries the secret, and the service
+  holds no copy of the passphrase.
 - **Nothing is drafted unless the chain's currency is $fake6529.** The
   service reads the currency from the node's `/v1/ops` at each draft,
   and the draft route refuses every action while it is anything else. That

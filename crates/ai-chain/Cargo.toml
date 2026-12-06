@@ -15,16 +15,23 @@ workspace = true
 # keccak256, the tagged hashes, EIP-712 and secp256k1 signatures, the
 # serving key and its proof of possession.
 ai-keys = { path = "../ai-keys" }
+# The wallet file: its secret sealed under a key from the passphrase, the
+# versions ai-api's checkpoints and discovery use.
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 # A listing's reads, a few at a time, within a time budget.
 futures = "=0.3.34"
+getrandom = "=0.4.3"
+hmac = "=0.13.0"
 log = "=0.4.35"
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "=0.11.1"
 # The chain API's HTTP calls: the version and features ai-models builds,
 # with no root list of its own. The caller builds the client with the TLS
 # check it trusts (ai-models' tls.rs in the service).
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls-manual-roots"] }
 tokio = { version = "=1.54.1", features = ["time"] }
+zeroize = "=1.9.1"
 
 [dev-dependencies]
 tokio = { version = "=1.54.1", features = ["macros", "net", "rt", "rt-multi-thread", "io-util", "time"] }
