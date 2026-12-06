@@ -348,6 +348,9 @@ pub struct Config {
     /// benchmark kept it, unless turned off here.
     #[serde(default)]
     pub speed: SpeedConfig,
+    /// The 6529 chain, while it runs on $fake6529: off unless `enabled`.
+    #[serde(default)]
+    pub chain: crate::chain::ChainConfig,
 }
 
 /// `[metrics]`: the service's counters for Prometheus, at `GET /metrics`

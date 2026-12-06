@@ -1,19 +1,19 @@
 // @ts-check
 // Provider › Network: this computer on the 6529 AI network. How it takes
 // part, the transport and what peers see, the models it offers and whom it
-// serves while it serves, the requests it served and sent, what it serves
-// for others beside inference, the models the listed providers offer, the
+// serves while it serves, the requests it served and sent, the receipts it
+// keeps, what it serves for others beside inference, the models the listed providers offer, the
 // providers it uses with each one's state and round trip, and its peers.
 // The page changes the transport, what it offers, whom it serves, and adds
 // and removes providers; each change that shows this computer to more of
 // the network asks first, in place. It reads GET /ai/v1/network every 10
 // seconds while it is open, and not while a change is being made here.
 
-import { callJson, isAbort } from "./api.js";
+import { callJson, errorText, isAbort } from "./api.js";
 import {
-  RESTART, accountList, addWarning, andList, count, formatUtc, latencyWords, listedText, networkOffers, newlyOffered,
-  offerWords, providerBody, removeWords, servingText, shortHash, sourceWords, toggleOffer, transportText, transportWarning, whomWords,
-  widenWarning, widens,
+  RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, andList, count, formatUtc, latencyWords, listedText, networkOffers,
+  newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, removeWords, servingText, shortHash, sourceWords, toggleOffer,
+  transportText, transportWarning, whomWords, widenWarning, widens,
 } from "./format.js";
 import { loadModels } from "./key.js";
 import { btn, el } from "./page.js";
@@ -24,6 +24,7 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  * @typedef {import("./api-types").NetworkReply} NetworkReply
  * @typedef {import("./api-types").NetworkChoiceView} NetworkChoiceView
  * @typedef {import("./api-types").NetStatus} NetStatus
+ * @typedef {import("./api-types").ReceiptView} ReceiptView
  * @typedef {import("./api-types").ListedView} ListedView
  * @typedef {import("./api-types").SourcedProvider} SourcedProvider
  * @typedef {import("./api-types").ProviderBody} ProviderBody
@@ -337,6 +338,23 @@ function requests(s) {
 }
 
 /**
+ * The typed receipts this computer keeps, the newest of them, and what it
+ * signed and took as a provider.
+ * @param {NetStatus} s
+ * @param {ReceiptView[] | null} list The newest receipts, or null when they didn't load.
+ * @param {string} why Why they didn't load, as the API said, when it said.
+ */
+function receipts(s, list, why) {
+  return card("Receipts",
+    facts(receiptRows(s.receipts)),
+    list && list.length
+      ? el("div", { className: "mt12" }, el("b", { textContent: "Newest" }), facts(receiptListRows(list)))
+      : el("p", { className: "cap mt8", textContent: list ? "No receipt yet." : `The newest receipts didn't load.${why ? ` ${why}` : ""}` }),
+    el("p", { className: "cap mt8", textContent: VOUCHERS_LINE }),
+    howBox(RECEIPT_HOW, "What a receipt shows"));
+}
+
+/**
  * The sessions and egress tunnels this computer serves for others, and
  * its counts on those protocols. Null while it makes none of those offers.
  * @param {NetStatus} s
@@ -507,6 +525,11 @@ export const networkSection = {
   poll: true,
   busy: editing,
   async load(box, ctx) {
+    // The newest receipts load beside the network's state; the card says
+    // why when they don't.
+    const newest = callJson("/ai/v1/network/receipts?limit=10").then(
+      (/** @type {{ data: ReceiptView[] }} */ got) => ({ list: got.data, why: "", aborted: false }),
+      (/** @type {unknown} */ err) => ({ list: null, why: errorText(err, ""), aborted: isAbort(err) }));
     /** @type {NetworkReply} */
     const reply = await callJson("/ai/v1/network");
     const s = reply.enabled ? reply.status : null;
@@ -518,11 +541,13 @@ export const networkSection = {
         howBox("With the network on, chat, images and speech can use models other providers serve, and this computer can offer the models listed under offer.", "What it does")));
       return;
     }
+    const got = s ? await newest : { list: null, why: "", aborted: false };
+    if (got.aborted) return;
     box.dataset.network = "";
     box.replaceChildren(
       ...(c ? [networkCard(reply, ctx)] : []),
       ...[thisComputer(s, c, ctx), c && c.serve ? servingCard(c, ctx) : null].filter((x) => x !== null),
-      ...(s ? [models(s), requests(s), ...[served(s)].filter((x) => x !== null)] : []),
+      ...(s ? [models(s), requests(s), receipts(s, got.list, got.why), ...[served(s)].filter((x) => x !== null)] : []),
       providers(s, c, ctx),
       ...(s ? [peers(s)] : []),
     );

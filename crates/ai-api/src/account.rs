@@ -59,6 +59,11 @@ impl AccountDesk {
         self.data_dir.join("account")
     }
 
+    /// This computer's serving key, made the first time it is needed.
+    pub(crate) fn serving_key(&self) -> Result<Arc<ServingKey>, Response<Body>> {
+        self.key()
+    }
+
     /// The serving key, made and kept the first time it is needed.
     fn key(&self) -> Result<Arc<ServingKey>, Response<Body>> {
         let mut k = self.key.lock().unwrap_or_else(|p| p.into_inner());

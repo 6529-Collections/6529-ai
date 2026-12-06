@@ -11,6 +11,7 @@
 #[cfg(feature = "test-wallet")]
 mod account;
 mod bench;
+mod chain;
 mod gguf;
 mod mcp;
 mod network;
@@ -76,6 +77,17 @@ Commands:
                                the entry others list it with in providers,
                                the providers it lists, its peers, and the
                                models they offer
+  chain                        the 6529 chain as the service
+                               read it last: its rule version and what it
+                               runs; [chain] in the config turns it on
+  chain providers              the provider records on the chain
+  chain models                 the model registry's entries on the chain
+  chain draft provider|grant|model --account ADDRESS [--model NAME]
+                               draft this computer's provider record, the
+                               grant of its serving key, or a registry
+                               model's entry, and print the typed data the
+                               account's wallet signs
+  chain submit TXID SIGNATURE  send a draft the wallet signed
   update check                 check for a newer release now, and say what
                                6529's release list offers this computer
   update check --feed FILE     check a release list, FILE and FILE.sig beside
@@ -167,6 +179,23 @@ enum Command {
         secret: PathBuf,
     },
     Network,
+    Chain,
+    ChainProviders,
+    ChainModels,
+    ChainDraft {
+        action: String,
+        account: String,
+        model: Option<String>,
+    },
+    ChainSubmit {
+        tx_id: String,
+        signature: String,
+    },
+    #[cfg(feature = "test-wallet")]
+    ChainRegister {
+        secret: PathBuf,
+        models: Vec<String>,
+    },
     UpdateCheck {
         feed: Option<PathBuf>,
     },
@@ -204,6 +233,14 @@ fn usage() -> String {
             "                               hex digits; for test machines only, with a
 ",
             "                               throwaway account that holds nothing
+",
+            "  chain register FILE [--model NAME]...
+",
+            "                               put this computer's provider record, its
+",
+            "                               serving key and each model on the chain,
+",
+            "                               signed with the test account's secret in FILE
 ",
         );
         USAGE.replacen(line, &format!("{line}{extra}"), 1)
@@ -336,6 +373,44 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         #[cfg(feature = "test-wallet")]
         ["account", "link-test-wallet", file] => Command::LinkTestWallet { secret: PathBuf::from(file) },
         ["network"] => Command::Network,
+        ["chain"] => Command::Chain,
+        ["chain", "providers"] => Command::ChainProviders,
+        ["chain", "models"] => Command::ChainModels,
+        ["chain", "draft", action, opts @ ..] => {
+            if !["provider", "grant", "model"].contains(action) {
+                return Err(format!("chain draft {action}: provider, grant or model"));
+            }
+            let (mut account, mut model) = (None, None);
+            let mut o = opts.iter();
+            while let Some(flag) = o.next() {
+                let value = o.next().map(|v| v.to_string()).ok_or(format!("{flag} needs a value"))?;
+                match *flag {
+                    "--account" => account = Some(value),
+                    "--model" => model = Some(value),
+                    other => return Err(format!("unknown option {other}")),
+                }
+            }
+            let account = account.ok_or("chain draft needs --account, the wallet's address")?;
+            if (*action == "model") != model.is_some() {
+                return Err("chain draft model needs --model NAME, and only it takes one".into());
+            }
+            Command::ChainDraft { action: action.to_string(), account, model }
+        }
+        ["chain", "submit", tx_id, signature] => {
+            Command::ChainSubmit { tx_id: tx_id.to_string(), signature: signature.to_string() }
+        }
+        #[cfg(feature = "test-wallet")]
+        ["chain", "register", file, opts @ ..] => {
+            let mut models = Vec::new();
+            let mut o = opts.iter();
+            while let Some(flag) = o.next() {
+                match *flag {
+                    "--model" => models.push(o.next().ok_or("--model needs a value")?.to_string()),
+                    other => return Err(format!("unknown option {other}")),
+                }
+            }
+            Command::ChainRegister { secret: PathBuf::from(file), models }
+        }
         ["update", "check"] => Command::UpdateCheck { feed: None },
         ["update", "check", "--feed", file] => Command::UpdateCheck { feed: Some(PathBuf::from(file)) },
         ["update", "auto"] => Command::UpdateAuto { set: None },
@@ -460,16 +535,28 @@ impl Api {
     }
 
     async fn call(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call_coded(method, path, body).await.map_err(|(_, m)| m)
+    }
+
+    /// As [`Api::call`], with the service's error code beside the message;
+    /// the code is empty when the service didn't answer one.
+    async fn call_coded(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, (String, String)> {
         let mut rb = self.client.request(method, format!("{}{path}", self.info.url)).bearer_auth(&self.info.token);
         if let Some(b) = body {
             rb = rb.json(&b);
         }
-        let r = rb.send().await.map_err(|e| format!("request failed: {e}"))?;
+        let r = rb.send().await.map_err(|e| (String::new(), format!("request failed: {e}")))?;
         let status = r.status();
-        let v: Value = r.json().await.map_err(|e| format!("the reply is not JSON: {e}"))?;
+        let v: Value = r.json().await.map_err(|e| (String::new(), format!("the reply is not JSON: {e}")))?;
         if !status.is_success() {
             let msg = v["error"]["message"].as_str().unwrap_or("no message");
-            return Err(format!("{msg} (HTTP {})", status.as_u16()));
+            let code = v["error"]["code"].as_str().unwrap_or("").to_string();
+            return Err((code, format!("{msg} (HTTP {})", status.as_u16())));
         }
         Ok(v)
     }
@@ -533,6 +620,13 @@ async fn remote(data: &std::path::Path, command: Command) -> Result<String, Stri
         #[cfg(feature = "test-wallet")]
         Command::LinkTestWallet { secret } => account::link_test_wallet(&api, &secret).await,
         Command::Network => Ok(network::text(&api.call(get, "/ai/v1/network", None).await?)),
+        Command::Chain => Ok(chain::status_text(&api.call(get, "/ai/v1/chain", None).await?)),
+        Command::ChainProviders => Ok(chain::providers_text(&api.call(get, "/ai/v1/chain/providers", None).await?)),
+        Command::ChainModels => Ok(chain::models_text(&api.call(get, "/ai/v1/chain/models", None).await?)),
+        Command::ChainDraft { action, account, model } => chain::draft(&api, &action, &account, model.as_deref()).await,
+        Command::ChainSubmit { tx_id, signature } => chain::submit(&api, &tx_id, &signature).await,
+        #[cfg(feature = "test-wallet")]
+        Command::ChainRegister { secret, models } => chain::register(&api, &secret, &models).await,
         Command::UpdateCheck { feed: None } => update::check(&api).await,
         Command::UpdateAuto { set } => update::auto(&api, set).await,
         Command::UpdateNow => update::now(&api).await,
@@ -943,6 +1037,20 @@ mod tests {
         #[cfg(not(feature = "test-wallet"))]
         assert!(args("account link-test-wallet w.key").unwrap_err().contains("unknown command"));
         assert_eq!(args("network").unwrap().command, Command::Network);
+        assert_eq!(args("chain").unwrap().command, Command::Chain);
+        assert_eq!(args("chain providers").unwrap().command, Command::ChainProviders);
+        assert_eq!(
+            args("chain draft model --account 0xab --model m").unwrap().command,
+            Command::ChainDraft { action: "model".into(), account: "0xab".into(), model: Some("m".into()) }
+        );
+        assert!(args("chain draft model --account 0xab").is_err(), "a model draft names its model");
+        assert!(args("chain draft grant --account 0xab --model m").is_err());
+        assert!(args("chain draft grant").is_err(), "no account");
+        assert!(args("chain draft burn --account 0xab").is_err());
+        assert_eq!(
+            args("chain submit 0x1 0x2").unwrap().command,
+            Command::ChainSubmit { tx_id: "0x1".into(), signature: "0x2".into() }
+        );
         assert_eq!(args("service").unwrap().command, Command::Service { json: false });
         assert_eq!(args("--data /x service --json").unwrap().command, Command::Service { json: true });
         assert_eq!(args("stop").unwrap().command, Command::Stop);

@@ -27,6 +27,7 @@ it runs on and its command. The Rust tests need the build in
 | The icons match the glyph | Any system with Python 3 | `python -I deploy/release/icons/make_icons.py --check` |
 | An installed package's test | The computer it is installed on, with a gateway that serves the registry | `deploy/release/test-install.sh DATA_DIR`, or `test-install.ps1` on Windows |
 | The macOS app's test | A Mac with the app in `/Applications`, its person logged in at the screen | `deploy/release/test-macos-app.sh [alone\|validator]` |
+| A Mac session's sleep through the app | macOS 14 or later, the app set up, its person at an unlocked screen, jq | `deploy/release/test-macos-sleep.sh` |
 | Supply chain | cargo-deny 0.20.2 | `cargo deny --locked check` |
 
 CI, in `.github/workflows/ci.yml`, runs on GitHub's hosted runners on
@@ -288,6 +289,45 @@ tested".
   Receipts past the keep go while the store runs, and from its file. A
   receipt the file can't take isn't kept. A conflict keeps its second leaf, and the
   first leaf stays the one to match, through a rewrite and a restart.
+- `crates/ai-chain/tests/vectors.rs`: transactions and records of
+  module 0x10 from the proposals' test vectors, copied into
+  `crates/ai-chain/tests/first-cut.json` (PROVIDER_REGISTER,
+  PROVIDER_UPDATE and SERVING_GRANT in both forms) and
+  `crates/ai-chain/tests/part-a-models.json` (MODEL_REGISTER and
+  MODEL_WITHDRAW), each with the commit it comes from. For 63
+  transactions it rebuilds the header's and the body's canonical
+  encoding, the type string, both EIP-712 hashes, the txId, the signed
+  bytes and their size from the fields. Where a vector's signature
+  recovers to its signer, signing the txId with the signer's test secret
+  gives it again, byte for byte. Each transaction's unsigned bytes parse
+  back into it. Every record a vector writes decodes into its fields and
+  encodes back, its state key is rebuilt from its key, and each model
+  entry's fields hash to its `modelId`. Every admitted model body passes
+  the client's own checks.
+- `crates/ai-chain/tests/api.rs`: the chain API client and the reader
+  against a stand-in API over HTTP on loopback, which serves the
+  vectors' final state as a validator's `/v1/state` does. The reader
+  lists the three providers newest first, with every key record, and the
+  five model entries, each hashing to its ID. It reads one provider by
+  its account, and finds none for an account with no record. An API
+  that names another network is refused. A draft whose bytes are the
+  client's own encoding is taken, signed and submitted. A draft with one
+  byte changed, one whose txId isn't its bytes', and one whose `maxFee`
+  passes the limit are each refused before any wallet sees them.
+- `crates/ai-chain`'s unit tests: the canonical encoding refuses a
+  short or long `bytes`, a bad option tag, a set whose items don't rise
+  and bytes left over. They also cover a record of another family, a
+  serving key's times, the five contact forms and their refusals, the
+  record and grant bodies the client drafts from a record, and
+  `filesRoot`'s order and count.
+- `crates/ai-api/src/chain.rs`'s unit tests: the providers list takes
+  ACTIVE records with a key active at the block's time. It takes each
+  address once, for the oldest record, and nobody from a read more than
+  `max_lag` old. After a failed read it keeps the last list and says
+  why.
+  `crates/ai-service/src/chain.rs`'s check `[chain]`: off unless
+  enabled, the API's URL HTTPS or plain HTTP to loopback, each field's
+  range, and amounts with 18 decimals.
 - `crates/ai-api/tests/offers.rs`: the offers' management routes against
   stand-ins: a Kubo RPC API served from a map of blocks, a sandbox backend
   that records its calls, and the real egress proxy on loopback. A
@@ -1460,8 +1500,9 @@ LaunchAgent in the GUI session of a user whose screen was locked. The
 VM booted ready to sleep, the framework's check that it can save passed,
 and the save failed with "Internal Virtualization error. The virtual
 machine stopped unexpectedly." The system log showed the key's creation
-refused with `errSecInteractionNotAllowed`. Nobody has run it with the
-screen unlocked, so no Mac session has slept. In the same run
+refused with `errSecInteractionNotAllowed`. A session slept and woke
+at an unlocked screen through the app on 5 December 2026
+(`deploy/release/test-macos-sleep.sh`, below). In the same run
 `vz_session_end_to_end` passed, its first session created and started
 in 0.65 seconds, with the pinned arm64 image whose `ai6529-init` was
 this build's.
@@ -2246,6 +2287,35 @@ the signed disk image with Safari, opened it and dragged the app onto
 Applications. It opened the app from Spotlight, chose **Open** in
 Gatekeeper's question and **Alone** in the app's dialog, chatted in the
 page, logged out and logged in. That script is not in the repository.
+
+## A Mac session's sleep through the app
+
+`deploy/release/test-macos-sleep.sh` sleeps and wakes a session through
+`6529 AI.app`'s API, run by the app's person from their GUI session at an
+unlocked screen: Apple's framework saves a VM with a key it keeps for
+that user. It turns the VM offer on, agrees to the Linux guest's
+download if needed, and prints one line per check:
+- the screen is unlocked;
+- a session with a sleep policy, whose process counts in memory, sleeps;
+- after `launchctl kickstart -k` restarts the service, it still sleeps;
+- it wakes, the same process counts on, and the guest's clock is within
+  2 seconds of the Mac's;
+- a second wake of the same generation gets `woken`;
+- it sleeps and wakes again, as generation 2;
+- a session without a sleep policy gets `not_supported` for a sleep.
+
+```bash
+deploy/release/test-macos-sleep.sh
+```
+
+On 5 December 2026, on an EC2 Mac with macOS 15.8.3 and `0.1.0-rc.9.1`'s
+signed app, it passed all 12 checks; deploy/release/README.md has the
+figures. The Mac backend's refusal at a locked screen reads `ioreg`'s
+console session, which `crates/ai-host/src/vz.rs` tests against what
+that Mac printed, locked and unlocked. On the same day, on the same Mac
+at a locked screen, a build of this branch with the app's VM runner
+refused a session's sleep with HTTP 400, and the session's process
+counted on.
 
 ## The menu bar and tray icons
 
