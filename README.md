@@ -1,14 +1,11 @@
 # 6529 AI
 
 6529 AI runs AI models on your own computer, gives AI agents sandboxes
-to work in, and lets computers serve models to each other, with no
-central server between them. It is the software for a network of AI and
-compute in the 6529 network. In the design, the 6529 chain holds the
-registry of providers, their payments and the receipts of their work. Of
-the parts that need the chain, the client side for provider records and
-the model registry is partly built, and off unless the config turns it
-on. Payments, receipts on the chain, challenges and bonds are designed
-and not built.
+to work in, and lets computers in the 6529 network serve models and
+compute to each other, with no central server between them. In the
+design, the 6529 chain holds the registry of providers, their payments
+and the receipts of their work. Payments, receipts on the chain,
+challenges and bonds are designed and not built.
 
 ## The network
 
@@ -24,16 +21,19 @@ receipts of the work are anchored on the chain. Anyone can challenge a
 provider that lies about its work, and the provider then loses its bond.
 
 Of these parts, the network itself is built: computers serve each other
-over Tor or directly. From `0.1.0-rc.10`, a provider on it signs a receipt for the part
-of a reply it served, and the computer that asked keeps it. Section 3
-of the specification, [On-chain
+over Tor or directly. From `0.1.0-rc.10`, a provider on it signs a
+receipt for the part of a reply it served, and the computer that asked
+keeps it. Section 3 of the specification, [On-chain
 objects](docs/specification.md#3-on-chain-objects), sets out the chain's
-records and operations. Its client side for provider records and the
-model registry is partly built, behind the config's `[chain]` section,
-which is off unless the config turns it on. `0.1.0-rc.10`'s release test read
-provider records on the 6529 chain, which runs on $fake6529 and has no
-separate test network. Payments, receipts on the chain, challenges and
-bonds are not built.
+records and operations. Their client side is partly built, behind the
+config's `[chain]` section, which is off unless the config turns it on.
+With it on, the service reads provider records, serving keys and model
+entries from a validator's chain API. The CLI and the management API
+draft a provider's PROVIDER_REGISTER, PROVIDER_UPDATE and SERVING_GRANT,
+and a model's MODEL_REGISTER, for the account's wallet to sign.
+`0.1.0-rc.10`'s release test read provider records on the 6529 chain,
+which runs on $fake6529 and has no separate test network. Payments,
+receipts on the chain, challenges and bonds are not built.
 
 ## What works today
 
@@ -134,11 +134,10 @@ The network has these limits today:
 
 - Requests are free: payment isn't built. The providers list comes from
   the config and the page, and with `[chain]` on, from the 6529 chain's
-  provider records too. `[chain]` is off unless the config turns it on.
-  `0.1.0-rc.10`'s release test read those records and sent no request to
-  a provider listed there. On 5 December 2026, a build of the change that
-  added `[chain]` listed provider 1 from the chain, reached it over Tor
-  and got an embedding.
+  provider records too. `0.1.0-rc.10`'s release test read those records
+  and sent no request to a provider listed there. On 5 December 2026, a
+  build with `[chain]` on listed provider 1 from the chain, reached it
+  over Tor and got an embedding.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.
@@ -200,7 +199,7 @@ anyone.
 | --- | --- | --- | --- | --- |
 | macOS 13.3 or later, Apple silicon | `.dmg`, 264 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
 | Windows 10 1809, Windows Server 2019 or later, x64 | Setup `.exe`, 101 MB, signed | The CPU, or the GPU through Vulkan, which no test has run | A Linux VM, through OpenVMM | EC2 `c8i.xlarge`, Windows Server 2025 with nested virtualization, no GPU |
-| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 92 to 145 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, an NVIDIA L4 and a T4G |
+| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 92 to 145 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, and an NVIDIA L4 on `g6.xlarge` and a T4G on `g5g.xlarge` |
 
 On 6 December 2026 a fresh install of `0.1.0-rc.10` on each of these
 served a model from the registry, which answered a chat. A session ran
