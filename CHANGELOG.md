@@ -1723,9 +1723,10 @@ Today the code does this:
   turned on there. An update keeps the config: the page shows the network
   screens when the config's `[network]` section is the one earlier
   releases wrote, and keeps them hidden when its owner changed that
-  section. Between two computers on this release, each reply carries a
-  receipt the provider signs, with the model it names, the tokens in and
-  out, and the times. The requester keeps it and checks it later, and it
+  section. Between two computers on this release, a provider signs a
+  receipt for the part of a reply it served, with the model it names,
+  the tokens in and out, and the times; when a second provider finishes
+  a reply, each signs for its own part. The requester keeps it and checks it later, and it
   doesn't prove which model wrote the reply. The Network section's
   Receipts card lists them, and Chat marks a reply another computer
   served. Vouchers are signed for 0, so no money moves. A computer on
