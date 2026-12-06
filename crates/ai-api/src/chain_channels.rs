@@ -190,23 +190,65 @@ pub(crate) struct Stored {
 pub(crate) struct ChannelBook {
     path: Option<PathBuf>,
     st: Mutex<Stored>,
+    /// Why the file couldn't be read at start: then nothing is written over
+    /// it, so a passing read error never loses its channels and vouchers.
+    broken: Option<String>,
+    /// Set while the newest contents failed to reach the file; each change
+    /// and each claims tick tries again.
+    dirty: std::sync::atomic::AtomicBool,
 }
 
 impl ChannelBook {
     pub(crate) fn open(data_dir: Option<&Path>) -> ChannelBook {
         let path = data_dir.map(channels_path);
-        let st = path
-            .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| match serde_json::from_slice::<Stored>(&b) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    log::error!("chain: the channels file can't be read, so it starts empty: {e}");
-                    None
-                }
-            })
-            .unwrap_or_default();
-        ChannelBook { path, st: Mutex::new(st) }
+        // An empty book only when there is no file; a file that can't be read
+        // or parsed is left alone, and the book writes nothing over it.
+        let (st, broken) = match path.as_ref().map(std::fs::read) {
+            None => (Stored::default(), None),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (Stored::default(), None),
+            Some(Err(e)) => (Stored::default(), Some(format!("it can't be read: {e}"))),
+            Some(Ok(b)) => match serde_json::from_slice::<Stored>(&b) {
+                Ok(s) => (s, None),
+                Err(e) => (Stored::default(), Some(format!("it doesn't parse: {e}"))),
+            },
+        };
+        if let (Some(why), Some(p)) = (&broken, &path) {
+            log::error!(
+                "chain: {} {why}; channels go unsaved until it is fixed or moved aside and the service restarts",
+                p.display()
+            );
+        }
+        ChannelBook { path, st: Mutex::new(st), broken, dirty: Default::default() }
+    }
+
+    /// Why the file isn't written, if it isn't.
+    pub(crate) fn problem(&self) -> Option<String> {
+        self.broken.clone().or_else(|| {
+            self.dirty
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .then(|| "the newest channel progress hasn't reached the file yet".to_string())
+        })
+    }
+
+    /// Writes the contents, while the file is this book's to write.
+    fn write(&self, st: &Stored) {
+        let (Some(p), None) = (&self.path, &self.broken) else { return };
+        let ok = match serde_json::to_vec_pretty(st) {
+            Ok(bytes) => ai_keys::files::write_private(p, &bytes).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = &ok {
+            log::error!("chain: writing {}: {e}; tried again at the next change", p.display());
+        }
+        self.dirty.store(ok.is_err(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Writes the contents again when the last write failed.
+    pub(crate) fn retry(&self) {
+        if self.dirty.load(std::sync::atomic::Ordering::Relaxed) {
+            let st = lock(&self.st);
+            self.write(&st);
+        }
     }
 
     /// The file's contents now.
@@ -214,20 +256,12 @@ impl ChannelBook {
         lock(&self.st).clone()
     }
 
-    /// Changes the contents and writes the file.
+    /// Changes the contents and writes the file. A failed write leaves the
+    /// change in memory, where the vouchers still count, and is tried again.
     pub(crate) fn change<T>(&self, f: impl FnOnce(&mut Stored) -> T) -> T {
         let mut st = lock(&self.st);
         let out = f(&mut st);
-        if let Some(p) = &self.path {
-            match serde_json::to_vec_pretty(&*st) {
-                Ok(bytes) => {
-                    if let Err(e) = ai_keys::files::write_private(p, &bytes) {
-                        log::error!("chain: writing {}: {e}", p.display());
-                    }
-                }
-                Err(e) => log::error!("chain: the channels file: {e}"),
-            }
-        }
+        self.write(&st);
         out
     }
 }
@@ -276,10 +310,43 @@ impl ChainDesk {
         Some(PayKey::Ed25519(k.public()))
     }
 
+    /// Notes a channel transaction of this computer's wallet: an opening
+    /// before it is sent (`sent` false), a claim or close once the node took
+    /// it.
+    pub(crate) fn note_body(&self, op: &str, body: &ai_chain::tx::Body, payer: &Address, tx_id: &B32, sent: bool) {
+        match body {
+            ai_chain::tx::Body::ChannelOpen { provider, amount, expires_at, .. } if !sent => {
+                let to = Address(provider[12..].try_into().unwrap_or([0; 20]));
+                self.note_open(tx_id, payer, &to, *amount, *expires_at);
+            }
+            ai_chain::tx::Body::ChannelClaim { channel_id, .. }
+            | ai_chain::tx::Body::ChannelCloseCoop { channel_id, .. }
+                if sent =>
+            {
+                self.note_sent(op, channel_id, tx_id)
+            }
+            _ => {}
+        }
+    }
+
+    /// Marks an opening the node refused as failed.
+    pub(crate) fn note_refused(&self, tx_id: &B32, why: &str) {
+        let tx = h32(tx_id);
+        self.channels.change(|s| {
+            if let Some(p) = s.paying.iter_mut().find(|p| p.open_tx == tx && p.state == "opening") {
+                p.state = "failed".into();
+                p.problem = Some(why.to_string());
+            }
+        });
+    }
+
     /// Notes a CHANNEL_OPEN this computer's wallet sent.
     pub(crate) fn note_open(&self, tx_id: &B32, payer: &Address, provider: &Address, amount: u128, expires_at: u64) {
         let id = records::channel_id(tx_id);
         self.channels.change(|s| {
+            if s.paying.iter().any(|p| p.open_tx == h32(tx_id)) {
+                return;
+            }
             s.paying.push(Paying {
                 channel_id: h32(&id),
                 open_tx: h32(tx_id),
@@ -336,7 +403,7 @@ impl ChainDesk {
     }
 
     /// Reads channel `id` from the chain at the head block.
-    async fn read_channel(&self, id: &B32) -> Result<Option<Channel>, String> {
+    pub(crate) async fn read_channel(&self, id: &B32) -> Result<Option<Channel>, String> {
         let (_, v) = self.api().state_head(&records::channel_key(id)).await.map_err(|e| e.to_string())?;
         match v {
             None => Ok(None),
@@ -344,9 +411,16 @@ impl ChainDesk {
         }
     }
 
+    /// Whether channel `id` is gone at the finalized block: closed or
+    /// settled for good, since a head block can still be replaced.
+    async fn gone_for_good(&self, id: &B32) -> bool {
+        matches!(self.api().state(&records::channel_key(id)).await, Ok((_, None)))
+    }
+
     /// Moves the channels this computer opened on: an opening in a block
-    /// is open, a close in a block is closed, and a channel gone from the
-    /// chain is closed.
+    /// is open, and a channel gone at the finalized block is closed. A row
+    /// that changed while the chain was read, such as a close sent
+    /// meanwhile, keeps its change.
     async fn follow_paying(&self) {
         let api = self.api();
         for p in self.channels.stored().paying {
@@ -357,6 +431,7 @@ impl ChainDesk {
                 _ => continue,
             };
             let id = p32(&p.channel_id);
+            let same = |c: &Paying| c.state == p.state && c.close_tx == p.close_tx;
             if state != "open" {
                 let done = match api.tx(&tx).await {
                     Ok(TxState::InBlock { code: 0, .. } | TxState::Final { code: 0, .. }) => Ok(true),
@@ -373,7 +448,7 @@ impl ChainDesk {
                     Ok(true) => {}
                     Err(why) => {
                         self.channels.change(|s| {
-                            if let Some(c) = s.paying.iter_mut().find(|c| c.channel_id == p.channel_id) {
+                            if let Some(c) = s.paying.iter_mut().find(|c| c.channel_id == p.channel_id && same(c)) {
                                 c.state = if state == "opening" { "failed".into() } else { "open".into() };
                                 c.problem = Some(why.clone());
                             }
@@ -383,21 +458,52 @@ impl ChainDesk {
                 }
             }
             let rec = self.read_channel(&id).await;
+            // Gone at the head: closed or settled, and for good only once
+            // the finalized block agrees.
+            let gone = matches!(rec, Ok(None)) && state != "opening" && self.gone_for_good(&id).await;
             self.channels.change(|s| {
-                let Some(c) = s.paying.iter_mut().find(|c| c.channel_id == p.channel_id) else { return };
+                let Some(c) = s.paying.iter_mut().find(|c| c.channel_id == p.channel_id && same(c)) else { return };
                 match rec {
                     Ok(Some(r)) => {
-                        c.state = if state == "closing" { "closing".into() } else { "open".into() };
+                        if state == "opening" {
+                            c.state = "open".into();
+                        }
                         c.deposited = r.deposited.to_string();
                         c.paid = r.paid.to_string();
                         c.expires_at = r.expires_at;
                         c.settle_at = r.settle_at;
                     }
-                    // Gone: closed by the close, or settled at its end.
-                    Ok(None) if state != "opening" => c.state = "closed".into(),
+                    Ok(None) if gone => c.state = "closed".into(),
                     _ => {}
                 }
             });
+        }
+    }
+
+    /// Brings the paid totals of the channels that pay this computer up to
+    /// the chain's, so a voucher already paid out isn't claimed again, and
+    /// marks a channel gone at the finalized block as ended.
+    async fn follow_served(&self) {
+        for c in self.channels.stored().served {
+            if c.ended {
+                continue;
+            }
+            let id = p32(&c.channel_id);
+            match self.read_channel(&id).await {
+                Ok(Some(r)) => self.channels.change(|s| {
+                    if let Some(x) = s.served.iter_mut().find(|x| x.channel_id == c.channel_id) {
+                        x.paid = r.paid.to_string();
+                        x.deposited = r.deposited.to_string();
+                        x.read_ms = now_ms();
+                    }
+                }),
+                Ok(None) if self.gone_for_good(&id).await => self.channels.change(|s| {
+                    if let Some(x) = s.served.iter_mut().find(|x| x.channel_id == c.channel_id) {
+                        x.ended = true;
+                    }
+                }),
+                _ => {}
+            }
         }
     }
 }
@@ -583,7 +689,9 @@ pub async fn claims(state: Weak<crate::ApiState>, desk: Arc<ChainDesk>) {
     let mut tick = tokio::time::interval(CLAIM_EVERY);
     loop {
         tick.tick().await;
+        desk.channels.retry();
         desk.follow_paying().await;
+        desk.follow_served().await;
         let Some(state) = state.upgrade() else { return };
         let Some(account) = desk.wallet.unlocked() else { continue };
         for id in desk.due_claims(&account, now_ms()) {
@@ -593,14 +701,6 @@ pub async fn claims(state: Weak<crate::ApiState>, desk: Arc<ChainDesk>) {
                 Err(r) => {
                     let (code, why) = crate::chain_wallet::refusal(r).await;
                     log::info!("chain: no claim of channel {}: {why} ({code})", h32(&id));
-                    // A channel the chain no longer holds is done.
-                    if why.contains("NOT_FOUND") || why.contains("no channel") {
-                        desk.channels.change(|s| {
-                            if let Some(c) = s.served.iter_mut().find(|c| c.channel_id == h32(&id)) {
-                                c.ended = true;
-                            }
-                        });
-                    }
                     // Wait the gap before trying again.
                     desk.channels.change(|s| {
                         if let Some(c) = s.served.iter_mut().find(|c| c.channel_id == h32(&id)) {
@@ -659,7 +759,10 @@ pub(crate) fn list(ctx: &crate::routes::Ctx) -> crate::reply::Reply {
         .collect();
     Ok(crate::reply::json(
         hyper::StatusCode::OK,
-        &serde_json::json!({ "paying": paying, "served": served, "currencyLine": crate::chain::FAKE6529_LINE }),
+        &serde_json::json!({
+            "paying": paying, "served": served, "problem": d.channels.problem(),
+            "currencyLine": crate::chain::FAKE6529_LINE,
+        }),
     ))
 }
 
@@ -672,6 +775,22 @@ mod tests {
         let p = Progress { authorized: 5, charged: 3, seq: 9, last_receipt: [4; 32] };
         assert_eq!(ProgressFile::of(&p).progress(), p);
         assert_eq!(ProgressFile::default().progress(), Progress::default());
+    }
+
+    /// A file that can't be parsed is never written over: its channels and
+    /// vouchers stay until someone fixes it.
+    #[test]
+    fn a_file_that_doesnt_parse_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("ai-api-channels-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = channels_path(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{ not json").unwrap();
+        let book = ChannelBook::open(Some(&dir));
+        assert!(book.problem().unwrap().contains("doesn't parse"));
+        book.change(|s| s.served.clear());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

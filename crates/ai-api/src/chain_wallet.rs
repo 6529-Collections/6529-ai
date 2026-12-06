@@ -357,21 +357,24 @@ pub(crate) async fn send_one(
     let (prepared, op) = prepare_action(state, d, a, &account).await?;
     let sig = d.wallet.sign(&account, &prepared.tx_id).map_err(|e| error(StatusCode::CONFLICT, "wallet_locked", e))?;
     let signed = prepared.signed(&account, &sig).map_err(refuse)?;
-    let id = d.api().submit(&signed).await.map_err(|e| refuse(e.to_string()))?;
+    // An opening is noted before it goes out: a submit whose answer is lost
+    // may still have reached the chain, and the book follows it by its txId.
+    d.note_body(op, &prepared.tx.body, &account, &prepared.tx_id, false);
+    let id = match d.api().submit(&signed).await {
+        Ok(id) => id,
+        Err(e) => {
+            if let ai_chain::api::ApiError::Refused { .. } = e {
+                d.note_refused(&prepared.tx_id, &e.to_string());
+            }
+            return Err(refuse(e.to_string()));
+        }
+    };
     if id != prepared.tx_id {
         return Err(refuse("the node took the transaction under another txId"));
     }
     log::info!("chain wallet: sent {op} for {account}, txId {}", hx(&id));
     d.wallet.forget_view();
-    match &prepared.tx.body {
-        ai_chain::tx::Body::ChannelOpen { provider, amount, expires_at, .. } => {
-            let to = Address(provider[12..].try_into().unwrap_or([0; 20]));
-            d.note_open(&id, &account, &to, *amount, *expires_at);
-        }
-        ai_chain::tx::Body::ChannelClaim { channel_id, .. }
-        | ai_chain::tx::Body::ChannelCloseCoop { channel_id, .. } => d.note_sent(op, channel_id, &id),
-        _ => {}
-    }
+    d.note_body(op, &prepared.tx.body, &account, &id, true);
     Ok(Sent { op, tx_id: id, max_fee: prepared.tx.header.max_fee })
 }
 

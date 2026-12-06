@@ -430,6 +430,22 @@ pub struct ProviderTab {
     pub key: PayKey,
     /// The chain's record, for a tab that is a channel there.
     pub chain: Option<ChainChannel>,
+    /// The receipt signed last, until the requester's `ack` or its next
+    /// opening voucher names it: only then does the meter move on to it,
+    /// so a receipt that never arrived doesn't put the two out of step.
+    pub pending: Option<(ReceiptMoney, B32)>,
+}
+
+impl ProviderTab {
+    /// Moves the meter on to the pending receipt when `named`, the newest
+    /// receipt the requester accepted, is it; drops it otherwise.
+    fn settle_pending(&mut self, named: &B32) {
+        if let Some((money, digest)) = self.pending.take() {
+            if digest == *named {
+                self.meter.signed(&money, digest);
+            }
+        }
+    }
 }
 
 /// A tab, and when a stream last opened on it.
@@ -506,6 +522,15 @@ impl ProviderTabs {
             if t.key != key {
                 return Err("another pay key signs on this tab".into());
             }
+            // A new stream runs at the prices in force now, and on the
+            // channel's record as read now: a claim may have raised `paid`.
+            t.meter.terms = Terms::new(prices);
+            if let Some(s) = served {
+                t.meter.channel.paid = s.channel.paid;
+                t.meter.channel.deposited = s.channel.deposited;
+                t.chain = Some(s.channel);
+            }
+            t.settle_pending(&v.voucher.last_receipt);
             t.meter.take(&v, now_ms)?;
             drop(t);
             return Ok(tab);
@@ -531,7 +556,7 @@ impl ProviderTabs {
             }
         };
         meter.take(&v, now_ms)?;
-        let tab = Arc::new(Mutex::new(ProviderTab { meter, key, chain }));
+        let tab = Arc::new(Mutex::new(ProviderTab { meter, key, chain, pending: None }));
         let mut st = lock(&self.st);
         if !st.contains_key(&v.voucher.channel_id) && st.len() >= MAX_PROVIDER_TABS {
             // The tab used longest ago that no stream holds now: one a
@@ -591,7 +616,20 @@ pub fn ack(tab: &Mutex<ProviderTab>, w: &VoucherWire, digest: &B32, now_ms: u64)
     if named != *digest {
         return Err("the ack names another receipt".into());
     }
-    take(tab, w, now_ms)
+    take(tab, w, now_ms)?;
+    lock(tab).settle_pending(&named);
+    Ok(())
+}
+
+/// Keeps a chain channel's progress and best voucher with `channels`, as
+/// soon as a voucher is taken, so neither is lost to a stream that ends
+/// early or a restart.
+pub fn keep_served(channels: Option<&Arc<dyn Channels>>, tab: &Mutex<ProviderTab>) {
+    let Some(c) = channels else { return };
+    let t = lock(tab);
+    if let Some(chain) = &t.chain {
+        c.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
+    }
 }
 
 #[cfg(test)]
@@ -659,6 +697,32 @@ mod tests {
         let dropped = again.channel_id();
         payer.give_back(again, false);
         assert_ne!(payer.take([1; 32], PROVIDER).unwrap().channel_id(), dropped, "a tab given back unchained goes");
+    }
+
+    /// A receipt the provider signed moves its meter on only once the
+    /// requester names it: in its ack, or as the last receipt of its next
+    /// opening voucher. One the requester never took is dropped, so the two
+    /// stay in step.
+    #[test]
+    fn a_receipt_counts_once_the_requester_names_it() {
+        let payer = PayerTabs::new(PaySigner::from_secret([3; 32]), NET);
+        let provider = ProviderTabs::new(NET);
+        let mut t = payer.take([1; 32], PROVIDER).unwrap();
+        let tab = provider.open(&t.open(100, 1_000).unwrap(), PROVIDER, 1_000).unwrap();
+        // Signed, and lost on the way: the requester never names it.
+        let money = lock(&tab).meter.finish(40, 7);
+        lock(&tab).pending = Some((ReceiptMoney { digest: [5; 32], ..money.clone() }, [5; 32]));
+        let open2 = t.open(10, 1_001).unwrap();
+        assert_eq!(open2.last_receipt, hex32(&[0; 32]));
+        provider.open(&open2, PROVIDER, 1_001).unwrap();
+        assert_eq!(lock(&tab).meter.progress().last_receipt, [0; 32], "dropped");
+        assert!(lock(&tab).pending.is_none());
+        // Signed and taken: the requester's next opening names it.
+        let money = lock(&tab).meter.finish(10, 3);
+        lock(&tab).pending = Some((ReceiptMoney { digest: [6; 32], ..money.clone() }, [6; 32]));
+        t.on_receipt(&ReceiptMoney { digest: [6; 32], ..money }, 3, 1_002).unwrap();
+        provider.open(&t.open(10, 1_003).unwrap(), PROVIDER, 1_003).unwrap();
+        assert_eq!(lock(&tab).meter.progress().last_receipt, [6; 32], "counted");
     }
 
     #[test]

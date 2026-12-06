@@ -830,9 +830,11 @@ impl Inner {
                 receipt.output_commit[0] ^= 1;
             }
             let signed = book.sign(&key, receipt, now_ms())?;
+            // The meter moves on to it once the requester says it took it.
             if let Some(t) = guard.as_mut() {
                 let money = money_of(&signed, &net);
-                t.meter.signed(&money, money.digest);
+                let digest = money.digest;
+                t.pending = Some((money, digest));
             }
             Ok::<_, String>(signed)
         })

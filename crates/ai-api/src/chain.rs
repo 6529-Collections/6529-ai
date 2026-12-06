@@ -978,6 +978,17 @@ pub(crate) async fn prepare_action(
             if valid_until <= now_ms() {
                 return Err(refuse("the provider's close has lapsed: the channel settles by itself now"));
             }
+            // The chain refuses a close below what the provider has claimed.
+            let paid = match d.read_channel(&id).await.map_err(unreachable)? {
+                Some(c) => c.paid,
+                None => return Err(holds_it("the chain no longer holds the channel: it was closed or settled")),
+            };
+            if final_paid < paid {
+                return Err(refuse(
+                    "the provider has claimed more than its newest close pays: the next paid request brings a new close, \
+                     or the channel settles by itself at its end",
+                ));
+            }
             let body = Body::ChannelCloseCoop {
                 channel_id: id,
                 final_paid,
@@ -1036,9 +1047,26 @@ pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
             .ok_or_else(|| error(StatusCode::NOT_FOUND, "no_draft", "no draft here has that txId; draft it again"))?;
         (p.prepared.signed(&p.account, &sig).map_err(bad_request)?, p.op, p.account)
     };
-    let sent = d.api().submit(&signed).await.map_err(|e| refuse(e.to_string()))?;
+    // An opening an outside wallet signed is followed as the wallet's own:
+    // noted before it goes out.
+    let body = lock(&d.drafts).iter().find(|p| p.prepared.tx_id == id).map(|p| p.prepared.tx.body.clone());
+    if let Some(b) = &body {
+        d.note_body(op, b, &account, &id, false);
+    }
+    let sent = match d.api().submit(&signed).await {
+        Ok(s) => s,
+        Err(e) => {
+            if let ai_chain::api::ApiError::Refused { .. } = e {
+                d.note_refused(&id, &e.to_string());
+            }
+            return Err(refuse(e.to_string()));
+        }
+    };
     if sent != id {
         return Err(refuse("the node took the transaction under another txId"));
+    }
+    if let Some(b) = &body {
+        d.note_body(op, b, &account, &id, true);
     }
     lock(&d.drafts).retain(|p| p.prepared.tx_id != id);
     log::info!("chain: sent {op} for {account}, txId {}", hx(&id));

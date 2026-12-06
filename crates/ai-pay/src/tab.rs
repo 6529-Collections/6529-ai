@@ -417,7 +417,11 @@ impl ProviderMeter {
                 x.cumulative, self.authorized
             ));
         }
-        if x.increase != x.cumulative - self.authorized {
+        // `increase` is what the voucher adds to the payer's own last one,
+        // which may be a voucher that never reached the provider. The chain
+        // checks only that it is no more than the total; so does the meter,
+        // and against what it adds here.
+        if x.increase > x.cumulative - self.authorized {
             return Err(format!(
                 "the voucher says it adds {}, and it adds {}",
                 x.increase,
@@ -472,6 +476,35 @@ impl ProviderMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An opening voucher that follows one the provider never got adds
+    /// more than its own `increase` says; the meter takes it, as the chain
+    /// would, and still refuses an `increase` over what it adds.
+    #[test]
+    fn a_voucher_may_follow_one_the_provider_never_got() {
+        let key = PaySigner::from_secret([3; 32]);
+        let channel = ChannelView {
+            channel_id: [1; 32],
+            provider: [2; 32],
+            deposited: 1_000,
+            paid: 0,
+            keys: vec![KeySlot { key: key.pay_key(), remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let mut payer = PayerTab::new([1; 32], [2; 32], 1_000, Terms::new(Prices::default()), [9; 32], key.clone());
+        let lost = payer.voucher(256, 1);
+        let next = payer.voucher(300, 2);
+        assert_eq!((lost.voucher.seq, next.voucher.seq, next.voucher.increase), (1, 2, 44));
+        let mut m = ProviderMeter::new(channel, Terms::new(Prices::default()), [9; 32], 0, [0; 32]);
+        m.take(&next, 3).unwrap();
+        assert_eq!(m.authorized(), 300);
+        let mut over = payer.voucher(310, 4);
+        over.voucher.increase = 11;
+        over.sig = key.sign(&over.voucher.digest(&[9; 32]));
+        assert!(m.take(&over, 5).is_err(), "an increase over what it adds");
+    }
 
     #[test]
     fn a_resumed_meter_charges_from_its_own_receipts_after_a_claim() {
