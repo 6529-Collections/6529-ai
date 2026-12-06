@@ -457,9 +457,25 @@ EOF
     "$dest"/lib/libtcl9* "$dest"/lib/libtk9* "$dest/share" "$lib/site-packages/mlx/include" \
     "$lib/site-packages/mlx/lib/cmake" "$lib/site-packages/mlx/share"
   find "$lib" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} +
-  find "$dest/bin" -mindepth 1 ! -name python3 ! -name "$MLX_PY" -exec rm -f {} +
+  # 6529's signing workflow refuses an app that holds a link. The service
+  # runs bin/python3, a link to bin/$MLX_PY in the runtime's archive, so
+  # the program itself takes that name; lib/pkgconfig, with two more
+  # links, only serves builds against Python.
+  rm -f "$dest/bin/python3"
+  mv "$dest/bin/$MLX_PY" "$dest/bin/python3"
+  find "$dest/bin" -mindepth 1 ! -name python3 -exec rm -f {} +
+  rm -rf "$dest/lib/pkgconfig"
+  # The workflow also signs arm64 programs alone. A wheel's universal
+  # file, such as protobuf's, keeps its arm64 half.
+  while IFS= read -r -d '' f; do
+    case "$(file -b "$f")" in
+      "Mach-O universal"*)
+        lipo "$f" -thin arm64 -output "$f.arm64" && mv "$f.arm64" "$f" || die "mlx: lipo failed on ${f#"$dest"/}"
+        ;;
+    esac
+  done < <(find "$dest" -type f -print0)
   find "$lib" -name __pycache__ -type d -prune -exec rm -rf {} +
-  "$dest/bin/$MLX_PY" -I -m compileall -q -j "$JOBS" --invalidation-mode unchecked-hash "$lib" \
+  "$dest/bin/python3" -I -m compileall -q -j "$JOBS" --invalidation-mode unchecked-hash "$lib" \
     >"$WORK/mlx-compile.log" 2>&1 || die "mlx: compileall failed; see $WORK/mlx-compile.log"
   install -m 644 "$REPO/deploy/release/macos/mlx/serve.py" "$dest/serve.py"
   "$dest/bin/python3" -I -B -c 'import mlx.core, mlx_lm.server' \
@@ -468,6 +484,21 @@ EOF
   cp "$lib/LICENSE.txt" "$STAGE/licenses/mlx/LICENSE-python.txt"
   cp "$WORK/src/mlx-lm/LICENSE" "$STAGE/licenses/mlx/LICENSE-mlx-lm.txt"
   cp "$REPO/pins/mlx.tsv" "$STAGE/licenses/mlx/wheels.tsv"
+}
+
+# --- What 6529's signing workflow refuses in the macOS app. -----------------------
+# The workflow that signs the app with 6529's Developer ID refuses a link
+# anywhere in the app and a program built for any processor but arm64,
+# so the build stops here at either, not at the signing.
+check_signable() {
+  local links f
+  links=$(find "$STAGE" -type l)
+  [ -z "$links" ] || die "the app would hold links, which the signing workflow refuses: $links"
+  while IFS= read -r -d '' f; do
+    case "$(file -b "$f")" in
+      Mach-O*) [ "$(lipo -archs "$f")" = arm64 ] || die "${f#"$STAGE"/} is built for $(lipo -archs "$f"), not arm64 alone" ;;
+    esac
+  done < <(find "$STAGE" -type f -print0)
 }
 
 # --- OpenVMM, for VM and hosting sessions, on Windows. -----------------------------
@@ -586,7 +617,7 @@ main() {
   build_engines
   build_service
   install_kubo
-  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm && install_mlx ;; windows-*) install_windows_vm ;; esac
+  case "$TARGET" in linux-*) install_gvisor ;; macos-*) install_vm && install_mlx && check_signable ;; windows-*) install_windows_vm ;; esac
   case "$TARGET" in *-cuda) install_cuda_libs ;; esac
   stage_licenses
   stage_configs
