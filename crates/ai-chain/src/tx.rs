@@ -1,5 +1,6 @@
 //! Transactions of module 0x10, and the two of the bank a wallet needs,
-//! as the chain's `SignedTx v1`.
+//! as the chain's `SignedTx v1`. The channel operations follow the stage 1
+//! draft of 6529 AI's chain pages, which the chain hasn't adopted yet.
 //!
 //! A transaction is a [`TxHeader`] and a [`Body`]. Its txId is the EIP-712
 //! digest of both under the chain's domain, `EIP712Domain(string
@@ -363,6 +364,24 @@ pub enum Body {
     /// 0x0903: the signer's address takes the credits held for it, 1 to
     /// 16, in ascending order.
     PendingClaim { pending_ids: Vec<B32> },
+    /// 0x1010: the buyer locks `amount` for one provider, an address word,
+    /// until `expires_at`, under one voucher key: keyType 1, an address
+    /// word, or 2, an Ed25519 public key.
+    ChannelOpen { provider: B32, amount: u128, expires_at: u64, key_type: u8, key: B32 },
+    /// 0x1012: the provider claims a voucher: its fields and the voucher
+    /// key's signature.
+    ChannelClaim {
+        channel_id: B32,
+        cumulative: u128,
+        increase: u128,
+        seq: u64,
+        last_receipt: B32,
+        issued_at: u64,
+        signature: Vec<u8>,
+    },
+    /// 0x1013: a close at `final_paid` both sides signed; the sending
+    /// side's own signature may be empty.
+    ChannelCloseCoop { channel_id: B32, final_paid: u128, payer_sig: Vec<u8>, provider_sig: Vec<u8>, valid_until: u64 },
 }
 
 /// MODEL_REGISTER's body.
@@ -444,6 +463,29 @@ const BALANCE_TRANSFER_MEMBERS: &[(&str, &str)] = &[
     ("bytes32", "memo"),
 ];
 const PENDING_CLAIM_MEMBERS: &[(&str, &str)] = &[("bytes32[]", "pendingIds")];
+const CHANNEL_OPEN_MEMBERS: &[(&str, &str)] = &[
+    ("bytes32", "provider"),
+    ("uint128", "amount"),
+    ("uint64", "expiresAt"),
+    ("uint8", "keyType"),
+    ("bytes32", "key"),
+];
+const CHANNEL_CLAIM_MEMBERS: &[(&str, &str)] = &[
+    ("bytes32", "channelId"),
+    ("uint128", "cumulative"),
+    ("uint128", "increase"),
+    ("uint64", "seq"),
+    ("bytes32", "lastReceipt"),
+    ("uint64", "issuedAt"),
+    ("bytes", "signature"),
+];
+const CHANNEL_CLOSE_COOP_MEMBERS: &[(&str, &str)] = &[
+    ("bytes32", "channelId"),
+    ("uint128", "finalPaid"),
+    ("bytes", "payerSig"),
+    ("bytes", "providerSig"),
+    ("uint64", "validUntil"),
+];
 
 /// `keccak256` over each item's hash: an EIP-712 `bytes[]`.
 fn word_bytes_list<T: AsRef<[u8]>>(items: &[T]) -> B32 {
@@ -510,6 +552,9 @@ impl Body {
             Body::ServingGrantPost { .. } | Body::ServingGrantOwn { .. } => 0x1009,
             Body::BalanceTransfer { .. } => 0x0901,
             Body::PendingClaim { .. } => 0x0903,
+            Body::ChannelOpen { .. } => 0x1010,
+            Body::ChannelClaim { .. } => 0x1012,
+            Body::ChannelCloseCoop { .. } => 0x1013,
         }
     }
 
@@ -523,6 +568,9 @@ impl Body {
             Body::ServingGrantPost { .. } | Body::ServingGrantOwn { .. } => "SERVING_GRANT",
             Body::BalanceTransfer { .. } => "BALANCE_TRANSFER",
             Body::PendingClaim { .. } => "PENDING_CLAIM",
+            Body::ChannelOpen { .. } => "CHANNEL_OPEN",
+            Body::ChannelClaim { .. } => "CHANNEL_CLAIM",
+            Body::ChannelCloseCoop { .. } => "CHANNEL_CLOSE_COOP",
         }
     }
 
@@ -537,6 +585,9 @@ impl Body {
             Body::ServingGrantOwn { .. } => "ServingGrantOwn",
             Body::BalanceTransfer { .. } => "BalanceTransfer",
             Body::PendingClaim { .. } => "PendingClaim",
+            Body::ChannelOpen { .. } => "ChannelOpen",
+            Body::ChannelClaim { .. } => "ChannelClaim",
+            Body::ChannelCloseCoop { .. } => "ChannelCloseCoop",
         }
     }
 
@@ -550,6 +601,9 @@ impl Body {
             Body::ServingGrantOwn { .. } => GRANT_OWN_MEMBERS,
             Body::BalanceTransfer { .. } => BALANCE_TRANSFER_MEMBERS,
             Body::PendingClaim { .. } => PENDING_CLAIM_MEMBERS,
+            Body::ChannelOpen { .. } => CHANNEL_OPEN_MEMBERS,
+            Body::ChannelClaim { .. } => CHANNEL_CLAIM_MEMBERS,
+            Body::ChannelCloseCoop { .. } => CHANNEL_CLOSE_COOP_MEMBERS,
         }
     }
 
@@ -673,6 +727,27 @@ impl Body {
                 .opt32(memo.as_ref())
                 .finish(),
             Body::PendingClaim { pending_ids } => Writer::new().list32(pending_ids).finish(),
+            Body::ChannelOpen { provider, amount, expires_at, key_type, key } => {
+                Writer::new().fixed(provider).u128(*amount).u64(*expires_at).u8(*key_type).fixed(key).finish()
+            }
+            Body::ChannelClaim { channel_id, cumulative, increase, seq, last_receipt, issued_at, signature } => {
+                Writer::new()
+                    .fixed(channel_id)
+                    .u128(*cumulative)
+                    .u128(*increase)
+                    .u64(*seq)
+                    .fixed(last_receipt)
+                    .u64(*issued_at)
+                    .bytes(signature)
+                    .finish()
+            }
+            Body::ChannelCloseCoop { channel_id, final_paid, payer_sig, provider_sig, valid_until } => Writer::new()
+                .fixed(channel_id)
+                .u128(*final_paid)
+                .bytes(payer_sig)
+                .bytes(provider_sig)
+                .u64(*valid_until)
+                .finish(),
         }
     }
 
@@ -763,6 +838,25 @@ impl Body {
                 vec![*asset_id, word_uint(*amount), u((*recipient_kind).into()), *recipient, memo.unwrap_or([0; 32])]
             }
             Body::PendingClaim { pending_ids } => vec![word_b32_list(pending_ids)],
+            Body::ChannelOpen { provider, amount, expires_at, key_type, key } => {
+                vec![*provider, word_uint(*amount), u(*expires_at), u((*key_type).into()), *key]
+            }
+            Body::ChannelClaim { channel_id, cumulative, increase, seq, last_receipt, issued_at, signature } => vec![
+                *channel_id,
+                word_uint(*cumulative),
+                word_uint(*increase),
+                u(*seq),
+                *last_receipt,
+                u(*issued_at),
+                word_dynamic(signature),
+            ],
+            Body::ChannelCloseCoop { channel_id, final_paid, payer_sig, provider_sig, valid_until } => vec![
+                *channel_id,
+                word_uint(*final_paid),
+                word_dynamic(payer_sig),
+                word_dynamic(provider_sig),
+                u(*valid_until),
+            ],
         }
     }
 
@@ -822,6 +916,19 @@ impl Body {
                 "recipient": hx(recipient), "memo": hx(&memo.unwrap_or([0; 32])),
             }),
             Body::PendingClaim { pending_ids } => json!({ "pendingIds": hex_list(pending_ids) }),
+            Body::ChannelOpen { provider, amount, expires_at, key_type, key } => json!({
+                "provider": hx(provider), "amount": amount.to_string(), "expiresAt": expires_at.to_string(),
+                "keyType": key_type, "key": hx(key),
+            }),
+            Body::ChannelClaim { channel_id, cumulative, increase, seq, last_receipt, issued_at, signature } => json!({
+                "channelId": hx(channel_id), "cumulative": cumulative.to_string(), "increase": increase.to_string(),
+                "seq": seq.to_string(), "lastReceipt": hx(last_receipt), "issuedAt": issued_at.to_string(),
+                "signature": hx(signature),
+            }),
+            Body::ChannelCloseCoop { channel_id, final_paid, payer_sig, provider_sig, valid_until } => json!({
+                "channelId": hx(channel_id), "finalPaid": final_paid.to_string(), "payerSig": hx(payer_sig),
+                "providerSig": hx(provider_sig), "validUntil": valid_until.to_string(),
+            }),
         }
     }
 }

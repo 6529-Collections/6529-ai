@@ -288,6 +288,38 @@ pub(crate) fn wallet_text(v: &Value) -> String {
     out
 }
 
+/// `chain channels`: one line for each channel.
+pub(crate) fn channels_text(v: &Value) -> String {
+    let mut out = String::new();
+    for p in v["paying"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "paying {}  to {}  {}  spent {} of {} $fake6529, claimed {}{}\n",
+            s(&p["channelId"]),
+            s(&p["provider"]),
+            s(&p["state"]),
+            s(&p["spentText"]),
+            s(&p["depositedText"]),
+            s(&p["paidText"]),
+            if p["closeHeld"] == true { ", a close held" } else { "" }
+        ));
+    }
+    for c in v["served"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "paid by {}  {}  charged {}, collected {} of {} $fake6529{}\n",
+            s(&c["payer"]),
+            s(&c["channelId"]),
+            s(&c["chargedText"]),
+            s(&c["paidText"]),
+            s(&c["depositedText"]),
+            if c["ended"] == true { ", ended" } else { "" }
+        ));
+    }
+    if out.is_empty() {
+        out.push_str("no payment channel\n");
+    }
+    out
+}
+
 /// The provider setup's steps, one line each.
 pub(crate) fn setup_text(v: &Value) -> String {
     let steps = v["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -373,15 +405,22 @@ pub(crate) async fn wallet_provider(api: &Api, wait: bool) -> Result<String, Str
     }
 }
 
-/// `chain wallet send ACTION [--model NAME] [--to ADDRESS --amount AMOUNT]`.
-pub(crate) async fn wallet_send(
-    api: &Api,
-    action: &str,
-    model: Option<&str>,
-    to: Option<&str>,
-    amount: Option<&str>,
-) -> Result<String, String> {
-    let body = json!({ "action": action, "model": model, "to": to, "amount": amount });
+/// What `chain wallet send` sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SendArgs {
+    pub action: String,
+    pub model: Option<String>,
+    pub to: Option<String>,
+    pub amount: Option<String>,
+    pub channel: Option<String>,
+    pub days: Option<u64>,
+}
+
+/// `chain wallet send ACTION [OPTIONS]`.
+pub(crate) async fn wallet_send(api: &Api, a: &SendArgs) -> Result<String, String> {
+    let body = json!({
+        "action": a.action, "model": a.model, "to": a.to, "amount": a.amount, "channel": a.channel, "days": a.days,
+    });
     let r = api.call(reqwest::Method::POST, "/ai/v1/chain/wallet/send", Some(body)).await?;
     Ok(format!("sent {} {}, at most {} $fake6529 in fees\n", s(&r["op"]), s(&r["txId"]), s(&r["maxFeeText"])))
 }

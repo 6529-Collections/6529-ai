@@ -25,14 +25,28 @@
 //! that, a request goes without a voucher. The requester signs with its pay
 //! key, `keys/pay.key` in the data folder, an Ed25519 key (keyType 2) made
 //! on this computer.
+//!
+//! With the chain's channels, [`Channels`] gives a tab a real channel:
+//! - a requester with an open channel to a provider's account pays on it,
+//!   at the offer's prices, one stream at a time, and resumes from the
+//!   totals it reached before. Without one, a priced offer gets no voucher;
+//! - a provider reads the channel's record, takes vouchers up to its
+//!   deposit under its voucher key, and keeps its best voucher to claim. It
+//!   refuses a stream of a priced model with no channel of its own;
+//! - after each receipt the provider signs a close at what it charged, or
+//!   what it claimed if more, which the requester keeps and can send.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ai_keys::B32;
-use ai_pay::messages::{AiVoucher, PayKey, PaySigner};
-use ai_pay::tab::{ChannelView, KeySlot, PayerTab, Prices, ProviderMeter, ReceiptMoney, SignedVoucher, Terms};
+use ai_pay::messages::{AiChannelClose, AiVoucher, PayKey, PaySigner};
+use ai_pay::tab::{
+    ChannelView, KeySlot, PayerTab, Prices, Progress, ProviderMeter, ReceiptMoney, SignedVoucher, Terms,
+};
+
+use crate::services::BoxFuture;
 
 use crate::frames::VoucherWire;
 use crate::host::lock;
@@ -53,6 +67,83 @@ pub const PRICES: Prices = Prices { in_per_m: 0, out_per_m: 0 };
 /// window and voucher interval.
 pub fn terms() -> Terms {
     Terms::new(PRICES)
+}
+
+/// A channel on the chain, as its record gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainChannel {
+    /// The chain's NETWORK_ID, which its vouchers and closes are signed for.
+    pub network_id: B32,
+    pub channel_id: B32,
+    /// The buyer's and the provider's address words.
+    pub payer: B32,
+    pub provider: B32,
+    pub deposited: u128,
+    /// What the provider has claimed so far.
+    pub paid: u128,
+    /// The one voucher key.
+    pub key: PayKey,
+    /// The end date: the provider serves until then. Unix ms.
+    pub expires_at: u64,
+    /// Claims and closes count until then.
+    pub settle_at: u64,
+}
+
+impl ChainChannel {
+    fn view(&self) -> ChannelView {
+        ChannelView {
+            channel_id: self.channel_id,
+            provider: self.provider,
+            deposited: self.deposited,
+            paid: self.paid,
+            keys: vec![KeySlot { key: self.key, remove_at: 0 }],
+            open: true,
+            expires_at: self.expires_at,
+            revoked: vec![],
+        }
+    }
+}
+
+/// A provider's channel as [`Channels::provider_channel`] gives it: the
+/// record, how far this provider got on it, and the best voucher it holds.
+#[derive(Clone, Debug)]
+pub struct ServedChannel {
+    pub channel: ChainChannel,
+    pub progress: Progress,
+    pub best: Option<SignedVoucher>,
+}
+
+/// The chain's channels as this computer holds them, both sides: what the
+/// service's wallet opened, and what pays this computer.
+pub trait Channels: Send + Sync {
+    /// The open channel this computer's wallet holds with the provider
+    /// whose account's address word is `provider`, open at `now_ms`, and how
+    /// far its vouchers and receipts got.
+    fn payer_channel(&self, provider: &B32, now_ms: u64) -> Option<(ChainChannel, Progress)>;
+    /// Keeps how far the requester got on a channel.
+    fn payer_progress(&self, channel_id: &B32, progress: &Progress);
+    /// Keeps a close the provider's wallet signed, which the requester's
+    /// wallet can send.
+    fn payer_close(&self, close: &AiChannelClose, provider_sig: &[u8]);
+    /// Channel `id` of this provider, from the chain, with how far this
+    /// provider got on it: None when there is none, or it is another
+    /// provider's.
+    fn provider_channel<'a>(&'a self, id: &'a B32) -> BoxFuture<'a, Option<ServedChannel>>;
+    /// Keeps how far the provider got on a channel, and its best voucher.
+    fn provider_progress(&self, channel_id: &B32, progress: &Progress, best: Option<&SignedVoucher>);
+    /// The provider's wallet's signature over a close, while it can sign.
+    fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>>;
+}
+
+/// The close a provider signs after a receipt: at what it charged, or at
+/// what it claimed when that is more, until the channel settles.
+pub fn close_after(channel: &ChainChannel, charged: u128) -> AiChannelClose {
+    AiChannelClose {
+        channel_id: channel.channel_id,
+        provider: channel.provider,
+        final_paid: charged.max(channel.paid).min(channel.deposited),
+        valid_until: channel.settle_at,
+    }
 }
 
 /// A voucher as the stream carries it.
@@ -128,6 +219,8 @@ pub fn pay_signer(data_dir: Option<&Path>) -> Result<PaySigner, String> {
 pub struct TakenTab {
     pub tab: PayerTab,
     key: [u8; 32],
+    /// A tab on a chain channel keeps its progress there after each voucher.
+    chain: Option<Arc<dyn Channels>>,
 }
 
 impl TakenTab {
@@ -139,13 +232,38 @@ impl TakenTab {
     /// When the tab can't authorize it: never at price 0.
     pub fn open(&mut self, n_in: u64, now_ms: u64) -> Result<VoucherWire, String> {
         let v = self.tab.open(n_in, now_ms)?;
+        self.keep();
         Ok(to_wire(&v, &self.tab.pay_key()))
     }
 
     /// The voucher due once `n_out` tokens have come, if one is.
     pub fn on_tokens(&mut self, n_out: u64, now_ms: u64) -> Option<VoucherWire> {
         let key = self.tab.pay_key();
-        self.tab.on_tokens(n_out, now_ms).map(|v| to_wire(&v, &key))
+        let v = self.tab.on_tokens(n_out, now_ms).map(|v| to_wire(&v, &key));
+        if v.is_some() {
+            self.keep();
+        }
+        v
+    }
+
+    /// Whether the tab pays on a channel of the chain.
+    pub fn on_chain(&self) -> bool {
+        self.chain.is_some()
+    }
+
+    /// Keeps a chain channel's progress, so a total once signed is never
+    /// signed lower.
+    fn keep(&self) {
+        if let Some(c) = &self.chain {
+            c.payer_progress(&self.tab.channel_id, &self.tab.progress());
+        }
+    }
+
+    /// Keeps the close the provider signed after the receipt.
+    pub fn take_close(&self, close: &AiChannelClose, sig: &[u8]) {
+        if let Some(c) = &self.chain {
+            c.payer_close(close, sig);
+        }
     }
 
     /// Checks the typed receipt's money fields against the tab, and returns
@@ -156,6 +274,7 @@ impl TakenTab {
     /// What doesn't add up. The request then gives the tab up.
     pub fn on_receipt(&mut self, money: &ReceiptMoney, n_out: u64, now_ms: u64) -> Result<VoucherWire, String> {
         let v = self.tab.on_receipt(money, n_out, now_ms)?;
+        self.keep();
         Ok(to_wire(&v, &self.tab.pay_key()))
     }
 
@@ -169,6 +288,9 @@ pub struct PayerTabs {
     signer: PaySigner,
     network_id: B32,
     st: Mutex<HashMap<[u8; 32], KeyTabs>>,
+    channels: std::sync::RwLock<Option<Arc<dyn Channels>>>,
+    /// The chain channels a stream pays on now: one at a time each.
+    busy: Mutex<std::collections::HashSet<B32>>,
 }
 
 #[derive(Default)]
@@ -180,7 +302,16 @@ struct KeyTabs {
 
 impl PayerTabs {
     pub fn new(signer: PaySigner, network_id: B32) -> PayerTabs {
-        PayerTabs { signer, network_id, st: Mutex::default() }
+        PayerTabs { signer, network_id, st: Mutex::default(), channels: Default::default(), busy: Mutex::default() }
+    }
+
+    /// Sets where the chain's channels come from.
+    pub fn set_channels(&self, channels: Option<Arc<dyn Channels>>) {
+        *self.channels.write().unwrap_or_else(|p| p.into_inner()) = channels;
+    }
+
+    fn channels(&self) -> Option<Arc<dyn Channels>> {
+        self.channels.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// The pay key that signs this computer's vouchers.
@@ -192,13 +323,40 @@ impl PayerTabs {
     /// account's address word is `provider`: an idle one, or a new one while
     /// fewer than [`MAX_TABS_EACH`] are open. None past that.
     pub fn take(&self, key: [u8; 32], provider: B32) -> Option<TakenTab> {
+        self.take_priced(key, provider, PRICES)
+    }
+
+    /// A tab for a request at `prices`. With an open chain channel to the
+    /// provider's account, the tab pays on it, while no other stream does;
+    /// a priced offer gets no tab without one.
+    pub fn take_priced(&self, key: [u8; 32], provider: B32, prices: Prices) -> Option<TakenTab> {
+        if let Some(ch) = self.channels() {
+            if let Some((c, at)) = ch.payer_channel(&provider, crate::now_ms()) {
+                if !lock(&self.busy).insert(c.channel_id) {
+                    return None;
+                }
+                let tab = PayerTab::resume(
+                    c.channel_id,
+                    provider,
+                    c.deposited,
+                    Terms::new(prices),
+                    c.network_id,
+                    self.signer.clone(),
+                    &at,
+                );
+                return Some(TakenTab { tab, key, chain: Some(ch) });
+            }
+        }
+        if !prices.is_free() {
+            return None;
+        }
         let mut st = lock(&self.st);
         let k = st.entry(key).or_default();
         // A tab of another account's key never carries over.
         k.idle.retain(|t| t.provider == provider);
         if let Some(tab) = k.idle.pop() {
             k.out += 1;
-            return Some(TakenTab { tab, key });
+            return Some(TakenTab { tab, key, chain: None });
         }
         if k.out >= MAX_TABS_EACH {
             return None;
@@ -206,13 +364,20 @@ impl PayerTabs {
         let channel_id = random32().ok()?;
         k.out += 1;
         let tab = PayerTab::new(channel_id, provider, u128::MAX, terms(), self.network_id, self.signer.clone());
-        Some(TakenTab { tab, key })
+        Some(TakenTab { tab, key, chain: None })
     }
 
     /// Ends a request's use of its tab. `chained` is true when the typed
     /// receipt that ended it checked: the tab is kept for the next request.
     /// Otherwise it is dropped.
     pub fn give_back(&self, taken: TakenTab, chained: bool) {
+        // A chain channel keeps what it reached whether or not the receipt
+        // checked: its totals never go back.
+        if taken.chain.is_some() {
+            taken.keep();
+            lock(&self.busy).remove(&taken.tab.channel_id);
+            return;
+        }
         let mut st = lock(&self.st);
         let k = st.entry(taken.key).or_default();
         k.out = k.out.saturating_sub(1);
@@ -251,12 +416,36 @@ impl PayerTabs {
     pub fn use_tab(&self, key: [u8; 32], provider: B32) -> Option<TabUse<'_>> {
         self.take(key, provider).map(|t| TabUse { tabs: self, taken: Some(t), chained: false })
     }
+
+    /// A tab at `prices`, as [`PayerTabs::take_priced`], given back when the
+    /// use ends.
+    pub fn use_priced(&self, key: [u8; 32], provider: B32, prices: Prices) -> Option<TabUse<'_>> {
+        self.take_priced(key, provider, prices).map(|t| TabUse { tabs: self, taken: Some(t), chained: false })
+    }
 }
 
 /// One tab as the provider keeps it.
 pub struct ProviderTab {
     pub meter: ProviderMeter,
     pub key: PayKey,
+    /// The chain's record, for a tab that is a channel there.
+    pub chain: Option<ChainChannel>,
+    /// The receipt signed last, until the requester's `ack` or its next
+    /// opening voucher names it: only then does the meter move on to it,
+    /// so a receipt that never arrived doesn't put the two out of step.
+    pub pending: Option<(ReceiptMoney, B32)>,
+}
+
+impl ProviderTab {
+    /// Moves the meter on to the pending receipt when `named`, the newest
+    /// receipt the requester accepted, is it; drops it otherwise.
+    fn settle_pending(&mut self, named: &B32) {
+        if let Some((money, digest)) = self.pending.take() {
+            if digest == *named {
+                self.meter.signed(&money, digest);
+            }
+        }
+    }
 }
 
 /// A tab, and when a stream last opened on it.
@@ -286,10 +475,39 @@ impl ProviderTabs {
     ///
     /// The voucher doesn't parse or check, or another key signed on the tab.
     pub fn open(&self, w: &VoucherWire, provider: B32, now_ms: u64) -> Result<Arc<Mutex<ProviderTab>>, String> {
+        self.open_on(w, provider, now_ms, None, PRICES)
+    }
+
+    /// Takes the opening voucher as [`ProviderTabs::open`] does, on the
+    /// chain channel `served` when the voucher names one of this provider's,
+    /// at `prices`. A priced model takes no voucher off the chain.
+    ///
+    /// # Errors
+    ///
+    /// As [`ProviderTabs::open`], a voucher another key than the channel's
+    /// signed, or a priced model with no channel.
+    pub fn open_on(
+        &self,
+        w: &VoucherWire,
+        provider: B32,
+        now_ms: u64,
+        served: Option<ServedChannel>,
+        prices: Prices,
+    ) -> Result<Arc<Mutex<ProviderTab>>, String> {
         let (v, key) = from_wire(w, provider)?;
+        if served.is_none() && !prices.is_free() {
+            return Err("this model is priced: open a channel to this provider on the 6529 chain first".into());
+        }
+        if let Some(s) = &served {
+            if s.channel.key != key || s.channel.provider != provider {
+                return Err("the voucher isn't signed by the channel's voucher key, or the channel is another's".into());
+            }
+        }
+        // A chain channel's vouchers are signed for the chain's network.
+        let net = served.as_ref().map_or(self.network_id, |s| s.channel.network_id);
         // Checked before the table changes: a voucher its key didn't sign
         // neither adds a tab nor pushes another out.
-        if !key.verifies(&v.voucher.digest(&self.network_id), &v.sig) {
+        if !key.verifies(&v.voucher.digest(&net), &v.sig) {
             return Err("the voucher's signature doesn't check against its key".into());
         }
         let held = {
@@ -304,24 +522,41 @@ impl ProviderTabs {
             if t.key != key {
                 return Err("another pay key signs on this tab".into());
             }
+            // A new stream runs at the prices in force now, and on the
+            // channel's record as read now: a claim may have raised `paid`.
+            t.meter.terms = Terms::new(prices);
+            if let Some(s) = served {
+                t.meter.channel.paid = s.channel.paid;
+                t.meter.channel.deposited = s.channel.deposited;
+                t.chain = Some(s.channel);
+            }
+            t.settle_pending(&v.voucher.last_receipt);
             t.meter.take(&v, now_ms)?;
             drop(t);
             return Ok(tab);
         }
         // A new tab joins the table only once its first voucher is taken.
-        let view = ChannelView {
-            channel_id: v.voucher.channel_id,
-            provider,
-            deposited: u128::MAX,
-            paid: 0,
-            keys: vec![KeySlot { key, remove_at: 0 }],
-            open: true,
-            expires_at: u64::MAX,
-            revoked: vec![],
+        let (mut meter, chain) = match served {
+            Some(s) => {
+                let m = ProviderMeter::resume(s.channel.view(), Terms::new(prices), net, &s.progress, s.best);
+                (m, Some(s.channel))
+            }
+            None => {
+                let view = ChannelView {
+                    channel_id: v.voucher.channel_id,
+                    provider,
+                    deposited: u128::MAX,
+                    paid: 0,
+                    keys: vec![KeySlot { key, remove_at: 0 }],
+                    open: true,
+                    expires_at: u64::MAX,
+                    revoked: vec![],
+                };
+                (ProviderMeter::new(view, terms(), self.network_id, 0, [0; 32]), None)
+            }
         };
-        let mut meter = ProviderMeter::new(view, terms(), self.network_id, 0, [0; 32]);
         meter.take(&v, now_ms)?;
-        let tab = Arc::new(Mutex::new(ProviderTab { meter, key }));
+        let tab = Arc::new(Mutex::new(ProviderTab { meter, key, chain, pending: None }));
         let mut st = lock(&self.st);
         if !st.contains_key(&v.voucher.channel_id) && st.len() >= MAX_PROVIDER_TABS {
             // The tab used longest ago that no stream holds now: one a
@@ -381,7 +616,20 @@ pub fn ack(tab: &Mutex<ProviderTab>, w: &VoucherWire, digest: &B32, now_ms: u64)
     if named != *digest {
         return Err("the ack names another receipt".into());
     }
-    take(tab, w, now_ms)
+    take(tab, w, now_ms)?;
+    lock(tab).settle_pending(&named);
+    Ok(())
+}
+
+/// Keeps a chain channel's progress and best voucher with `channels`, as
+/// soon as a voucher is taken, so neither is lost to a stream that ends
+/// early or a restart.
+pub fn keep_served(channels: Option<&Arc<dyn Channels>>, tab: &Mutex<ProviderTab>) {
+    let Some(c) = channels else { return };
+    let t = lock(tab);
+    if let Some(chain) = &t.chain {
+        c.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
+    }
 }
 
 #[cfg(test)]
@@ -449,6 +697,32 @@ mod tests {
         let dropped = again.channel_id();
         payer.give_back(again, false);
         assert_ne!(payer.take([1; 32], PROVIDER).unwrap().channel_id(), dropped, "a tab given back unchained goes");
+    }
+
+    /// A receipt the provider signed moves its meter on only once the
+    /// requester names it: in its ack, or as the last receipt of its next
+    /// opening voucher. One the requester never took is dropped, so the two
+    /// stay in step.
+    #[test]
+    fn a_receipt_counts_once_the_requester_names_it() {
+        let payer = PayerTabs::new(PaySigner::from_secret([3; 32]), NET);
+        let provider = ProviderTabs::new(NET);
+        let mut t = payer.take([1; 32], PROVIDER).unwrap();
+        let tab = provider.open(&t.open(100, 1_000).unwrap(), PROVIDER, 1_000).unwrap();
+        // Signed, and lost on the way: the requester never names it.
+        let money = lock(&tab).meter.finish(40, 7);
+        lock(&tab).pending = Some((ReceiptMoney { digest: [5; 32], ..money.clone() }, [5; 32]));
+        let open2 = t.open(10, 1_001).unwrap();
+        assert_eq!(open2.last_receipt, hex32(&[0; 32]));
+        provider.open(&open2, PROVIDER, 1_001).unwrap();
+        assert_eq!(lock(&tab).meter.progress().last_receipt, [0; 32], "dropped");
+        assert!(lock(&tab).pending.is_none());
+        // Signed and taken: the requester's next opening names it.
+        let money = lock(&tab).meter.finish(10, 3);
+        lock(&tab).pending = Some((ReceiptMoney { digest: [6; 32], ..money.clone() }, [6; 32]));
+        t.on_receipt(&ReceiptMoney { digest: [6; 32], ..money }, 3, 1_002).unwrap();
+        provider.open(&t.open(10, 1_003).unwrap(), PROVIDER, 1_003).unwrap();
+        assert_eq!(lock(&tab).meter.progress().last_receipt, [6; 32], "counted");
     }
 
     #[test]

@@ -785,7 +785,7 @@ the engines.
 | `[offers.vm]`, `[offers.hosting]` | VMs, hosting | `enabled`, `backend` (`gvisor` or `firecracker`; `vz` on a Mac and `openvmm` on Windows, the defaults there), `runsc`, `platform`, `firecracker`, `kernel`, `firecracker_vsock`, `images_dir`, `workspaces_dir`, `max_sessions`, `session`, `privileged_prefix`, `helper`, `session_network`, `gpu` (`local`, `network`, `devices`) |
 | `[offers.internet_access]` | Internet access | `enabled`, `listen`, `policy` |
 | `[guard]` | The guard (1.7) | `low_priority`, `pressure_url`, `poll_seconds` |
-| `[network]` | The network without the chain (4.6): using what others offer, and offering the models `offer` names and the offers `offers` names | `enabled`, `name`, `listen`, `announce`, `providers`, `offer`, `offers`, `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, `max_concurrent`, `max_concurrent_each`, `requests_per_minute`, `prove_account` |
+| `[network]` | The network without the chain (4.6): using what others offer, and offering the models `offer` names and the offers `offers` names | `enabled`, `name`, `listen`, `announce`, `providers`, `offer`, `offers`, `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, `max_concurrent`, `max_concurrent_each`, `requests_per_minute`, `prove_account`, `price_in_per_m`, `price_out_per_m` |
 
 The config also takes `mode`, `data_dir`, `catalog`, `port`, `listen`,
 `disk_reserve_gb`, `parallel_downloads`, `download_connections`,
@@ -1828,7 +1828,9 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/chain/draft` `{action: "claim"}`, `{action: "transfer", to, amount}` | Draft a PENDING_CLAIM of the credits the chain holds for the account, up to 16, or a BALANCE_TRANSFER of `amount` $fake6529 to the address `to` |
 | `GET /ai/v1/chain/wallet` | The chain wallet: whether this computer has one, its address, whether it is unlocked, its $fake6529 balance at the finalized block and the credits held for it at the head block, the account's provider record, whether it lists this computer's serving key and from when, and where the provider setup stands |
 | `POST /ai/v1/chain/wallet/create` `{passphrase}`, `POST /ai/v1/chain/wallet/import` `{secret, passphrase}`, `POST /ai/v1/chain/wallet/unlock` `{passphrase}`, `POST /ai/v1/chain/wallet/lock` | Make a new key or seal an existing one in `keys/chain-wallet.json`, and hold it unlocked; unlock it after a restart; forget the unlocked key (3.1) |
-| `POST /ai/v1/chain/wallet/send` `{action, model, to, amount}` | Draft one transaction as `POST /ai/v1/chain/draft` does, for the wallet's account, sign it with the wallet, and send it. HTTP 409 `wallet_locked` until the wallet is unlocked |
+| `POST /ai/v1/chain/wallet/send` `{action, model, to, amount, channel, days}` | Draft one transaction as `POST /ai/v1/chain/draft` does, for the wallet's account, sign it with the wallet, and send it. HTTP 409 `wallet_locked` until the wallet is unlocked |
+| `POST /ai/v1/chain/draft` `{action: "open", to, amount, days}`, `{action: "collect", channel}`, `{action: "close", channel}` | Draft the stage 1 draft's CHANNEL_OPEN to the provider account `to`, under this computer's pay key, for `days` (7 unless given); its CHANNEL_CLAIM of the best voucher this computer holds on a channel that pays it; or its CHANNEL_CLOSE_COOP with the close the provider's wallet signed (3.5) |
+| `GET /ai/v1/chain/channels` | The payment channels this computer opened, with what each spent, what was claimed and whether a close is held, and those that pay it, with what each charged and collected |
 | `POST /ai/v1/chain/wallet/provider` | Put this computer on the chain with the wallet: the account's authorization of this computer's serving key (2.4), then PROVIDER_REGISTER or PROVIDER_UPDATE, then SERVING_GRANT, each sent once the one before is final; a step the chain or the account folder holds already is skipped. HTTP 202 with the steps, which `GET /ai/v1/chain/wallet` follows |
 
 A run of code takes at most 256 KiB of code and 300 seconds, and answers
@@ -3116,7 +3118,30 @@ lower:
 
 ### 3.5 Channels and settlements
 
-Not built: this needs the chain.
+Partly built, for $fake6529: the client side of the stage 1 draft of 6529
+AI's chain pages, which the chain hasn't adopted, and which no rule
+version in force runs. That draft keeps one voucher key a channel and
+plain wallet addresses, and leaves out the statuses, pay-key lists,
+terms, pool and exit set out below:
+- CHANNEL_OPEN 0x1010 `(bytes32 provider, uint128 amount, uint64
+  expiresAt, uint8 keyType, bytes32 key)`;
+- CHANNEL_CLAIM 0x1012, an AiVoucher's fields and the voucher key's
+  signature;
+- CHANNEL_CLOSE_COOP 0x1013 `(bytes32 channelId, uint128 finalPaid,
+  bytes payerSig, bytes providerSig, uint64 validUntil)`. A wallet with
+  principal zero signs each of the three;
+- the Channel record 0x1204 as `payer, provider, assetId, deposited,
+  paid, keyType, key, openedAt, expiresAt, settleAt`, its ID
+  `ObjectId(txId, 0, 0x1204)`;
+- AiVoucher and AiChannelClose as below, signed for the chain's
+  NETWORK_ID.
+
+`ai-chain` encodes all three and decodes the record, checked byte for
+byte against the draft's vectors. The service opens a channel under its
+pay key, pays requests on it (4.6), claims, and closes with the close the
+provider signed. The draft's AI_CHANNEL_SETTLE returns the rest to the
+buyer a grace after `expiresAt`, and the client sends nothing for it.
+Nothing below this paragraph is built.
 
 **Family 0x1204 Channel**, key `channelId = ObjectId(txId, 0, 0x1204)`, at
 most 520 bytes, class D.
@@ -4724,6 +4749,32 @@ against the key it names. It binds a tab to the first pay key that signs
 on it, checks each voucher as CHANNEL_CLAIM would, and keeps the highest,
 in memory, for at most 4,096 tabs. Every voucher authorizes
 0. No money moves.
+
+**Paying on a chain channel.** With `[chain]` on, a provider can name
+prices: `price_in_per_m` and `price_out_per_m` in `[network]`, in
+$fake6529 per million tokens. Its offers then carry `priceInPerM` and
+`priceOutPerM`, decimal strings of base units; a free offer leaves them
+out, so it reads and hashes as before. A priced model is served only on
+a channel of the chain (3.5):
+- a requester whose wallet opened a channel to the provider's account
+  pays on it. The tab's ID is the channel's, and its vouchers are signed
+  for the chain's NETWORK_ID at the offer's prices, one stream at a
+  time. Their totals carry over between requests and restarts. Without
+  a channel, a priced offer gets no voucher, and the provider refuses
+  the request as `payment`;
+- the provider reads the channel's record at the head block the first
+  time a voucher names it. It takes vouchers up to the deposit, under
+  the channel's key, until `expiresAt`, and keeps its best voucher and
+  totals in `chain/channels.json`. While its wallet is unlocked, it
+  sends CHANNEL_CLAIM once a minute has passed since the channel's last
+  voucher, at most every 5 minutes, and within 2 hours of `settleAt`
+  whatever the gap;
+- after each `ack` on a chain channel, the provider's wallet signs an
+  AiChannelClose at what it charged, or at what was claimed when that is
+  more, valid until `settleAt`. It goes out as `close`, `{"channelId",
+  "finalPaid", "validUntil", "sig"}`. The requester keeps the newest one
+  whose signature recovers to the provider's account, and its wallet can
+  send it as CHANNEL_CLOSE_COOP.
 
 **A quote** is `{"version", "nonce", "modelId", "requester"}`, the last
 two optional. The answer is the provider's standing offers, with the

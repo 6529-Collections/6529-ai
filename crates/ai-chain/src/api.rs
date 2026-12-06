@@ -384,6 +384,12 @@ impl ChainApi {
         self.state_path(&format!("state/{}", ai_keys::hex::encode0x(key))).await
     }
 
+    /// `GET /v1/state/{key}?at=head`: the record's value at the head block,
+    /// which a later block can still replace.
+    pub async fn state_head(&self, key: &[u8]) -> Result<(Read, Option<Vec<u8>>), ApiError> {
+        self.state_path(&format!("state/{}?at=head", ai_keys::hex::encode0x(key))).await
+    }
+
     /// A `/v1/state/...` path, a query such as `?height=` included.
     pub(crate) async fn state_path(&self, path: &str) -> Result<(Read, Option<Vec<u8>>), ApiError> {
         let (read, d) = self.get(path).await?;

@@ -12,6 +12,7 @@
 mod account;
 mod bench;
 mod chain;
+use chain::SendArgs;
 mod gguf;
 mod mcp;
 mod network;
@@ -100,10 +101,15 @@ Commands:
                                put this computer on the chain with the
                                wallet: the authorization of its serving
                                key, its provider record and the grant
-  chain wallet send claim|model|transfer [--model NAME]
-                    [--to ADDRESS --amount AMOUNT]
+  chain wallet send claim|model|transfer|open|collect|close
+                    [--model NAME] [--to ADDRESS --amount AMOUNT [--days N]]
+                    [--channel ID]
                                sign and send one transaction: a claim of
-                               held credits, a model's entry, or $fake6529
+                               held credits, a model's entry, $fake6529, a
+                               payment channel to a provider, a claim of a
+                               channel's best voucher, or a channel's close
+  chain channels               the payment channels this computer opened,
+                               and those that pay it
   update check                 check for a newer release now, and say what
                                6529's release list offers this computer
   update check --feed FILE     check a release list, FILE and FILE.sig beside
@@ -212,12 +218,8 @@ enum Command {
     ChainWalletProvider {
         wait: bool,
     },
-    ChainWalletSend {
-        action: String,
-        model: Option<String>,
-        to: Option<String>,
-        amount: Option<String>,
-    },
+    ChainWalletSend(SendArgs),
+    ChainChannels,
     ChainSubmit {
         tx_id: String,
         signature: String,
@@ -436,30 +438,54 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         ["chain", "wallet", "lock"] => Command::ChainWalletLock,
         ["chain", "wallet", "provider"] => Command::ChainWalletProvider { wait: false },
         ["chain", "wallet", "provider", "--wait"] => Command::ChainWalletProvider { wait: true },
+        ["chain", "channels"] => Command::ChainChannels,
         ["chain", "wallet", "send", action, opts @ ..] => {
-            if !["claim", "model", "transfer", "provider", "grant"].contains(action) {
-                return Err(format!("chain wallet send {action}: claim, model, transfer, provider or grant"));
+            const ACTIONS: [&str; 8] = ["claim", "model", "transfer", "provider", "grant", "open", "collect", "close"];
+            if !ACTIONS.contains(action) {
+                return Err(format!("chain wallet send {action}: one of {}", ACTIONS.join(", ")));
             }
-            let (mut model, mut to, mut amount) = (None, None, None);
+            let mut s = SendArgs { action: action.to_string(), ..SendArgs::default() };
             let mut o = opts.iter();
             while let Some(flag) = o.next() {
                 let value = o.next().map(|v| v.to_string()).ok_or(format!("{flag} needs a value"))?;
                 match *flag {
-                    "--model" => model = Some(value),
-                    "--to" => to = Some(value),
-                    "--amount" => amount = Some(value),
+                    "--model" => s.model = Some(value),
+                    "--to" => s.to = Some(value),
+                    "--amount" => s.amount = Some(value),
+                    "--channel" => s.channel = Some(value),
+                    "--days" => {
+                        s.days = Some(value.parse().map_err(|_| format!("--days takes a number, not {value}"))?)
+                    }
                     other => return Err(format!("unknown option {other}")),
                 }
             }
-            if (*action == "model") != model.is_some() {
-                return Err("chain wallet send model needs --model NAME, and only it takes one".into());
+            // Each action and the options it takes, and no other.
+            let takes: &[&str] = match *action {
+                "model" => &["model"],
+                "transfer" => &["to", "amount"],
+                "open" => &["to", "amount", "days?"],
+                "collect" | "close" => &["channel"],
+                _ => &[],
+            };
+            let given = [
+                ("model", s.model.is_some()),
+                ("to", s.to.is_some()),
+                ("amount", s.amount.is_some()),
+                ("channel", s.channel.is_some()),
+                ("days", s.days.is_some()),
+            ];
+            for (name, there) in given {
+                let wanted = takes.contains(&name);
+                let optional = takes.contains(&format!("{name}?").as_str());
+                if (wanted && !there) || (!wanted && !optional && there) {
+                    let list: Vec<String> = takes.iter().map(|t| format!("--{}", t.trim_end_matches('?'))).collect();
+                    return Err(format!(
+                        "chain wallet send {action} takes {}",
+                        if list.is_empty() { "no option".into() } else { list.join(", ") }
+                    ));
+                }
             }
-            if (*action == "transfer") != (to.is_some() && amount.is_some())
-                || (*action != "transfer" && (to.is_some() || amount.is_some()))
-            {
-                return Err("chain wallet send transfer needs --to and --amount, and only it takes them".into());
-            }
-            Command::ChainWalletSend { action: action.to_string(), model, to, amount }
+            Command::ChainWalletSend(s)
         }
         ["chain", "submit", tx_id, signature] => {
             Command::ChainSubmit { tx_id: tx_id.to_string(), signature: signature.to_string() }
@@ -697,9 +723,8 @@ async fn remote(data: &std::path::Path, command: Command) -> Result<String, Stri
             Ok("the wallet is locked\n".into())
         }
         Command::ChainWalletProvider { wait } => chain::wallet_provider(&api, wait).await,
-        Command::ChainWalletSend { action, model, to, amount } => {
-            chain::wallet_send(&api, &action, model.as_deref(), to.as_deref(), amount.as_deref()).await
-        }
+        Command::ChainWalletSend(s) => chain::wallet_send(&api, &s).await,
+        Command::ChainChannels => Ok(chain::channels_text(&api.call(get, "/ai/v1/chain/channels", None).await?)),
         #[cfg(feature = "test-wallet")]
         Command::ChainRegister { secret, models } => chain::register(&api, &secret, &models).await,
         Command::UpdateCheck { feed: None } => update::check(&api).await,
@@ -1130,13 +1155,27 @@ mod tests {
         assert_eq!(args("chain wallet provider --wait").unwrap().command, Command::ChainWalletProvider { wait: true });
         assert_eq!(
             args("chain wallet send transfer --to 0xab --amount 1.5").unwrap().command,
-            Command::ChainWalletSend {
+            Command::ChainWalletSend(SendArgs {
                 action: "transfer".into(),
-                model: None,
                 to: Some("0xab".into()),
-                amount: Some("1.5".into())
-            }
+                amount: Some("1.5".into()),
+                ..SendArgs::default()
+            })
         );
+        assert_eq!(
+            args("chain wallet send open --to 0xab --amount 1 --days 3").unwrap().command,
+            Command::ChainWalletSend(SendArgs {
+                action: "open".into(),
+                to: Some("0xab".into()),
+                amount: Some("1".into()),
+                days: Some(3),
+                ..SendArgs::default()
+            })
+        );
+        assert!(args("chain wallet send open --to 0xab --amount 1").is_ok(), "days are optional");
+        assert!(args("chain wallet send collect").is_err(), "a collect names its channel");
+        assert!(args("chain wallet send close --channel 0x1 --days 2").is_err());
+        assert_eq!(args("chain channels").unwrap().command, Command::ChainChannels);
         assert!(args("chain wallet send transfer --to 0xab").is_err(), "no amount");
         assert!(args("chain wallet send claim --amount 1").is_err(), "only a transfer takes an amount");
         assert!(args("chain wallet send model").is_err(), "a model names its model");

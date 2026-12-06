@@ -175,7 +175,15 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     };
     // Only an admitted request's opening voucher reaches the tabs: it binds
     // a new tab to its key, or moves on a tab this computer keeps
-    // ([`crate::tabs`]).
+    // ([`crate::tabs`]). A priced model needs a voucher on a channel of the
+    // chain.
+    let prices = *lock(&inner.prices);
+    if open.voucher.is_none() && !prices.is_free() {
+        Counters::add(&inner.receipts.counts.vouchers_refused);
+        let why = "this model is priced: open a channel to this provider on the 6529 chain first";
+        send(&mut wr, &refuse(RefuseCode::Payment, why.into())).await;
+        return;
+    }
     let tab = match &open.voucher {
         Some(w) => {
             let place = lock(&inner.book).key_place(&setup.key.public());
@@ -184,9 +192,16 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                     .await;
                 return;
             };
-            match inner.receipts.tabs.open(w, ai_receipts::typed::address_word(&own), now_ms()) {
+            let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
+            let served = match (channels, crate::signed::parse32(&w.channel_id)) {
+                (Some(c), Ok(id)) => c.provider_channel(&id).await,
+                _ => None,
+            };
+            match inner.receipts.tabs.open_on(w, ai_receipts::typed::address_word(&own), now_ms(), served, prices) {
                 Ok(t) => {
                     Counters::add(&inner.receipts.counts.vouchers);
+                    let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
+                    crate::tabs::keep_served(channels.as_ref(), &t);
                     Some(t)
                 }
                 Err(e) => {
@@ -232,6 +247,9 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         None => None,
     };
     let started = now_ms();
+    // The most input tokens the request can come to, as the requester
+    // bounds them for its opening voucher: no token is shorter than a byte.
+    let n_in_bound = serde_json::to_vec(&open.request).map_or(0, |b| b.len() as u64) + crate::receipts::TEMPLATE_TOKENS;
     let t0 = Instant::now();
     let request = engine_request(route, &open.request, &model.name);
     // On /6529/ai/1/infer the requester sends nothing more but `cancel`;
@@ -283,17 +301,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
             Some(f) = paid.recv() => {
                 // A voucher while the reply streams. Price 0 owes nothing,
                 // so the reply never waits for one.
-                let taken = match (f, &tab) {
-                    (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, now_ms()),
-                    _ => Err("a voucher with no tab, or an ack before the receipt".into()),
-                };
-                match taken {
-                    Ok(()) => Counters::add(&inner.receipts.counts.vouchers),
-                    Err(e) => {
-                        Counters::add(&inner.receipts.counts.vouchers_refused);
-                        log::info!("network: {peer}'s voucher: {e}");
-                    }
-                }
+                take_voucher(&inner, &peer, f, tab.as_deref());
             }
             why = &mut revoked => {
                 log::info!("network: ending {peer}'s request: {why}");
@@ -361,6 +369,28 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                         break;
                     }
                 };
+                // A priced stream sends no token past what its vouchers
+                // authorize: it waits a while for the next voucher, then
+                // stops.
+                if streamed && !prices.is_free() {
+                    if let Some(t) = &tab {
+                        let deadline = tokio::time::Instant::now() + VOUCHER_WAIT;
+                        let mut starved = false;
+                        while !lock(t).meter.may_send(n_in_bound, from + u64::from(pend.count) + 1) {
+                            match tokio::time::timeout_at(deadline, paid.recv()).await {
+                                Ok(Some(f)) => take_voucher(&inner, &peer, f, Some(&**t)),
+                                _ => {
+                                    starved = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if starved {
+                            result = Err("the requester's vouchers stopped covering the reply".into());
+                            break;
+                        }
+                    }
+                }
                 if streamed {
                     first.get_or_insert_with(|| t0.elapsed());
                     pend.count += 1;
@@ -437,6 +467,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                                 drop(permit.take());
                                 if let Some(t) = &tab {
                                     wait_ack(&inner, &peer, t, &digest, &mut paid).await;
+                                    send_close(&inner, &peer, t, &mut wr).await;
                                 }
                             }
                         }
@@ -499,6 +530,59 @@ async fn wait_ack(
         Ok(Some(_)) => log::info!("network: {peer} sent a voucher where its ack belongs"),
         Ok(None) => log::debug!("network: {peer} sent no ack"),
         Err(_) => log::info!("network: {peer} sent no ack within {} s", RECEIPT_WAIT.as_secs()),
+    }
+}
+
+/// How long a priced stream waits for a voucher that covers its next token.
+const VOUCHER_WAIT: Duration = Duration::from_secs(10);
+
+/// Takes a frame that came while the reply streams: a voucher on the tab,
+/// kept at once for a chain channel.
+fn take_voucher(inner: &Inner, peer: &PeerId, f: Frame, tab: Option<&std::sync::Mutex<crate::tabs::ProviderTab>>) {
+    let taken = match (f, tab) {
+        (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, now_ms()),
+        _ => Err("a voucher with no tab, or an ack before the receipt".into()),
+    };
+    match taken {
+        Ok(()) => {
+            Counters::add(&inner.receipts.counts.vouchers);
+            if let Some(t) = tab {
+                let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
+                crate::tabs::keep_served(channels.as_ref(), t);
+            }
+        }
+        Err(e) => {
+            Counters::add(&inner.receipts.counts.vouchers_refused);
+            log::info!("network: {peer}'s voucher: {e}");
+        }
+    }
+}
+
+/// For a tab that is a chain channel: keeps how far it got and its best
+/// voucher, then sends the requester a close at what it charged, signed by
+/// this computer's wallet, when the wallet can sign.
+async fn send_close(
+    inner: &Inner,
+    peer: &PeerId,
+    tab: &std::sync::Mutex<crate::tabs::ProviderTab>,
+    wr: &mut (impl futures::io::AsyncWrite + Unpin),
+) {
+    let Some(channels) = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone() else { return };
+    let close = {
+        let t = lock(tab);
+        let Some(chain) = &t.chain else { return };
+        channels.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
+        crate::tabs::close_after(chain, t.meter.charged())
+    };
+    let Some(sig) = channels.provider_close(&close) else { return };
+    let wire = crate::frames::CloseWire {
+        channel_id: hex32(&close.channel_id),
+        final_paid: close.final_paid.to_string(),
+        valid_until: close.valid_until,
+        sig: ai_keys::hex::encode0x(&sig),
+    };
+    if !send(wr, &Frame::Close { close: wire }).await {
+        log::info!("network: {peer} took no close");
     }
 }
 
@@ -833,6 +917,7 @@ fn publish_once(
     };
     let ttft = percentile(&lock(&inner.ttfts).iter().copied().collect::<Vec<_>>(), 95);
     let rate = percentile(&lock(&inner.rates).iter().copied().collect::<Vec<_>>(), 50);
+    let prices = *lock(&inner.prices);
     for m in &setup.models {
         if last_offer.get(&m.model_id).is_some_and(|at| now < at + OFFER_INTERVAL_MS) {
             continue;
@@ -851,6 +936,8 @@ fn publish_once(
             require_account: inner.policy.requires_account(),
             issued: now,
             valid_until: now + LIFETIME_MS,
+            price_in_per_m: crate::doc::price_text(prices.in_per_m),
+            price_out_per_m: crate::doc::price_text(prices.out_per_m),
         };
         let signed = Signed::sign(offer, &setup.key, &inner.net)?;
         let bytes = serde_json::to_vec(&signed).map_err(|e| e.to_string())?;

@@ -82,10 +82,10 @@ pub(crate) struct Setup {
 
 /// A transaction the wallet sent.
 #[derive(Clone, Debug)]
-struct Sent {
-    op: &'static str,
-    tx_id: B32,
-    max_fee: u128,
+pub(crate) struct Sent {
+    pub op: &'static str,
+    pub tx_id: B32,
+    pub max_fee: u128,
 }
 
 /// The wallet's file, the key while unlocked, and the setup's progress.
@@ -339,11 +339,15 @@ struct SendBody {
     to: Option<String>,
     #[serde(default)]
     amount: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    days: Option<u64>,
 }
 
 /// Drafts `a` for `account`, signs it with the wallet while that is still
 /// unlocked, and sends it.
-async fn send_one(
+pub(crate) async fn send_one(
     state: &crate::ApiState,
     d: &ChainDesk,
     account: &Address,
@@ -353,12 +357,24 @@ async fn send_one(
     let (prepared, op) = prepare_action(state, d, a, &account).await?;
     let sig = d.wallet.sign(&account, &prepared.tx_id).map_err(|e| error(StatusCode::CONFLICT, "wallet_locked", e))?;
     let signed = prepared.signed(&account, &sig).map_err(refuse)?;
-    let id = d.api().submit(&signed).await.map_err(|e| refuse(e.to_string()))?;
+    // An opening is noted before it goes out: a submit whose answer is lost
+    // may still have reached the chain, and the book follows it by its txId.
+    d.note_body(op, &prepared.tx.body, &account, &prepared.tx_id, false);
+    let id = match d.api().submit(&signed).await {
+        Ok(id) => id,
+        Err(e) => {
+            if let ai_chain::api::ApiError::Refused { .. } = e {
+                d.note_refused(&prepared.tx_id, &e.to_string());
+            }
+            return Err(refuse(e.to_string()));
+        }
+    };
     if id != prepared.tx_id {
         return Err(refuse("the node took the transaction under another txId"));
     }
     log::info!("chain wallet: sent {op} for {account}, txId {}", hx(&id));
     d.wallet.forget_view();
+    d.note_body(op, &prepared.tx.body, &account, &id, true);
     Ok(Sent { op, tx_id: id, max_fee: prepared.tx.header.max_fee })
 }
 
@@ -368,7 +384,7 @@ pub(crate) async fn send(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: SendBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad send request: {e}")))?;
     let account = d.wallet.unlocked().ok_or_else(locked)?;
-    let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount };
+    let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount, channel: b.channel, days: b.days };
     let sent = send_one(&ctx.state, &d, &account, &a).await?;
     Ok(json(
         StatusCode::OK,
@@ -423,7 +439,7 @@ pub(crate) async fn provider(ctx: &Ctx) -> Reply {
 }
 
 /// The error code and message of a refusal.
-async fn refusal(r: Response<Body>) -> (String, String) {
+pub(crate) async fn refusal(r: Response<Body>) -> (String, String) {
     use http_body_util::BodyExt;
     let code = r.extensions().get::<crate::metrics::ErrorCode>().map(|c| c.0.clone()).unwrap_or_default();
     let bytes = r.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();

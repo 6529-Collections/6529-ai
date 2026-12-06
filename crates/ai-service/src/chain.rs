@@ -130,7 +130,7 @@ pub fn start(cfg: &ChainConfig, state: &Arc<ApiState>) -> Result<Option<tokio::t
     let settings = ChainSettings { data_dir: state.data_dir.clone(), ..settings };
     let desk = ChainDesk::new(settings, http);
     state.set_chain(Some(desk.clone()));
-    Ok(Some(desk.spawn_reads()))
+    Ok(Some(desk.spawn_all(state)))
 }
 
 #[cfg(test)]

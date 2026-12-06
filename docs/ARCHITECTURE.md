@@ -1843,6 +1843,7 @@ The examples are in [deploy/aws/](../deploy/aws/):
 | `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names; drafts for a wallet need it set. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
 | `[network]` | `enabled`, `show_in_page` (on unless set), `name` (`6529-ai-test-1` unless set), `listen`, `announce`, `providers`, `offer` (models from `[[serve]]`, registry models served from the page, or `"*"` for all), `offers` (any of `vm`, `hosting`, `ipfs` and `internet-access`), `prove_account`, `dial_private_addrs` (off unless set) |
 | `[network]`, a provider's lists and limits | `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, and `max_concurrent`, `max_concurrent_each` and `requests_per_minute`, 8, 2 and 30 unless set. `session_uids`, `[1000]` unless set, and `checkpoint_mb_each`, 8,192 |
+| `[network]`, a provider's prices | `price_in_per_m` and `price_out_per_m`, in $fake6529 per million tokens, free unless set. A priced model is served only on a payment channel of the 6529 chain |
 
 `providers` in `[network]` lists the providers to use, each a contact
 address, or a table with `contact`, 1 to 3 addresses, and `account`.

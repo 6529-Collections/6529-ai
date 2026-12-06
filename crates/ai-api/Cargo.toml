@@ -23,6 +23,8 @@ ai-receipts = { path = "../ai-receipts" }
 ai-mcp = { path = "../ai-mcp" }
 ai-models = { path = "../ai-models" }
 ai-net = { path = "../ai-net" }
+# The chain channels' vouchers and closes.
+ai-pay = { path = "../ai-pay" }
 ai-probe = { path = "../ai-probe" }
 # The safe gap's record, which the updater reads (docs/updates.md).
 ai-releases = { path = "../ai-releases" }
