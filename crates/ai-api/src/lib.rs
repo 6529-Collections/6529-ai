@@ -149,11 +149,32 @@ pub struct ApiState {
     /// The counters `GET /metrics` shows, off until the service turns
     /// them on from the config.
     pub metrics: Arc<metrics::Metrics>,
-    /// To engines on loopback: no proxy, no redirects, no time limit, since
-    /// a long answer streams for minutes.
+    /// To engines on loopback ([`engine_client`]).
     local_client: reqwest::Client,
     /// To upstreams: no redirects, so a key never follows one to another host.
     upstream_client: reqwest::Client,
+}
+
+/// The HTTP client for engines on this computer's loopback: no proxy, no
+/// redirects, no time limit, since a long answer streams for minutes, and
+/// a new connection for every request. With idle connections kept for
+/// reuse, a request sent in the moment llama-server ended the previous
+/// streamed reply sometimes went out on the connection llama-server was
+/// closing. The send failed, and the client got HTTP 503: on a
+/// c7g.2xlarge, 12 of 2,673 chat requests of the benchmark, each one sent
+/// right after a reply ended.
+///
+/// # Errors
+///
+/// The client can't be built.
+pub fn engine_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(0)
+        .build()
+        .map_err(|e| e.to_string())
 }
 
 impl ApiState {
@@ -172,12 +193,7 @@ impl ApiState {
         offers: Arc<Offers>,
         data_dir: Option<PathBuf>,
     ) -> Result<Arc<ApiState>, String> {
-        let local_client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let local_client = engine_client()?;
         let upstream_client = ai_models::tls::internet_client()?
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(20))
