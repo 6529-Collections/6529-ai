@@ -342,17 +342,28 @@ pub(crate) async fn wallet_open(api: &Api, how: &str, secret_file: Option<&std::
 /// follows it until it ends.
 pub(crate) async fn wallet_provider(api: &Api, wait: bool) -> Result<String, String> {
     let mut v = api.call(reqwest::Method::POST, "/ai/v1/chain/wallet/provider", Some(json!({}))).await?;
+    // The setup this command started or joined, by when it started.
+    let ours = v["startedMs"].clone();
     let start = std::time::Instant::now();
+    let late = |v: &Value| {
+        format!("the setup is still running after {} minutes\n{}", SETUP_WAIT.as_secs() / 60, setup_text(v))
+    };
     while wait && v["running"] == true {
         if start.elapsed() > SETUP_WAIT {
-            return Err(format!(
-                "the setup is still running after {} minutes\n{}",
-                SETUP_WAIT.as_secs() / 60,
-                setup_text(&v)
-            ));
+            return Err(late(&v));
         }
         tokio::time::sleep(POLL).await;
-        v = api.call(reqwest::Method::GET, "/ai/v1/chain/wallet", None).await?["setup"].clone();
+        // Each ask is bound by the time left, so a service that stops
+        // answering doesn't hold the command past its budget.
+        let left = SETUP_WAIT.saturating_sub(start.elapsed());
+        let next = match tokio::time::timeout(left, api.call(reqwest::Method::GET, "/ai/v1/chain/wallet", None)).await {
+            Ok(r) => r?["setup"].clone(),
+            Err(_) => return Err(late(&v)),
+        };
+        if next["startedMs"] != ours {
+            return Err(format!("another setup replaced this one; chain wallet shows it\n{}", setup_text(&v)));
+        }
+        v = next;
     }
     match v["problem"].as_str() {
         Some(p) if !v["running"].as_bool().unwrap_or(false) && wait => {

@@ -75,8 +75,10 @@ impl AccountDesk {
 
     /// Has `sign`, the account's wallet, sign an authorization of this
     /// computer's serving key for the network `nid`, keeping the keys the
-    /// account's last authorization here for it lists. False when that one
-    /// lists this computer's key already, so nothing was signed.
+    /// account's last authorization here for it lists. False when the
+    /// authorization in force here, the one signed last for `nid`, is
+    /// already the account's and lists this computer's key, so nothing was
+    /// signed.
     ///
     /// # Errors
     ///
@@ -91,10 +93,14 @@ impl AccountDesk {
         let mine = key.public();
         let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.dir();
-        let last = grant::latest_signed_for(&dir, nid).filter(|a| a.account.eq_ignore_ascii_case(&account.to_string()));
-        if last.as_ref().is_some_and(|a| a.lists(&mine)) {
+        let in_force = grant::latest_signed_for(&dir, nid);
+        if in_force.is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&mine)) {
             return Ok(false);
         }
+        // The account's own last authorization for the network, even when
+        // another account's was signed after it: a new one that left out
+        // its other computers' keys would stop them.
+        let last = grant::latest_for(&dir, account, nid);
         let mut keys: Vec<KeySpec> = last
             .iter()
             .flat_map(|a| a.keys.iter())

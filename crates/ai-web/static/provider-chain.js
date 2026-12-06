@@ -33,7 +33,8 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  *   balance?: string | null, balanceText?: string | null, readAt?: { height: number, timeMs: number } | null,
  *   proven?: boolean | null, held?: HeldCredit[] | null, provider?: ChainProvider | null,
  *   servingKey?: string | null, keyListed?: boolean, keyActiveFrom?: number | null, keyActiveNow?: boolean,
- *   chainProblem?: string | null }} WalletView
+ *   recordCurrent?: boolean | null, thisContact?: string[] | null,
+ *   chainProblem?: string | null, error?: unknown }} WalletView
  * @typedef {{ runs: boolean, providers?: ChainProvider[], models?: ChainModel[], problem?: string | null,
  *   ruleVersion?: number | null }} ChainListing
  */
@@ -149,6 +150,7 @@ function passFields(w, secret) {
  * @param {SectionContext} ctx
  */
 function walletCard(w, ctx) {
+  if (w.error) return card("Chain wallet", errorRow(w.error, "The wallet can't be read."));
   if (!w.exists) {
     const make = btn("Make a new wallet", "btn-sm btn-primary", () => { draft.open = "create"; ctx.reload(); });
     const imp = btn("Import a key", "btn-sm btn-quiet", () => { draft.open = "import"; ctx.reload(); });
@@ -179,6 +181,9 @@ function walletCard(w, ctx) {
     rows.push(setrow("First credit", "This address hasn't signed on the chain yet, so a transfer to it is held until it claims it here. A held credit is at least 1 $fake6529.", mark("off", "None held")));
   }
   if (!w.unlocked) {
+    // The transfer's boxes are hidden while locked: what was typed in them
+    // goes, and holds no poll back.
+    Object.assign(draft, { to: "", amount: "" });
     const go = btn("Unlock", "btn-sm btn-primary", null);
     go.addEventListener("click", () => pressed(go, () => act("wallet", () => callJson("/ai/v1/chain/wallet/unlock", "POST", { passphrase: draft.passphrase }), ctx)));
     return card("Chain wallet", ...rows, el("div", { className: "ai-form mt12" }, ...passFields(w, false)), el("div", { className: "btns mt12" }, go), failed("wallet"),
@@ -259,6 +264,9 @@ function thisProviderCard(c, w, s, ctx) {
   const rows = [];
   if (p) {
     rows.push(setrow(`Provider ${p.number}`, `Contact ${p.contact.join(", ")}.`, mark(p.status === "active" ? "ok" : "off", p.status === "active" ? "Active" : "Paused")));
+    if (w.recordCurrent === false) {
+      rows.push(setrow("The record is out of date", `This computer's contact is now ${(w.thisContact || []).join(", ") || "unknown"}, or it offers something else: requesters still dial the record's.`, mark("wait", "Update")));
+    }
   } else if (w.exists) {
     rows.push(setrow("Provider record", "The wallet's account has none yet.", mark("off", "None")));
   }
@@ -271,7 +279,7 @@ function thisProviderCard(c, w, s, ctx) {
   }
   const setup = w.setup;
   const steps = setup.steps.length ? el("div", { className: "mt12" }, ...setup.steps.map(stepRow)) : null;
-  const ready = !!(w.exists && w.provider && w.keyListed && w.authorized && w.provider.status === "active");
+  const ready = !!(w.exists && w.provider && w.keyListed && w.authorized && w.provider.status === "active" && w.recordCurrent !== false);
   let action = null;
   if (!c.runs.providers) {
     action = el("p", { className: "cap mt8", textContent: "The chain's rule version doesn't run provider records yet." });
@@ -321,6 +329,9 @@ function modelsRegister(c, s, ctx) {
     sentLine("provider"));
 }
 
+/** The modalities Try sends a request for. */
+const TRIED = ["chat", "embeddings"];
+
 /**
  * Sends a short request to `id` and keeps what came back.
  * @param {string} id
@@ -364,11 +375,15 @@ function providersCard(l, s, ctx) {
     const state = p.skipped ? mark("off", p.skipped === "paused" ? "Paused" : "No key yet")
       : listed && listed.state === "this" ? mark("ok", "This computer")
         : listed && listed.models.length ? mark("ok", "Reached") : mark("wait", s ? "Not reached yet" : "Network off");
-    const models = listed && listed.state !== "this" ? listed.models.map((id) => {
-      const m = s ? s.models.find((x) => x.id === id) : undefined;
+    // A document names its models; the network's view of each has its ID,
+    // which a request names, and what it does.
+    const models = listed && listed.state !== "this" ? listed.models.map((name) => {
+      const m = s ? s.models.find((x) => x.name === name) : undefined;
+      if (!m) return setrow(name, "Not among the network's models yet.", mark("wait", "Waiting"));
+      if (!TRIED.includes(m.modality)) return setrow(name, `${m.modality}: Try sends chat and embeddings only.`, mark("off", "No Try"));
       const go = btn("Try", "btn-sm btn-ghost", null);
-      go.addEventListener("click", () => pressed(go, () => tryModel(id, m ? m.modality : "chat", ctx)));
-      return setrow(id.split("@")[0], draft.tried[id] || (m ? `${m.modality}, ${m.class} class` : null), go);
+      go.addEventListener("click", () => pressed(go, () => tryModel(m.id, m.modality, ctx)));
+      return setrow(name, draft.tried[m.id] || `${m.modality}, ${m.class} class`, go);
     }) : [];
     return el("div", {},
       setrow(`Provider ${p.number}`, `${shortHash(p.account)}, ${count(active, "key", "keys")} active.`, state,
@@ -414,7 +429,11 @@ export async function chainCards(s, ctx) {
     return [card("6529 chain", errorRow(err))];
   }
   const [w, providers, models] = await Promise.all([
-    callJson("/ai/v1/chain/wallet"),
+    // A wallet that can't be read is said in its own card; the rest shows.
+    callJson("/ai/v1/chain/wallet").catch((/** @type {unknown} */ err) => {
+      if (isAbort(err)) throw err;
+      return /** @type {WalletView} */ ({ exists: false, unlocked: false, address: null, minPassphrase: 8, currencyLine: "", signProblem: null, setup: { running: false, account: null, startedMs: 0, doneMs: 0, steps: [], problem: null }, error: err });
+    }),
     callJson("/ai/v1/chain/providers").catch((/** @type {unknown} */ err) => ({ runs: false, problem: err instanceof Error ? err.message : String(err) })),
     callJson("/ai/v1/chain/models").catch((/** @type {unknown} */ err) => ({ runs: false, problem: err instanceof Error ? err.message : String(err) })),
   ]);

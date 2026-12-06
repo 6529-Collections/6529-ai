@@ -656,7 +656,7 @@ fn offers_bits(models: bool, offers: &[String]) -> u8 {
 /// This computer's provider record, from the running network: its onion
 /// address, then the addresses its document gives, of the five forms a
 /// record takes, at most 3.
-fn this_provider(state: &crate::ApiState) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
+pub(crate) fn this_provider(state: &crate::ApiState) -> Result<ThisProvider, hyper::Response<crate::reply::Body>> {
     let net = state
         .network()
         .ok_or_else(|| refuse("the network is off here, so this computer has no address to register"))?;

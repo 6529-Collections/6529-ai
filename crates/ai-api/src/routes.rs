@@ -210,7 +210,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::POST, "/ai/v1/chain/wallet/create") => chain_wallet::create(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/import") => chain_wallet::import(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/unlock") => chain_wallet::unlock(req, ctx).await,
-        (&Method::POST, "/ai/v1/chain/wallet/lock") => chain_wallet::lock_wallet(ctx),
+        (&Method::POST, "/ai/v1/chain/wallet/lock") => chain_wallet::lock_wallet(ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/send") => chain_wallet::send(req, ctx).await,
         (&Method::POST, "/ai/v1/chain/wallet/provider") => chain_wallet::provider(ctx).await,
         (&Method::GET, p) if p.starts_with("/ai/v1/chain/tx/") => {

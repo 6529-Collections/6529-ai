@@ -33,6 +33,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 use crate::chain::{
     desk, hx, lock, now_ms, prepare_action, provider_view, refuse, signing_network, Action, ChainDesk, FAKE6529_LINE,
@@ -110,9 +111,24 @@ impl WalletDesk {
         }
     }
 
-    /// The unlocked wallet, if any.
-    pub(crate) fn unlocked(&self) -> Option<Arc<Wallet>> {
-        lock(&self.unlocked).clone()
+    /// The unlocked wallet's address, if one is unlocked. Nothing outside
+    /// the desk holds the key: [`WalletDesk::sign`] signs while it holds the
+    /// lock that locking takes, so no signature is made after a lock.
+    pub(crate) fn unlocked(&self) -> Option<Address> {
+        lock(&self.unlocked).as_ref().map(|w| w.address())
+    }
+
+    /// The unlocked wallet's signature over `digest`, while it is
+    /// `account`'s.
+    ///
+    /// # Errors
+    ///
+    /// The wallet is locked, or another account's is unlocked.
+    pub(crate) fn sign(&self, account: &Address, digest: &B32) -> Result<[u8; 65], String> {
+        match lock(&self.unlocked).as_ref() {
+            Some(w) if w.address() == *account => w.sign(digest),
+            _ => Err("the chain wallet was locked".into()),
+        }
     }
 
     fn path(&self) -> Result<PathBuf, Response<Body>> {
@@ -123,8 +139,8 @@ impl WalletDesk {
 
     /// The wallet's address: the unlocked one's, else the file's.
     fn address(&self) -> Result<Option<Address>, WalletError> {
-        if let Some(w) = self.unlocked() {
-            return Ok(Some(w.address()));
+        if let Some(a) = self.unlocked() {
+            return Ok(Some(a));
         }
         match &self.path {
             Some(p) => wallet::address_at(p),
@@ -181,11 +197,23 @@ async fn chain_view(state: &crate::ApiState, d: &ChainDesk, account: &Address) -
         .await
         .map_err(|e| problems.push(format!("the provider record: {e}")))
         .ok()
-        .and_then(|(_, p)| p);
+        .and_then(|(r, p)| p.map(|p| (r, p)));
     let key = state.account.as_ref().and_then(|a| a.serving_key().ok()).map(|k| k.public());
     // A key's times count against the chain's clock, as its records were
-    // read at its finalized block.
-    let block_ms = balance.as_ref().map_or(now, |(r, _)| r.time_ms);
+    // read at the provider read's finalized block.
+    let block_ms = provider.as_ref().map_or(now, |(r, _)| r.time_ms);
+    let provider = provider.map(|(_, p)| p);
+    // Whether the record holds this computer's offers and contact as they
+    // are now, while the network runs here.
+    let me = crate::chain::this_provider(state).ok();
+    let current =
+        provider.as_ref().zip(me.as_ref()).map(|(p, me)| register::provider_body(Some(&p.record), me).is_none());
+    let contact: Option<Vec<String>> = me.as_ref().map(|me| {
+        me.contact
+            .iter()
+            .map(|c| ai_net::Multiaddr::try_from(c.clone()).map(|m| m.to_string()).unwrap_or_else(|_| hx(c)))
+            .collect()
+    });
     let listed = provider
         .as_ref()
         .zip(key)
@@ -204,6 +232,8 @@ async fn chain_view(state: &crate::ApiState, d: &ChainDesk, account: &Address) -
         "keyListed": listed.is_some(),
         "keyActiveFrom": listed.as_ref().map(|k| k.active_from),
         "keyActiveNow": listed.as_ref().is_some_and(|k| k.counts_at(block_ms)),
+        "recordCurrent": current,
+        "thisContact": contact,
         "chainProblem": if problems.is_empty() { None } else { Some(problems.join("; ")) },
     });
     *lock(&d.wallet.view) = Some((now, *account, v.clone()));
@@ -241,28 +271,27 @@ struct OpenBody {
     secret: Option<String>,
 }
 
+/// How an open makes the wallet: from its path, the passphrase and the
+/// secret an import sends.
+type Opener = fn(&Path, &str, Option<&str>) -> Result<Wallet, WalletError>;
+
 /// Opens or makes the wallet with `how`, off the async threads since
 /// PBKDF2 takes a while, and keeps it unlocked.
-async fn open_with(
-    ctx: &Ctx,
-    req: Request<Incoming>,
-    what: &'static str,
-    how: fn(&Path, &OpenBody) -> Result<Wallet, WalletError>,
-) -> Reply {
+async fn open_with(ctx: &Ctx, req: Request<Incoming>, what: &'static str, how: Opener) -> Reply {
     let d = desk(ctx)?;
     let path = d.wallet.path()?;
-    let raw = read_body(req, 8 << 10).await?;
+    // The request's bytes and the strings parsed from them are wiped once
+    // used, or when the request is dropped. The HTTP layer's own buffers
+    // aren't, nor are the copies serde makes while it parses.
+    let raw = Zeroizing::new(read_body(req, 8 << 10).await?.to_vec());
     let b: OpenBody = serde_json::from_slice(&raw).map_err(|_| bad_request("bad wallet request: send {passphrase}"))?;
+    let (pass, secret) = (Zeroizing::new(b.passphrase), b.secret.map(Zeroizing::new));
+    drop(raw);
     let _one = d.wallet.opening.lock().await;
-    let w = tokio::task::spawn_blocking(move || {
-        let w = how(&path, &b);
-        drop(zeroize::Zeroizing::new(b.passphrase));
-        drop(b.secret.map(zeroize::Zeroizing::new));
-        w
-    })
-    .await
-    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", e.to_string()))?
-    .map_err(wallet_error)?;
+    let w = tokio::task::spawn_blocking(move || how(&path, &pass, secret.as_ref().map(|s| s.as_str())))
+        .await
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", e.to_string()))?
+        .map_err(wallet_error)?;
     let address = w.address();
     *lock(&d.wallet.unlocked) = Some(Arc::new(w));
     d.wallet.forget_view();
@@ -272,13 +301,13 @@ async fn open_with(
 
 /// `POST /ai/v1/chain/wallet/create`.
 pub(crate) async fn create(req: Request<Incoming>, ctx: &Ctx) -> Reply {
-    open_with(ctx, req, "made", |p, b| Wallet::create(p, &b.passphrase)).await
+    open_with(ctx, req, "made", |p, pass, _| Wallet::create(p, pass)).await
 }
 
 /// `POST /ai/v1/chain/wallet/import`.
 pub(crate) async fn import(req: Request<Incoming>, ctx: &Ctx) -> Reply {
-    open_with(ctx, req, "imported", |p, b| match &b.secret {
-        Some(s) => Wallet::import(p, s, &b.passphrase),
+    open_with(ctx, req, "imported", |p, pass, secret| match secret {
+        Some(s) => Wallet::import(p, s, pass),
         None => Err(WalletError::Refused("an import sends {secret, passphrase}".into())),
     })
     .await
@@ -286,12 +315,14 @@ pub(crate) async fn import(req: Request<Incoming>, ctx: &Ctx) -> Reply {
 
 /// `POST /ai/v1/chain/wallet/unlock`.
 pub(crate) async fn unlock(req: Request<Incoming>, ctx: &Ctx) -> Reply {
-    open_with(ctx, req, "unlocked", |p, b| Wallet::unlock(p, &b.passphrase)).await
+    open_with(ctx, req, "unlocked", |p, pass, _| Wallet::unlock(p, pass)).await
 }
 
-/// `POST /ai/v1/chain/wallet/lock`.
-pub(crate) fn lock_wallet(ctx: &Ctx) -> Reply {
+/// `POST /ai/v1/chain/wallet/lock`. An open still running finishes first,
+/// so the wallet is locked when this answers.
+pub(crate) async fn lock_wallet(ctx: &Ctx) -> Reply {
     let d = desk(ctx)?;
+    let _one = d.wallet.opening.lock().await;
     if lock(&d.wallet.unlocked).take().is_some() {
         log::info!("chain wallet: locked");
     }
@@ -310,11 +341,17 @@ struct SendBody {
     amount: Option<String>,
 }
 
-/// Drafts `a` for the wallet's account, signs it and sends it.
-async fn send_one(state: &crate::ApiState, d: &ChainDesk, w: &Wallet, a: &Action) -> Result<Sent, Response<Body>> {
-    let account = w.address();
+/// Drafts `a` for `account`, signs it with the wallet while that is still
+/// unlocked, and sends it.
+async fn send_one(
+    state: &crate::ApiState,
+    d: &ChainDesk,
+    account: &Address,
+    a: &Action,
+) -> Result<Sent, Response<Body>> {
+    let account = *account;
     let (prepared, op) = prepare_action(state, d, a, &account).await?;
-    let sig = w.sign(&prepared.tx_id).map_err(refuse)?;
+    let sig = d.wallet.sign(&account, &prepared.tx_id).map_err(|e| error(StatusCode::CONFLICT, "wallet_locked", e))?;
     let signed = prepared.signed(&account, &sig).map_err(refuse)?;
     let id = d.api().submit(&signed).await.map_err(|e| refuse(e.to_string()))?;
     if id != prepared.tx_id {
@@ -330,9 +367,9 @@ pub(crate) async fn send(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let d = desk(ctx)?;
     let raw = read_body(req, 16 << 10).await?;
     let b: SendBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad send request: {e}")))?;
-    let w = d.wallet.unlocked().ok_or_else(locked)?;
+    let account = d.wallet.unlocked().ok_or_else(locked)?;
     let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount };
-    let sent = send_one(&ctx.state, &d, &w, &a).await?;
+    let sent = send_one(&ctx.state, &d, &account, &a).await?;
     Ok(json(
         StatusCode::OK,
         &json!({
@@ -346,7 +383,7 @@ pub(crate) async fn send(req: Request<Incoming>, ctx: &Ctx) -> Reply {
 /// the one running stands.
 pub(crate) async fn provider(ctx: &Ctx) -> Reply {
     let d = desk(ctx)?;
-    let w = d.wallet.unlocked().ok_or_else(locked)?;
+    let account = d.wallet.unlocked().ok_or_else(locked)?;
     signing_network(&d)?;
     {
         let mut s = lock(&d.wallet.setup);
@@ -356,7 +393,7 @@ pub(crate) async fn provider(ctx: &Ctx) -> Reply {
         let step = |name| Step { step: name, state: "waiting", op: None, tx_id: None, height: None, fee_paid: None };
         *s = Setup {
             running: true,
-            account: Some(w.address().to_string()),
+            account: Some(account.to_string()),
             started_ms: now_ms(),
             done_ms: 0,
             steps: vec![step("authorization"), step("provider"), step("grant")],
@@ -365,7 +402,7 @@ pub(crate) async fn provider(ctx: &Ctx) -> Reply {
     }
     let (state, desk) = (ctx.state.clone(), d.clone());
     tokio::spawn(async move {
-        let r = run_setup(&state, &desk, &w).await;
+        let r = run_setup(&state, &desk, &account).await;
         let mut s = lock(&desk.wallet.setup);
         s.running = false;
         s.done_ms = now_ms();
@@ -397,25 +434,25 @@ async fn refusal(r: Response<Body>) -> (String, String) {
     (code, message)
 }
 
-/// The authorization, the provider record and the grant, in order.
-async fn run_setup(state: &crate::ApiState, d: &ChainDesk, w: &Arc<Wallet>) -> Result<(), String> {
-    let account = w.address();
+/// The authorization, the provider record and the grant, in order, each
+/// signed while the wallet is still `account`'s and unlocked.
+async fn run_setup(state: &crate::ApiState, d: &ChainDesk, account: &Address) -> Result<(), String> {
+    let account = *account;
     d.wallet.set_step(0, |s| s.state = "signing");
     let desk = state.account.as_ref().ok_or("this service has no data folder for its serving key")?;
     let nid = *state.grant_network().id();
-    let signer = w.clone();
-    let signed = desk.authorize_with(&nid, &account, move |digest| signer.sign(digest))?;
+    let signed = desk.authorize_with(&nid, &account, |digest| d.wallet.sign(&account, digest))?;
     d.wallet.set_step(0, |s| s.state = if signed { "signed" } else { "holds" });
     // The network serves, and its document gives the addresses the record
     // names, only once it has read the new authorization.
     wait_serving(state).await;
     for (i, action) in [(1, "provider"), (2, "grant")] {
         // A wallet locked meanwhile signs nothing more.
-        if d.wallet.unlocked().is_none() {
+        if d.wallet.unlocked() != Some(account) {
             return Err("the wallet was locked".into());
         }
         d.wallet.set_step(i, |s| s.state = "signing");
-        match send_one(state, d, w, &Action::bare(action)).await {
+        match send_one(state, d, &account, &Action::bare(action)).await {
             Ok(sent) => {
                 d.wallet.set_step(i, |s| {
                     s.state = "sent";

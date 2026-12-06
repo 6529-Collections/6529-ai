@@ -239,6 +239,39 @@ impl WalletFile {
     }
 }
 
+/// 64 hex digits, with or without `0x` or `0X`, decoded into a buffer that
+/// is wiped when dropped, with no other copy made.
+fn decode_secret(text: &str) -> Option<Zeroizing<B32>> {
+    let t = text.trim();
+    let t = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t).as_bytes();
+    if t.len() != 64 {
+        return None;
+    }
+    let nibble = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    let mut out = Zeroizing::new([0u8; 32]);
+    for (i, pair) in t.chunks_exact(2).enumerate() {
+        out[i] = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Some(out)
+}
+
+/// Makes a new file's directory entry durable: on Unix, by syncing its
+/// folder. Windows has no such call for a folder; NTFS logs the entry.
+fn sync_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// The address in the wallet file at `path`, read without the passphrase,
 /// or `None` with no file.
 ///
@@ -281,7 +314,10 @@ impl Wallet {
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| WalletError::Io(e.to_string()))?;
         // Another request may have made one meanwhile: that one stays.
         match files::write_private_new(path, &bytes) {
-            Ok(true) => Ok(self),
+            Ok(true) => {
+                sync_dir(path).map_err(|e| WalletError::Io(format!("syncing the folder: {e}")))?;
+                Ok(self)
+            }
             Ok(false) => {
                 Err(address_at(path)?.map_or(WalletError::Io("a wallet file appeared".into()), WalletError::Exists))
             }
@@ -322,12 +358,8 @@ impl Wallet {
     }
 
     fn import_with(path: &Path, secret_hex: &str, passphrase: &str, rounds: u32) -> Result<Wallet, WalletError> {
-        let t = secret_hex.trim();
-        let t = if t.starts_with("0x") || t.starts_with("0X") { t.to_string() } else { format!("0x{t}") };
-        let secret = Zeroizing::new(
-            hex::decode_fixed::<32>(&t)
-                .map_err(|_| WalletError::Refused("a secret key: 64 hex digits, with or without 0x".into()))?,
-        );
+        let secret = decode_secret(secret_hex)
+            .ok_or_else(|| WalletError::Refused("a secret key: 64 hex digits, with or without 0x".into()))?;
         Wallet::of_secret(secret)?.keep(path, passphrase, rounds)
     }
 
@@ -448,6 +480,17 @@ mod tests {
         assert_eq!(w.address(), want);
         assert_eq!(Wallet::unlock(&path, "a long passphrase").unwrap().address(), want);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_secret_decodes_with_either_prefix_or_none() {
+        let want = [0xab; 32];
+        for t in [format!("0x{}", "ab".repeat(32)), format!("0X{}", "AB".repeat(32)), "ab".repeat(32)] {
+            assert_eq!(*decode_secret(&format!(" {t}\n")).unwrap(), want, "{t}");
+        }
+        for bad in ["0x12".to_string(), "zz".repeat(32), format!("0x{}", "ab".repeat(33))] {
+            assert!(decode_secret(&bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
