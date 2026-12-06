@@ -432,6 +432,13 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
             return Ok(Ran::Waiting(e));
         }
     };
+    // Said only: whatever the post-quantum co-signature check finds, the
+    // list counts as before (docs/updates.md, section 3.5).
+    sys.log(&format!(
+        "release list {}: {}",
+        held.feed.sequence,
+        ai_releases::pq::check(&held.json, ai_releases::PQ_KEYS).words()
+    ));
 
     match st.phase {
         Phase::Installing => return resume(sys, st, status, &held.feed, &installed),

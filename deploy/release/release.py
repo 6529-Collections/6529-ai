@@ -34,8 +34,10 @@
                                                  a list that supersedes FEED's,
                                                  without V or listing it unsafe
     release.py sign-feed   --feed FEED --expect-sha256 H
-                                                 signs releases.json.next with
-                                                 the release key in AWS KMS into
+                                                 co-signs releases.json.next
+                                                 with the post-quantum key and
+                                                 signs it with the release key,
+                                                 both in AWS KMS, into
                                                  releases.json and its .sig
     release.py verify-feed --feed FEED [--files DIR]
                                                  checks releases.json.sig and the
@@ -90,6 +92,16 @@ the key in release-key.pub beside this file. Both must be set. `verify` and `ver
 but Python: they check Ed25519 and secp256k1 signatures with their own
 code.
 
+Before that, `sign-feed` co-signs the list (docs/updates.md, section
+3.5): `aws kms sign` with MessageType EXTERNAL_MU over the list's mu, with
+the key RELEASE_SIGNING_PQ_KEY names, through the profile
+RELEASE_SIGNING_PQ_PROFILE names, after `aws kms get-public-key` shows it
+is the key in release-key-pq.pub beside this file. Both must be set;
+RELEASE_SIGNING_PQ_REGION, if set, names the key's region. OpenSSL 3.5 or
+later checks the signature before it goes in the list. With --test-key or
+--secret-file, --pq-secret-file names a test ML-DSA-87 key in PEM that
+co-signs instead; without it a test list has no co-signature.
+
 Python 3.9 runs this file, as macOS ships.
 """
 
@@ -117,6 +129,9 @@ REPO = Path(__file__).resolve().parents[2]
 # 6529 AI's release-list key (secp256k1), and the Ed25519 key that signed
 # the SHA256SUMS of 0.1.0-rc.1 and rc.2.
 RELEASE_KEY = Path(__file__).resolve().parent / "release-key.pub"
+# 6529 AI's post-quantum release-list key (ML-DSA-87), which co-signs each
+# list (docs/updates.md, section 3.5).
+RELEASE_PQ_KEY = Path(__file__).resolve().parent / "release-key-pq.pub"
 ED25519_KEY = Path(__file__).resolve().parent / "release-key-ed25519.pub"
 # What a test-feed build's programs hold (crates/ai-releases/src/lib.rs).
 TEST_FEED_MARK = b"6529 AI TEST-FEED build: trusts a test release key; never ship"
@@ -1524,6 +1539,200 @@ def digest(data):
     return hashlib.sha256(DOMAIN + b"\x00" + data).digest()
 
 
+# --- the post-quantum co-signature (docs/updates.md, section 3.5) ---------------------
+
+# The member that carries it, last in the list.
+PQ_FIELD = b',"pq_signatures":['
+PQ_ALGORITHM = "ml-dsa-87"
+# A DER SubjectPublicKeyInfo of ML-DSA-87 is this header, then the raw key.
+PQ_SPKI_HEADER = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+PQ_PUBLIC_KEY_BYTES = 2592
+PQ_SIGNATURE_BYTES = 4627
+PQ_MAX_ENTRIES = 8
+# The member's length with one entry: room write_next leaves in the list.
+PQ_MEMBER_BYTES = len(PQ_FIELD) + len(json.dumps(
+    {"algorithm": PQ_ALGORITHM, "key": "0x" + "0" * 40, "signature": "A" * (4 * -(-PQ_SIGNATURE_BYTES // 3))},
+    separators=(",", ":"))) + 1
+
+
+def pq_split(data):
+    """(the list without its member, the member's array from [ to ]), cut
+    as ai_releases::pq::split cuts it; the array is None when the list has
+    no member. Dies when the member isn't an array at the list's end."""
+    at = data.rfind(PQ_FIELD)
+    if at < 0:
+        if b'"pq_signatures"' in data:
+            die("pq_signatures is not an array at the end of the list")
+        return data, None
+    end = data[:-1] if data.endswith(b"\n") else data
+    if not end.endswith(b"]}"):
+        die("pq_signatures is not the list's last member")
+    return data[:at] + data[len(end) - 1:], data[at + len(PQ_FIELD) - 1:len(end) - 1]
+
+
+def pq_entries(array):
+    """The member's entries, once each has a string algorithm, key and
+    signature, and there are 1 to 8 of them; or die."""
+    try:
+        entries = json.loads(array)
+    except ValueError:
+        die("pq_signatures is not JSON")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= PQ_MAX_ENTRIES or not all(
+            isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("algorithm", "key", "signature"))
+            for e in entries):
+        die(f"pq_signatures is not 1 to {PQ_MAX_ENTRIES} entries of algorithm, key and signature")
+    return entries
+
+
+def pq_with_member(body, entry):
+    """`body`, a list without the member, with the member holding `entry`
+    put last, before the closing } and its line break."""
+    end = body[:-1] if body.endswith(b"\n") else body
+    member = PQ_FIELD + json.dumps(entry, separators=(",", ":")).encode("ascii") + b"]"
+    return end[:-1] + member + b"}" + body[len(end):]
+
+
+def pq_message(body):
+    """What the co-signature covers: the domain, a zero byte, the list
+    without the member. The same domain as the ECDSA signature's."""
+    return DOMAIN + b"\x00" + body
+
+
+def pq_mu(public, message):
+    """FIPS 204's mu of `message` for pure ML-DSA with an empty context,
+    which KMS signs with MessageType EXTERNAL_MU: a list is longer than the
+    4,096 bytes KMS signs whole. The signature is the message's."""
+    tr = hashlib.shake_256(public).digest(64)
+    return hashlib.shake_256(tr + b"\x00\x00" + message).digest(64)
+
+
+def pq_key_id(public):
+    """A key's id, as an entry names it: 0x and the first 20 bytes of
+    keccak-256 of the raw public key."""
+    return "0x" + keccak256(public)[:20].hex()
+
+
+def pq_pinned():
+    """(raw public key, key id) of the post-quantum key in
+    release-key-pq.pub, once the id is the key's."""
+    if not RELEASE_PQ_KEY.exists():
+        die(f"no {RELEASE_PQ_KEY.name}: 6529 AI's post-quantum release-list key")
+    text = RELEASE_PQ_KEY.read_text(encoding="ascii")
+    m = re.search(rf"^ml-dsa-87 ([0-9a-f]{{{2 * PQ_PUBLIC_KEY_BYTES}}})$", text, re.M)
+    k = re.search(r"^key-id (0x[0-9a-f]{40})$", text, re.M)
+    if not m or not k:
+        die(f"{RELEASE_PQ_KEY} holds no 'ml-dsa-87 ...' and 'key-id 0x...' lines")
+    public = bytes.fromhex(m.group(1))
+    if pq_key_id(public) != k.group(1):
+        die(f"{RELEASE_PQ_KEY}: the key's id isn't {k.group(1)}")
+    return public, k.group(1)
+
+
+def openssl():
+    """The openssl command, once it is OpenSSL 3.5 or later, the first
+    with ML-DSA; or die."""
+    exe = shutil.which("openssl") or die("openssl is not on PATH: the co-signature needs OpenSSL 3.5 or later")
+    said = subprocess.run([exe, "version"], capture_output=True, text=True).stdout.strip()
+    m = re.match(r"OpenSSL (\d+)\.(\d+)", said)
+    if not m or (int(m.group(1)), int(m.group(2))) < (3, 5):
+        die(f"{exe} is {said or 'not OpenSSL'}: the co-signature needs OpenSSL 3.5 or later, which has ML-DSA")
+    return exe
+
+
+def pq_verify(public, message, signature):
+    """Whether `signature` is the ML-DSA-87 signature of `message` by the
+    raw public key `public`, pure, with an empty context, as OpenSSL
+    checks it."""
+    if len(public) != PQ_PUBLIC_KEY_BYTES or len(signature) != PQ_SIGNATURE_BYTES:
+        return False
+    exe = openssl()
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "key.der").write_bytes(PQ_SPKI_HEADER + public)
+        (d / "message").write_bytes(message)
+        (d / "signature").write_bytes(signature)
+        run = subprocess.run([exe, "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(d / "key.der"),
+                              "-rawin", "-in", str(d / "message"), "-sigfile", str(d / "signature")],
+                             capture_output=True, text=True)
+    return run.returncode == 0
+
+
+def pq_local(pem):
+    """(raw public key, signer) of a test ML-DSA-87 key in a PEM file, as
+    `openssl genpkey -algorithm ML-DSA-87` writes it, for the end to end
+    tests' lists and the self-test. The signer signs mu, as KMS does."""
+    exe = openssl()
+    got = subprocess.run([exe, "pkey", "-in", str(pem), "-pubout", "-outform", "DER"], capture_output=True)
+    der = got.stdout
+    if got.returncode != 0 or not der.startswith(PQ_SPKI_HEADER) or len(der) != len(PQ_SPKI_HEADER) + PQ_PUBLIC_KEY_BYTES:
+        die(f"{pem} doesn't hold an ML-DSA-87 key")
+    public = der[len(PQ_SPKI_HEADER):]
+
+    def sign(message):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "mu").write_bytes(pq_mu(public, message))
+            run = subprocess.run([exe, "pkeyutl", "-sign", "-inkey", str(pem), "-rawin", "-in", str(d / "mu"),
+                                  "-out", str(d / "signature"), "-pkeyopt", "mu:1"], capture_output=True, text=True)
+            if run.returncode != 0:
+                die(f"openssl couldn't sign with {pem}: {run.stderr.strip()}")
+            return (d / "signature").read_bytes()
+    return public, sign
+
+
+def cosign(data, signer, public, key_id):
+    """`data`, a list without the member, with its co-signature put last:
+    `signer`'s ML-DSA-87 signature of pq_message(data), checked with
+    OpenSSL against `public` before it goes in. Dies when it doesn't
+    verify, or the list with it is over 56 KiB."""
+    _, member = pq_split(data)
+    if member is not None:
+        die("releases.json.next already holds pq_signatures: write it again with feed, resign or withdraw")
+    message = pq_message(data)
+    signature = signer(message)
+    # Checked before anything is written: a wrong key or a wrong mu leaves
+    # no list.
+    if not pq_verify(public, message, signature):
+        die(f"the post-quantum signature doesn't verify with {key_id}: nothing written")
+    out = pq_with_member(data, {"algorithm": PQ_ALGORITHM, "key": key_id,
+                                "signature": base64.b64encode(signature).decode("ascii")})
+    if pq_split(out)[0] != data:
+        die("the co-signed list doesn't cut back to the list signed: nothing written")
+    if len(out) > MAX_LIST:
+        die("the list with its post-quantum co-signature is over 56 KiB: nothing written")
+    return out
+
+
+def kms_pq_sign(message):
+    """The post-quantum key's ML-DSA-87 signature of `message`, made in AWS
+    KMS over its mu, once KMS shows it holds the key in
+    release-key-pq.pub."""
+    aws = shutil.which("aws") or die("the AWS CLI, aws, is not on PATH")
+    key = os.environ.get("RELEASE_SIGNING_PQ_KEY") or die(
+        "RELEASE_SIGNING_PQ_KEY is not set: the post-quantum key's ID or alias in AWS KMS")
+    profile = os.environ.get("RELEASE_SIGNING_PQ_PROFILE") or die(
+        "RELEASE_SIGNING_PQ_PROFILE is not set: the AWS profile that can sign with the post-quantum key")
+    region = os.environ.get("RELEASE_SIGNING_PQ_REGION")
+    where = ["--region", region] if region else []
+    public, _ = pq_pinned()
+    got = subprocess.run([aws, "--profile", profile, "kms", "get-public-key", *where, "--key-id", key,
+                          "--output", "json"], capture_output=True, text=True)
+    if got.returncode != 0:
+        die(f"aws kms get-public-key {key} through {profile} failed: {got.stderr.strip()}")
+    if base64.b64decode(json.loads(got.stdout)["PublicKey"]) != PQ_SPKI_HEADER + public:
+        die(f"the KMS key {key} is not the key in {RELEASE_PQ_KEY.name}: refusing to sign")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "mu"
+        path.write_bytes(pq_mu(public, message))
+        run = subprocess.run([aws, "--profile", profile, "kms", "sign", *where, "--key-id", key,
+                              "--message", "fileb://" + path.resolve().as_posix(), "--message-type", "EXTERNAL_MU",
+                              "--signing-algorithm", "ML_DSA_SHAKE_256", "--output", "json"],
+                             capture_output=True, text=True)
+    if run.returncode != 0:
+        die(f"aws kms sign with {key} through the profile {profile} failed: {run.stderr.strip()}")
+    return base64.b64decode(json.loads(run.stdout)["Signature"])
+
+
 def plain(s, limit, multiline=False):
     return isinstance(s, str) and len(s) <= limit and all(
         (c == "\n" and multiline) or (ord(c) >= 32 and ord(c) != 127 and not 0x80 <= ord(c) < 0xA0) for c in s)
@@ -1677,7 +1886,11 @@ def sig_file(address, r, s):
 
 def verify_pair(data, sig_bytes, pub, address):
     """The list as a dict, once its signature verifies with `pub`, it keeps
-    every rule and it is in canonical form; or die."""
+    every rule and it is in canonical form; or die. The dict leaves out the
+    post-quantum co-signature, so a list written from it holds none: only
+    sign-feed puts one in. The co-signature's entries are checked for their
+    form here, and for their signature by sign-feed and `6529-ai-cli update
+    check --feed`."""
     if len(data) > MAX_LIST or len(sig_bytes) > MAX_SIG:
         die("releases.json is over 56 KiB, or its signature over 1 KiB")
     try:
@@ -1698,7 +1911,11 @@ def verify_pair(data, sig_bytes, pub, address):
     why = check_list(feed)
     if why:
         die(f"the list breaks a rule: {why}")
-    if canonical(feed) != data:
+    body, member = pq_split(data)
+    if member is not None:
+        pq_entries(member)
+        feed.pop("pq_signatures", None)
+    if canonical(feed) != body:
         die("releases.json is not in canonical form")
     return feed
 
@@ -1794,12 +2011,13 @@ def next_sequence(previous, now):
 
 
 def write_next(feed_dir, feed):
-    """FEED/releases.json.next, unsigned, once it keeps every rule and fits."""
+    """FEED/releases.json.next, unsigned, once it keeps every rule and fits
+    with room for its post-quantum co-signature."""
     data = canonical(feed)
-    while len(data) > MAX_LIST:
+    while len(data) + PQ_MEMBER_BYTES > MAX_LIST:
         tests = [i for i, r in enumerate(feed["releases"]) if r["channel"] == "test"]
         if not tests:
-            die("the list is over 56 KiB even without its test releases")
+            die("the list and its co-signature are over 56 KiB even without its test releases")
         feed["releases"].pop(tests[-1])
         data = canonical(feed)
     why = check_list(feed)
@@ -1906,7 +2124,11 @@ def kms_sign_digest(d):
     return r, (_SN - s if s > _SN // 2 else s)
 
 
-def sign_list(feed_dir, signer, pub, address, expect=None):
+def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None):
+    """Signs FEED/releases.json.next into releases.json and its .sig. With
+    `cosigner`, (signer, public key, key id), the list gets its
+    post-quantum co-signature first, and the ECDSA signature covers the
+    list with it."""
     d = Path(feed_dir)
     nxt = d / "releases.json.next"
     if not nxt.is_file():
@@ -1917,11 +2139,15 @@ def sign_list(feed_dir, signer, pub, address, expect=None):
     why = check_list(json.loads(data))
     if why:
         die(f"the list breaks a rule: {why}")
+    if cosigner:
+        data = cosign(data, *cosigner)
     r, s = signer(digest(data))
     # Checked before anything is written: a wrong key leaves no signature.
     if not ecdsa_verify(pub, digest(data), r, s):
         die(f"the signature doesn't verify with {address}: nothing written")
     (d / "releases.json.sig").write_bytes(sig_file(address, r, s))
+    if cosigner:
+        nxt.write_bytes(data)
     os.replace(nxt, d / "releases.json")
     feed = verify_pair((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes(), pub, address)
     print(f"signed {d / 'releases.json'}: sequence {feed['sequence']}, {len(feed['releases'])} releases, by {address}")
@@ -1929,6 +2155,14 @@ def sign_list(feed_dir, signer, pub, address, expect=None):
 
 def cmd_sign_feed(a):
     pub, address = pinned(a.test_key, a.secret_file)
+    cosigner = None
+    if a.test_key or a.secret_file:
+        # A test list is co-signed only with a test key's PEM.
+        if a.pq_secret_file:
+            public, pq_signer = pq_local(a.pq_secret_file)
+            cosigner = (pq_signer, public, pq_key_id(public))
+    elif a.pq_secret_file:
+        die("--pq-secret-file goes with --test-key or --secret-file: the release key co-signs with the key in KMS")
     if a.test_key:
         signer = lambda d: ecdsa_sign(TEST_SECRET, d)  # noqa: E731
     elif a.secret_file:
@@ -1938,13 +2172,23 @@ def cmd_sign_feed(a):
         if not a.expect_sha256:
             die("signing with the release key needs --expect-sha256, the SHA-256 feed printed")
         signer = kms_sign_digest
-    sign_list(a.feed, signer, pub, address, a.expect_sha256)
+        # Checked first: a co-signature KMS made must be checked before
+        # it goes in.
+        openssl()
+        cosigner = (kms_pq_sign, *pq_pinned())
+    sign_list(a.feed, signer, pub, address, a.expect_sha256, cosigner)
 
 
 def cmd_verify_feed(a):
     pub, address = pinned(a.test_key, a.secret_file)
     feed = load_list(a.feed, pub, address)
     print(f"releases.json: signed by {address}; sequence {feed['sequence']}, published {feed['published']}")
+    _, member = pq_split((Path(a.feed) / "releases.json").read_bytes())
+    if member is None:
+        print("  no post-quantum co-signature")
+    else:
+        print(f"  post-quantum co-signature by {', '.join(e['key'] for e in pq_entries(member))}, checked when it "
+              "was signed; 6529-ai-cli update check --feed checks it again")
     for r in feed["releases"]:
         print(f"  {r['version']}, {r['channel']}{', ' + r['severity'] if r.get('severity') else ''}, {r['date']}, "
               f"commit {r['commit']}: {len(r['files'])} files")
@@ -2340,7 +2584,7 @@ def self_test_list():
     def ns(**kw):
         base = dict(test_key=True, secret_file=None, severity=None, reason=None, date="2026-11-17", previous=None,
                     import_ed25519=None, min_supported=None, deadline=None, deadline_reason=None, unsafe=None,
-                    expect_sha256=None, out=None, files=None, version=None)
+                    expect_sha256=None, out=None, files=None, version=None, pq_secret_file=None)
         base.update(kw)
         return argparse.Namespace(**base)
 
@@ -2455,7 +2699,129 @@ def self_test_list():
         case("a list breaking a rule is never signed",
              check_list({**three, "releases": three["releases"] * 2}) is not None)
         failed += self_test_publish(feed, feed3, feed2, case, refused, ns)
+        failed += self_test_cosign(tmp, dist, notes, case, refused, ns)
     return failed
+
+
+def self_test_cosign(tmp, dist, notes, case, refused, ns):
+    """The post-quantum co-signature's steps on the made-up release in
+    DIST, with test ML-DSA-87 keys OpenSSL makes, never KMS. Without
+    OpenSSL 3.5 or later, only the cases that need no ML-DSA run."""
+    failed = 0
+
+    def test(what, ok):
+        nonlocal failed
+        failed += not ok
+        case(f"co-signature, {what}", ok)
+
+    def signed_files(d):
+        return [(d / n).read_bytes() if (d / n).is_file() else None
+                for n in ("releases.json", "releases.json.sig", "releases.json.next")]
+
+    public, key_id = pq_pinned()
+    test("release-key-pq.pub holds 6529's key, and its id is keccak-256 of it",
+         hashlib.sha256(public).hexdigest() == "55db4cb451a69c7221bee5c1ca83cb4399c2afc89ac68b69e122fc8ae2a2c9b2"
+         and key_id == "0x2b508766bdbe8baaf07b42aeb8e7cbad855ff5cc")
+    entry = {"algorithm": PQ_ALGORITHM, "key": key_id, "signature": base64.b64encode(bytes(PQ_SIGNATURE_BYTES)).decode()}
+    body = b'{"format":1,"sequence":7,"releases":[]}\n'
+    whole = pq_with_member(body, entry)
+    test("the member goes last, and cutting it gives the list back",
+         whole.endswith(b"]}\n") and pq_split(whole)[0] == body and json.loads(pq_split(whole)[1]) == [entry]
+         and pq_split(body) == (body, None) and len(whole) - len(body) == PQ_MEMBER_BYTES)
+    test("a member that isn't last: refused",
+         refused(lambda: pq_split(whole.replace(b"]}\n", b'],"x":1}\n')), "not the list's last member"))
+    test("a member that isn't an array: refused",
+         refused(lambda: pq_split(body.replace(b"{", b'{"pq_signatures":{},', 1)), "not an array at the end"))
+    test("an empty member: refused", refused(lambda: pq_entries(b"[]"), "1 to 8 entries"))
+    test("--pq-secret-file with the release key: refused",
+         refused(lambda: cmd_sign_feed(ns(feed=str(tmp), test_key=False, expect_sha256="0" * 64,
+                                          pq_secret_file=str(notes))), "goes with --test-key"))
+
+    # A list with a member another program put in, re-signed: verify-feed
+    # reads it, and resign writes a list without it.
+    feed = tmp / "pq-other"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=str(dist), notes=str(notes), channel="test", out=str(feed)))
+            cmd_sign_feed(ns(feed=str(feed)))
+            data = pq_with_member((feed / "releases.json").read_bytes(), entry)
+            r, s = ecdsa_sign(TEST_SECRET, digest(data))
+            (feed / "releases.json").write_bytes(data)
+            (feed / "releases.json.sig").write_bytes(sig_file(address_of(public_of(TEST_SECRET)), r, s))
+            got = verify_pair(data, (feed / "releases.json.sig").read_bytes(), public_of(TEST_SECRET),
+                              address_of(public_of(TEST_SECRET)))
+            cmd_verify_feed(ns(feed=str(feed)))
+            cmd_resign(ns(feed=str(feed)))
+    except SystemExit as e:
+        test(f"a list with a member, re-signed: {e.code}", False)
+        return failed
+    test("a list with a member: checked, read without it, and resign leaves it out",
+         "pq_signatures" not in got and b"pq_signatures" not in (feed / "releases.json.next").read_bytes())
+
+    if not openssl_ok():
+        print("skip  list, co-signature with ML-DSA keys: needs OpenSSL 3.5 or later")
+        return failed
+    exe = openssl()
+    pem, other = tmp / "pq-test.pem", tmp / "pq-other.pem"
+    for path, seed in ((pem, "65" * 32), (other, "77" * 32)):
+        subprocess.run([exe, "genpkey", "-algorithm", "ML-DSA-87", "-pkeyopt", "hexseed:" + seed, "-out", str(path)],
+                       check=True, capture_output=True)
+    test_public, test_sign = pq_local(pem)
+    _, other_sign = pq_local(other)
+    message = pq_message(body)
+    test("a signature over mu verifies over the whole message; another key's doesn't",
+         pq_verify(test_public, message, test_sign(message)) and not pq_verify(test_public, message, other_sign(message))
+         and not pq_verify(test_public, message + b" ", test_sign(message)))
+    feed = tmp / "pq-feed"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=str(dist), notes=str(notes), channel="test", out=str(feed)))
+        unsigned = (feed / "releases.json.next").read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_sign_feed(ns(feed=str(feed), pq_secret_file=str(pem)))
+            cmd_verify_feed(ns(feed=str(feed), files=str(dist)))
+            cmd_feed_bundle(ns(feed=str(feed)))
+    except SystemExit as e:
+        test(f"sign-feed with a test key: {e.code}", False)
+        return failed
+    data = (feed / "releases.json").read_bytes()
+    cut, member = pq_split(data)
+    entries = pq_entries(member)
+    sig = base64.b64decode(entries[0]["signature"])
+    test("sign-feed: the member last, the list without it as feed wrote it, the signature over it verifies",
+         cut == unsigned and len(entries) == 1 and entries[0]["key"] == pq_key_id(test_public)
+         and entries[0]["algorithm"] == PQ_ALGORITHM and pq_verify(test_public, pq_message(unsigned), sig)
+         and not (feed / "releases.json.next").exists())
+    bad = tmp / "pq-bad"
+    shutil.copytree(feed, bad)
+    at = data.rindex(b'"signature":"') + len(b'"signature":"')
+    (bad / "releases.json").write_bytes(data[:at] + (b"B" if data[at:at + 1] != b"B" else b"C") + data[at + 1:])
+    test("one byte of the co-signature changed: the release key's signature refuses it",
+         refused(lambda: cmd_verify_feed(ns(feed=str(bad))), "not a signature"))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_resign(ns(feed=str(feed)))
+    except SystemExit as e:
+        test(f"resign of a co-signed list: {e.code}", False)
+        return failed
+    before = signed_files(feed)
+    test("resign of a co-signed list: a list without the member, which a wrong co-signing key can't sign",
+         b"pq_signatures" not in before[2]
+         and refused(lambda: sign_list(feed, lambda d: ecdsa_sign(TEST_SECRET, d), public_of(TEST_SECRET),
+                                       address_of(public_of(TEST_SECRET)), None,
+                                       (other_sign, test_public, pq_key_id(test_public))), "doesn't verify")
+         and signed_files(feed) == before)
+    return failed
+
+
+def openssl_ok():
+    """Whether OpenSSL 3.5 or later is on PATH, for the self-test."""
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            openssl()
+        return True
+    except SystemExit:
+        return False
 
 
 class FakeBucket:
@@ -2812,6 +3178,8 @@ def main():
     c = sub.add_parser("sign-feed")
     c.add_argument("--feed", required=True, help="the folder holding releases.json.next")
     c.add_argument("--expect-sha256", help="the SHA-256 of releases.json.next that feed printed")
+    c.add_argument("--pq-secret-file", help="with --test-key or --secret-file: a test ML-DSA-87 key, PEM, that "
+                   "co-signs the list; a test list has no co-signature without it")
     keys(c)
     c = sub.add_parser("verify-feed")
     c.add_argument("--feed", required=True, help="the folder holding releases.json and releases.json.sig")

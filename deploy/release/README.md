@@ -405,15 +405,20 @@ You need:
 
 - `gh`, signed in with the right to start the signing repository's
   workflows, and `SIGNING_REPO` set to that repository as `OWNER/NAME`;
-- the AWS CLI with two profiles. `SIGNING_PROFILE` names the one for a
+- the AWS CLI with its profiles. `SIGNING_PROFILE` names the one for a
   role that writes to the transfer bucket, which names `role_arn` and
   `source_profile`. `RELEASE_SIGNING_PROFILE` names the one for the one
   role that can sign with the release key, and `RELEASE_SIGNING_KEY`
-  holds the key's ID or alias;
+  holds the key's ID or alias. `RELEASE_SIGNING_PQ_PROFILE` names the one
+  for the role that can sign with the post-quantum key, and
+  `RELEASE_SIGNING_PQ_KEY` holds that key's ID or alias,
+  `alias/6529-ai-releases-pq`. `RELEASE_SIGNING_PQ_REGION` names its
+  region when the profile names none;
 - `SIGNING_BUCKET` set to the transfer bucket's name, which is never
   committed;
-- OpenSSL and Python 3. On Windows, Git Bash, and `python` takes the
-  place of `python3` below.
+- OpenSSL 3.5 or later, the first with ML-DSA, which `release.py
+  sign-feed` checks the co-signature with, and Python 3. On Windows, Git
+  Bash, and `python` takes the place of `python3` below.
 
 Then:
 
@@ -524,6 +529,16 @@ the package's.
   after `aws kms get-public-key` shows it is the key in `release-key.pub`.
   The Ed25519 key that signed 0.1.0-rc.1's and 0.1.0-rc.2's `SHA256SUMS`
   signs nothing new.
+- **The post-quantum key** is an ML-DSA-87 key in AWS KMS, in the same
+  account, that co-signs nothing but 6529 AI's release list
+  (docs/updates.md, section 3.5). Made on 6 December 2026; its key id is
+  `0x2b508766bdbe8baaf07b42aeb8e7cbad855ff5cc`, and its public half is in
+  [release-key-pq.pub](release-key-pq.pub). One role can sign with it,
+  only with `ML_DSA_SHAKE_256`; the account's administrators can't.
+  `release.py sign-feed` co-signs with it through the profile
+  `RELEASE_SIGNING_PQ_PROFILE` names, after `aws kms get-public-key`
+  shows it is the key in `release-key-pq.pub`. Nothing depends on the
+  co-signature yet: releases check it and log what they found.
 
 ### Check a release
 
@@ -691,8 +706,9 @@ header `X-Release-List-Pair`, and each release's files at
 | `feed --dist DIST --notes NOTES --channel test [--previous FEED]` | Checks the release in DIST against its `SHA256SUMS` and the notes check, and writes `FEED/releases.json.next` with it added to the list in `--previous`, at sequence max(now, previous + 1). Prints the new list's SHA-256 |
 | `resign --feed FEED` | The same list, with a new sequence and date |
 | `withdraw --feed FEED --version V [--unsafe REASON]` | A list that supersedes FEED's, without V or listing it unsafe; the list is never deleted |
-| `sign-feed --feed FEED --expect-sha256 H` | Checks that the KMS key is the one in `release-key.pub`, has KMS sign the digest, converts the signature to a low `s`, checks it, and only then writes `releases.json` and `.sig` |
-| `verify-feed --feed FEED [--files DIR]` | Checks the signature, the rules and the canonical bytes, then each file of the release found in DIR |
+| `sign-feed --feed FEED --expect-sha256 H` | Co-signs the list first (docs/updates.md, section 3.5). Then checks that the KMS key is the one in `release-key.pub`, has KMS sign the digest, converts the signature to a low `s`, checks it, and only then writes `releases.json` and `.sig` |
+| `sign-feed ... --pq-secret-file PEM` | With `--test-key` or `--secret-file`: co-signs with a test ML-DSA-87 key, as `openssl genpkey -algorithm ML-DSA-87` writes it. A test list has no co-signature without it |
+| `verify-feed --feed FEED [--files DIR]` | Checks the signature, the rules and the canonical bytes, and the co-signature's form, then each file of the release found in DIR. `6529-ai-cli update check --feed` checks the co-signature itself |
 | `feed-bundle --feed FEED` | Writes `releases.bundle.json`, checked to decode back to the exact pair |
 | `publish --feed FEED --bucket B --profile P` | Refuses from 23:00 to 01:30 UTC, the validator's vote window, and a sequence not above the one 6529.io serves; then one `put-object` with S3's SHA-256 check |
 | `served --feed FEED` | Fetches both files from 6529.io with a fresh query string until both carry the bundle's pair header and its exact bytes, and the signature verifies |
@@ -709,7 +725,11 @@ its software ID.
 each refusal: a changed byte, another key, notes over 1,000 characters or
 empty, a reason of two lines, a version twice. A list `release.py` signed
 is a test file of `crates/ai-releases`, which checks that the service
-reads it and writes the same bytes.
+reads it and writes the same bytes. With OpenSSL 3.5 or later, the
+self-test also co-signs with test ML-DSA-87 keys that OpenSSL makes. The
+member goes last, the signature verifies over the list without it, a
+changed byte or another key is refused, and `resign` leaves the member
+out. Without OpenSSL 3.5, those cases are skipped and say so.
 
 ## The Linux guest
 

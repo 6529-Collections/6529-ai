@@ -77,11 +77,14 @@ pub fn status_line(v: &Value) -> Option<String> {
 }
 
 /// `update check --feed FILE`: a list and its signature, `FILE.sig`
-/// beside it, checked with the keys built into this program, offline.
+/// beside it, checked with the keys built into this program, offline. The
+/// list's post-quantum co-signature is checked too (`docs/updates.md`,
+/// section 3.5).
 ///
 /// # Errors
 ///
-/// A file that can't be read, or a list this release refuses.
+/// A file that can't be read, a list this release refuses, or a
+/// co-signature that doesn't verify with this program's key.
 pub fn check_feed(file: &Path) -> Result<String, String> {
     let json = std::fs::read(file).map_err(|e| format!("couldn't read {}: {e}", file.display()))?;
     let sig_path = std::path::PathBuf::from(format!("{}.sig", file.display()));
@@ -110,6 +113,13 @@ pub fn check_feed(file: &Path) -> Result<String, String> {
             r.commit,
             r.files.len()
         ));
+    }
+    let pq = ai_releases::pq::check(&json, ai_releases::PQ_KEYS);
+    out.push_str(&format!("  {}\n", pq.words()));
+    // The makers' check: a co-signature that doesn't verify with this
+    // release's key must not go out. A list with none still may.
+    if !matches!(pq, ai_releases::PqCheck::Absent | ai_releases::PqCheck::Verified(_)) {
+        return Err(format!("{}: {}", file.display(), pq.words()));
     }
     Ok(out)
 }

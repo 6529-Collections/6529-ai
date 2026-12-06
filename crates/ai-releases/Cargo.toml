@@ -1,6 +1,6 @@
 [package]
 name = "ai-releases"
-description = "6529 AI's signed release list (docs/updates.md): the 6529 validator's format 1 in 6529 AI's domain, the check of 6529's signature with the keys built into each release, the order of versions, the envelope it is kept in, what a list says to a running build, the records the service and the updater pass each other, and the words of each update state. Pure: no I/O"
+description = "6529 AI's signed release list (docs/updates.md): the 6529 validator's format 1 in 6529 AI's domain, the check of 6529's signature with the keys built into each release, the check of its post-quantum co-signature, the order of versions, the envelope it is kept in, what a list says to a running build, the records the service and the updater pass each other, and the words of each update state. Pure: no I/O"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -28,3 +28,9 @@ ai-keys = { path = "../ai-keys" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.11.1"
+# The post-quantum co-signature (src/pq.rs): ML-DSA-87 from aws-lc-rs, with
+# the features rustls already turns on for ai-net, and its signature's
+# base64, the version ai-api uses. Both are in the workspace's graph
+# already, so it gains no crate.
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
