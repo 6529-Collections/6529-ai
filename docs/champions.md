@@ -167,8 +167,12 @@ sends each operation only once the chain's `/v1/ops` lists it.
 
 On the chain, a champion is a 6529 identity whose one wallet is the
 champion's, keyType 1, and that wallet must have signed on the chain:
-its claim of its first funds does that. The founder names that
-identity, and the founder's own, in the page. From rule version 7 no
+its claim of its first funds does that. "Make its identity" sends the
+champion's own IDENTITY_CREATE from its wallet, which makes that identity
+and is the wallet's first signature; the fee comes from its balance. The
+service finds the identity the chain binds the champion's wallet to, and
+the one it binds this computer's chain wallet to, the founder's, and
+keeps them. Where it finds none, the founder names them in the page. From rule version 7 no
 transfer credits an identity, so the champion's money stays at its
 wallet's address, where "Fund it" sends it.
 - **CHAMPION_CREATE** (0x1101) goes from this computer's chain wallet,
@@ -195,7 +199,9 @@ and the freeze, and whether the chain's charter hash is this charter's.
 The chain freezes a champion while its level is below zero, and lifts the
 freeze 7 days after the level comes back to zero or above. How a level
 goes below zero is validator v1's to confirm, so the service takes the
-freeze from the chain's record and computes no level of its own. A
+freeze from the chain's record and computes no level of its own. The
+page shows the level, REP and TDH the node's `/v1/level` read gives,
+computed with the chain's own code, once the node has that read. A
 frozen champion's wakes stop at their start, and money sent to it still
 lands.
 

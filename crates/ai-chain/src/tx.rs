@@ -384,6 +384,10 @@ pub enum Body {
     /// 0x1013: a close at `final_paid` both sides signed; the sending
     /// side's own signature may be empty.
     ChannelCloseCoop { channel_id: B32, final_paid: u128, payer_sig: Vec<u8>, provider_sig: Vec<u8>, valid_until: u64 },
+    /// 0x0101, native: a wallet bound to no identity creates one and is its
+    /// first wallet. `legacy_id` is absent outside the import, and `handle`
+    /// and `profile_doc_cid` may be empty.
+    IdentityCreate { legacy_id: Option<[u8; 16]>, handle: String, profile_doc_cid: Vec<u8> },
     /// 0x1101: the founder marks an identity with one wallet as a
     /// champion, with its charter's hash, its daily cap and its wallet's
     /// consent ([`crate::champion`]).
@@ -492,6 +496,8 @@ const CHANNEL_CLAIM_MEMBERS: &[(&str, &str)] = &[
     ("uint64", "issuedAt"),
     ("bytes", "signature"),
 ];
+const IDENTITY_CREATE_MEMBERS: &[(&str, &str)] =
+    &[("bytes16", "legacyId"), ("string", "handle"), ("bytes", "profileDocCid")];
 const CHANNEL_CLOSE_COOP_MEMBERS: &[(&str, &str)] = &[
     ("bytes32", "channelId"),
     ("uint128", "finalPaid"),
@@ -568,6 +574,7 @@ impl Body {
             Body::ChannelOpen { .. } => 0x1010,
             Body::ChannelClaim { .. } => 0x1012,
             Body::ChannelCloseCoop { .. } => 0x1013,
+            Body::IdentityCreate { .. } => 0x0101,
             Body::ChampionCreate { .. } => crate::champion::ids::CHAMPION_CREATE,
             Body::ChampionUpdate { .. } => crate::champion::ids::CHAMPION_UPDATE,
             Body::StoreRootSet { .. } => crate::champion::ids::STORE_ROOT_SET,
@@ -587,6 +594,7 @@ impl Body {
             Body::ChannelOpen { .. } => "CHANNEL_OPEN",
             Body::ChannelClaim { .. } => "CHANNEL_CLAIM",
             Body::ChannelCloseCoop { .. } => "CHANNEL_CLOSE_COOP",
+            Body::IdentityCreate { .. } => "IDENTITY_CREATE",
             Body::ChampionCreate { .. } => "CHAMPION_CREATE",
             Body::ChampionUpdate { .. } => "CHAMPION_UPDATE",
             Body::StoreRootSet { .. } => "STORE_ROOT_SET",
@@ -607,6 +615,7 @@ impl Body {
             Body::ChannelOpen { .. } => "ChannelOpen",
             Body::ChannelClaim { .. } => "ChannelClaim",
             Body::ChannelCloseCoop { .. } => "ChannelCloseCoop",
+            Body::IdentityCreate { .. } => "IdentityCreate",
             Body::ChampionCreate { .. } => "ChampionCreate",
             Body::ChampionUpdate { .. } => "ChampionUpdate",
             Body::StoreRootSet { .. } => "StoreRootSet",
@@ -626,6 +635,7 @@ impl Body {
             Body::ChannelOpen { .. } => CHANNEL_OPEN_MEMBERS,
             Body::ChannelClaim { .. } => CHANNEL_CLAIM_MEMBERS,
             Body::ChannelCloseCoop { .. } => CHANNEL_CLOSE_COOP_MEMBERS,
+            Body::IdentityCreate { .. } => IDENTITY_CREATE_MEMBERS,
             Body::ChampionCreate { .. } => crate::champion::CHAMPION_CREATE_MEMBERS,
             Body::ChampionUpdate { .. } => crate::champion::CHAMPION_UPDATE_MEMBERS,
             Body::StoreRootSet { .. } => crate::champion::STORE_ROOT_SET_MEMBERS,
@@ -773,6 +783,13 @@ impl Body {
                 .bytes(provider_sig)
                 .u64(*valid_until)
                 .finish(),
+            Body::IdentityCreate { legacy_id, handle, profile_doc_cid } => {
+                let w = match legacy_id {
+                    None => Writer::new().u8(0),
+                    Some(id) => Writer::new().u8(1).fixed(id),
+                };
+                w.bytes(handle.as_bytes()).bytes(profile_doc_cid).finish()
+            }
             Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => {
                 Writer::new().fixed(champion).fixed(charter_hash).u128(*daily_out_cap).bytes(consent).finish()
             }
@@ -891,6 +908,12 @@ impl Body {
                 word_dynamic(provider_sig),
                 u(*valid_until),
             ],
+            Body::IdentityCreate { legacy_id, handle, profile_doc_cid } => {
+                // EIP-712 pads a bytes16 on the right; an absent one is zero.
+                let mut id = [0u8; 32];
+                id[..16].copy_from_slice(&legacy_id.unwrap_or([0; 16]));
+                vec![id, word_dynamic(handle.as_bytes()), word_dynamic(profile_doc_cid)]
+            }
             Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => {
                 vec![*champion, *charter_hash, word_uint(*daily_out_cap), word_dynamic(consent)]
             }
@@ -971,6 +994,9 @@ impl Body {
             Body::ChannelCloseCoop { channel_id, final_paid, payer_sig, provider_sig, valid_until } => json!({
                 "channelId": hx(channel_id), "finalPaid": final_paid.to_string(), "payerSig": hx(payer_sig),
                 "providerSig": hx(provider_sig), "validUntil": valid_until.to_string(),
+            }),
+            Body::IdentityCreate { legacy_id, handle, profile_doc_cid } => json!({
+                "legacyId": hx(&legacy_id.unwrap_or([0; 16])), "handle": handle, "profileDocCid": hx(profile_doc_cid),
             }),
             Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => json!({
                 "champion": hx(champion), "charterHash": hx(charter_hash), "dailyOutCap": daily_out_cap.to_string(),

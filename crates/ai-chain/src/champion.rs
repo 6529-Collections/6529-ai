@@ -30,7 +30,6 @@ pub mod ids {
     /// Record families.
     pub const CHAMPION: u16 = 0x1401;
     pub const CHAMPION_STORE: u16 = 0x1423;
-    pub const CHAMPION_WALLET: u16 = 0x1424;
     /// Every champion in order of creation, and the singleton of the
     /// champions' count and freeze scan.
     pub const CHAMPION_AT: u16 = 0x1425;
@@ -120,10 +119,33 @@ pub fn champion_key(champion: &B32) -> Vec<u8> {
     Writer::new().u16(ids::CHAMPION).fixed(champion).finish()
 }
 
-/// The ChampionWallet record's key: its family, then the wallet's address
-/// word. Validator v1 settles whether it is the word or the 20 bytes.
-pub fn champion_wallet_key(wallet: &ai_keys::Address) -> Vec<u8> {
-    Writer::new().u16(ids::CHAMPION_WALLET).fixed(&crate::tx::address_word(wallet)).finish()
+/// IDENTITY_CREATE's opType.
+pub const IDENTITY_CREATE: u16 = 0x0101;
+/// The Principal and AddressBinding record families.
+pub const PRINCIPAL: u16 = 0x0101;
+pub const ADDRESS_BINDING: u16 = 0x0102;
+
+/// The identity an IDENTITY_CREATE makes: `ObjectId(txId, 0, 0x0101)`.
+pub fn identity_of_create(tx_id: &B32) -> B32 {
+    crate::records::object_id(tx_id, 0, u64::from(IDENTITY_CREATE))
+}
+
+/// The AddressBinding record's key: its family, then the wallet's 20
+/// bytes. The chain has no record from a champion's wallet to the
+/// champion: the wallet's binding names its identity.
+pub fn address_binding_key(wallet: &ai_keys::Address) -> Vec<u8> {
+    Writer::new().u16(ADDRESS_BINDING).fixed(&wallet.0).finish()
+}
+
+/// The identity an AddressBinding record's value binds its wallet to: the
+/// value's first 32 bytes.
+///
+/// # Errors
+///
+/// A value shorter than a principal's ID.
+pub fn bound_identity(value: &[u8]) -> Result<B32, DecodeError> {
+    let mut r = Reader::new(value);
+    r.b32("principalId")
 }
 
 /// The ChampionStore record's key: its family, the champion, the store.

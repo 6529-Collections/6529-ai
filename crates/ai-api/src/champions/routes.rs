@@ -17,7 +17,10 @@
 //! chain runs it, from this computer's chain wallet under the founder's
 //! identity. `settings` also takes `identity` and `founderIdentity`. Once
 //! the champion is on the chain, `pause`, `resume` and `charter` send a
-//! CHAMPION_UPDATE too.
+//! CHAMPION_UPDATE too. `identity` sends the champion's own
+//! IDENTITY_CREATE from its wallet, so it becomes an identity whose one
+//! wallet is its own; identities the chain binds the wallets to are found
+//! and kept without one.
 
 // Handlers return a response either way; see routes.rs.
 #![allow(clippy::result_large_err)]
@@ -27,7 +30,7 @@ use std::sync::Arc;
 use ai_chain::champion as cc;
 use ai_chain::tx::Body;
 use ai_chain::wallet::{amount_text, parse_amount};
-use ai_keys::Address;
+use ai_keys::{Address, B32};
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 use serde::Deserialize;
@@ -86,6 +89,7 @@ pub(crate) async fn list(ctx: &Ctx) -> Reply {
                 "champions": ops.contains(&cc::ids::CHAMPION_CREATE),
                 "roots": ops.contains(&cc::ids::STORE_ROOT_SET),
                 "updates": ops.contains(&cc::ids::CHAMPION_UPDATE),
+                "identities": ops.contains(&cc::IDENTITY_CREATE),
                 "channels": ops.contains(&0x1010),
             },
             "limits": {
@@ -165,7 +169,14 @@ pub(crate) async fn one(ctx: &Ctx, address: &str) -> Reply {
     v["stores"] = json!(stores);
     v["log"] = json!(c.log_tail(100));
     v["wallet"] = super::wake::balance(&ctx.state, &c).await;
+    // The identities the chain binds the champion's wallet and this
+    // computer's wallet to, kept once found.
+    learn_identities(&ctx.state, &c).await;
+    let f = c.snapshot();
+    v["identity"] = json!(f.identity);
+    v["founderIdentity"] = json!(f.founder_identity);
     v["onChain"] = on_chain(&ctx.state, &f).await;
+    v["level"] = level_view(&ctx.state, &f).await;
     Ok(json(StatusCode::OK, &v))
 }
 
@@ -399,10 +410,33 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
                 &json!({ "store": i, "cipher": super::knowledge::CIPHER, "key": ai_keys::hex::encode(key.as_slice()) }),
             ));
         }
+        "identity" => {
+            if !c.unlocked() {
+                return Err(locked());
+            }
+            learn_identities(st, &c).await;
+            if c.snapshot().identity.is_some() {
+                return Err(refused("it has an identity already"));
+            }
+            let body = Body::IdentityCreate { legacy_id: None, handle: String::new(), profile_doc_cid: Vec::new() };
+            let s = send_body(st, &c, &[0; 32], body, 0, None).await.map_err(refused)?;
+            let id = hx(&cc::identity_of_create(&s.tx_id));
+            c.change(|f| f.identity = Some(id.clone())).map_err(refused)?;
+            c.note_entry(LogEntry {
+                t: now_ms(),
+                wake: 0,
+                kind: "founder".into(),
+                text: format!("Sent its IDENTITY_CREATE from its own wallet: its identity is {id} once that lands."),
+                tx_id: Some(hx(&s.tx_id)),
+                cid: None,
+                amount: None,
+            });
+        }
         "chain" => {
             if !c.unlocked() {
                 return Err(locked());
             }
+            learn_identities(st, &c).await;
             let f = c.snapshot();
             if f.chain_create_tx.is_some() {
                 return Err(refused("it was put on the chain already"));
@@ -423,7 +457,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
         }
         other => {
             return Err(bad_request(format!(
-                "{other:?}: unlock, stop, pause, resume, wake, charter, settings, withdraw, fund, claim, store-key or chain"
+                "{other:?}: unlock, stop, pause, resume, wake, charter, settings, withdraw, fund, claim, store-key, identity or chain"
             )))
         }
     }
@@ -465,6 +499,55 @@ async fn on_chain(st: &crate::ApiState, f: &super::ChampionFile) -> Value {
             Err(e) => json!({ "problem": format!("the record doesn't read: {e}") }),
         },
         Ok((_, None)) => json!({ "problem": "the chain holds no champion record under its identity" }),
+        Err(e) => json!({ "problem": e.to_string() }),
+    }
+}
+
+/// The identity the chain binds `wallet` to, read at the head block.
+async fn bound_identity(api: &ai_chain::api::ChainApi, wallet: &Address) -> Option<B32> {
+    match api.state_head(&cc::address_binding_key(wallet)).await {
+        Ok((_, Some(v))) => cc::bound_identity(&v).ok(),
+        _ => None,
+    }
+}
+
+/// Fills in the champion's identity and the founder's from the chain,
+/// where the founder named neither: the identity the champion's wallet is
+/// bound to, and the one this computer's chain wallet is bound to.
+async fn learn_identities(st: &crate::ApiState, c: &Champion) {
+    let Some(d) = st.chain() else { return };
+    let f = c.snapshot();
+    let api = d.api();
+    let mine = if f.identity.is_none() { bound_identity(&api, &c.address).await } else { None };
+    let founder_wallet = d
+        .settings()
+        .data_dir
+        .as_deref()
+        .and_then(|dir| ai_chain::wallet::address_at(&ai_chain::wallet::wallet_path(dir)).ok().flatten());
+    let founder = match (&f.founder_identity, founder_wallet) {
+        (None, Some(w)) => bound_identity(&api, &w).await,
+        _ => None,
+    };
+    if mine.is_some() || founder.is_some() {
+        let _ = c.change(|f| {
+            if let Some(id) = mine {
+                f.identity = Some(hx(&id));
+            }
+            if let Some(id) = founder {
+                f.founder_identity = Some(hx(&id));
+            }
+        });
+    }
+}
+
+/// The champion's level as the chain computes it, when the node gives the
+/// read and the champion has an identity: its REP, TDH, the value the
+/// freeze tests, its level and its freeze. Null otherwise.
+async fn level_view(st: &crate::ApiState, f: &super::ChampionFile) -> Value {
+    let (Some(d), Some(id)) = (st.chain(), super::identity(f)) else { return Value::Null };
+    match d.api().level(&id).await {
+        Ok(Some(v)) => v,
+        Ok(None) => Value::Null,
         Err(e) => json!({ "problem": e.to_string() }),
     }
 }
