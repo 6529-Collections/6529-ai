@@ -14,14 +14,17 @@
 //! `{amount}` sends money from this computer's chain wallet; `claim` takes
 //! what the chain holds for it; `store-key` `{store, passphrase}` shows an
 //! encrypted store's key; `chain` sends its CHAMPION_CREATE, once the
-//! chain runs it.
+//! chain runs it, from this computer's chain wallet under the founder's
+//! identity. `settings` also takes `identity` and `founderIdentity`. Once
+//! the champion is on the chain, `pause`, `resume` and `charter` send a
+//! CHAMPION_UPDATE too.
 
 // Handlers return a response either way; see routes.rs.
 #![allow(clippy::result_large_err)]
 
 use std::sync::Arc;
 
-use ai_chain::champion::{self as cc, ChampionCreate};
+use ai_chain::champion as cc;
 use ai_chain::tx::Body;
 use ai_chain::wallet::{amount_text, parse_amount};
 use ai_keys::Address;
@@ -80,8 +83,9 @@ pub(crate) async fn list(ctx: &Ctx) -> Reply {
             "sessions": super::wake::reads_in_session(st),
             "chain": {
                 "on": st.chain().is_some(),
-                "champions": ops.contains(&cc::CHAMPION_CREATE),
-                "roots": ops.contains(&cc::STORE_ROOT_SET),
+                "champions": ops.contains(&cc::ids::CHAMPION_CREATE),
+                "roots": ops.contains(&cc::ids::STORE_ROOT_SET),
+                "updates": ops.contains(&cc::ids::CHAMPION_UPDATE),
                 "channels": ops.contains(&0x1010),
             },
             "limits": {
@@ -161,6 +165,7 @@ pub(crate) async fn one(ctx: &Ctx, address: &str) -> Reply {
     v["stores"] = json!(stores);
     v["log"] = json!(c.log_tail(100));
     v["wallet"] = super::wake::balance(&ctx.state, &c).await;
+    v["onChain"] = on_chain(&ctx.state, &f).await;
     Ok(json(StatusCode::OK, &v))
 }
 
@@ -183,6 +188,10 @@ struct ActBody {
     amount: Option<String>,
     #[serde(default)]
     store: Option<u8>,
+    #[serde(default)]
+    identity: Option<String>,
+    #[serde(default)]
+    founder_identity: Option<String>,
 }
 
 /// `POST /ai/v1/champions/{address}/{act}`.
@@ -211,6 +220,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
         "pause" => {
             c.change(|f| f.state = RunState::Paused).map_err(refused)?;
             founder_note("Paused it.".into());
+            chain_update(st, &c, cc::SET_PAUSED, 1).await;
         }
         "resume" => {
             if !c.unlocked() {
@@ -218,6 +228,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
             }
             c.change(|f| f.state = RunState::Running).map_err(refused)?;
             founder_note("Resumed it.".into());
+            chain_update(st, &c, cc::SET_PAUSED, 0).await;
         }
         "wake" => {
             if !c.unlocked() {
@@ -246,6 +257,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
                 })
                 .map_err(refused)?;
             founder_note(format!("Changed the charter to version {v}, SHA-256 {sha}."));
+            chain_update(st, &c, cc::SET_CHARTER | cc::SET_CAP, 0).await;
         }
         "settings" => {
             if let Some(m) = b.every_minutes {
@@ -257,6 +269,17 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
             if let Some(a) = b.founder.as_deref().filter(|a| !a.trim().is_empty()) {
                 Address::parse(a.trim()).map_err(|e| bad_request(format!("founder: {e}")))?;
             }
+            let identity = match b.identity.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => Some(super::check_identity(s).map_err(bad_request)?),
+                None => None,
+            };
+            let founder_identity = match b.founder_identity.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => Some(super::check_identity(s).map_err(bad_request)?),
+                None => None,
+            };
+            if identity.is_some() && c.snapshot().chain_create_tx.is_some() {
+                return Err(refused("it is on the chain already under its identity"));
+            }
             c.change(|f| {
                 if let Some(m) = b.every_minutes {
                     f.every_minutes = m;
@@ -266,6 +289,12 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
                 }
                 if let Some(a) = &b.founder {
                     f.founder = Some(a.trim().to_ascii_lowercase()).filter(|a| !a.is_empty());
+                }
+                if identity.is_some() {
+                    f.identity = identity.clone();
+                }
+                if founder_identity.is_some() {
+                    f.founder_identity = founder_identity.clone();
                 }
             })
             .map_err(refused)?;
@@ -296,7 +325,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
                 parse_amount(text.trim()).map_err(|e| bad_request(format!("amount {e}")))?
             };
             let body = transfer(&to, amount);
-            let s = send_body(st, &c, body, amount, None).await.map_err(refused)?;
+            let s = send_body(st, &c, &[0; 32], body, amount, None).await.map_err(refused)?;
             c.note_entry(LogEntry {
                 t: now_ms(),
                 wake: 0,
@@ -338,7 +367,7 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
                 return Err(refused("the chain holds nothing for it"));
             }
             let body = Body::PendingClaim { pending_ids: crate::chain::claim_ids(&held) };
-            let s = send_body(st, &c, body, 0, None).await.map_err(refused)?;
+            let s = send_body(st, &c, &[0; 32], body, 0, None).await.map_err(refused)?;
             c.note_entry(LogEntry {
                 t: now_ms(),
                 wake: 0,
@@ -378,15 +407,15 @@ pub(crate) async fn act(req: Request<Incoming>, ctx: &Ctx, address: &str, what: 
             if f.chain_create_tx.is_some() {
                 return Err(refused("it was put on the chain already"));
             }
-            let body = create_body(st, &c).await.map_err(refused)?;
-            let s = send_body(st, &c, body, 0, None).await.map_err(refused)?;
+            let s = send_create(st, &c).await.map_err(refused)?;
             let tx = hx(&s.tx_id);
             c.change(|f| f.chain_create_tx = Some(tx.clone())).map_err(refused)?;
             c.note_entry(LogEntry {
                 t: now_ms(),
                 wake: 0,
                 kind: "founder".into(),
-                text: "Sent its CHAMPION_CREATE.".into(),
+                text: "Sent its CHAMPION_CREATE from this computer's chain wallet, under the founder's identity."
+                    .into(),
                 tx_id: Some(tx),
                 cid: None,
                 amount: None,
@@ -411,41 +440,110 @@ fn transfer(to: &Address, amount: u128) -> Body {
     }
 }
 
-/// CHAMPION_CREATE in the stage 2 draft's form, as a founder-run champion
-/// with a wallet sends it until validator v1 settles the minimal rule's:
-/// the founder's address word as the one founder, the champion's own as
-/// its key, the charter on IPFS, the daily cap and the stores.
-async fn create_body(st: &crate::ApiState, c: &Champion) -> Result<Body, String> {
+/// The chain's Champion record of this champion, read at the finalized
+/// block: its founder, whether its charter hash is this charter's, its
+/// cap, what it sent that day, its pause and its freeze. Null while the
+/// chain is off, runs no champions, or holds no record of it.
+async fn on_chain(st: &crate::ApiState, f: &super::ChampionFile) -> Value {
+    let (Some(d), Some(id)) = (st.chain(), super::identity(f)) else { return Value::Null };
+    if !d.ops().contains(&cc::ids::CHAMPION_CREATE) {
+        return Value::Null;
+    }
+    match d.api().state(&cc::champion_key(&id)).await {
+        Ok((read, Some(v))) => match cc::ChampionRecord::decode(&v) {
+            Ok(r) => json!({
+                "founder": hx(&r.founder),
+                "charterMatches": f.charter.hash(&f.name) == r.charter_hash,
+                "dailyCap": amount_text(r.daily_out_cap),
+                "leftToday": amount_text(r.left_at(read.time_ms)),
+                "paused": r.paused != 0,
+                "frozen": r.frozen_at(read.time_ms),
+                "frozenSinceMs": r.frozen_since_ms,
+                "clearAtMs": r.clear_at_ms,
+                "readAt": { "height": read.height, "timeMs": read.time_ms },
+            }),
+            Err(e) => json!({ "problem": format!("the record doesn't read: {e}") }),
+        },
+        Ok((_, None)) => json!({ "problem": "the chain holds no champion record under its identity" }),
+        Err(e) => json!({ "problem": e.to_string() }),
+    }
+}
+
+/// Sends `body` from this computer's chain wallet, the founder's bound
+/// wallet, under the founder's identity.
+async fn send_as_founder(st: &crate::ApiState, f: &super::ChampionFile, body: Body) -> Result<super::Sent, String> {
+    let d = st.chain().ok_or("the 6529 chain is off on this computer")?;
+    let wallet = d.wallet.unlocked().ok_or("unlock this computer's chain wallet, the founder's, first")?;
+    let founder = super::founder_identity(f).ok_or("name the founder's identity first")?;
+    let network = crate::chain::signing_network(&d).map_err(|_| "the chain hasn't been read yet".to_string())?;
+    let api = d.api();
+    let (_, ops, currency) = api.ops().await.map_err(|e| format!("the chain's operations: {e}"))?;
+    if currency != ai_chain::register::fake6529() {
+        return Err("the chain's currency isn't $fake6529".into());
+    }
+    let op = body.op_name();
+    if !ops.contains(&body.op_type()) {
+        return Err(format!("the chain's rule version doesn't run {op} yet"));
+    }
+    let limits = ai_chain::register::Limits { max_fee: d.settings().max_fee, ..Default::default() };
+    let prepared = ai_chain::register::prepare_as(&api, &network, &wallet, &founder, body, limits).await?;
+    let sig = d.wallet.sign(&wallet, &prepared.tx_id)?;
+    let signed = prepared.signed(&wallet, &sig)?;
+    let id = api.submit(&signed).await.map_err(|e| e.to_string())?;
+    if id != prepared.tx_id {
+        return Err("the node took the transaction under another txId".into());
+    }
+    Ok(super::Sent { op, tx_id: id, max_fee: prepared.tx.header.max_fee })
+}
+
+/// CHAMPION_CREATE: the founder marks the champion's identity, with the
+/// charter's SHA-256, its daily cap, and the consent the champion's
+/// wallet signs here.
+async fn send_create(st: &crate::ApiState, c: &Champion) -> Result<super::Sent, String> {
     let f = c.snapshot();
-    let founder = f.founder.as_deref().ok_or("set the founder's address first")?;
-    let founder = Address::parse(founder).map_err(|e| format!("founder: {e}"))?;
-    let ipfs = st.offers.ipfs().ok_or("IPFS is off here, and the charter goes on IPFS first")?;
-    let text = f.charter.text(&f.name);
-    let added = ipfs.client.add("charter.txt", text.as_bytes(), false).await.map_err(|e| e.to_string())?;
-    ipfs.pinner.pin(added.cid, &format!("champion {}", c.address)).await.map_err(|e| e.to_string())?;
+    let champion = super::identity(&f)
+        .ok_or("name the champion's identity first: the identity its wallet is the one wallet of")?;
+    let founder = super::founder_identity(&f).ok_or("name the founder's identity first")?;
+    let d = st.chain().ok_or("the 6529 chain is off on this computer")?;
+    let network = crate::chain::signing_network(&d).map_err(|_| "the chain hasn't been read yet".to_string())?;
     let caps = f.charter.check(&f.name)?;
-    let mut salt = [0u8; 32];
-    salt.copy_from_slice(&ai_store::random_bytes(32));
-    let body = ChampionCreate {
-        salt,
-        founders: vec![ai_chain::tx::address_word(&founder)],
-        founder_key: super::chain_id(c),
-        charter_hash: f.charter.hash(&f.name),
-        charter_cid: added.cid.to_bytes(),
-        daily_out_cap: caps.daily,
-        stores: f
-            .charter
-            .stores
-            .iter()
-            .enumerate()
-            .map(|(i, s)| cc::StoreDecl {
-                index: i as u8,
-                kind: if s.encrypted { cc::STORE_ENCRYPTED } else { cc::STORE_PUBLIC },
-                name_hash: cc::name_hash(s.name.trim()),
-            })
-            .collect(),
-        assents: Vec::new(),
+    let charter_hash = f.charter.hash(&f.name);
+    let w = c.wallet().ok_or("the champion's key is locked")?;
+    let consent = w.sign(&cc::consent_digest(&network, &champion, &founder, &charter_hash, caps.daily))?;
+    let body = Body::ChampionCreate { champion, charter_hash, daily_out_cap: caps.daily, consent: consent.to_vec() };
+    send_as_founder(st, &f, body).await
+}
+
+/// CHAMPION_UPDATE of the fields `fields` names, once the champion is on
+/// the chain and the chain runs it: the charter's hash and cap as the
+/// charter now has them, and `paused`. Logged either way; a failure stops
+/// nothing here.
+async fn chain_update(st: &crate::ApiState, c: &Champion, fields: u8, paused: u8) {
+    let f = c.snapshot();
+    let (Some(champion), Some(_)) = (super::identity(&f), f.chain_create_tx.as_ref()) else { return };
+    let Some(d) = st.chain() else { return };
+    if !d.ops().contains(&cc::ids::CHAMPION_UPDATE) {
+        return;
+    }
+    let Ok(caps) = f.charter.check(&f.name) else { return };
+    let set = |bit: u8| fields & bit != 0;
+    let body = Body::ChampionUpdate {
+        champion,
+        fields,
+        charter_hash: if set(cc::SET_CHARTER) { f.charter.hash(&f.name) } else { [0; 32] },
+        daily_out_cap: if set(cc::SET_CAP) { caps.daily } else { 0 },
+        paused: if set(cc::SET_PAUSED) { paused } else { 0 },
     };
-    body.check()?;
-    Ok(Body::ChampionCreate(body))
+    match send_as_founder(st, &f, body).await {
+        Ok(s) => c.note_entry(LogEntry {
+            t: now_ms(),
+            wake: 0,
+            kind: "founder".into(),
+            text: "Sent its CHAMPION_UPDATE from this computer's chain wallet.".into(),
+            tx_id: Some(hx(&s.tx_id)),
+            cid: None,
+            amount: None,
+        }),
+        Err(e) => c.note(0, "problem", format!("The chain's record wasn't updated: {e}")),
+    }
 }

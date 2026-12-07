@@ -431,9 +431,23 @@ impl ChainApi {
         signer: &ai_keys::Address,
         body: &Value,
     ) -> Result<Draft, ApiError> {
+        self.draft_as(op_type, variant_case, signer, &[0; 32], body).await
+    }
+
+    /// `POST /v1/draft` for a wallet that signs under `principal`: an
+    /// identity's bound wallet, or zero for the wallet's own address
+    /// account.
+    pub async fn draft_as(
+        &self,
+        op_type: u16,
+        variant_case: Option<u16>,
+        signer: &ai_keys::Address,
+        principal: &B32,
+        body: &Value,
+    ) -> Result<Draft, ApiError> {
         let mut req = json!({
             "opType": format!("0x{op_type:04x}"),
-            "principal": ai_keys::hex32(&[0; 32]),
+            "principal": ai_keys::hex32(principal),
             "keyType": 1,
             "signer": signer.to_string(),
             "body": body,
