@@ -523,7 +523,8 @@ async fn send_typed(
         }
     };
     let digest = signed.receipt.digest(inner.net.id());
-    let pq = pq.and_then(|ask| match pq_wire(inner, key, &signed.receipt, ask) {
+    let omit = inner.omit_pq.load(std::sync::atomic::Ordering::Relaxed);
+    let pq = pq.filter(|_| !omit).and_then(|ask| match pq_wire(inner, key, &signed.receipt, ask) {
         Ok(w) => Some(w),
         // The Ed25519 receipt still goes: the requester keeps it as classical.
         Err(e) => {

@@ -570,7 +570,7 @@ async fn attempt(
     let v2 = inner.speaks_v2(&cand.peer);
     // One whose identify lists /6529/ai/3/infer also signs each typed
     // receipt with its serving key's ML-DSA key.
-    let v3 = inner.speaks_v3(&cand.peer);
+    let v3 = inner.speaks_v3(&cand.peer) && !inner.v2_only.load(std::sync::atomic::Ordering::Relaxed);
     let protocol = if v3 {
         INFER3_PROTOCOL
     } else if v2 {
@@ -768,6 +768,7 @@ async fn attempt(
                     request: &request,
                     n_in_bound,
                     opened_ms,
+                    v3,
                 };
                 let got = Got { output_hash, n_out: usage.completion_tokens, usage, finish: &finish };
                 let typed = typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await;
@@ -805,6 +806,7 @@ async fn attempt(
                     request: &request,
                     n_in_bound,
                     opened_ms,
+                    v3,
                 };
                 let bytes =
                     typed_reply_bytes(&reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
@@ -842,6 +844,8 @@ struct Asked<'a> {
     request: &'a Value,
     n_in_bound: u64,
     opened_ms: u64,
+    /// Whether the stream is `/6529/ai/3/infer`.
+    v3: bool,
 }
 
 /// What this computer got from one provider.
@@ -938,10 +942,17 @@ async fn take_typed(
         now_ms: now_ms(),
     };
     check(&r, &expect).map_err(|w| (w, Some(digest)))?;
-    // Beside the Ed25519 signature that checked: the ML-DSA one, when the
-    // provider sent one. A receipt without it is kept as classical.
+    // Beside the Ed25519 signature that checked: the ML-DSA one. On
+    // /6529/ai/3/infer, or from a serving key whose ML-DSA key this
+    // computer holds, a receipt must carry it: an Ed25519 forger would
+    // leave it out. Otherwise a receipt without it is kept as classical.
     let pq = match pq {
         Some(w) => Some(check_pq(inner, cand, &r, &w).map_err(|why| (why, Some(digest)))?),
+        None if asked.v3 => return Err(("no ML-DSA signature on /6529/ai/3/infer".into(), Some(digest))),
+        None if inner.receipts.held.binding(&cand.key).is_some() => {
+            let why = "no ML-DSA signature, from a serving key whose ML-DSA key this computer holds";
+            return Err((why.into(), Some(digest)));
+        }
         None => None,
     };
     let keep = |r: &SignedReceipt| {
@@ -979,7 +990,7 @@ fn check_pq(inner: &Inner, cand: &Candidate, r: &SignedReceipt, w: &PqWire) -> R
     let held = &inner.receipts.held;
     if let Some(b) = &w.binding {
         let b = Binding::from_wire(b).map_err(|e| format!("its ML-DSA key's binding doesn't parse: {e}"))?;
-        held.bind(cand.key, &b).map_err(|e| format!("its ML-DSA key: {e}"))?;
+        held.bind(cand.key, &b, now_ms()).map_err(|e| format!("its ML-DSA key: {e}"))?;
     }
     let Some(b) = held.binding(&cand.key) else {
         return Err("an ML-DSA signature without its key's binding".into());

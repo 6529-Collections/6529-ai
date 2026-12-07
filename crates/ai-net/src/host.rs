@@ -392,6 +392,10 @@ pub(crate) struct Inner {
     pub offer_hybrid: Arc<std::sync::atomic::AtomicBool>,
     /// Set only by tests: sign typed receipts' ML-DSA signatures wrong.
     pub wrong_pq: std::sync::atomic::AtomicBool,
+    /// Set only by tests: send typed receipts without the ML-DSA signature.
+    pub omit_pq: std::sync::atomic::AtomicBool,
+    /// Set only by tests: open `/6529/ai/2/infer` at most.
+    pub v2_only: std::sync::atomic::AtomicBool,
     /// The serving key's ML-DSA key and its binding, made once for each
     /// serving key the provider signs with.
     pub pq_key: Mutex<Option<PqKeyOf>>,
