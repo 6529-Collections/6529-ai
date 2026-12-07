@@ -15,7 +15,8 @@
 //!   time a voucher names it, at the head block, so a request can pay on a
 //!   channel opened a minute before. The best voucher and the totals are
 //!   kept, and [`claims`] sends a CHANNEL_CLAIM (`collect`) once a channel's
-//!   streams have paused, at most every few minutes, and before it settles.
+//!   streams have paused, at most every few minutes, and before it settles,
+//!   once the chain's newest block has reached the best voucher's date.
 //!
 //! A head block can still be replaced; a channel read there and then gone
 //! would have paid for nothing. The amounts are $fake6529, worth nothing.
@@ -523,6 +524,10 @@ impl Channels for ChainDesk {
         self.chain_now()
     }
 
+    fn issued_at_ms(&self) -> u64 {
+        self.voucher_date()
+    }
+
     fn payer_channel(&self, provider: &B32, payer: Option<&B32>, now_ms: u64) -> Option<(ChainChannel, Progress)> {
         // The end date is the chain's, so it counts on the chain's clock
         // when the config says so.
@@ -685,22 +690,28 @@ impl ChainDesk {
             channel,
             progress: c.progress.progress(),
             best: c.best.as_ref().map(|b| voucher_of(c, b)),
+            issued_ahead_ms: self.issued_ahead(),
         })
     }
 
     /// The channels this computer claims now: a best voucher above what was
-    /// paid, streams paused, and either the gap since the last claim passed
-    /// or the channel near its settling. The pause and the gap count on
-    /// this computer's clock, `now`; the settling on the chain's, `chain_now`.
-    fn due_claims(&self, wallet: &Address, now: u64, chain_now: u64) -> Vec<B32> {
+    /// paid and dated no later than `newest`, the newest block time read,
+    /// streams paused, and either the gap since the last claim passed or
+    /// the channel near its settling. The pause and the gap count on this
+    /// computer's clock, `now`; the settling on the chain's, `chain_now`.
+    /// Before the chain's newest block reaches a voucher's date, its claim
+    /// waits: the chain would refuse it (0x3027 VOUCHER_EARLY).
+    fn due_claims(&self, wallet: &Address, now: u64, chain_now: u64, newest: Option<u64>) -> Vec<B32> {
         let me = h32(&word(wallet));
         let settle_margin = SETTLE_MARGIN_MS.max(self.chain_span(SETTLE_MARGIN_REAL_MS));
+        let Some(newest) = newest else { return Vec::new() };
         self.channels
             .stored()
             .served
             .iter()
             .filter(|c| !c.ended && c.provider == me && chain_now < c.settle_at)
             .filter(|c| c.best.as_ref().is_some_and(|b| amount(&b.cumulative) > amount(&c.paid)))
+            .filter(|c| c.best.as_ref().is_some_and(|b| ai_pay::tab::claimable_at(b.issued_at, newest)))
             .filter(|c| now.saturating_sub(c.last_voucher_ms) >= PAUSE_MS)
             .filter(|c| {
                 now.saturating_sub(c.claimed_ms) >= CLAIM_GAP_MS
@@ -723,7 +734,7 @@ pub async fn claims(state: Weak<crate::ApiState>, desk: Arc<ChainDesk>) {
         desk.follow_served().await;
         let Some(state) = state.upgrade() else { return };
         let Some(account) = desk.wallet.unlocked() else { continue };
-        for id in desk.due_claims(&account, now_ms(), desk.chain_now()) {
+        for id in desk.due_claims(&account, now_ms(), desk.chain_now(), desk.newest_block_ms()) {
             let a = crate::chain::Action { channel: Some(h32(&id)), ..crate::chain::Action::bare("collect") };
             match crate::chain_wallet::send_one(&state, &desk, &account, &a).await {
                 Ok(sent) => log::info!("chain: claimed channel {} in {}", h32(&id), h32(&sent.tx_id)),
@@ -867,9 +878,186 @@ mod tests {
                 ended: false,
             })
         });
-        assert!(d.due_claims(&me, now, chain).is_empty(), "the stream hasn't paused yet");
-        assert_eq!(d.due_claims(&me, now + PAUSE_MS, chain).len(), 1);
-        assert!(d.due_claims(&me, now + PAUSE_MS, chain + 11 * h).is_empty(), "settled by the chain's clock");
+        let newest = Some(chain);
+        assert!(d.due_claims(&me, now, chain, newest).is_empty(), "the stream hasn't paused yet");
+        assert_eq!(d.due_claims(&me, now + PAUSE_MS, chain, newest).len(), 1);
+        assert!(d.due_claims(&me, now + PAUSE_MS, chain + 11 * h, newest).is_empty(), "settled by the chain's clock");
+        assert!(d.due_claims(&me, now + PAUSE_MS, chain, None).is_empty(), "no block read yet");
+    }
+
+    const NET: B32 = [9; 32];
+    const HOUR: u64 = 3_600_000;
+
+    fn desk_in(dir: Option<PathBuf>, clock: crate::chain::ChainClock) -> Arc<ChainDesk> {
+        let settings = crate::chain::ChainSettings {
+            api: "http://127.0.0.1:9".into(),
+            network: Some(NET),
+            refresh: Duration::from_secs(30),
+            max_lag: Duration::from_secs(3_600),
+            max_fee: 1,
+            data_dir: dir,
+            clock,
+        };
+        ChainDesk::new(settings, reqwest::Client::builder().build().unwrap())
+    }
+
+    /// A channel that pays `provider`, as the provider's book keeps it,
+    /// with its best voucher dated `issued_at`.
+    fn served_row(id: u8, provider: &Address, key: &B32, issued_at: u64, settle_at: u64) -> Served {
+        Served {
+            channel_id: h32(&[id; 32]),
+            payer: h32(&word(&Address([4; 20]))),
+            provider: h32(&word(provider)),
+            deposited: "1000000000".into(),
+            paid: "0".into(),
+            key_type: 2,
+            key: h32(key),
+            expires_at: settle_at - 24 * HOUR,
+            settle_at,
+            progress: ProgressFile::default(),
+            best: Some(VoucherFile {
+                cumulative: "5".into(),
+                increase: "5".into(),
+                seq: 1,
+                last_receipt: h32(&[0; 32]),
+                issued_at,
+                sig: "0x".into(),
+            }),
+            last_voucher_ms: 0,
+            read_ms: now_ms(),
+            claim_tx: None,
+            claimed_ms: 0,
+            ended: false,
+        }
+    }
+
+    /// The R1 rehearsal's case on two desks, both on `clock = "chain"`: the
+    /// chain's clock runs at 150 times real time, 34 hours behind this
+    /// computer's, and the provider's last status found a block one 5-minute
+    /// slot older than the buyer's. The buyer's opening voucher carries its
+    /// newest block's time; the provider takes it, and claims it once its
+    /// own newest block reaches that date. The voucher dated at this
+    /// computer's clock, as before, is refused, as it was in R1.
+    #[test]
+    fn r1_a_chain_clock_behind_this_computer_s_pays_and_claims() {
+        use ai_pay::tab::{Prices, Terms, DATED_AHEAD};
+        let base = std::env::temp_dir().join(format!("ai-api-channels-r1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let clock = crate::chain::ChainClock::Chain;
+        let buyer = desk_in(Some(base.join("buyer")), clock);
+        let provider = desk_in(Some(base.join("provider")), clock);
+        let real = now_ms();
+        let behind = real - 34 * HOUR;
+        let slot = 300_000;
+        // Two status reads a minute apart measure the pace on each side.
+        buyer.saw_at(behind - 150 * 60_000, real - 60_000);
+        buyer.saw_at(behind, real);
+        provider.saw_at(behind - slot - 150 * 60_000, real - 60_000);
+        provider.saw_at(behind - slot, real);
+        let (pa, payer_account) = (Address([3; 20]), Address([4; 20]));
+        let id = [8u8; 32];
+        let (expires_at, settle_at) = (behind + 48 * HOUR, behind + 72 * HOUR);
+        buyer.channels.change(|s| {
+            s.paying.push(Paying {
+                channel_id: h32(&id),
+                open_tx: h32(&[2; 32]),
+                provider: pa.to_string(),
+                payer: payer_account.to_string(),
+                deposited: "1000000000000000000".into(),
+                paid: "0".into(),
+                expires_at,
+                settle_at,
+                state: "open".into(),
+                problem: None,
+                progress: ProgressFile::default(),
+                close: None,
+                close_tx: None,
+            })
+        });
+        let Some(PayKey::Ed25519(key)) = buyer.pay_key() else { panic!("the buyer's pay key") };
+        provider.channels.change(|s| {
+            let mut row = served_row(8, &pa, &key, 0, settle_at);
+            row.payer = h32(&word(&payer_account));
+            row.deposited = "1000000000000000000".into();
+            row.best = None;
+            s.served.push(row);
+        });
+        let prices = Prices { in_per_m: 1_000_000_000_000, out_per_m: 1_000_000_000_000 };
+        let signer = ai_net::tabs::pay_signer(Some(&base.join("buyer"))).unwrap();
+        let tabs = ai_net::tabs::PayerTabs::new(signer.clone(), NET);
+        let as_channels: Arc<dyn Channels> = buyer.clone();
+        tabs.set_channels(Some(as_channels));
+        let mut t = tabs.take_priced([1; 32], word(&pa), prices, None).expect("the buyer's channel pays");
+        let open = t.open(100, real).unwrap();
+        assert_eq!(open.issued_at, behind, "the buyer's newest block, not this computer's clock");
+        // The provider's view of the chain's time as its last status came,
+        // a slot behind the voucher's date: 60 chain seconds wouldn't cover
+        // it, and 60 real seconds at the chain's pace do.
+        let served = provider.served_of(&h32(&id), NET).unwrap();
+        assert_eq!(served.issued_ahead_ms, 150 * ai_pay::tab::ISSUED_AHEAD_MS);
+        let view = behind - slot;
+        assert!(provider.chain_now() >= view);
+        // The voucher as R1's buyer dated it, by this computer's clock, is
+        // refused.
+        let mut old =
+            ai_pay::tab::PayerTab::new(id, word(&pa), 1_000_000_000_000_000_000, Terms::new(prices), NET, signer);
+        let dated_now = ai_net::tabs::to_wire(&old.open(100, real).unwrap(), &old.pay_key());
+        let e = ai_net::tabs::ProviderTabs::new(NET).open_on(&dated_now, word(&pa), view, Some(served.clone()), prices);
+        assert!(e.err().unwrap().starts_with(DATED_AHEAD));
+        let provider_tabs = ai_net::tabs::ProviderTabs::new(NET);
+        let tab = provider_tabs.open_on(&open, word(&pa), view, Some(served), prices).unwrap();
+        let as_channels: Arc<dyn Channels> = provider.clone();
+        ai_net::tabs::keep_served(Some(&as_channels), &tab);
+        let (best, _) = provider.claimable(&id).unwrap();
+        assert_eq!(best.voucher.issued_at, behind);
+        // Its claim waits for a block at the voucher's date.
+        let paused = now_ms() + PAUSE_MS;
+        assert!(provider.due_claims(&pa, paused, view, provider.newest_block_ms()).is_empty(), "a slot early");
+        provider.saw_at(behind, real + 2_000);
+        assert_eq!(provider.due_claims(&pa, paused, provider.chain_now(), provider.newest_block_ms()), vec![id]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A voucher dated at exactly the newest block's time, and one dated the
+    /// whole allowance past it, are each claimed only once the chain's
+    /// newest block has reached its date, on either clock. A claim sent
+    /// then lands in a later block, whose time the chain checks the date
+    /// against.
+    #[test]
+    fn a_claim_waits_until_the_chain_reaches_the_voucher_s_date() {
+        for clock in [crate::chain::ChainClock::Computer, crate::chain::ChainClock::Chain] {
+            let d = desk_in(None, clock);
+            let real = now_ms();
+            let head = real - 3_000;
+            d.saw_at(head - 60_000, real - 60_000);
+            d.saw_at(head, real);
+            let ahead = d.issued_ahead();
+            assert_eq!(ahead, ai_pay::tab::ISSUED_AHEAD_MS, "{clock:?}");
+            let me = Address([7; 20]);
+            let settle_at = head + 72 * HOUR;
+            d.channels.change(|s| {
+                s.served.push(served_row(1, &me, &[2; 32], head, settle_at));
+                s.served.push(served_row(2, &me, &[2; 32], head + ahead, settle_at));
+            });
+            let paused = real + PAUSE_MS;
+            let due = |newest: u64| -> Vec<u8> {
+                d.due_claims(&me, paused, d.chain_now(), Some(newest)).iter().map(|id| id[0]).collect()
+            };
+            assert!(due(head - 1).is_empty(), "{clock:?}: neither before the head's time");
+            assert_eq!(due(head), [1], "{clock:?}: at the head's time");
+            assert_eq!(due(head + ahead - 1), [1], "{clock:?}");
+            assert_eq!(due(head + ahead), [1, 2], "{clock:?}: once the chain reaches the later date");
+            // Every claim sent lands in a block after the newest one read.
+            for newest in [head, head + ahead] {
+                let block = newest + 2_000;
+                for c in d.channels.stored().served {
+                    let issued = c.best.unwrap().issued_at;
+                    if ai_pay::tab::claimable_at(issued, newest) {
+                        assert!(issued <= block);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

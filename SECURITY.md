@@ -1173,7 +1173,10 @@ page has no chain section yet.
   close pays it that window too, since the chain refuses a close below
   what the provider claimed. The chain
   checks a claim's signature, not whether the service came, and the
-  client checks no price against any other provider's.
+  client checks no price against any other provider's. A requester can
+  date a voucher up to 60 seconds past the provider's view of the
+  chain's time, or 60 real seconds on a fast chain clock. That holds
+  back the provider's claim of it as long.
 - **A channel's vouchers and totals sit in the data folder.**
   `chain/channels.json` keeps each channel's progress and the provider's
   best voucher, so a voucher total is never signed lower after a

@@ -338,7 +338,7 @@ impl ChainDesk {
         }
     }
 
-    fn saw_at(&self, t: u64, real: u64) {
+    pub(crate) fn saw_at(&self, t: u64, real: u64) {
         let mut s = lock(&self.snap);
         match s.pace_from {
             Some((t0, _)) if t < t0 => s.pace_from = Some((t, real)),
@@ -407,6 +407,33 @@ impl ChainDesk {
         t.saturating_add(self.chain_span(now_ms().saturating_sub(seen)))
     }
 
+    /// The newest block time the last status gave, by the chain's clock:
+    /// a time the chain has reached. None before the first status.
+    pub(crate) fn newest_block_ms(&self) -> Option<u64> {
+        Some(lock(&self.snap).newest_ms).filter(|t| *t > 0)
+    }
+
+    /// The date of a voucher this computer signs, `issuedAt`: the newest
+    /// block time the last status gave, or "now" on the configured clock
+    /// when that is earlier. A claim of the voucher can then land in the
+    /// next block, where a voucher dated by this computer's clock, which
+    /// runs a few seconds ahead of a live chain's newest block and can run
+    /// hours ahead of a test chain's, could not. Before the first status,
+    /// "now" on the configured clock.
+    pub(crate) fn voucher_date(&self) -> u64 {
+        let now = self.chain_now();
+        self.newest_block_ms().map_or(now, |t| t.min(now))
+    }
+
+    /// How far past its view of the chain's time this computer takes a
+    /// voucher's date, in the chain's milliseconds:
+    /// [`ai_pay::tab::ISSUED_AHEAD_MS`], or that much real time at a fast
+    /// chain clock's pace.
+    pub(crate) fn issued_ahead(&self) -> u64 {
+        let real = ai_pay::tab::ISSUED_AHEAD_MS;
+        real.max(self.chain_span(real))
+    }
+
     /// The margin a channel's end date gets for its opening to reach a
     /// block: 10 minutes, or a real minute at a fast chain clock's pace.
     pub(crate) fn open_margin(&self) -> u64 {
@@ -435,6 +462,16 @@ impl ChainDesk {
         if self.settings.clock == ChainClock::Computer {
             return Ok(now_ms());
         }
+        self.newest_block_fresh().await
+    }
+
+    /// The newest block time the node gives now, on either clock: a
+    /// transaction sent now lands in a later block.
+    ///
+    /// # Errors
+    ///
+    /// The node's status can't be read or gives no block.
+    pub(crate) async fn newest_block_fresh(&self) -> Result<u64, String> {
         let status = self.api().status().await.map_err(|e| e.to_string())?;
         self.saw(&status);
         status.newest_ms().ok_or_else(|| "the node's status gives no block yet".into())
@@ -1156,6 +1193,17 @@ pub(crate) async fn prepare_action(
             if v.voucher.cumulative <= paid {
                 return Err(holds_it("the channel has paid out its best voucher already"));
             }
+            // The chain refuses a claim of a voucher dated after the claim's
+            // block (0x3027 VOUCHER_EARLY), so none is drafted before the
+            // chain's newest block reaches the voucher's date.
+            let newest = d.newest_block_fresh().await.map_err(unreachable)?;
+            if !ai_pay::tab::claimable_at(v.voucher.issued_at, newest) {
+                return Err(refuse(format!(
+                    "the best voucher on that channel is dated {} ms after the chain's newest block: it can be claimed \
+                     once the chain's time reaches its date",
+                    v.voucher.issued_at - newest
+                )));
+            }
             let x = v.voucher;
             let body = Body::ChannelClaim {
                 channel_id: id,
@@ -1497,6 +1545,47 @@ mod tests {
         computer.saw_at(1_000_000 * HOUR, real);
         assert!(computer.chain_now() < 1_000_000 * HOUR, "this computer's clock unless the config says otherwise");
         assert_eq!(computer.draft_limits(0).max_skew_ms, register::Limits::default().max_skew_ms);
+    }
+
+    /// A voucher is dated at the newest block time the last status gave,
+    /// or at "now" on the configured clock when that is earlier, so it never
+    /// carries a time the chain hasn't reached. The provider's allowance is
+    /// 60 seconds, or 60 real seconds at a fast chain clock's pace.
+    #[test]
+    fn a_voucher_is_dated_at_a_time_the_chain_has_reached() {
+        use ai_pay::tab::ISSUED_AHEAD_MS;
+        let real = now_ms();
+        // A live chain on this computer's clock, its newest block 3 s old.
+        let live = desk_with(Vec::new(), 0);
+        assert!((real..=now_ms()).contains(&live.voucher_date()), "before a status, this computer's clock");
+        assert_eq!(live.newest_block_ms(), None);
+        live.saw_at(real - 3_000, real);
+        assert_eq!(live.voucher_date(), real - 3_000, "the newest block, not this computer's clock");
+        assert_eq!(live.issued_ahead(), ISSUED_AHEAD_MS);
+        // A node whose block time is ahead of this computer's clock.
+        live.saw_at(real + HOUR, real);
+        assert!(live.voucher_date() <= now_ms(), "no later than the clock the config names");
+        // The R1 rehearsal: `clock = "chain"`, the chain's clock at 150
+        // times real time and 34 hours behind this computer's.
+        let r1 = desk_on(Vec::new(), 0, ChainClock::Chain);
+        let behind = real - 34 * HOUR;
+        r1.saw_at(behind - 150 * 60_000, real - 60_000);
+        r1.saw_at(behind, real);
+        assert!((r1.chain_pace() - 150.0).abs() < 1e-9);
+        assert!(r1.chain_now() >= behind);
+        assert_eq!(r1.voucher_date(), behind);
+        assert_eq!(r1.issued_ahead(), 150 * ISSUED_AHEAD_MS, "60 real seconds at the chain's pace");
+        // A fast chain clock 10 days ahead of this computer's.
+        let fast = desk_on(Vec::new(), 0, ChainClock::Chain);
+        let ahead = real + 240 * HOUR;
+        fast.saw_at(ahead - 150 * 60_000, real - 60_000);
+        fast.saw_at(ahead, real);
+        assert_eq!(fast.voucher_date(), ahead);
+        // Before the pace is measured, the allowance is 60 seconds.
+        let fresh = desk_on(Vec::new(), 0, ChainClock::Chain);
+        fresh.saw_at(behind, real);
+        assert_eq!(fresh.issued_ahead(), ISSUED_AHEAD_MS);
+        assert_eq!(fresh.voucher_date(), behind);
     }
 
     /// A model listing that fails keeps the last one and notes why; the

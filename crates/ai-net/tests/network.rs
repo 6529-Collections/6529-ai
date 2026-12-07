@@ -1324,8 +1324,29 @@ struct OneChannel {
     /// The provider's wallet secret, which signs its closes.
     provider_wallet: [u8; 32],
     st: Mutex<ChannelSt>,
-    /// The chain's clock, Unix ms; this computer's while 0.
+    /// The chain's clock, Unix ms; while 0, this computer's less `lag_ms`.
     chain_now: AtomicU64,
+    lag_ms: u64,
+    /// The newest block time the requester read, which its vouchers carry;
+    /// the chain's clock while 0.
+    issued_at: AtomicU64,
+    /// How far past its view of the chain's time the provider takes a
+    /// voucher's date.
+    ahead_ms: u64,
+}
+
+impl OneChannel {
+    fn new(channel: ai_net::tabs::ChainChannel, provider_wallet: [u8; 32], chain_now: u64) -> OneChannel {
+        OneChannel {
+            channel,
+            provider_wallet,
+            st: Mutex::default(),
+            chain_now: AtomicU64::new(chain_now),
+            lag_ms: 0,
+            issued_at: AtomicU64::new(0),
+            ahead_ms: ai_pay::tab::ISSUED_AHEAD_MS,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1362,6 +1383,7 @@ impl ai_net::tabs::Channels for OneChannel {
                 channel: self.channel.clone(),
                 progress: st.provider.clone(),
                 best: st.best.clone(),
+                issued_ahead_ms: self.ahead_ms,
             })
         })
     }
@@ -1375,7 +1397,13 @@ impl ai_net::tabs::Channels for OneChannel {
     }
     fn chain_now_ms(&self) -> u64 {
         match self.chain_now.load(Ordering::Relaxed) {
-            0 => ai_net::now_ms(),
+            0 => ai_net::now_ms() - self.lag_ms,
+            t => t,
+        }
+    }
+    fn issued_at_ms(&self) -> u64 {
+        match self.issued_at.load(Ordering::Relaxed) {
+            0 => self.chain_now_ms(),
             t => t,
         }
     }
@@ -1396,8 +1424,8 @@ async fn a_chain_channel_ends_by_the_chain_s_clock() {
     let mut word = [0u8; 32];
     word[12..].copy_from_slice(&provider.0);
     let end = ai_net::now_ms() + 3_600_000;
-    let one = Arc::new(OneChannel {
-        channel: ai_net::tabs::ChainChannel {
+    let one = Arc::new(OneChannel::new(
+        ai_net::tabs::ChainChannel {
             network_id: [0xc5; 32],
             channel_id: [6; 32],
             payer: [0; 32],
@@ -1408,10 +1436,9 @@ async fn a_chain_channel_ends_by_the_chain_s_clock() {
             expires_at: end,
             settle_at: end + 3_600_000,
         },
-        provider_wallet: [0x33; 32],
-        st: Mutex::default(),
-        chain_now: AtomicU64::new(end + 1),
-    });
+        [0x33; 32],
+        end + 1,
+    ));
     p.set_channels(Some(one.clone()));
     r.set_channels(Some(one.clone()));
     wait_for_providers(&r, 1).await;
@@ -1424,6 +1451,103 @@ async fn a_chain_channel_ends_by_the_chain_s_clock() {
     let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
     let (_, text) = collect(rx).await;
     assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A provider and a requester on a chain channel, the provider's word for
+/// its account, and the channel's ID.
+async fn chain_pair(wallet: u8, key: u8, id: u8) -> (Net, Net, ai_net::tabs::ChainChannel) {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(wallet, key);
+    p.set_prices(ai_pay::tab::Prices { in_per_m: 1_000_000_000_000, out_per_m: 1_000_000_000_000_000 });
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    let provider = Address::parse(&pa.grant.account).unwrap();
+    let mut word = [0u8; 32];
+    word[12..].copy_from_slice(&provider.0);
+    let channel = ai_net::tabs::ChainChannel {
+        network_id: [0xc6; 32],
+        channel_id: [id; 32],
+        payer: [0; 32],
+        provider: word,
+        deposited: 1_000_000_000_000_000_000,
+        paid: 0,
+        key: r.pay_key(),
+        expires_at: 0,
+        settle_at: 0,
+    };
+    (p, r, channel)
+}
+
+/// The R1 rehearsal's case: the chain's clock runs at 150 times real time
+/// and 34 hours behind this computer's, and the provider's view of it is a
+/// 5-minute slot behind the newest block the requester read. The requester
+/// dates its vouchers at that block, and the provider takes the first one,
+/// within 60 real seconds at the chain's pace. Dated at this computer's
+/// clock, as in R1, the provider refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chain_clock_behind_this_computer_s_takes_the_first_voucher() {
+    let (p, r, mut channel) = chain_pair(0x39, 79, 7).await;
+    let newest = ai_net::now_ms() - 34 * 3_600_000;
+    channel.expires_at = newest + 48 * 3_600_000;
+    channel.settle_at = newest + 72 * 3_600_000;
+    let one = Arc::new(OneChannel {
+        issued_at: AtomicU64::new(newest),
+        ahead_ms: 150 * ai_pay::tab::ISSUED_AHEAD_MS,
+        ..OneChannel::new(channel, [0x39; 32], newest - 300_000)
+    });
+    p.set_channels(Some(one.clone()));
+    r.set_channels(Some(one.clone()));
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    let seen = p.status().receipts;
+    assert_eq!(seen.vouchers_refused, 0, "{seen:#?}");
+    let best = one.st.lock().unwrap().best.clone().unwrap();
+    assert_eq!(best.voucher.issued_at, newest, "dated at the requester's newest block");
+    assert!(ai_pay::tab::claimable_at(best.voucher.issued_at, newest));
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A provider that refuses the opening voucher as dated past its view of
+/// the chain's time gets the request once more, after the chain's time has
+/// passed the voucher's date, and serves it then. Here the provider's view
+/// runs 3 s behind the requester's newest block and takes no date past it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_voucher_refused_as_too_late_is_sent_once_more() {
+    let (p, r, mut channel) = chain_pair(0x3a, 80, 8).await;
+    channel.expires_at = ai_net::now_ms() + 3_600_000;
+    channel.settle_at = ai_net::now_ms() + 7_200_000;
+    let one = Arc::new(OneChannel { lag_ms: 3_000, ahead_ms: 0, ..OneChannel::new(channel.clone(), [0x3a; 32], 0) });
+    p.set_channels(Some(one.clone()));
+    r.set_channels(Some(one.clone()));
+    wait_for_providers(&r, 1).await;
+    one.issued_at.store(ai_net::now_ms(), Ordering::Relaxed);
+    let began = Instant::now();
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert!(matches!(events.last(), Some(ChatEvent::Done { .. })), "{events:?}");
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    assert!(began.elapsed() >= Duration::from_secs(5), "it waited before the second try");
+    let seen = p.status().receipts;
+    assert_eq!(seen.vouchers_refused, 1, "{seen:#?}");
+    // A provider whose view of the chain's time stays an hour behind
+    // refuses the second try too, and the request ends there.
+    let slow = Arc::new(OneChannel { lag_ms: 3_600_000, ahead_ms: 0, ..OneChannel::new(channel, [0x3a; 32], 0) });
+    p.set_channels(Some(slow));
+    let began = Instant::now();
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    let Some(ChatEvent::Failed { message, .. }) = events.last() else { panic!("{events:?}") };
+    assert!(message.contains(ai_pay::tab::DATED_AHEAD), "{message}");
+    assert!(began.elapsed() >= Duration::from_secs(5));
+    assert_eq!(p.status().receipts.vouchers_refused, 3, "two tries, not more");
     for n in [r, p] {
         n.stop().await;
     }
@@ -1446,8 +1570,8 @@ async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_clos
     let provider = Address::parse(&pa.grant.account).unwrap();
     let mut word = [0u8; 32];
     word[12..].copy_from_slice(&provider.0);
-    let one = Arc::new(OneChannel {
-        channel: ai_net::tabs::ChainChannel {
+    let one = Arc::new(OneChannel::new(
+        ai_net::tabs::ChainChannel {
             network_id: CHAIN,
             channel_id: [5; 32],
             payer: [0; 32],
@@ -1458,10 +1582,9 @@ async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_clos
             expires_at: ai_net::now_ms() + 3_600_000,
             settle_at: ai_net::now_ms() + 7_200_000,
         },
-        provider_wallet: [0x31; 32],
-        st: Mutex::default(),
-        chain_now: AtomicU64::new(0),
-    });
+        [0x31; 32],
+        0,
+    ));
     p.set_channels(Some(one.clone()));
     wait_for_providers(&r, 1).await;
     let model = r.models().into_iter().find(|g| g.name == "m").unwrap();

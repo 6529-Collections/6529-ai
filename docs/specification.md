@@ -4823,16 +4823,24 @@ a channel of the chain (3.5):
 - a requester whose wallet opened a channel to the provider's account
   pays on it. The tab's ID is the channel's, and its vouchers are signed
   for the chain's NETWORK_ID at the offer's prices, one stream at a
-  time. Their totals carry over between requests and restarts. Without
-  a channel, a priced offer gets no voucher, and the provider refuses
-  the request as `payment`;
+  time. Their totals carry over between requests and restarts. A
+  voucher's `issuedAt` is the newest block time the requester's last
+  status read gave, or "now" on its `[chain] clock` if earlier. The
+  provider can then claim it from the next block on. Without a channel,
+  a priced offer gets no voucher, and the provider refuses the request
+  as `payment`. A provider that refuses the opening voucher as dated too
+  late gets the request once more, 5 to 20 seconds later, once the
+  chain's time has passed the voucher's date;
 - the provider reads the channel's record at the head block the first
   time a voucher names it. It takes vouchers up to the deposit, under
-  the channel's key, until `expiresAt`, and keeps its best voucher and
-  totals in `chain/channels.json`. While its wallet is unlocked, it
-  sends CHANNEL_CLAIM once a minute has passed since the channel's last
+  the channel's key, until `expiresAt`. The latest `issuedAt` it takes
+  is 60 seconds past its view of the chain's time, or 60 real seconds
+  on a fast chain clock. The provider keeps its best voucher and totals in
+  `chain/channels.json`. While its wallet is unlocked, it sends
+  CHANNEL_CLAIM once a minute has passed since the channel's last
   voucher, at most every 5 minutes, and within 2 hours of `settleAt`
-  whatever the gap;
+  whatever the gap. It sends none before the chain's newest block has
+  reached the best voucher's `issuedAt`;
 - after each `ack` on a chain channel, the provider's wallet signs an
   AiChannelClose at the newest voucher's total, or at what was claimed
   when that is more, valid until `settleAt`. The provider claims that

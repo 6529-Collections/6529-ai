@@ -24,9 +24,17 @@ use crate::messages::{AiVoucher, PayKey, PaySigner};
 
 /// A million: prices are per million tokens.
 pub const MILLION: u128 = 1_000_000;
-/// A voucher dated this far ahead of the provider's clock is still taken
-/// in a stream: clocks differ.
-pub const CLOCK_SKEW_MS: u64 = 60_000;
+/// How far past the provider's view of the chain's time a voucher may be
+/// dated (`issuedAt`) and still be taken: 60 seconds. Computers' clocks and
+/// nodes' newest blocks differ by a few seconds. The chain refuses a claim
+/// of a voucher dated after the claim's block (0x3027 VOUCHER_EARLY), so
+/// the provider claims a voucher only once the chain's time has reached
+/// its date. On a test chain whose clock runs fast, the allowance is 60
+/// real seconds at the chain's pace ([`ProviderMeter::issued_ahead_ms`]).
+pub const ISSUED_AHEAD_MS: u64 = 60_000;
+/// Why a provider refuses a voucher dated past [`ISSUED_AHEAD_MS`]. A
+/// requester that reads it sends its request again once, later.
+pub const DATED_AHEAD: &str = "the voucher can't be claimed until later";
 
 /// An offer's prices, in base units of the payment asset per million
 /// tokens.
@@ -293,6 +301,14 @@ impl PayerTab {
     }
 }
 
+/// Whether a claim of a voucher dated `issued_at` can be sent once the
+/// chain's newest block is dated `head_ms`. The claim lands in a later
+/// block, dated after `head_ms`, and the chain takes it when `issuedAt` is
+/// at most its block's time.
+pub fn claimable_at(issued_at: u64, head_ms: u64) -> bool {
+    issued_at <= head_ms
+}
+
 /// A key slot of a channel: the key, and when it stops paying, or 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeySlot {
@@ -333,6 +349,11 @@ pub struct ProviderMeter {
     pub channel: ChannelView,
     pub terms: Terms,
     pub network_id: B32,
+    /// How far past `now_ms` a voucher's `issuedAt` may be, in the
+    /// milliseconds of the clock [`ProviderMeter::take`] is given:
+    /// [`ISSUED_AHEAD_MS`], or that much real time at a fast chain clock's
+    /// pace.
+    pub issued_ahead_ms: u64,
     /// The highest voucher taken, which the provider claims.
     best: Option<SignedVoucher>,
     authorized: u128,
@@ -346,7 +367,17 @@ impl ProviderMeter {
     /// last receipt the provider signed for it and that receipt's total.
     pub fn new(channel: ChannelView, terms: Terms, network_id: B32, charged: u128, last_receipt: B32) -> ProviderMeter {
         let charged = charged.max(channel.paid);
-        ProviderMeter { channel, terms, network_id, best: None, authorized: charged, seq: 0, charged, last_receipt }
+        ProviderMeter {
+            channel,
+            terms,
+            network_id,
+            issued_ahead_ms: ISSUED_AHEAD_MS,
+            best: None,
+            authorized: charged,
+            seq: 0,
+            charged,
+            last_receipt,
+        }
     }
 
     pub fn authorized(&self) -> u128 {
@@ -428,8 +459,14 @@ impl ProviderMeter {
                 x.cumulative - self.authorized
             ));
         }
-        if x.issued_at > now_ms.saturating_add(CLOCK_SKEW_MS) {
-            return Err("the voucher can't be claimed until later".into());
+        // A voucher dated a little past the provider's view of the chain's
+        // time is taken; its claim waits until the chain reaches its date.
+        let latest = now_ms.saturating_add(self.issued_ahead_ms);
+        if x.issued_at > latest {
+            return Err(format!(
+                "{DATED_AHEAD}: its issuedAt is {} ms past the latest this provider takes now",
+                x.issued_at - latest
+            ));
         }
         self.authorized = x.cumulative;
         self.seq = x.seq;
@@ -504,6 +541,72 @@ mod tests {
         over.voucher.increase = 11;
         over.sig = key.sign(&over.voucher.digest(&[9; 32]));
         assert!(m.take(&over, 5).is_err(), "an increase over what it adds");
+    }
+
+    fn pair() -> (PayerTab, ProviderMeter) {
+        let key = PaySigner::from_secret([3; 32]);
+        let channel = ChannelView {
+            channel_id: [1; 32],
+            provider: [2; 32],
+            deposited: 1_000_000,
+            paid: 0,
+            keys: vec![KeySlot { key: key.pay_key(), remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let terms = Terms::new(Prices { in_per_m: 1_000, out_per_m: 1_000 });
+        let payer = PayerTab::new([1; 32], [2; 32], 1_000_000, terms, [9; 32], key);
+        (payer, ProviderMeter::new(channel, terms, [9; 32], 0, [0; 32]))
+    }
+
+    /// The chain's claim check: `issuedAt` at most the time of the claim's
+    /// block.
+    fn chain_takes(issued_at: u64, block_ms: u64) -> bool {
+        issued_at <= block_ms
+    }
+
+    /// A voucher dated at the head block's time, and one dated the whole
+    /// allowance past it, are both taken. Each is claimed only once the
+    /// chain's newest block has reached its date, so the claim's block,
+    /// one slot later, never refuses it; one past the allowance is refused.
+    #[test]
+    fn a_voucher_within_the_allowance_is_taken_and_claimed_once_the_chain_reaches_it() {
+        const SLOT: u64 = 2_000;
+        let head = 1_800_000_000_000;
+        let (mut payer, mut m) = pair();
+        let at_head = payer.voucher(100, head);
+        m.take(&at_head, head).unwrap();
+        let ahead = payer.voucher(200, head + ISSUED_AHEAD_MS);
+        m.take(&ahead, head).unwrap();
+        assert_eq!(m.best().unwrap().voucher.issued_at, head + ISSUED_AHEAD_MS);
+        let over = payer.voucher(300, head + ISSUED_AHEAD_MS + 1);
+        let e = m.take(&over, head).unwrap_err();
+        assert!(e.starts_with(DATED_AHEAD), "{e}");
+        assert!(e.contains("1 ms past"), "{e}");
+        for v in [&at_head, &ahead] {
+            let issued = v.voucher.issued_at;
+            for newest in (head - SLOT..=head + ISSUED_AHEAD_MS + SLOT).step_by(500) {
+                let sent = claimable_at(issued, newest);
+                assert_eq!(sent, newest >= issued, "{issued} at {newest}");
+                if sent {
+                    assert!(chain_takes(issued, newest + SLOT), "a claim sent at {newest} lands");
+                }
+            }
+        }
+        assert!(claimable_at(head, head), "a voucher at the head's time is claimed at once");
+        assert!(!claimable_at(head + ISSUED_AHEAD_MS, head + ISSUED_AHEAD_MS - 1));
+    }
+
+    /// On a fast chain clock the allowance is real time at the chain's
+    /// pace: 60 real seconds at 150 times real time is 2.5 hours of it.
+    #[test]
+    fn the_allowance_counts_on_the_meter_s_clock() {
+        let now = 1_800_000_000_000;
+        let (mut payer, mut m) = pair();
+        m.issued_ahead_ms = 150 * ISSUED_AHEAD_MS;
+        m.take(&payer.voucher(100, now + 2 * 3_600_000), now).unwrap();
+        assert!(m.take(&payer.voucher(200, now + 3 * 3_600_000), now).unwrap_err().starts_with(DATED_AHEAD));
     }
 
     #[test]
