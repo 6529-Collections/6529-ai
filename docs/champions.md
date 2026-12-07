@@ -131,7 +131,7 @@ and its number of documents show.
 | Fund it | Sends $fake6529 from this computer's chain wallet |
 | Withdraw | Sends an amount, or all but the most fee, to the founder's address. The daily cap doesn't apply to the founder |
 | Show the key | An encrypted store's key, after the passphrase |
-| Put it on the chain | Sends CHAMPION_CREATE, shown only when the chain runs it |
+| Put it on the chain | Sends CHAMPION_CREATE from this computer's chain wallet, once the chain runs it and both identities are named |
 
 ## On the chain
 
@@ -139,18 +139,45 @@ Every transaction is drafted through the chain's node and checked
 against this computer's own encoding, as the chain wallet's are, and
 only while the chain's currency is $fake6529.
 
-The chain's champion operations come from 6529 AI's stage 2 draft for
-champions, which the chain hasn't adopted: CHAMPION_CREATE (0x1101) and
-STORE_ROOT_SET (0x1134). Their bodies match the draft's test vectors byte
-for byte. The service sends one only once the chain's `/v1/ops` lists it.
-The draft gives a champion an Ed25519 key under a principal of its own;
-here a champion signs with its wallet, as an address, until validator v1
-settles the formats of its rule for champions. So CHAMPION_CREATE names
-the founder's address as the one founder and the champion's own address
-as its key; when the chain's format differs, the chain refuses it.
+The chain's rule for founder-run champions follows 6529 AI's minimal
+chain page for them, which the chain hasn't adopted; validator v1 sets
+its final formats and rule version. Its operations' bodies, and the
+consent below, match that page's test vectors byte for byte. The service
+sends each operation only once the chain's `/v1/ops` lists it.
 
-A store's root goes on the chain at most once an hour a store, as the
-draft's STORE_ROOT_SET rule allows.
+On the chain, a champion is a 6529 identity whose one wallet is the
+champion's, keyType 1, and that wallet must have signed on the chain:
+its claim of its first funds does that. The founder names that
+identity, and the founder's own, in the page. From rule version 7 no
+transfer credits an identity, so the champion's money stays at its
+wallet's address, where "Fund it" sends it.
+- **CHAMPION_CREATE** (0x1101) goes from this computer's chain wallet,
+  which must be a bound wallet of the founder's identity, under that
+  identity. It carries the charter's SHA-256, the daily cap and the
+  champion wallet's consent: its signature over `ChampionConsent`
+  (champion, founder, charter hash, daily cap) as EIP-712 in the chain's
+  transaction domain.
+- **CHAMPION_UPDATE** (0x1135) goes the same way when the founder pauses
+  or resumes the champion or changes its charter: the pause, or the
+  charter's new hash and cap.
+- **STORE_ROOT_SET** (0x1134) goes from the champion's wallet under its
+  identity: a store's new root, its size, and whether it is encrypted,
+  at most once an hour a store.
+
+The chain then refuses the champion's transactions while it is frozen or
+paused, or past its daily cap, fees included. Before each send the
+service reads the chain's record at the head block and says so by name.
+The page shows the record: the cap, what is left of it today, the pause
+and the freeze, and whether the chain's charter hash is this charter's.
+
+## The freeze
+
+The chain freezes a champion while its level is below zero, and lifts the
+freeze 7 days after the level comes back to zero or above. How a level
+goes below zero is validator v1's to confirm, so the service takes the
+freeze from the chain's record and computes no level of its own. A
+frozen champion's wakes stop at their start, and money sent to it still
+lands.
 
 ## The data folder
 

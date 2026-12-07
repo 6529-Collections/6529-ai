@@ -19,9 +19,10 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  * @typedef {{ t: number, wake: number, kind: string, text: string, txId?: string, cid?: string, amount?: string }} LogEntry
  * @typedef {{ index: number, name: string, encrypted: boolean, version?: number, root?: string | null, size?: number, publishedMs?: number, documents?: number, raw?: number, logDays?: number, waiting?: boolean, newest?: { path: string, title: string, addedMs: number }[], problem?: string }} StoreView
  * @typedef {{ chain: boolean, balance?: string | null, held?: string | null, problem?: string | null, readAt?: { height: number, timeMs: number } | null }} ChampionWallet
- * @typedef {{ address: string, name: string, founder: string | null, state: "running" | "paused" | "stopped", unlocked: boolean, doing: string | null, charter: Charter, charterVersion: number, charterSha256: string, charterText: string, everyMinutes: number, model: string, lastWakeMs: number, nextWakeMs: number | null, wakes: number, spentToday: string, leftToday: string | null, chainCreateTx: string | null, stores?: StoreView[], log?: LogEntry[], wallet?: ChampionWallet }} ChampionView
+ * @typedef {{ address: string, name: string, founder: string | null, state: "running" | "paused" | "stopped", unlocked: boolean, doing: string | null, charter: Charter, charterVersion: number, charterSha256: string, charterText: string, everyMinutes: number, model: string, lastWakeMs: number, nextWakeMs: number | null, wakes: number, spentToday: string, leftToday: string | null, chainCreateTx: string | null, identity: string | null, founderIdentity: string | null, stores?: StoreView[], log?: LogEntry[], wallet?: ChampionWallet, onChain?: OnChain | null }} ChampionView
+ * @typedef {{ founder?: string, charterMatches?: boolean, dailyCap?: string, leftToday?: string, paused?: boolean, frozen?: boolean, frozenSinceMs?: number, clearAtMs?: number, readAt?: { height: number, timeMs: number }, problem?: string }} OnChain
  * @typedef {{ id: string, name: string, providers: number, free: boolean }} NetModel
- * @typedef {{ champions: ChampionView[], problem: string | null, network: boolean, models: NetModel[], ipfs: boolean, sessions: boolean, chain: { on: boolean, champions: boolean, roots: boolean, channels: boolean }, limits: { champions: number, minEvery: number, maxEvery: number, sources: number, stores: number }, dataFolder: boolean }} ChampionsList
+ * @typedef {{ champions: ChampionView[], problem: string | null, network: boolean, models: NetModel[], ipfs: boolean, sessions: boolean, chain: { on: boolean, champions: boolean, roots: boolean, updates: boolean, channels: boolean }, limits: { champions: number, minEvery: number, maxEvery: number, sources: number, stores: number }, dataFolder: boolean }} ChampionsList
  */
 
 /** What is being typed, kept across redraws. */
@@ -405,6 +406,49 @@ function keyRows(c, ctx) {
 }
 
 /**
+ * The champion on the chain: its identity and its founder's, the chain's
+ * record of it, and the button that puts it there.
+ * @param {ChampionView} c
+ * @param {ChampionsList} v
+ * @param {SectionContext} ctx
+ */
+function chainRows(c, v, ctx) {
+  if (!v.chain.on) return [];
+  /** @type {(HTMLElement | null)[]} */
+  const rows = [];
+  const o = c.onChain;
+  if (o && !o.problem) {
+    /** @type {["ok" | "wait" | "bad", string]} */
+    const [tone, word] = o.frozen ? ["bad", "Frozen"] : o.paused ? ["wait", "Paused"] : ["ok", "On the chain"];
+    rows.push(setrow("On the chain", o.frozen ? "Its level went below zero; it does nothing until the freeze ends." : `Cap ${o.dailyCap} $fake6529 a day, ${o.leftToday} left.`, mark(tone, word)));
+    if (o.charterMatches === false) rows.push(el("p", { className: "small bad mt8", textContent: "The chain holds another charter hash than this charter's." }));
+  } else if (o && o.problem && c.chainCreateTx) {
+    rows.push(el("p", { className: "small mt8", textContent: `The chain: ${o.problem}.` }));
+  }
+  if (c.chainCreateTx) return rows;
+  if (!c.identity || !c.founderIdentity) {
+    const save = btn("Save the identities", "btn-sm btn-quiet", null);
+    save.addEventListener("click", () => pressed(save, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/settings`, "POST", {
+      identity: draft.form[`identity-${c.address}`] || null,
+      founderIdentity: draft.form[`founder-identity-${c.address}`] || null,
+    }), ctx)));
+    rows.push(el("div", { className: "ai-form mt12" },
+      box(`identity-${c.address}`, "Its identity", "The 6529 identity whose one wallet is this champion's address.", { value: c.identity || "" }),
+      box(`founder-identity-${c.address}`, "Your identity", "The founder's identity, which this computer's chain wallet is bound to.", { value: c.founderIdentity || "" })));
+    rows.push(el("div", { className: "btns mt12" }, save), failed(`chain-${c.address}`));
+    return rows;
+  }
+  if (v.chain.champions) {
+    const put = btn("Put it on the chain", "btn-sm btn-quiet", null);
+    put.addEventListener("click", () => pressed(put, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/chain`, "POST", {}), ctx)));
+    rows.push(el("div", { className: "btns mt12" }, put), failed(`chain-${c.address}`));
+  } else {
+    rows.push(el("p", { className: "cap mt8", textContent: "The chain runs no champion records yet; this one goes on it once it does." }));
+  }
+  return rows;
+}
+
+/**
  * One champion's card; the open one shows its money, stores, charter and
  * log.
  * @param {ChampionView} c
@@ -428,11 +472,7 @@ function championCard(c, v, ctx) {
     for (const s of c.stores || []) rows.push(...storeRows(s));
     rows.push(...keyRows(c, ctx));
     rows.push(...charterRows(c, ctx));
-    if (v.chain.champions && !c.chainCreateTx) {
-      const put = btn("Put it on the chain", "btn-sm btn-quiet", null);
-      put.addEventListener("click", () => pressed(put, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/chain`, "POST", {}), ctx)));
-      rows.push(el("div", { className: "btns mt12" }, put), failed(`chain-${c.address}`));
-    }
+    rows.push(...chainRows(c, v, ctx));
     const log = (c.log || []).slice(-40).reverse();
     rows.push(el("p", { className: "label mt12", textContent: "Log, newest first" }));
     rows.push(log.length ? el("ul", { className: "ai-points" }, ...log.map(logLine)) : el("p", { className: "cap", textContent: "Nothing yet." }));

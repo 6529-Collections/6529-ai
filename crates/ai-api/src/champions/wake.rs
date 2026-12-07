@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ai_chain::champion::{self, Store, STORE_ROOT_SET};
+use ai_chain::champion;
 use ai_chain::read;
 use ai_chain::tx::Body;
 use ai_chain::wallet::{amount_text, parse_amount};
@@ -42,6 +42,9 @@ pub const MAX_INPUT_CHARS: usize = 24_000;
 pub const MAX_ANSWER_TOKENS: u32 = 2_000;
 /// How long the model may take.
 pub const THINK_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+/// What the log and the page say of a frozen champion.
+pub const FROZEN_WORDS: &str =
+    "The chain holds it frozen: its level went below zero. It does nothing until the freeze ends.";
 /// The most payments one wake makes.
 pub const MAX_PAYMENTS: usize = 2;
 /// The longest post, in characters.
@@ -160,20 +163,23 @@ async fn run(state: &Arc<ApiState>, c: &Arc<Champion>, n: u64) -> Result<String,
     ))
 }
 
-/// Before anything else: claims what the chain holds for the champion,
-/// when it holds something, and stops a champion the chain holds frozen.
+/// Before anything else: stops a champion the chain holds frozen or its
+/// founder paused there, and claims what the chain holds for it, when it
+/// holds something.
 async fn chain_checks(state: &ApiState, c: &Champion, n: u64, caps: &Caps) -> Result<(), String> {
     let Some(d) = state.chain() else { return Ok(()) };
     let api = d.api();
-    // The freeze, once the chain runs champions and has this one.
-    if let Ok((_, ops, _)) = api.ops().await {
-        if ops.contains(&champion::CHAMPION_CREATE) {
-            if let Ok((read, Some(v))) = api.state(&champion::champion_key(&super::chain_id(c))).await {
+    // The freeze and the pause, once the chain runs champions and has
+    // this one, read at the head block: the chain refuses at once.
+    if let (Some(id), Ok((_, ops, _))) = (super::identity(&c.snapshot()), api.ops().await) {
+        if ops.contains(&champion::ids::CHAMPION_CREATE) {
+            if let Ok((read, Some(v))) = api.state_head(&champion::champion_key(&id)).await {
                 if let Ok(rec) = champion::ChampionRecord::decode(&v) {
                     if rec.frozen_at(read.time_ms) {
-                        return Err("The chain holds it frozen: its level went below zero. It does nothing \
-                                    until the freeze ends."
-                            .into());
+                        return Err(FROZEN_WORDS.into());
+                    }
+                    if rec.paused != 0 {
+                        return Err("Its founder paused it on the chain: it does nothing until unpaused.".into());
                     }
                 }
             }
@@ -183,7 +189,7 @@ async fn chain_checks(state: &ApiState, c: &Champion, n: u64, caps: &Caps) -> Re
         Ok(h) if !h.waiting.is_empty() => {
             let ids = crate::chain::claim_ids(&h);
             let total: u128 = h.waiting.iter().map(|w| w.amount).sum();
-            match send_body(state, c, Body::PendingClaim { pending_ids: ids }, 0, Some(caps)).await {
+            match send_body(state, c, &[0; 32], Body::PendingClaim { pending_ids: ids }, 0, Some(caps)).await {
                 Ok(s) => {
                     c.note_entry(LogEntry {
                         t: now_ms(),
@@ -698,48 +704,51 @@ pub fn store_key(w: &ai_chain::wallet::Wallet, index: u8) -> zeroize::Zeroizing<
 }
 
 /// Records each store's newest root on the chain, where the chain runs
-/// STORE_ROOT_SET and holds the store, at most once an hour a store.
+/// STORE_ROOT_SET and the champion is on it, at most once an hour a store.
 async fn record_roots(state: &ApiState, c: &Champion, n: u64, caps: &Caps) {
     let Some(d) = state.chain() else { return };
     let api = d.api();
     let Ok((_, ops, _)) = api.ops().await else { return };
-    if !ops.contains(&STORE_ROOT_SET) {
+    if !ops.contains(&champion::ids::STORE_ROOT_SET) {
         return;
     }
     let f = c.snapshot();
-    let id = super::chain_id(c);
+    // The champion's wallet signs a root under its identity.
+    let (Some(id), Some(_)) = (super::identity(&f), f.chain_create_tx.as_ref()) else { return };
     for (i, decl) in f.charter.stores.iter().enumerate() {
         let i = i as u8;
         let Ok(book) = StoreDir::new(&c.dir, i).load(i, &decl.name, decl.encrypted) else { continue };
-        let (Some(root), Some(sha)) = (book.root.clone(), book.manifest_sha256.clone()) else { continue };
+        let Some(root) = book.root.clone() else { continue };
         if f.roots.iter().any(|r| r.store == i && r.root == root) {
             continue;
         }
-        let rec = match api.state(&champion::store_key(&id, i)).await {
-            Ok((read, Some(v))) => match Store::decode(&v) {
-                Ok(s) => (read, s),
+        let flags = if decl.encrypted { champion::STORE_ENCRYPTED } else { 0 };
+        // Read at the head block: the chain takes the next version and the
+        // hour from the record as it stands when the root lands.
+        let (read, held) = match api.state_head(&champion::store_key(&id, i)).await {
+            Ok((read, Some(v))) => match champion::ChampionStore::decode(&v) {
+                Ok(s) => (read, Some(s)),
                 Err(e) => {
                     c.note(n, "problem", format!("The chain's record of store {i} doesn't read: {e}"));
                     continue;
                 }
             },
-            Ok((_, None)) => {
-                c.note(n, "problem", format!("The chain holds no store {i} for it: put it on the chain first."));
-                continue;
-            }
+            Ok((read, None)) => (read, None),
             Err(e) => {
                 c.note(n, "problem", format!("The chain's record of store {i}: {e}"));
                 continue;
             }
         };
-        if rec.0.time_ms < rec.1.next_root_at() {
-            continue;
-        }
+        let version = match champion::next_root(i, flags, held.as_ref(), read.time_ms) {
+            Ok(v) => v,
+            Err(why) => {
+                log::info!("champion {}: store {i}'s root waits: {why}", c.address);
+                continue;
+            }
+        };
         let Ok(cid) = <cid::Cid as std::str::FromStr>::from_str(&root) else { continue };
-        let Ok(manifest_hash) = ai_keys::hex::decode_fixed::<32>(&format!("0x{sha}")) else { continue };
-        let version = rec.1.version + 1;
-        let body = Body::StoreRootSet { store: i, version, cid: cid.to_bytes(), size_bytes: book.size, manifest_hash };
-        match send_body(state, c, body, 0, Some(caps)).await {
+        let body = Body::StoreRootSet { store: i, flags, version, cid: cid.to_bytes(), size_bytes: book.size };
+        match send_body(state, c, &id, body, 0, Some(caps)).await {
             Ok(s) => {
                 let tx = crate::chain::hx(&s.tx_id);
                 let _ = c.change(|f| {
@@ -798,7 +807,7 @@ async fn pay(state: &ApiState, c: &Champion, n: u64, caps: &Caps, proposed: &[Pa
             recipient: ai_chain::tx::address_word(&to),
             memo: None,
         };
-        match send_body(state, c, body, amount, Some(caps)).await {
+        match send_body(state, c, &[0; 32], body, amount, Some(caps)).await {
             Ok(s) => {
                 made += 1;
                 let why: String = p.why.chars().take(200).collect();
@@ -872,6 +881,8 @@ mod tests {
             last_read: Default::default(),
             chain_create_tx: None,
             roots: Vec::new(),
+            identity: None,
+            founder_identity: None,
         }
     }
 
