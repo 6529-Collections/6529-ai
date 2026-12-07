@@ -1723,10 +1723,16 @@ def kms_pq_sign(message):
         die(f"aws kms get-public-key {key} through {profile} failed: {got.stderr.strip()}")
     if aws_b64(got.stdout, "PublicKey", "aws kms get-public-key") != PQ_SPKI_HEADER + public:
         die(f"the KMS key {key} is not the key in {RELEASE_PQ_KEY.name}: refusing to sign")
+    # Sign with the key KMS named for that public key, not the alias again,
+    # so a change of alias between the two calls can't swap the key.
+    try:
+        checked = json.loads(got.stdout)["KeyId"]
+    except (ValueError, KeyError, TypeError):
+        die("aws kms get-public-key answered without a KeyId")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "mu"
         path.write_bytes(pq_mu(public, message))
-        run = subprocess.run([aws, "--profile", profile, "kms", "sign", *where, "--key-id", key,
+        run = subprocess.run([aws, "--profile", profile, "kms", "sign", *where, "--key-id", checked,
                               "--message", "fileb://" + path.resolve().as_posix(), "--message-type", "EXTERNAL_MU",
                               "--signing-algorithm", "ML_DSA_SHAKE_256", "--output", "json"],
                              capture_output=True, text=True)
