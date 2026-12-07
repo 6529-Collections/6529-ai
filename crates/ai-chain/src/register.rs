@@ -354,6 +354,23 @@ pub async fn prepare(
     body: Body,
     limits: Limits,
 ) -> Result<Prepared, String> {
+    prepare_as(api, network, account, &[0; 32], body, limits).await
+}
+
+/// [`prepare`] for a wallet that signs under `principal`: an identity's
+/// bound wallet, or zero for its own address account.
+///
+/// # Errors
+///
+/// As [`prepare`], and a draft under another principal.
+pub async fn prepare_as(
+    api: &ChainApi,
+    network: &B32,
+    account: &Address,
+    principal: &B32,
+    body: Body,
+    limits: Limits,
+) -> Result<Prepared, String> {
     let case = match &body {
         Body::ServingGrantPost { .. } => Some(1),
         Body::ServingGrantOwn { .. } => Some(2),
@@ -365,10 +382,10 @@ pub async fn prepare(
     if let Value::Object(o) = &mut fields {
         o.retain(|_, v| !v.is_null());
     }
-    let draft = api.draft(body.op_type(), case, account, &fields).await.map_err(|e| e.to_string())?;
+    let draft = api.draft_as(body.op_type(), case, account, principal, &fields).await.map_err(|e| e.to_string())?;
     let u = parse_unsigned(&draft.unsigned)?;
     let tx = Tx { header: u.header.clone(), body };
-    check_header(&u, &tx, account, network, limits)?;
+    check_header(&u, &tx, account, principal, network, limits)?;
     if u.body != tx.body.ce() || u.op_type != tx.body.op_type() || u.op_version != tx.body.op_version() {
         return Err(format!("the node drafted another {} body than this computer's", tx.body.op_name()));
     }
@@ -382,7 +399,14 @@ pub async fn prepare(
     Ok(Prepared { network: u.network, typed_data: tx.typed_data(&u.network), tx, tx_id })
 }
 
-fn check_header(u: &Unsigned, tx: &Tx, account: &Address, network: &B32, limits: Limits) -> Result<(), String> {
+fn check_header(
+    u: &Unsigned,
+    tx: &Tx,
+    account: &Address,
+    principal: &B32,
+    network: &B32,
+    limits: Limits,
+) -> Result<(), String> {
     let h = &tx.header;
     if *network != u.network {
         return Err("the node drafted for another network".into());
@@ -390,7 +414,7 @@ fn check_header(u: &Unsigned, tx: &Tx, account: &Address, network: &B32, limits:
     if h.nonce_lane != 0 || h.eth_ref.is_some() {
         return Err("the node's draft names another nonce lane or an Ethereum reference".into());
     }
-    if h.principal != [0; 32] || h.key_type != tx::KEY_TYPE_WALLET || h.key_id != tx::address_word(account) {
+    if h.principal != *principal || h.key_type != tx::KEY_TYPE_WALLET || h.key_id != tx::address_word(account) {
         return Err("the node's draft isn't signed by the account's wallet".into());
     }
     if h.auth_ref.is_some() || h.sponsor_ref.is_some() || h.fee_mode != tx::FEE_MODE_SIGNER || h.tip_per_ru != 0 {

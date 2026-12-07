@@ -1,7 +1,8 @@
 //! Transactions of module 0x10, and the two of the bank a wallet needs,
 //! as the chain's `SignedTx v1`. The channel operations follow the stage 1
-//! draft of 6529 AI's chain pages, and the champions' CHAMPION_CREATE and
-//! STORE_ROOT_SET its stage 2 draft. The chain has adopted neither yet.
+//! draft of 6529 AI's chain pages, and the champions' operations its
+//! minimal page for founder-run champions. The chain has adopted neither
+//! yet.
 //!
 //! A transaction is a [`TxHeader`] and a [`Body`]. Its txId is the EIP-712
 //! digest of both under the chain's domain, `EIP712Domain(string
@@ -383,13 +384,17 @@ pub enum Body {
     /// 0x1013: a close at `final_paid` both sides signed; the sending
     /// side's own signature may be empty.
     ChannelCloseCoop { channel_id: B32, final_paid: u128, payer_sig: Vec<u8>, provider_sig: Vec<u8>, valid_until: u64 },
-    /// 0x1101: a champion's account, with its founders, charter, daily cap
-    /// and knowledge stores ([`crate::champion`]).
-    ChampionCreate(crate::champion::ChampionCreate),
+    /// 0x1101: the founder marks an identity with one wallet as a
+    /// champion, with its charter's hash, its daily cap and its wallet's
+    /// consent ([`crate::champion`]).
+    ChampionCreate { champion: B32, charter_hash: B32, daily_out_cap: u128, consent: Vec<u8> },
+    /// 0x1135: the founder changes the fields `fields` names: bit 0 the
+    /// charter's hash, bit 1 the daily cap, bit 2 the pause.
+    ChampionUpdate { champion: B32, fields: u8, charter_hash: B32, daily_out_cap: u128, paused: u8 },
     /// 0x1134: the champion records a new root of one of its knowledge
     /// stores: the store's index, the next version, the root's CID, its
     /// size and the hash of its manifest.
-    StoreRootSet { store: u8, version: u32, cid: Vec<u8>, size_bytes: u64, manifest_hash: B32 },
+    StoreRootSet { store: u8, flags: u8, version: u32, cid: Vec<u8>, size_bytes: u64 },
 }
 
 /// MODEL_REGISTER's body.
@@ -487,13 +492,6 @@ const CHANNEL_CLAIM_MEMBERS: &[(&str, &str)] = &[
     ("uint64", "issuedAt"),
     ("bytes", "signature"),
 ];
-const STORE_ROOT_SET_MEMBERS: &[(&str, &str)] = &[
-    ("uint8", "store"),
-    ("uint32", "version"),
-    ("bytes", "cid"),
-    ("uint64", "sizeBytes"),
-    ("bytes32", "manifestHash"),
-];
 const CHANNEL_CLOSE_COOP_MEMBERS: &[(&str, &str)] = &[
     ("bytes32", "channelId"),
     ("uint128", "finalPaid"),
@@ -570,8 +568,9 @@ impl Body {
             Body::ChannelOpen { .. } => 0x1010,
             Body::ChannelClaim { .. } => 0x1012,
             Body::ChannelCloseCoop { .. } => 0x1013,
-            Body::ChampionCreate(_) => 0x1101,
-            Body::StoreRootSet { .. } => 0x1134,
+            Body::ChampionCreate { .. } => crate::champion::ids::CHAMPION_CREATE,
+            Body::ChampionUpdate { .. } => crate::champion::ids::CHAMPION_UPDATE,
+            Body::StoreRootSet { .. } => crate::champion::ids::STORE_ROOT_SET,
         }
     }
 
@@ -588,7 +587,8 @@ impl Body {
             Body::ChannelOpen { .. } => "CHANNEL_OPEN",
             Body::ChannelClaim { .. } => "CHANNEL_CLAIM",
             Body::ChannelCloseCoop { .. } => "CHANNEL_CLOSE_COOP",
-            Body::ChampionCreate(_) => "CHAMPION_CREATE",
+            Body::ChampionCreate { .. } => "CHAMPION_CREATE",
+            Body::ChampionUpdate { .. } => "CHAMPION_UPDATE",
             Body::StoreRootSet { .. } => "STORE_ROOT_SET",
         }
     }
@@ -607,7 +607,8 @@ impl Body {
             Body::ChannelOpen { .. } => "ChannelOpen",
             Body::ChannelClaim { .. } => "ChannelClaim",
             Body::ChannelCloseCoop { .. } => "ChannelCloseCoop",
-            Body::ChampionCreate(_) => "ChampionCreate",
+            Body::ChampionCreate { .. } => "ChampionCreate",
+            Body::ChampionUpdate { .. } => "ChampionUpdate",
             Body::StoreRootSet { .. } => "StoreRootSet",
         }
     }
@@ -625,8 +626,9 @@ impl Body {
             Body::ChannelOpen { .. } => CHANNEL_OPEN_MEMBERS,
             Body::ChannelClaim { .. } => CHANNEL_CLAIM_MEMBERS,
             Body::ChannelCloseCoop { .. } => CHANNEL_CLOSE_COOP_MEMBERS,
-            Body::ChampionCreate(_) => crate::champion::CHAMPION_CREATE_MEMBERS,
-            Body::StoreRootSet { .. } => STORE_ROOT_SET_MEMBERS,
+            Body::ChampionCreate { .. } => crate::champion::CHAMPION_CREATE_MEMBERS,
+            Body::ChampionUpdate { .. } => crate::champion::CHAMPION_UPDATE_MEMBERS,
+            Body::StoreRootSet { .. } => crate::champion::STORE_ROOT_SET_MEMBERS,
         }
     }
 
@@ -641,10 +643,6 @@ impl Body {
         let mut t = vec![(self.body_type(), self.members()), ("TxHeader".to_string(), TX_HEADER_MEMBERS)];
         if matches!(self, Body::ModelRegister(_)) {
             t.push(("AuditRef".to_string(), AUDIT_REF_MEMBERS));
-        }
-        if matches!(self, Body::ChampionCreate(_)) {
-            t.push(("StoreDecl".to_string(), crate::champion::STORE_DECL_MEMBERS));
-            t.push(("Assent".to_string(), crate::champion::ASSENT_MEMBERS));
         }
         t
     }
@@ -775,9 +773,14 @@ impl Body {
                 .bytes(provider_sig)
                 .u64(*valid_until)
                 .finish(),
-            Body::ChampionCreate(c) => c.ce(),
-            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => {
-                Writer::new().u8(*store).u32(*version).bytes(cid).u64(*size_bytes).fixed(manifest_hash).finish()
+            Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => {
+                Writer::new().fixed(champion).fixed(charter_hash).u128(*daily_out_cap).bytes(consent).finish()
+            }
+            Body::ChampionUpdate { champion, fields, charter_hash, daily_out_cap, paused } => {
+                Writer::new().fixed(champion).u8(*fields).fixed(charter_hash).u128(*daily_out_cap).u8(*paused).finish()
+            }
+            Body::StoreRootSet { store, flags, version, cid, size_bytes } => {
+                Writer::new().u8(*store).u8(*flags).u32(*version).bytes(cid).u64(*size_bytes).finish()
             }
         }
     }
@@ -888,9 +891,14 @@ impl Body {
                 word_dynamic(provider_sig),
                 u(*valid_until),
             ],
-            Body::ChampionCreate(c) => c.words(),
-            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => {
-                vec![u((*store).into()), u((*version).into()), word_dynamic(cid), u(*size_bytes), *manifest_hash]
+            Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => {
+                vec![*champion, *charter_hash, word_uint(*daily_out_cap), word_dynamic(consent)]
+            }
+            Body::ChampionUpdate { champion, fields, charter_hash, daily_out_cap, paused } => {
+                vec![*champion, u((*fields).into()), *charter_hash, word_uint(*daily_out_cap), u((*paused).into())]
+            }
+            Body::StoreRootSet { store, flags, version, cid, size_bytes } => {
+                vec![u((*store).into()), u((*flags).into()), u((*version).into()), word_dynamic(cid), u(*size_bytes)]
             }
         }
     }
@@ -964,10 +972,16 @@ impl Body {
                 "channelId": hx(channel_id), "finalPaid": final_paid.to_string(), "payerSig": hx(payer_sig),
                 "providerSig": hx(provider_sig), "validUntil": valid_until.to_string(),
             }),
-            Body::ChampionCreate(c) => c.json(),
-            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => json!({
-                "store": store, "version": version, "cid": hx(cid), "sizeBytes": size_bytes.to_string(),
-                "manifestHash": hx(manifest_hash),
+            Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } => json!({
+                "champion": hx(champion), "charterHash": hx(charter_hash), "dailyOutCap": daily_out_cap.to_string(),
+                "consent": hx(consent),
+            }),
+            Body::ChampionUpdate { champion, fields, charter_hash, daily_out_cap, paused } => json!({
+                "champion": hx(champion), "fields": fields, "charterHash": hx(charter_hash),
+                "dailyOutCap": daily_out_cap.to_string(), "paused": paused,
+            }),
+            Body::StoreRootSet { store, flags, version, cid, size_bytes } => json!({
+                "store": store, "flags": flags, "version": version, "cid": hx(cid), "sizeBytes": size_bytes.to_string(),
             }),
         }
     }

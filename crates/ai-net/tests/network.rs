@@ -3,7 +3,7 @@
 //! list.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -317,7 +317,7 @@ async fn a_requester_routes_to_the_providers_it_lists() {
     assert_eq!(models.len(), 1);
     assert!(models[0].id.starts_with("m@"), "{}", models[0].id);
     for pin in [p1.peer_id(), p2.peer_id()] {
-        let (group, rx) = r.chat("m", request(), ChatOptions { pin: Some(pin) }).unwrap();
+        let (group, rx) = r.chat("m", request(), ChatOptions { pin: Some(pin), ..ChatOptions::default() }).unwrap();
         assert_eq!(group.model_id, the_model());
         let (events, text) = collect(rx).await;
         let ChatEvent::Provider { peer, account, continued, .. } = &events[0] else { panic!("{events:?}") };
@@ -389,7 +389,7 @@ async fn the_providers_list_follows_its_sources_while_the_host_runs() {
     let counts: Vec<(Source, u32)> = s.sources.iter().map(|v| (v.source, v.entries)).collect();
     assert_eq!(counts, [(Source::Config, 1), (Source::Page, 1)]);
     assert_eq!(s.listed[1].key, p2.peer_id().to_string(), "a contact with a peer ID is named by it");
-    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(p2.peer_id()) }).unwrap();
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(p2.peer_id()), ..ChatOptions::default() }).unwrap();
     assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
     // libp2p's ping gives each reached provider a round trip.
     let listed = wait_listed(&r, |l| l.rtt_ms.is_some()).await;
@@ -462,7 +462,8 @@ async fn a_request_fails_over_between_two_listed_providers() {
     let r = start(Policy::default(), vec![addr_of(&hub), contact_of(&p1)], false).await;
     wait_for_providers(&r, 2).await;
 
-    let (_, mut rx) = r.chat("m", request(), ChatOptions { pin: Some(p1.peer_id()) }).unwrap();
+    let (_, mut rx) =
+        r.chat("m", request(), ChatOptions { pin: Some(p1.peer_id()), ..ChatOptions::default() }).unwrap();
     let mut events = Vec::new();
     let mut text = String::new();
     while text.len() < "a0 a1 a2 ".len() {
@@ -505,7 +506,7 @@ async fn a_request_fails_over_between_two_listed_providers() {
     serve(&p3, &account(0x33, 5), &ec);
     let r2 = start(Policy::default(), vec![contact_of(&p3), contact_of(&hub)], false).await;
     wait_for_providers(&r2, 2).await;
-    let (_, rx) = r2.chat("m", request(), ChatOptions { pin: Some(p3.peer_id()) }).unwrap();
+    let (_, rx) = r2.chat("m", request(), ChatOptions { pin: Some(p3.peer_id()), ..ChatOptions::default() }).unwrap();
     let (events, text) = collect(rx).await;
     assert_eq!(text, "c0 c1 b0 b1 b2 b3 b4 b5 ", "{events:?}");
     for n in [r2, r, p3, hub] {
@@ -538,7 +539,8 @@ async fn a_provider_hands_out_only_its_own_document() {
     assert_eq!(s.providers.len(), 1, "{:#?}", s.providers);
     assert_eq!(s.providers[0].peer_id, first.peer_id().to_string());
     assert_eq!(r.models()[0].providers, 1);
-    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(second.peer_id()) }).unwrap();
+    let (_, rx) =
+        r.chat("m", request(), ChatOptions { pin: Some(second.peer_id()), ..ChatOptions::default() }).unwrap();
     let ChatEvent::Provider { peer, .. } = collect(rx).await.0.remove(0) else { panic!("no provider") };
     assert_eq!(peer, first.peer_id(), "the pin names a provider this computer doesn't hold");
     for n in [r, first, second] {
@@ -734,7 +736,7 @@ async fn a_provider_slow_to_accept_is_left_for_another_and_waited_for_alone() {
     let both = vec![ProviderEntry::at(addr_of(&slow)), ProviderEntry::at(addr_of(&quick))];
     let r = start_with(Policy::default(), both, false, t.clone()).await;
     wait_for_providers(&r, 2).await;
-    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(slow.peer_id()) }).unwrap();
+    let (_, rx) = r.chat("m", request(), ChatOptions { pin: Some(slow.peer_id()), ..ChatOptions::default() }).unwrap();
     let (events, text) = collect(rx).await;
     assert_eq!(text, "q0 q1 q2 q3 q4 q5 ", "left after accept, 3 s: {events:?}");
 
@@ -1322,6 +1324,8 @@ struct OneChannel {
     /// The provider's wallet secret, which signs its closes.
     provider_wallet: [u8; 32],
     st: Mutex<ChannelSt>,
+    /// The chain's clock, Unix ms; this computer's while 0.
+    chain_now: AtomicU64,
 }
 
 #[derive(Default)]
@@ -1336,9 +1340,11 @@ impl ai_net::tabs::Channels for OneChannel {
     fn payer_channel(
         &self,
         provider: &[u8; 32],
+        payer: Option<&[u8; 32]>,
         _now: u64,
     ) -> Option<(ai_net::tabs::ChainChannel, ai_pay::tab::Progress)> {
-        (*provider == self.channel.provider).then(|| (self.channel.clone(), self.st.lock().unwrap().payer.clone()))
+        (*provider == self.channel.provider && payer.is_none_or(|p| *p == self.channel.payer))
+            .then(|| (self.channel.clone(), self.st.lock().unwrap().payer.clone()))
     }
     fn payer_progress(&self, _id: &[u8; 32], p: &ai_pay::tab::Progress) {
         self.st.lock().unwrap().payer = p.clone();
@@ -1366,6 +1372,60 @@ impl ai_net::tabs::Channels for OneChannel {
     }
     fn provider_close(&self, close: &ai_pay::messages::AiChannelClose) -> Option<Vec<u8>> {
         ai_keys::eip712::sign(&self.provider_wallet, &close.digest(&self.channel.network_id)).ok().map(|s| s.to_vec())
+    }
+    fn chain_now_ms(&self) -> u64 {
+        match self.chain_now.load(Ordering::Relaxed) {
+            0 => ai_net::now_ms(),
+            t => t,
+        }
+    }
+}
+
+/// The provider's meter checks a chain channel's end date on the chain's
+/// clock: past the end by it, a voucher is refused though this computer's
+/// clock is still before the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chain_channel_ends_by_the_chain_s_clock() {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x33, 73);
+    let prices = ai_pay::tab::Prices { in_per_m: 1_000_000_000_000, out_per_m: 1_000_000_000_000_000 };
+    p.set_prices(prices);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    let provider = Address::parse(&pa.grant.account).unwrap();
+    let mut word = [0u8; 32];
+    word[12..].copy_from_slice(&provider.0);
+    let end = ai_net::now_ms() + 3_600_000;
+    let one = Arc::new(OneChannel {
+        channel: ai_net::tabs::ChainChannel {
+            network_id: [0xc5; 32],
+            channel_id: [6; 32],
+            payer: [0; 32],
+            provider: word,
+            deposited: 1_000_000_000_000_000_000,
+            paid: 0,
+            key: r.pay_key(),
+            expires_at: end,
+            settle_at: end + 3_600_000,
+        },
+        provider_wallet: [0x33; 32],
+        st: Mutex::default(),
+        chain_now: AtomicU64::new(end + 1),
+    });
+    p.set_channels(Some(one.clone()));
+    r.set_channels(Some(one.clone()));
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(!matches!(events.last(), Some(ChatEvent::Done { .. })), "served past the end: {events:?}");
+    assert!(p.status().receipts.vouchers_refused >= 1);
+    // Before the end by the chain's clock, the same channel pays.
+    one.chain_now.store(end - 600_000, Ordering::Relaxed);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (_, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    for n in [r, p] {
+        n.stop().await;
     }
 }
 
@@ -1400,6 +1460,7 @@ async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_clos
         },
         provider_wallet: [0x31; 32],
         st: Mutex::default(),
+        chain_now: AtomicU64::new(0),
     });
     p.set_channels(Some(one.clone()));
     wait_for_providers(&r, 1).await;

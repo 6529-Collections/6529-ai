@@ -118,7 +118,8 @@ pub struct ChampionFile {
     pub sources: Vec<SourceEntry>,
     #[serde(default)]
     pub next_source: u32,
-    /// The SHA-256 of what each address gave at the last read.
+    /// The SHA-256 of what each address gave at the last read the model
+    /// thought about.
     #[serde(default)]
     pub last_read: BTreeMap<String, String>,
     /// The CHAMPION_CREATE that put it on the chain, once sent.
@@ -126,6 +127,14 @@ pub struct ChampionFile {
     pub chain_create_tx: Option<String>,
     #[serde(default)]
     pub roots: Vec<RootMark>,
+    /// The champion's 6529 identity, whose one wallet is the champion's,
+    /// as the founder names it: the principal its chain records are under.
+    #[serde(default)]
+    pub identity: Option<String>,
+    /// The founder's identity, the principal its CHAMPION_CREATE and
+    /// CHAMPION_UPDATE are signed under by this computer's chain wallet.
+    #[serde(default)]
+    pub founder_identity: Option<String>,
 }
 
 impl ChampionFile {
@@ -306,7 +315,6 @@ impl Champion {
             let id = f.next_source;
             f.next_source += 1;
             f.sources.push(SourceEntry { id, url: url.into(), retrieved_ms: now, sha256: sha256.into(), trusted });
-            f.last_read.insert(url.to_string(), sha256.to_string());
             if f.sources.len() > MAX_SOURCES_KEPT {
                 f.sources.remove(0);
             }
@@ -427,6 +435,8 @@ impl Champions {
             last_read: BTreeMap::new(),
             chain_create_tx: None,
             roots: Vec::new(),
+            identity: None,
+            founder_identity: None,
         };
         let champion = Arc::new(Champion {
             address,
@@ -571,6 +581,7 @@ pub struct Sent {
 pub async fn send_body(
     state: &crate::ApiState,
     c: &Champion,
+    principal: &B32,
     body: Body,
     amount: u128,
     capped: Option<&Caps>,
@@ -588,9 +599,32 @@ pub async fn send_body(
         return Err(format!("the chain's rule version doesn't run {op} yet"));
     }
     let chain_now = d.chain_now_fresh().await.map_err(|e| format!("the chain's time: {e}"))?;
-    let prepared = register::prepare(&api, &network, &c.address, body, d.draft_limits(chain_now)).await?;
+    let prepared = register::prepare_as(&api, &network, &c.address, principal, body, d.draft_limits(chain_now)).await?;
     let max_fee = prepared.tx.header.max_fee;
     let now = now_ms();
+    // The chain refuses a frozen or paused champion's transactions, and
+    // one past its daily cap, at no fee: said here first, by name.
+    if let Some(id) = identity(&c.snapshot()) {
+        if ops.contains(&ai_chain::champion::ids::CHAMPION_CREATE) {
+            if let Ok((read, Some(v))) = api.state_head(&ai_chain::champion::champion_key(&id)).await {
+                if let Ok(rec) = ai_chain::champion::ChampionRecord::decode(&v) {
+                    if rec.frozen_at(read.time_ms) {
+                        return Err("the chain holds it frozen: its level went below zero".into());
+                    }
+                    if rec.paused != 0 {
+                        return Err("its founder paused it on the chain".into());
+                    }
+                    let left = rec.left_at(read.time_ms);
+                    if amount.saturating_add(max_fee) > left {
+                        return Err(format!(
+                            "{op} would pass the chain's daily cap: {} $fake6529 left today",
+                            amount_text(left)
+                        ));
+                    }
+                }
+            }
+        }
+    }
     if let Some(caps) = capped {
         let out = amount.saturating_add(max_fee);
         let left = c.left_today(caps, now);
@@ -631,6 +665,10 @@ pub fn spawn(state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(TICK).await;
             let Some(state) = weak.upgrade() else { return };
             let now = now_ms();
+            // The champions' channels pay for their own requests alone.
+            if let Some(d) = state.chain() {
+                d.keep_apart(state.champions.all().iter().map(|c| c.address));
+            }
             for c in state.champions.all() {
                 if !c.due(now) || c.waking.try_lock().is_err() {
                     continue;
@@ -647,10 +685,25 @@ pub fn spawn(state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// The chain's word for a champion: its address word, the form its key
-/// signs under while 6529 AI's champions use a wallet.
-pub fn chain_id(c: &Champion) -> B32 {
-    ai_chain::tx::address_word(&c.address)
+/// The champion's identity on the chain, when its founder named one.
+pub fn identity(f: &ChampionFile) -> Option<B32> {
+    f.identity.as_deref().and_then(|s| ai_keys::hex::decode_fixed::<32>(s).ok())
+}
+
+/// The founder's identity on the chain, when the founder named one.
+pub fn founder_identity(f: &ChampionFile) -> Option<B32> {
+    f.founder_identity.as_deref().and_then(|s| ai_keys::hex::decode_fixed::<32>(s).ok())
+}
+
+/// An identity's ID as typed: 0x and 64 hex digits.
+///
+/// # Errors
+///
+/// Text of another form.
+pub fn check_identity(s: &str) -> Result<String, String> {
+    let s = s.trim().to_ascii_lowercase();
+    ai_keys::hex::decode_fixed::<32>(&s).map_err(|_| "an identity's ID: 0x and 64 hex digits".to_string())?;
+    Ok(s)
 }
 
 /// The champion as the page shows it, without what the chain holds.
@@ -679,6 +732,8 @@ pub fn view(c: &Champion, now: u64) -> Value {
         "leftToday": left.map(amount_text),
         "chainCreateTx": f.chain_create_tx,
         "roots": f.roots,
+        "identity": f.identity,
+        "founderIdentity": f.founder_identity,
     })
 }
 

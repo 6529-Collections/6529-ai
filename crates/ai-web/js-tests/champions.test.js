@@ -30,6 +30,7 @@ test("the form becomes a charter and a champion's charter becomes the form again
     address: "0x1", name: "Scribe", founder: null, state: "running", unlocked: true, doing: null, charter: c,
     charterVersion: 1, charterSha256: "", charterText: "", everyMinutes: 30, model: "qwen3-8b@01234567",
     lastWakeMs: 0, nextWakeMs: null, wakes: 0, spentToday: "0", leftToday: "1", chainCreateTx: null,
+    identity: null, founderIdentity: null,
   });
   assert.equal(back.store1enc, "1");
   assert.equal(back.every, "30");

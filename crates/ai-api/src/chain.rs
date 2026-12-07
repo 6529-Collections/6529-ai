@@ -112,8 +112,10 @@ pub enum ChainClock {
 /// minutes at the chain's pace.
 const CHAIN_CLOCK_SKEW_MS: u64 = 6 * 3_600_000;
 const CHAIN_CLOCK_SKEW_REAL_MS: u64 = 120_000;
-/// The least real time across which the chain's pace is measured.
+/// The least real time across which the chain's pace is measured, and
+/// how long its measure runs before it starts again from the last read.
 const PACE_SPAN_MS: u64 = 30_000;
+const PACE_RENEW_MS: u64 = 10 * 60_000;
 
 /// What the desk read last.
 #[derive(Default)]
@@ -132,9 +134,11 @@ struct Snapshot {
     /// and when this computer saw it, by its own.
     newest_ms: u64,
     newest_seen_ms: u64,
-    /// The first block time of this run of reads and when it was seen,
-    /// from which the chain's pace is measured. A block time that moves
-    /// back, as when a test chain starts again, starts a new run.
+    /// The block time the chain's pace is measured from and when it was
+    /// seen: the first of this run of reads, moved on to the last read
+    /// every 10 minutes. A block time below it, as when a test chain starts
+    /// again, starts a new run; a smaller step back, such as a node a block
+    /// behind, doesn't.
     pace_from: Option<(u64, u64)>,
     problem: Option<String>,
     /// Why the model registry wasn't read last time, while the providers
@@ -183,6 +187,8 @@ pub struct ChainDesk {
     pub(crate) wallet: crate::chain_wallet::WalletDesk,
     /// The payment channels this computer opened and those that pay it.
     pub(crate) channels: crate::chain_channels::ChannelBook,
+    /// Payers whose channels pay only their own requests: the champions'.
+    kept_apart: Mutex<BTreeSet<Address>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -211,6 +217,7 @@ impl ChainDesk {
             changed: watch::channel(0).0,
             announced: Mutex::new(Ok(Vec::new())),
             drafts: Mutex::new(Vec::new()),
+            kept_apart: Mutex::new(BTreeSet::new()),
         })
     }
 
@@ -220,6 +227,15 @@ impl ChainDesk {
 
     pub(crate) fn settings(&self) -> &ChainSettings {
         &self.settings
+    }
+
+    /// Sets the payers whose channels pay only requests made for them.
+    pub(crate) fn keep_apart(&self, payers: impl IntoIterator<Item = Address>) {
+        *lock(&self.kept_apart) = payers.into_iter().collect();
+    }
+
+    pub(crate) fn kept_apart(&self, a: &Address) -> bool {
+        lock(&self.kept_apart).contains(a)
     }
 
     /// The operations the chain ran at the last read, by opType.
@@ -324,8 +340,13 @@ impl ChainDesk {
 
     fn saw_at(&self, t: u64, real: u64) {
         let mut s = lock(&self.snap);
-        if t < s.newest_ms || s.pace_from.is_none() {
-            s.pace_from = Some((t, real));
+        match s.pace_from {
+            Some((t0, _)) if t < t0 => s.pace_from = Some((t, real)),
+            None => s.pace_from = Some((t, real)),
+            Some((t0, r0)) if real.saturating_sub(r0) >= PACE_RENEW_MS && s.newest_ms > t0 => {
+                s.pace_from = Some((s.newest_ms, s.newest_seen_ms));
+            }
+            Some(_) => {}
         }
         s.newest_ms = t;
         s.newest_seen_ms = real;
@@ -1088,6 +1109,15 @@ pub(crate) async fn prepare_action(
             let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
             let margin = OPEN_MARGIN_MS.max(d.chain_span(OPEN_MARGIN_REAL_MS));
             let lifetime = channel_lifetime(a.days, a.hours, margin).map_err(bad_request)?;
+            // On a chain clock that runs fast, this computer stops paying on
+            // a channel a margin before its end, so a short one would never pay.
+            let least = 2 * d.end_margin();
+            if lifetime.saturating_sub(margin) < least {
+                return Err(bad_request(format!(
+                    "on this chain's clock a channel lasts at least {} hours, so this computer pays on it before its end",
+                    least.div_ceil(3_600_000)
+                )));
+            }
             let (_, provider) = read::provider_of(&api, &to).await.map_err(unreachable)?;
             match &provider {
                 Some(p)
@@ -1418,18 +1448,32 @@ mod tests {
         let d = desk_on(Vec::new(), 0, ChainClock::Chain);
         assert_eq!(d.chain_now(), now_ms(), "before a status read, this computer's clock");
         let real = now_ms();
-        // 180 chain ms to the real ms, seen across 60 real seconds.
-        d.saw_at(1_000 * HOUR, real - 60_000);
+        // 600 chain ms to the real ms, seen across 60 real seconds.
+        let t0 = 1_000 * HOUR;
+        d.saw_at(t0, real - 60_000);
         assert_eq!(d.chain_pace(), 1.0, "one block time measures no pace");
-        d.saw_at(1_000 * HOUR + 180 * 60_000, real);
-        assert!((d.chain_pace() - 180.0).abs() < 1e-9);
+        d.saw_at(t0 + 600 * 60_000, real);
+        assert!((d.chain_pace() - 600.0).abs() < 1e-9);
         let now = d.chain_now();
-        assert!((1_000 * HOUR + 180 * 60_000..1_000 * HOUR + 180 * 120_000).contains(&now), "{now}");
-        assert_eq!(d.draft_limits(0).max_skew_ms, 180 * 120_000, "2 real minutes at the chain's pace");
-        // A test chain that starts again measures its pace anew.
+        assert!((t0 + 600 * 60_000..t0 + 600 * 120_000).contains(&now), "{now}");
+        assert_eq!(d.draft_limits(0).max_skew_ms, 600 * 120_000, "2 real minutes at the chain's pace, past 6 hours");
+        // A node a block behind steps back a little: the pace holds.
+        d.saw_at(t0 + 600 * 59_000, real);
+        assert!((d.chain_pace() - 590.0).abs() < 1e-9);
+        // A test chain that starts again, below the measure's start,
+        // measures its pace anew.
         d.saw_at(5 * HOUR, real);
         assert_eq!(d.chain_pace(), 1.0);
         assert!(d.chain_now() < 6 * HOUR);
+        // Past 10 minutes the measure starts again from the last read, so
+        // a chain that changes its pace is followed.
+        let e = desk_on(Vec::new(), 0, ChainClock::Chain);
+        let r0 = real - 20 * 60_000;
+        e.saw_at(t0, r0);
+        e.saw_at(t0 + 100 * 11 * 60_000, r0 + 11 * 60_000);
+        assert!((e.chain_pace() - 100.0).abs() < 1e-9);
+        e.saw_at(t0 + 100 * 11 * 60_000 + 300 * 60_000, r0 + 12 * 60_000);
+        assert!((e.chain_pace() - 300.0).abs() < 1e-9, "{}", e.chain_pace());
         let computer = desk_with(Vec::new(), 0);
         computer.saw_at(1_000_000 * HOUR, real);
         assert!(computer.chain_now() < 1_000_000 * HOUR, "this computer's clock unless the config says otherwise");
