@@ -30,7 +30,7 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 ai-types = { path = "crates/ai-types" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 # TypeScript declarations for the chat page's type check. Only ai-api's
 # tests turn it on, through each crate's `ts` feature, so no binary
 # carries it. Its warnings about serde attributes it skips are off: they
