@@ -4770,8 +4770,10 @@ a channel of the chain (3.5):
   voucher, at most every 5 minutes, and within 2 hours of `settleAt`
   whatever the gap;
 - after each `ack` on a chain channel, the provider's wallet signs an
-  AiChannelClose at what it charged, or at what was claimed when that is
-  more, valid until `settleAt`. It goes out as `close`, `{"channelId",
+  AiChannelClose at the newest voucher's total, or at what was claimed
+  when that is more, valid until `settleAt`. The provider claims that
+  voucher, a credit window past what the receipts charged, and the chain
+  refuses a close below what was claimed. It goes out as `close`, `{"channelId",
   "finalPaid", "validUntil", "sig"}`. The requester keeps the newest one
   whose signature recovers to the provider's account, and its wallet can
   send it as CHANNEL_CLOSE_COOP.
