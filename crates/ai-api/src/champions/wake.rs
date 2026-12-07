@@ -215,7 +215,8 @@ async fn read_sources(state: &Arc<ApiState>, c: &Champion, n: u64, f: &ChampionF
         return Vec::new();
     }
     let per = MAX_INPUT_CHARS / sources.len();
-    let texts: Vec<Result<String, String>> = if state.offers.host().is_some() {
+    let in_session = reads_in_session(state);
+    let texts: Vec<Result<String, String>> = if in_session {
         match read_in_session(state, c, sources.iter().map(|s| s.url.clone()).collect(), per).await {
             Ok(t) => t,
             Err(e) => {
@@ -230,7 +231,7 @@ async fn read_sources(state: &Arc<ApiState>, c: &Champion, n: u64, f: &ChampionF
         }
         out
     };
-    let how = if state.offers.host().is_some() { "in its session" } else { "through the internet access proxy" };
+    let how = if in_session { "in its session" } else { "through the tools' proxy" };
     let now = now_ms();
     let mut inputs = Vec::new();
     for (s, t) in sources.iter().zip(texts) {
@@ -268,6 +269,12 @@ async fn read_sources(state: &Arc<ApiState>, c: &Champion, n: u64, f: &ChampionF
         }
     }
     inputs
+}
+
+/// Whether a champion reads in a session: the VM offer runs, and so does
+/// the internet access offer, the one way out of a session.
+pub fn reads_in_session(state: &ApiState) -> bool {
+    state.offers.host().is_some() && state.offers.egress().is_some()
 }
 
 /// The Python a session runs to read the sources: each address in turn,

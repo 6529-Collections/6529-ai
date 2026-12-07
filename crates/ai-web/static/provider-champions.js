@@ -182,7 +182,7 @@ function needsCard(v) {
   const rows = [
     setrow("Network", v.network ? "It thinks with models other providers serve." : "Off: a champion can't think without it.", mark(v.network ? "ok" : "bad", v.network ? "On" : "Off")),
     setrow("IPFS", v.ipfs ? "Its stores are published here." : "Off: its stores wait on this computer.", mark(v.ipfs ? "ok" : "wait", v.ipfs ? "On" : "Off")),
-    setrow("Sessions", v.sessions ? "It reads its sources inside a session." : "Off: it reads through the internet access proxy.", mark(v.sessions ? "ok" : "wait", v.sessions ? "On" : "Off")),
+    setrow("Sessions", v.sessions ? "It reads its sources inside a session." : "Off: it reads through the tools' proxy.", mark(v.sessions ? "ok" : "wait", v.sessions ? "On" : "Off")),
     setrow("6529 chain", v.chain.on ? chainWords(v) : "Off: no money moves, and no root is recorded.", mark(v.chain.on ? "ok" : "wait", v.chain.on ? "On" : "Off")),
   ];
   return card("What champions use here", ...rows);

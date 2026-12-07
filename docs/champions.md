@@ -46,10 +46,10 @@ and runs at most 2 wakes at once. A wake, in order:
    frozen, the wake stops. Where the chain holds a transfer for it, which
    it does for an address that has never signed, the champion claims it
    with PENDING_CLAIM.
-2. **Reading.** It reads each source of its charter. With the VM offer
-   on, the reads run inside a session on this computer that reaches only
-   the sources' hosts. Without it, they go through the tools' internet
-   access proxy, which refuses addresses that aren't public. Each source gives at
+2. **Reading.** It reads each source of its charter. With the VM and
+   internet access offers on, the reads run inside a session on this
+   computer that reaches only the sources' hosts. Without them, they go
+   through the tools' proxy, which refuses addresses that aren't public. Each source gives at
    most 24,000 characters divided by the number of sources. A read whose
    text differs from the last is new, and is kept as raw input in store
    0.

@@ -77,7 +77,7 @@ pub(crate) async fn list(ctx: &Ctx) -> Reply {
             "network": st.network().is_some(),
             "models": models,
             "ipfs": st.offers.ipfs().is_some(),
-            "sessions": st.offers.host().is_some(),
+            "sessions": super::wake::reads_in_session(st),
             "chain": {
                 "on": st.chain().is_some(),
                 "champions": ops.contains(&cc::CHAMPION_CREATE),

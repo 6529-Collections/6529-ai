@@ -1225,9 +1225,10 @@ page has no chain section yet.
   The key never changes, so whoever held it once reads every version.
   The files are plain text in the data folder, and the session's provider
   sees them while the champion works.
-- **Reads leave this computer.** Without the VM offer, a champion's
-  reads go through the tools' proxy, from this computer's address. With
-  it, they run in a session that reaches only the sources' hosts.
+- **Reads leave this computer.** Without the VM and internet access
+  offers, a champion's reads go through the tools' proxy, from this
+  computer's address. With both, they run in a session that reaches only
+  the sources' hosts.
 
 ### IPFS
 
