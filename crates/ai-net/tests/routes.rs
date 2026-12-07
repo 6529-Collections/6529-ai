@@ -57,6 +57,7 @@ async fn start(providers: Vec<Multiaddr>) -> Net {
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     })
     .await
     .unwrap()

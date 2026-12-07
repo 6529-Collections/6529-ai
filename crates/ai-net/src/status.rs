@@ -58,6 +58,10 @@ pub struct ReceiptsView {
     pub conflict: u64,
     pub refused: u64,
     pub expired: u64,
+    /// As requester: of the typed receipts kept, those that came with the
+    /// serving key's ML-DSA-65 signature beside the Ed25519 one. The rest
+    /// are signed with Ed25519 alone.
+    pub post_quantum: u64,
     /// As requester, since the service started: requests a provider served
     /// with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
     /// didn't check.
@@ -68,6 +72,9 @@ pub struct ReceiptsView {
     /// As provider, since the service started: typed receipts signed,
     /// vouchers taken and refused, acks taken, and paths answered.
     pub signed: u64,
+    /// As provider, since the service started: typed receipts also signed
+    /// with the serving key's ML-DSA-65 key, on `/6529/ai/3/infer`.
+    pub pq_signed: u64,
     pub vouchers_taken: u64,
     pub vouchers_refused: u64,
     pub acks: u64,
@@ -479,10 +486,12 @@ fn receipts(inner: &Inner) -> ReceiptsView {
         conflict: h(Status::Conflict),
         refused: h(Status::Refused),
         expired: h(Status::Expired),
+        post_quantum: r.held.post_quantum() as u64,
         without: n(&r.counts.without),
         unchecked: n(&r.counts.unchecked),
         paths_asked: n(&r.counts.paths_asked),
         signed: n(&r.counts.signed),
+        pq_signed: n(&r.counts.pq_signed),
         vouchers_taken: n(&r.counts.vouchers),
         vouchers_refused: n(&r.counts.vouchers_refused),
         acks: n(&r.counts.acks),

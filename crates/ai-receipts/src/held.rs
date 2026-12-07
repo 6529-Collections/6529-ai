@@ -17,8 +17,14 @@
 //! - `expired`: no answer by [`GIVE_UP_MS`] after the hour's end;
 //! - `held`: not checked yet.
 //!
-//! The file is `held.jsonl`: one line per receipt taken and one per check,
-//! replayed when the store opens. Receipts older than the store's keep are
+//! A receipt that came with the serving key's ML-DSA-65 signature
+//! ([`crate::pq`]) keeps it, and the store keeps the binding of each
+//! serving key's ML-DSA key the first time it checks one. A later binding
+//! of another ML-DSA key to the same serving key is refused: one serving
+//! key has one ML-DSA key.
+//!
+//! The file is `held.jsonl`: one line per receipt taken, one per check and
+//! one per binding, replayed when the store opens. Receipts older than the store's keep are
 //! dropped then, and at most [`MAX_HELD`] are kept.
 
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +37,7 @@ use ai_keys::B32;
 use serde::{Deserialize, Serialize};
 
 use crate::hours::Inclusion;
+use crate::pq::{Binding, BindingWire};
 use crate::typed::{SignedLeaf, SignedReceipt, Wire, HOUR_MS};
 
 /// A receipt's path is asked for this long after its hour ends: the
@@ -89,6 +96,38 @@ pub struct HeldReceipt {
     /// `conflict`, the second leaf, beside the first in another receipt's
     /// record.
     pub leaf: Option<SignedLeaf>,
+    /// The serving key's ML-DSA-65 signature over the receipt, when it came
+    /// with one; None for a receipt signed with Ed25519 alone.
+    pub pq: Option<HeldPq>,
+}
+
+/// A receipt's ML-DSA-65 signature, and the ID of the key that made it,
+/// whose binding the store keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPq {
+    pub key_id: B32,
+    pub sig: Vec<u8>,
+}
+
+/// A held receipt's ML-DSA signature in the file.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqLine {
+    key: String,
+    sig: String,
+}
+
+impl PqLine {
+    fn of(p: &HeldPq) -> PqLine {
+        PqLine { key: hex(&p.key_id), sig: crate::pq::b64(&p.sig) }
+    }
+
+    fn read(&self) -> Option<HeldPq> {
+        Some(HeldPq {
+            key_id: ai_keys::hex::decode_fixed::<32>(&self.key).ok()?,
+            sig: crate::pq::unb64(&self.sig, crate::pq::SIGNATURE_BYTES).ok()?,
+        })
+    }
 }
 
 /// What asking the provider for a receipt's path gave.
@@ -110,7 +149,15 @@ pub enum Answer {
 enum Line {
     /// A receipt taken.
     #[serde(rename = "r")]
-    Taken { digest: String, key: String, peer: String, at: u64, receipt: Wire },
+    Taken {
+        digest: String,
+        key: String,
+        peer: String,
+        at: u64,
+        receipt: Wire,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq: Option<PqLine>,
+    },
     /// A check's result.
     #[serde(rename = "s")]
     Checked {
@@ -122,6 +169,9 @@ enum Line {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leaf: Option<Wire>,
     },
+    /// A serving key's ML-DSA key, its binding checked.
+    #[serde(rename = "k")]
+    Bound { key: String, binding: BindingWire },
 }
 
 #[derive(Default)]
@@ -132,6 +182,8 @@ struct State {
     /// authorization holds two positions, as the chain's equivocation rule
     /// counts them.
     leaves: HashMap<([u8; 32], u16, u32), SignedLeaf>,
+    /// The binding of each serving key's ML-DSA key.
+    bindings: HashMap<[u8; 32], Binding>,
 }
 
 /// The store.
@@ -196,7 +248,7 @@ impl Held {
         // doesn't grow without end.
         let kept = lock(&held.st).by_digest.len();
         held.lines.store(lines, std::sync::atomic::Ordering::Relaxed);
-        if lines > kept * 2 + 16 {
+        if lines > kept * 3 + 16 {
             held.rewrite()?;
         }
         Ok(held)
@@ -204,7 +256,8 @@ impl Held {
 
     fn replay(&self, st: &mut State, line: Line) {
         match line {
-            Line::Taken { digest, key, peer, at, receipt } => {
+            Line::Taken { digest, key, peer, at, receipt, pq } => {
+                let pq = pq.and_then(|p| p.read());
                 let (Ok(digest), Ok(key), Ok(receipt)) = (
                     ai_keys::hex::decode_fixed::<32>(&digest),
                     ai_keys::hex::decode_fixed::<32>(&key),
@@ -224,8 +277,19 @@ impl Held {
                         note: String::new(),
                         checked_ms: 0,
                         leaf: None,
+                        pq,
                     },
                 );
+            }
+            Line::Bound { key, binding } => {
+                let (Ok(key), Ok(b)) = (ai_keys::hex::decode_fixed::<32>(&key), Binding::from_wire(&binding)) else {
+                    return;
+                };
+                // Checked before it was written; checked again, since a file
+                // can be edited.
+                if b.check(&key).is_ok() {
+                    st.bindings.entry(key).or_insert(b);
+                }
             }
             Line::Checked { digest, status, at, note, leaf } => {
                 let Ok(digest) = ai_keys::hex::decode_fixed::<32>(&digest) else { return };
@@ -244,7 +308,8 @@ impl Held {
         }
     }
 
-    /// Writes the file again with two lines at most for each receipt held.
+    /// Writes the file again with two lines at most for each receipt held,
+    /// and one for each binding those receipts use.
     /// The store does it when it opens a file that has grown past that.
     ///
     /// # Errors
@@ -258,6 +323,15 @@ impl Held {
         let Some(path) = &self.file else { return Ok(()) };
         let st = lock(&self.st);
         let mut out = String::new();
+        // The bindings of the serving keys whose receipts stay, first.
+        let used: std::collections::BTreeSet<[u8; 32]> =
+            st.by_digest.values().filter(|r| r.pq.is_some()).map(|r| r.key).collect();
+        for k in used {
+            if let Some(b) = st.bindings.get(&k) {
+                out.extend(serde_json::to_string(&Line::Bound { key: hex(&k), binding: b.wire() }).ok());
+                out.push('\n');
+            }
+        }
         for r in st.by_digest.values() {
             for l in lines_of(r) {
                 out.push_str(&l);
@@ -287,7 +361,7 @@ impl Held {
             st.by_digest.retain(|_, r| r.received_ms >= cutoff);
             (before - st.by_digest.len(), st.by_digest.len())
         };
-        if dropped > 0 || self.lines.load(std::sync::atomic::Ordering::Relaxed) > kept * 2 + 16 {
+        if dropped > 0 || self.lines.load(std::sync::atomic::Ordering::Relaxed) > kept * 3 + 16 {
             self.rewrite()?;
         }
         Ok(dropped)
@@ -316,6 +390,24 @@ impl Held {
     /// When the store has a file and the receipt can't be written to it:
     /// then the receipt isn't kept.
     pub fn take(&self, receipt: SignedReceipt, key: [u8; 32], peer: &str, now_ms: u64) -> Result<(), String> {
+        self.take_pq(receipt, key, peer, now_ms, None)
+    }
+
+    /// [`Held::take`], with the ML-DSA signature the receipt came with. The
+    /// caller checked it with the key whose binding [`Held::bind`] keeps
+    /// for `key`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Held::take`].
+    pub fn take_pq(
+        &self,
+        receipt: SignedReceipt,
+        key: [u8; 32],
+        peer: &str,
+        now_ms: u64,
+        pq: Option<HeldPq>,
+    ) -> Result<(), String> {
         let digest = receipt.receipt.digest(&self.network_id);
         let line = Line::Taken {
             digest: hex(&digest),
@@ -323,6 +415,7 @@ impl Held {
             peer: peer.to_string(),
             at: now_ms,
             receipt: receipt.wire(),
+            pq: pq.as_ref().map(PqLine::of),
         };
         if lock(&self.st).by_digest.contains_key(&digest) {
             return Ok(());
@@ -343,10 +436,41 @@ impl Held {
                     note: String::new(),
                     checked_ms: 0,
                     leaf: None,
+                    pq,
                 },
             );
             trim(&mut st);
         }
+        Ok(())
+    }
+
+    /// The binding kept for the serving key `key`.
+    pub fn binding(&self, key: &[u8; 32]) -> Option<Binding> {
+        lock(&self.st).bindings.get(key).cloned()
+    }
+
+    /// Keeps the binding of `key`'s ML-DSA key, once it checks. The same
+    /// binding again is kept once.
+    ///
+    /// # Errors
+    ///
+    /// When it doesn't check, when the store holds another ML-DSA key for
+    /// `key`, or when the file can't take it: then it isn't kept.
+    pub fn bind(&self, key: [u8; 32], binding: &Binding) -> Result<(), String> {
+        binding.check(&key)?;
+        if let Some(had) = lock(&self.st).bindings.get(&key) {
+            if had.key == binding.key {
+                return Ok(());
+            }
+            return Err(format!(
+                "this computer holds the ML-DSA key {} for the serving key {}, which now offers {}",
+                hex(&had.id()),
+                hex(&key),
+                hex(&binding.id())
+            ));
+        }
+        self.append(&Line::Bound { key: hex(&key), binding: binding.wire() })?;
+        lock(&self.st).bindings.entry(key).or_insert_with(|| binding.clone());
         Ok(())
     }
 
@@ -489,6 +613,11 @@ impl Held {
         out
     }
 
+    /// How many receipts held came with an ML-DSA signature.
+    pub fn post_quantum(&self) -> usize {
+        lock(&self.st).by_digest.values().filter(|r| r.pq.is_some()).count()
+    }
+
     /// The receipt whose digest is `digest`.
     pub fn get(&self, digest: &B32) -> Option<HeldReceipt> {
         lock(&self.st).by_digest.get(digest).cloned()
@@ -517,6 +646,7 @@ fn lines_of(r: &HeldReceipt) -> Vec<String> {
         peer: r.peer.clone(),
         at: r.received_ms,
         receipt: r.receipt.wire(),
+        pq: r.pq.as_ref().map(PqLine::of),
     };
     out.extend(serde_json::to_string(&taken).ok());
     if r.status != Status::Held || r.checked_ms != 0 {
@@ -700,6 +830,63 @@ mod tests {
         };
         third.leaf = second.leaf.clone();
         assert_eq!(h.answered(&digests[2], Answer::Path(third), 23 * HOUR_MS), Status::Conflict);
+    }
+
+    #[test]
+    fn a_receipt_keeps_its_ml_dsa_signature_and_the_binding_across_a_compaction_and_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let pq = crate::pq::PqKey::of(&key).unwrap();
+        let b = pq.binding(&key).unwrap();
+        let sig = pq.sign_receipt(&rs[0].receipt, &NET).unwrap();
+        {
+            let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+            assert!(h.binding(&key.public()).is_none());
+            h.bind(key.public(), &b).unwrap();
+            h.bind(key.public(), &b).unwrap();
+            let other = ServingKey::from_secret([4; 32]);
+            let theirs = crate::pq::PqKey::of(&other).unwrap().binding(&other).unwrap();
+            assert!(h.bind(key.public(), &theirs).unwrap_err().contains("serving key's signature"), "not this key's");
+            // A second ML-DSA key the serving key signed for, with a valid
+            // binding: refused, since the store holds one.
+            let second = crate::pq::PqKey::from_seed(&[9; 32]).unwrap();
+            let d2 = crate::pq::binding_digest(&key.public(), second.public());
+            let rebind = Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
+            rebind.check(&key.public()).unwrap();
+            assert!(h.bind(key.public(), &rebind).unwrap_err().contains("now offers"));
+            h.take_pq(rs[0].clone(), key.public(), "peer", 0, Some(HeldPq { key_id: b.id(), sig: sig.clone() })).unwrap();
+            h.take(rs[1].clone(), key.public(), "peer", 0).unwrap();
+            h.compact().unwrap();
+        }
+        let text = std::fs::read_to_string(d.path().join("held.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 3, "one binding and two receipts");
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        assert_eq!(h.binding(&key.public()), Some(b.clone()));
+        let got = h.get(&rs[0].receipt.digest(&NET)).unwrap().pq.unwrap();
+        assert_eq!(got, HeldPq { key_id: b.id(), sig: sig.clone() });
+        assert!(crate::pq::verify_receipt(&h.binding(&key.public()).unwrap().key, &rs[0].receipt, &NET, &got.sig));
+        assert!(h.get(&rs[1].receipt.digest(&NET)).unwrap().pq.is_none(), "an Ed25519-only receipt stays so");
+    }
+
+    /// A line 0.1.0-rc.10 wrote reads as before, with no ML-DSA signature.
+    #[test]
+    fn a_file_from_before_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let digest = rs[0].receipt.digest(&NET);
+        let w = rs[0].wire();
+        let line = format!(
+            "{{\"t\":\"r\",\"digest\":\"{}\",\"key\":\"{}\",\"peer\":\"peer\",\"at\":5,\"receipt\":{{\"ce\":\"{}\",\"sig\":\"{}\"}}}}\n",
+            hex(&digest),
+            hex(&key.public()),
+            w.ce,
+            w.sig
+        );
+        std::fs::write(d.path().join("held.jsonl"), line).unwrap();
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        let r = h.get(&digest).unwrap();
+        assert_eq!(r.receipt, rs[0]);
+        assert!(r.pq.is_none());
     }
 
     #[test]

@@ -241,6 +241,9 @@ impl Net {
             wrong_receipts: std::sync::atomic::AtomicBool::new(false),
             wrong_typed: std::sync::atomic::AtomicBool::new(false),
             v1_only: std::sync::atomic::AtomicBool::new(false),
+            post_quantum: cfg.post_quantum,
+            wrong_pq: std::sync::atomic::AtomicBool::new(false),
+            pq_key: Mutex::default(),
             receipts,
         });
         let mut tasks = host::accept_streams(&inner)?;
@@ -429,6 +432,13 @@ impl Net {
     #[doc(hidden)]
     pub fn sign_wrong_typed_receipts(&self, on: bool) {
         self.inner.wrong_typed.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Signs each typed receipt's ML-DSA signature over other bytes: for
+    /// tests of what a requester does with one that doesn't check.
+    #[doc(hidden)]
+    pub fn sign_wrong_pq_receipts(&self, on: bool) {
+        self.inner.wrong_pq.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Opens `/6529/ai/1/infer` to every provider, with no voucher, as

@@ -66,6 +66,7 @@ async fn start_dialing(policy: Policy, providers: Vec<Multiaddr>, data_dir: Opti
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: private,
+        post_quantum: true,
     })
     .await
     .unwrap()

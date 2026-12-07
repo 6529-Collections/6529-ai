@@ -106,6 +106,7 @@ async fn identify_asks_again_after_a_request_that_got_no_answer() {
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     })
     .await
     .unwrap();

@@ -33,7 +33,9 @@ use crate::book::Book;
 use crate::frames::DocsAnswer;
 use crate::grant::GrantProof;
 use crate::listed::Plan;
-use crate::network::{NetworkId, DOCS_PROTOCOL, INFER2_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL, RECEIPT_PROTOCOL};
+use crate::network::{
+    NetworkId, DOCS_PROTOCOL, INFER2_PROTOCOL, INFER3_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL, RECEIPT_PROTOCOL,
+};
 use crate::policy::{Limiter, Policy};
 use crate::tor::{OnionListen, OnionService, Tor, TorTransport, INBOUND_UPGRADE_TIMEOUT, TOR_UPGRADE_TIMEOUT};
 use crate::transport::Dialing;
@@ -172,6 +174,11 @@ pub struct NetConfig {
     /// addresses are dialed as listed either way, and a document's own
     /// addresses never.
     pub dial_private_addrs: bool,
+    /// Whether to offer and open `/6529/ai/3/infer`, whose typed receipts
+    /// carry the serving key's ML-DSA-65 signature. The service turns it
+    /// on. Off, a computer speaks as 0.1.0-rc.10 does: tests of mixed
+    /// versions use that.
+    pub post_quantum: bool,
 }
 
 /// The virtual port of a provider's onion service.
@@ -242,6 +249,9 @@ pub(crate) struct PeerState {
     /// to it, with vouchers and the typed receipt, and `/6529/ai/1/infer`
     /// otherwise.
     pub infer2: bool,
+    /// Whether its identify lists `/6529/ai/3/infer`: a requester opens
+    /// that to it, and its typed receipts carry an ML-DSA signature.
+    pub infer3: bool,
 }
 
 /// A provider's record, as this computer measures it when it requests.
@@ -282,6 +292,9 @@ pub(crate) enum Serving {
     Waiting(String),
     On,
 }
+
+/// A serving key, its ML-DSA key and their binding.
+pub(crate) type PqKeyOf = ([u8; 32], Arc<ai_receipts::pq::PqKey>, ai_receipts::pq::Binding);
 
 /// What the tasks share.
 pub(crate) struct Inner {
@@ -352,6 +365,13 @@ pub(crate) struct Inner {
     /// Set only by tests: open `/6529/ai/1/infer` to every provider, as
     /// 0.1.0-rc.9.1 does.
     pub v1_only: std::sync::atomic::AtomicBool,
+    /// [`NetConfig::post_quantum`].
+    pub post_quantum: bool,
+    /// Set only by tests: sign typed receipts' ML-DSA signatures wrong.
+    pub wrong_pq: std::sync::atomic::AtomicBool,
+    /// The serving key's ML-DSA key and its binding, made once for each
+    /// serving key the provider signs with.
+    pub pq_key: Mutex<Option<PqKeyOf>>,
     /// Typed receipts and vouchers, on both sides.
     pub receipts: crate::receipts::Receipts,
 }
@@ -406,6 +426,34 @@ impl Inner {
     /// Whether to open `/6529/ai/2/infer` to `peer`: its identify lists it.
     pub fn speaks_v2(&self, peer: &PeerId) -> bool {
         !self.v1_only.load(Ordering::Relaxed) && lock(&self.peers).get(peer).is_some_and(|p| p.infer2)
+    }
+
+    /// Whether to open `/6529/ai/3/infer` to `peer`: this computer offers
+    /// it, and the peer's identify lists it.
+    pub fn speaks_v3(&self, peer: &PeerId) -> bool {
+        self.post_quantum && self.speaks_v2(peer) && lock(&self.peers).get(peer).is_some_and(|p| p.infer3)
+    }
+
+    /// The ML-DSA-65 key of the serving key `key`, and its binding.
+    ///
+    /// # Errors
+    ///
+    /// When AWS-LC can't make or sign with the key.
+    pub fn pq_key_of(
+        &self,
+        key: &ServingKey,
+    ) -> Result<(Arc<ai_receipts::pq::PqKey>, ai_receipts::pq::Binding), String> {
+        let mut c = lock(&self.pq_key);
+        if let Some((k, p, b)) = c.as_ref() {
+            if *k == key.public() {
+                return Ok((p.clone(), b.clone()));
+            }
+        }
+        let p = ai_receipts::pq::PqKey::of(key)?;
+        let b = p.binding(key)?;
+        let p = Arc::new(p);
+        *c = Some((key.public(), p.clone(), b.clone()));
+        Ok((p, b))
     }
 
     /// Whether a dial to `peer` goes through Tor, at its contact addresses.
@@ -758,6 +806,7 @@ impl SwarmTask {
                     p.identified = Some(ours);
                     p.agent = info.agent_version.chars().take(64).collect();
                     p.infer2 = info.protocols.contains(&INFER2_PROTOCOL);
+                    p.infer3 = info.protocols.contains(&INFER3_PROTOCOL);
                 }
                 self.changed();
                 if !ours {
@@ -891,10 +940,14 @@ impl Drop for InboundSlot {
 pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, String> {
     let mut control = inner.control();
     let mut out = Vec::new();
-    for protocol in [QUOTE_PROTOCOL, INFER_PROTOCOL, INFER2_PROTOCOL, DOCS_PROTOCOL, RECEIPT_PROTOCOL] {
+    let mut protocols = vec![QUOTE_PROTOCOL, INFER_PROTOCOL, INFER2_PROTOCOL, DOCS_PROTOCOL, RECEIPT_PROTOCOL];
+    if inner.post_quantum {
+        protocols.push(INFER3_PROTOCOL);
+    }
+    for protocol in protocols {
         let mut incoming = control.accept(protocol.clone()).map_err(|e| format!("{protocol}: {e}"))?;
         let inner = inner.clone();
-        let first = if protocol == INFER_PROTOCOL || protocol == INFER2_PROTOCOL {
+        let first = if protocol == INFER_PROTOCOL || protocol == INFER2_PROTOCOL || protocol == INFER3_PROTOCOL {
             crate::frames::MAX_OPEN_BYTES
         } else if protocol == QUOTE_PROTOCOL {
             crate::frames::MAX_QUOTE_BYTES
@@ -921,9 +974,11 @@ pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, 
                         return;
                     };
                     if protocol == INFER_PROTOCOL {
-                        crate::serve::infer(inner, peer, stream, waiting, false).await;
+                        crate::serve::infer(inner, peer, stream, waiting, 1).await;
                     } else if protocol == INFER2_PROTOCOL {
-                        crate::serve::infer(inner, peer, stream, waiting, true).await;
+                        crate::serve::infer(inner, peer, stream, waiting, 2).await;
+                    } else if protocol == INFER3_PROTOCOL {
+                        crate::serve::infer(inner, peer, stream, waiting, 3).await;
                     } else if protocol == RECEIPT_PROTOCOL {
                         crate::receipts::serve_path(inner, peer, stream, waiting).await;
                     } else if protocol == QUOTE_PROTOCOL {

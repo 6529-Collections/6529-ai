@@ -636,6 +636,7 @@ impl NetworkRuntime {
             dialing: Dialing { transport, allow_direct: cfg.allow_direct },
             onion_service: cfg.offers_anything() && transport.uses_tor(),
             dial_private_addrs: cfg.dial_private_addrs,
+            post_quantum: true,
         })
         .await?;
         let net = Arc::new(net);
