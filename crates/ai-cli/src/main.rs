@@ -102,7 +102,7 @@ Commands:
                                wallet: the authorization of its serving
                                key, its provider record and the grant
   chain wallet send claim|model|transfer|open|collect|close
-                    [--model NAME] [--to ADDRESS --amount AMOUNT [--days N]]
+                    [--model NAME] [--to ADDRESS --amount AMOUNT [--days N | --hours N]]
                     [--channel ID]
                                sign and send one transaction: a claim of
                                held credits, a model's entry, $fake6529, a
@@ -456,6 +456,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                     "--days" => {
                         s.days = Some(value.parse().map_err(|_| format!("--days takes a number, not {value}"))?)
                     }
+                    "--hours" => {
+                        s.hours = Some(value.parse().map_err(|_| format!("--hours takes a number, not {value}"))?)
+                    }
                     other => return Err(format!("unknown option {other}")),
                 }
             }
@@ -463,7 +466,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             let takes: &[&str] = match *action {
                 "model" => &["model"],
                 "transfer" => &["to", "amount"],
-                "open" => &["to", "amount", "days?"],
+                "open" => &["to", "amount", "days?", "hours?"],
                 "collect" | "close" => &["channel"],
                 _ => &[],
             };
@@ -473,6 +476,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 ("amount", s.amount.is_some()),
                 ("channel", s.channel.is_some()),
                 ("days", s.days.is_some()),
+                ("hours", s.hours.is_some()),
             ];
             for (name, there) in given {
                 let wanted = takes.contains(&name);
@@ -1173,6 +1177,16 @@ mod tests {
             })
         );
         assert!(args("chain wallet send open --to 0xab --amount 1").is_ok(), "days are optional");
+        assert_eq!(
+            args("chain wallet send open --to 0xab --amount 0.1 --hours 1").unwrap().command,
+            Command::ChainWalletSend(SendArgs {
+                action: "open".into(),
+                to: Some("0xab".into()),
+                amount: Some("0.1".into()),
+                hours: Some(1),
+                ..SendArgs::default()
+            })
+        );
         assert!(args("chain wallet send collect").is_err(), "a collect names its channel");
         assert!(args("chain wallet send close --channel 0x1 --days 2").is_err());
         assert_eq!(args("chain channels").unwrap().command, Command::ChainChannels);
