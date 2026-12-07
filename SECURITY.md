@@ -154,6 +154,7 @@ stops. Known limits, below, gives each limit in full.
 | A forger of Ed25519 signatures, such as a large quantum computer, forges a provider's receipts | On `/6529/ai/3/infer` the serving key's ML-DSA-65 key signs each typed receipt too, and the requester checks both signatures and keeps both | A provider on `/6529/ai/2/infer`, as 0.1.0-rc.10 is, signs with Ed25519 alone. The account's authorization and the provider document stay classical, and the chain reads Ed25519 alone (The 6529 AI network) |
 | Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.11 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
+| A champion is fed false text, or spends past its founder's wishes | It reads only its charter's sources, keeps them apart from its knowledge, keeps a document only when it cites a trusted source or enough untrusted ones that agree, and pays only listed payees within its caps | A trusted source that lies passes, the model can write a false document that cites a true input, and the founder's passphrase opens everything (Champions) |
 | The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain) |
 
 ## Known limits
@@ -1199,6 +1200,34 @@ page has no chain section yet.
   computer's, so one computer can't retire another's key by accident.
   The service doesn't retire keys: a stolen key is retired with a grant
   that leaves it out, which the service doesn't draft yet.
+
+### Champions
+
+- **The founder holds everything.** A founder-run champion's key and
+  its encrypted stores' key open with its passphrase. The key file is
+  sealed as the chain wallet's is. Once unlocked, the key stays in the
+  service's memory until it stops or the founder stops the champion.
+  Whoever runs code as the service's user can sign for it then.
+- **The caps are the service's, not the chain's.** The service counts
+  each transaction's amount and most fee against the charter's daily cap
+  before it signs. Until the chain runs a champion rule with its own cap,
+  a copy of the passphrase and the key file spends everything the
+  champion holds.
+- **Poisoning.** A champion reads only its charter's sources, and quotes
+  what they said to its model as data. A page can still steer the model.
+  The service keeps a document only when it cites a trusted source or as
+  many untrusted ones as the charter asks, and pays only addresses the
+  charter lists. It doesn't check that a document follows from what it
+  cites, and a trusted source that serves false text passes.
+- **Encrypted stores.** Each file on IPFS is sealed with
+  XChaCha20-Poly1305 under a key derived from the champion's wallet. The
+  manifest shows each file's size and the store's number of documents.
+  The key never changes, so whoever held it once reads every version.
+  The files are plain text in the data folder, and the session's provider
+  sees them while the champion works.
+- **Reads leave this computer.** Without the VM offer, a champion's
+  reads go through the tools' proxy, from this computer's address. With
+  it, they run in a session that reaches only the sources' hosts.
 
 ### IPFS
 

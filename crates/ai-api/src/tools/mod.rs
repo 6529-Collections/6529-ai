@@ -576,6 +576,23 @@ impl Tools {
         Ok(ToolRecordsReply { head, records: proxy::last_records(&path, n) })
     }
 
+    /// A champion's source read through the tools' proxy, whatever the
+    /// read_page setting says: a champion reads only the addresses its
+    /// founder put in its charter. The page's text, at most its first part.
+    ///
+    /// # Errors
+    ///
+    /// The address, the proxy's refusal, or the read's failure, in words.
+    pub(crate) async fn read_for_champion(&self, url: &str) -> Result<String, String> {
+        page::check_url(url).map_err(|e| page_words(&e).to_string())?;
+        let proxy = self.proxy().await.map_err(|_| "the tools' proxy didn't start".to_string())?;
+        match page::read(proxy.client(), url, 0).await {
+            Ok(r) if (200..300).contains(&r.status) => Ok(r.text),
+            Ok(r) => Err(format!("HTTP {}", r.status)),
+            Err(e) => Err(page_words(&e).to_string()),
+        }
+    }
+
     pub(crate) async fn read_page(&self, body: ReadPageBody) -> Reply {
         if !self.settings().read_page {
             return Err(tool_off("read_page", "Read web pages"));

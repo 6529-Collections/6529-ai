@@ -4,7 +4,9 @@
 //! `part-a-models.json` (MODEL_REGISTER, MODEL_WITHDRAW) and
 //! `stage1-channels.json` (CHANNEL_OPEN, CHANNEL_CLAIM, CHANNEL_CLOSE_COOP,
 //! from the stage 1 draft). Each file's `source` names the vectors file and
-//! commit it was copied from.
+//! commit it was copied from. `stage2-champions.json` holds four of the
+//! stage 2 draft's vectors, for CHAMPION_CREATE and STORE_ROOT_SET: their
+//! bodies' encodings and the champion's ID.
 //!
 //! For each transaction: the header's and the body's CE, both EIP-712
 //! hashes, the type string, the txId and the signed bytes. Where the
@@ -472,5 +474,74 @@ fn files_root_matches_part_as_cases() {
         let shas: Vec<B32> = c["sha256s"].as_array().unwrap().iter().map(b32).collect();
         assert_eq!(shas.len() as u64, c["files"].as_u64().unwrap());
         assert_eq!(ai_chain::register::files_root(&shas), b32(&c["filesRoot"]), "{}", c["name"]);
+    }
+}
+
+fn champion_body(v: &Value) -> Body {
+    use ai_chain::champion::{Assent, ChampionCreate, StoreDecl};
+    let b = &v["body"];
+    match v["entry"].as_str().unwrap() {
+        "0x1101 CHAMPION_CREATE" => Body::ChampionCreate(ChampionCreate {
+            salt: b32(&b["salt"]),
+            founders: list32(&b["founders"]),
+            founder_key: b32(&b["founderKey"]),
+            charter_hash: b32(&b["charterHash"]),
+            charter_cid: bytes(&b["charterCid"]),
+            daily_out_cap: num128(&b["dailyOutCap"]),
+            stores: b["stores"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| StoreDecl {
+                    index: num(&s["index"]) as u8,
+                    kind: num(&s["kind"]) as u8,
+                    name_hash: b32(&s["nameHash"]),
+                })
+                .collect(),
+            assents: b["assents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| Assent { founder: num(&a["founder"]) as u8, signature: bytes(&a["signature"]) })
+                .collect(),
+        }),
+        "0x1134 STORE_ROOT_SET" => Body::StoreRootSet {
+            store: num(&b["store"]) as u8,
+            version: num(&b["version"]) as u32,
+            cid: bytes(&b["cid"]),
+            size_bytes: num(&b["sizeBytes"]),
+            manifest_hash: b32(&b["manifestHash"]),
+        },
+        other => panic!("no body for {other}"),
+    }
+}
+
+#[test]
+fn the_champions_bodies_match_the_stage_2_vectors() {
+    let f = fixture(include_str!("stage2-champions.json"));
+    let net = b32(&f["networkId"]);
+    let all = f["vectors"].as_array().unwrap();
+    assert_eq!(all.len(), 4);
+    for v in all {
+        let name = v["name"].as_str().unwrap();
+        let t = &v["tx"];
+        let header = TxHeader::decode(&bytes(&t["ceHeader"])).unwrap();
+        let tx = Tx { header, body: champion_body(v) };
+        assert_eq!(tx.body.ce(), bytes(&t["ceBody"]), "{name}: body CE");
+        assert_eq!(keccak256(tx.body.encode_type().as_bytes()), b32(&t["typeHash"]), "{name}: type");
+        assert_eq!(tx.header_hash(), b32(&t["headerHash"]), "{name}: header hash");
+        assert_eq!(tx.payload_hash(), b32(&t["payloadHash"]), "{name}: payload hash");
+        assert_eq!(tx.tx_id(&net), b32(&t["txId"]), "{name}: txId");
+        if let Body::ChampionCreate(c) = &tx.body {
+            c.check().unwrap();
+            let id = ai_chain::champion::champion_id(&net, &tx.header.principal, &c.salt);
+            assert_eq!(id, b32(&v["expected"]["championId"]), "{name}: the champion's ID");
+            let mut bad = c.clone();
+            bad.daily_out_cap = 0;
+            assert!(bad.check().is_err(), "a cap of 0");
+            bad = c.clone();
+            bad.founders.push(c.founders[0]);
+            assert!(bad.check().is_err(), "a founder twice");
+        }
     }
 }

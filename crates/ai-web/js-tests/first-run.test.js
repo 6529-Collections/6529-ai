@@ -381,13 +381,13 @@ test("with the network hidden from the page, Start and Chat speak of this comput
 });
 
 test("the Provider screen leaves out the network's sections while the page hides the network", () => {
-  const ids = ["start", "machine", "registry", "network", "remote", "sessions", "ipfs", "egress"];
+  const ids = ["start", "machine", "registry", "network", "remote", "champions", "sessions", "ipfs", "egress"];
   const sections = ids.map((id) => ({ id }));
   assert.deepEqual(pageSections(sections, true).map((s) => s.id), ids);
   assert.deepEqual(pageSections(sections, false).map((s) => s.id), ["start", "machine", "registry", "sessions", "ipfs", "egress"]);
-  assert.deepEqual(NETWORK_SECTIONS, ["network", "remote"]);
+  assert.deepEqual(NETWORK_SECTIONS, ["network", "remote", "champions"]);
   // The ids are the sections' own.
-  for (const [file, id] of [["provider-network.js", "network"], ["provider-remote.js", "remote"]]) {
+  for (const [file, id] of [["provider-network.js", "network"], ["provider-remote.js", "remote"], ["provider-champions.js", "champions"]]) {
     const source = readFileSync(new URL(`../static/${file}`, import.meta.url), "utf8");
     assert.match(source, new RegExp(`id: "${id}"`), file);
   }
