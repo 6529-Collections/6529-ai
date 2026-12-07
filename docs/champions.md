@@ -146,8 +146,11 @@ consent below, match that page's test vectors byte for byte. The service
 sends each operation only once the chain's `/v1/ops` lists it.
 
 On the chain, a champion is a 6529 identity whose one wallet is the
-champion's, keyType 1. The founder names that identity, and the
-founder's own, in the page.
+champion's, keyType 1, and that wallet must have signed on the chain:
+its claim of its first funds does that. The founder names that
+identity, and the founder's own, in the page. From rule version 7 no
+transfer credits an identity, so the champion's money stays at its
+wallet's address, where "Fund it" sends it.
 - **CHAMPION_CREATE** (0x1101) goes from this computer's chain wallet,
   which must be a bound wallet of the founder's identity, under that
   identity. It carries the charter's SHA-256, the daily cap and the

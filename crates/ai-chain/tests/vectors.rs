@@ -4,7 +4,7 @@
 //! `part-a-models.json` (MODEL_REGISTER, MODEL_WITHDRAW) and
 //! `stage1-channels.json` (CHANNEL_OPEN, CHANNEL_CLAIM, CHANNEL_CLOSE_COOP,
 //! from the stage 1 draft). Each file's `source` names the vectors file and
-//! commit it was copied from. `stage2a-champions.json` holds six vectors of
+//! commit it was copied from. `stage2a-champions.json` holds seven vectors of
 //! the minimal page for founder-run champions: CHAMPION_CREATE with the
 //! champion wallet's consent, CHAMPION_UPDATE and STORE_ROOT_SET.
 //!
@@ -509,8 +509,12 @@ fn the_champions_transactions_match_the_stage_2a_vectors() {
     let f = fixture(include_str!("stage2a-champions.json"));
     let net = b32(&f["networkId"]);
     let all = f["vectors"].as_array().unwrap();
-    assert_eq!(all.len(), 6);
-    let wallet_k = addr(&f["persons"]["K"]["address"]);
+    assert_eq!(all.len(), 7);
+    assert_eq!(f["ruleVersion"], 16);
+    let wallet_of = |id: &B32| {
+        let persons = f["persons"].as_object().unwrap();
+        persons.values().find(|p| b32(&p["id"]) == *id).map(|p| addr(&p["address"]))
+    };
     for v in all {
         let name = v["name"].as_str().unwrap();
         let t = &v["tx"];
@@ -524,12 +528,12 @@ fn the_champions_transactions_match_the_stage_2a_vectors() {
         assert_eq!(id, b32(&t["txId"]), "{name}: txId");
         assert_eq!(tx.signed(&net, &bytes(&t["signature"])), bytes(&t["signedTx"]), "{name}: signed bytes");
         if let Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } = &tx.body {
-            // The consent recovers to the champion's one wallet, K's, only
-            // in the vector the chain accepts.
+            // The consent recovers to the champion's own wallet in every
+            // vector but the one the chain refuses for its consent.
             let d =
                 ai_chain::champion::consent_digest(&net, champion, &tx.header.principal, charter_hash, *daily_out_cap);
             let by = recover(&d, &<[u8; 65]>::try_from(consent.as_slice()).unwrap()).unwrap();
-            assert_eq!(by == wallet_k, v["expected"]["result"] == "success", "{name}: consent");
+            assert_eq!(Some(by) == wallet_of(champion), v["expected"]["code"] != "0x3143", "{name}: consent");
         }
     }
 }

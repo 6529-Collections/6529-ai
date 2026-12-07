@@ -6,11 +6,13 @@
 //! them, and validator v1 may renumber them, so every number is in
 //! [`ids`].
 //!
-//! A champion is a 6529 identity with exactly one wallet, keyType 1. Its
-//! founder, another identity, marks it with CHAMPION_CREATE from a bound
-//! wallet, carrying the champion wallet's consent, and changes its charter
-//! hash, daily cap and pause with CHAMPION_UPDATE. The champion's wallet
-//! records its stores' roots with STORE_ROOT_SET.
+//! A champion is a 6529 identity with exactly one wallet, keyType 1, that
+//! has signed on the chain. Its founder, another identity, marks it with
+//! CHAMPION_CREATE from a bound wallet, carrying the champion wallet's
+//! consent, and changes its charter hash, daily cap and pause with
+//! CHAMPION_UPDATE. The champion's wallet records its stores' roots with
+//! STORE_ROOT_SET. From rule version 7 no transfer credits an identity, so
+//! a champion's money is at its wallet's address.
 
 use ai_keys::eip712::{digest, hash_struct, type_hash, word_uint};
 use ai_keys::B32;
@@ -29,6 +31,10 @@ pub mod ids {
     pub const CHAMPION: u16 = 0x1401;
     pub const CHAMPION_STORE: u16 = 0x1423;
     pub const CHAMPION_WALLET: u16 = 0x1424;
+    /// Every champion in order of creation, and the singleton of the
+    /// champions' count and freeze scan.
+    pub const CHAMPION_AT: u16 = 0x1425;
+    pub const CHAMPION_SCAN: u16 = 0x1426;
     /// Result codes, with their names, for the log.
     pub const CODES: &[(u16, &str)] = &[
         (0x3140, "CHAMPION_FROZEN"),
@@ -39,7 +45,7 @@ pub mod ids {
         (0x314C, "STORE_FLAG"),
         (0x3150, "CHAMPION_PAUSED"),
         (0x3151, "NOT_FOUNDER"),
-        (0x3153, "CHAMPION_WALLETS"),
+        (0x3153, "CHAMPION_WALLET"),
     ];
 }
 

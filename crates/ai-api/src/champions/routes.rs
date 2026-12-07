@@ -508,6 +508,12 @@ async fn send_create(st: &crate::ApiState, c: &Champion) -> Result<super::Sent, 
     let network = crate::chain::signing_network(&d).map_err(|_| "the chain hasn't been read yet".to_string())?;
     let caps = f.charter.check(&f.name)?;
     let charter_hash = f.charter.hash(&f.name);
+    // The chain marks only an identity whose wallet has signed there, so
+    // no credit to the champion is held.
+    let held = d.api().held(&c.address).await.map_err(|e| format!("whether its wallet has signed: {e}"))?;
+    if !held.proven {
+        return Err("its wallet hasn't signed on the chain yet: fund it, and it signs when it claims the funds".into());
+    }
     let w = c.wallet().ok_or("the champion's key is locked")?;
     let consent = w.sign(&cc::consent_digest(&network, &champion, &founder, &charter_hash, caps.daily))?;
     let body = Body::ChampionCreate { champion, charter_hash, daily_out_cap: caps.daily, consent: consent.to_vec() };
