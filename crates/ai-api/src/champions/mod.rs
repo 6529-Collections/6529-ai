@@ -587,8 +587,8 @@ pub async fn send_body(
     if !ops.contains(&body.op_type()) {
         return Err(format!("the chain's rule version doesn't run {op} yet"));
     }
-    let limits = register::Limits { max_fee: d.settings().max_fee, ..register::Limits::default() };
-    let prepared = register::prepare(&api, &network, &c.address, body, limits).await?;
+    let chain_now = d.chain_now_fresh().await.map_err(|e| format!("the chain's time: {e}"))?;
+    let prepared = register::prepare(&api, &network, &c.address, body, d.draft_limits(chain_now)).await?;
     let max_fee = prepared.tx.header.max_fee;
     let now = now_ms();
     if let Some(caps) = capped {

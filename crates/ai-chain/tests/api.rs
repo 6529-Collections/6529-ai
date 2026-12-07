@@ -49,6 +49,8 @@ struct Chain {
     no_value: bool,
     /// `/v1/status` answers 503.
     status_down: bool,
+    /// What `/v1/status` gives as `head`, in place of the read stamp.
+    status_head: Option<Value>,
     /// What `/v1/tx/...` answers; a 404 when `None`.
     tx: Option<Value>,
 }
@@ -77,7 +79,7 @@ fn answer(c: &mut Chain, method: &str, path: &str, body: &str) -> (u16, Value) {
         ("GET", "/v1/status") => (
             200,
             json!({ "data": { "node": "stand-in", "ready": true, "ruleVersion": 12,
-                                                      "finalized": read, "head": read } }),
+                                                      "finalized": read, "head": c.status_head.clone().unwrap_or(read) } }),
         ),
         ("GET", "/v1/ops") => (
             200,
@@ -196,6 +198,7 @@ fn chain_of(f: &Value, ops: Vec<u16>) -> Chain {
         at_head: false,
         no_value: false,
         status_down: false,
+        status_head: None,
         tx: None,
     }
 }
@@ -275,6 +278,26 @@ async fn the_providers_are_listed_from_the_first_cuts_final_state() {
     // An API that serves another network is refused.
     let wrong = client(&base, Some([9; 32]));
     assert!(matches!(wrong.status().await, Err(ApiError::OtherNetwork { .. })));
+
+    // The head's stamp, when the node gives one that parses, and the
+    // newest block time of the two.
+    let time = chain.lock().unwrap().time_ms;
+    let st = api.status().await.unwrap();
+    assert_eq!((st.newest_ms(), st.head.map(|h| h.time_ms)), (Some(time), Some(time)));
+    let mut head = stamp(&chain.lock().unwrap());
+    head["time"] = json!(time + 5_000);
+    chain.lock().unwrap().status_head = Some(head.clone());
+    assert_eq!(api.status().await.unwrap().newest_ms(), Some(time + 5_000));
+    // A node with no head stamp, or one that doesn't parse, still answers.
+    for missing in [Value::Null, json!({ "height": "seven" })] {
+        chain.lock().unwrap().status_head = Some(missing);
+        let st = api.status().await.unwrap();
+        assert_eq!((st.newest_ms(), st.head), (Some(time), None));
+    }
+    // A head stamp that names another network is refused.
+    head["network"] = json!(ai_keys::hex32(&[9; 32]));
+    chain.lock().unwrap().status_head = Some(head);
+    assert!(matches!(api.status().await, Err(ApiError::OtherNetwork { .. })));
 }
 
 #[tokio::test]
@@ -369,6 +392,12 @@ async fn a_draft_is_taken_only_when_it_is_this_computers_encoding() {
     let early = Limits { now_ms: tx.header.not_before - 7 * 24 * 3_600_000, ..at };
     let e = register::prepare(&api, &net, &account, body.clone(), early).await.unwrap_err();
     assert!(e.contains("isn't open now"), "{e}");
+    // A window 3 hours after the clock is taken with a 6-hour allowance, as
+    // on a chain clock that runs fast and moves on between the read and
+    // the draft.
+    chain.lock().unwrap().draft = Some(good.clone());
+    let fast = Limits { now_ms: tx.header.not_before - 3 * 3_600_000, max_skew_ms: 6 * 3_600_000, ..at };
+    assert!(register::prepare(&api, &net, &account, body.clone(), fast).await.is_ok());
 
     // Another nonce lane: refused.
     let mut lane = tx.clone();

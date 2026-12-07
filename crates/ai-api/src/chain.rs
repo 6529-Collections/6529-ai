@@ -99,16 +99,21 @@ pub enum ChainClock {
     /// times follow real time.
     #[default]
     Computer,
-    /// The newest block time the node gave, for a test chain whose clock
-    /// runs faster than real time. A read then counts as fresh whatever
-    /// its age, and the service takes the API's word for the time.
+    /// The newest block time the node gave, carried forward at the pace
+    /// the chain's clock has kept across reads, for a test chain whose
+    /// clock runs faster than real time. The service then takes the API's
+    /// word for the time; a read's freshness counts in real time.
     Chain,
 }
 
 /// With [`ChainClock::Chain`], how far a drafted transaction's validity
 /// window may sit from the newest block time: a fast clock moves on
-/// between that read and the node's draft.
+/// between that read and the node's draft. The most of 6 hours and 2 real
+/// minutes at the chain's pace.
 const CHAIN_CLOCK_SKEW_MS: u64 = 6 * 3_600_000;
+const CHAIN_CLOCK_SKEW_REAL_MS: u64 = 120_000;
+/// The least real time across which the chain's pace is measured.
+const PACE_SPAN_MS: u64 = 30_000;
 
 /// What the desk read last.
 #[derive(Default)]
@@ -123,8 +128,14 @@ struct Snapshot {
     models: Option<Listing<ChainModel>>,
     /// Unix ms of the last read that succeeded, and the last problem.
     read_ms: u64,
-    /// The newest block time any read gave, Unix ms by the chain's clock.
+    /// The block time the last status gave, Unix ms by the chain's clock,
+    /// and when this computer saw it, by its own.
     newest_ms: u64,
+    newest_seen_ms: u64,
+    /// The first block time of this run of reads and when it was seen,
+    /// from which the chain's pace is measured. A block time that moves
+    /// back, as when a test chain starts again, starts a new run.
+    pace_from: Option<(u64, u64)>,
     problem: Option<String>,
     /// Why the model registry wasn't read last time, while the providers
     /// were; the last model listing is kept then.
@@ -304,17 +315,47 @@ impl ChainDesk {
         u64::try_from(self.settings.max_lag.as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// Keeps the newest block time a status gave.
+    /// Keeps the block time a status gave, at this computer's time now.
     fn saw(&self, status: &ai_chain::api::Status) {
         if let Some(t) = status.newest_ms() {
-            let mut s = lock(&self.snap);
-            s.newest_ms = s.newest_ms.max(t);
+            self.saw_at(t, now_ms());
         }
     }
 
+    fn saw_at(&self, t: u64, real: u64) {
+        let mut s = lock(&self.snap);
+        if t < s.newest_ms || s.pace_from.is_none() {
+            s.pace_from = Some((t, real));
+        }
+        s.newest_ms = t;
+        s.newest_seen_ms = real;
+    }
+
+    /// Chain milliseconds per real millisecond: 1 on this computer's clock,
+    /// or with [`ChainClock::Chain`] the pace the chain's clock kept across
+    /// at least 30 real seconds of reads, 1 to 100,000; 1 until then.
+    pub(crate) fn chain_pace(&self) -> f64 {
+        if self.settings.clock == ChainClock::Computer {
+            return 1.0;
+        }
+        let s = lock(&self.snap);
+        match s.pace_from {
+            Some((t0, r0)) if s.newest_seen_ms.saturating_sub(r0) >= PACE_SPAN_MS && s.newest_ms > t0 => {
+                ((s.newest_ms - t0) as f64 / (s.newest_seen_ms - r0) as f64).clamp(1.0, 100_000.0)
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// `real_ms` of real time in the chain's milliseconds, at its pace.
+    pub(crate) fn chain_span(&self, real_ms: u64) -> u64 {
+        (real_ms as f64 * self.chain_pace()) as u64
+    }
+
     /// The time a read's block is checked against for freshness: this
-    /// computer's clock, or with [`ChainClock::Chain`] the block's own time,
-    /// so every read counts as fresh.
+    /// computer's clock, or with [`ChainClock::Chain`] the block's own time.
+    /// A read is checked just after it is made, so on the chain's clock it
+    /// is fresh; the providers list then ages in real time instead.
     fn fresh_against(&self, read: &ai_chain::api::Read) -> u64 {
         match self.settings.clock {
             ChainClock::Computer => now_ms(),
@@ -323,16 +364,31 @@ impl ChainDesk {
     }
 
     /// "Now" for the chain's times: this computer's clock, or with
-    /// [`ChainClock::Chain`] the newest block time read, which is up to a
-    /// refresh old. Before the first read, this computer's clock.
+    /// [`ChainClock::Chain`] the last status's block time carried forward
+    /// at the chain's pace. Before the first status, this computer's clock.
     pub(crate) fn chain_now(&self) -> u64 {
-        match self.settings.clock {
-            ChainClock::Computer => now_ms(),
-            ChainClock::Chain => match lock(&self.snap).newest_ms {
-                0 => now_ms(),
-                t => t,
-            },
+        if self.settings.clock == ChainClock::Computer {
+            return now_ms();
         }
+        let (t, seen) = {
+            let s = lock(&self.snap);
+            (s.newest_ms, s.newest_seen_ms)
+        };
+        if t == 0 {
+            return now_ms();
+        }
+        t.saturating_add(self.chain_span(now_ms().saturating_sub(seen)))
+    }
+
+    /// The limits a drafted transaction's validity window is checked
+    /// against, at `now` on the chain's clock as the config gives it.
+    pub(crate) fn draft_limits(&self, now: u64) -> register::Limits {
+        let mut limits =
+            register::Limits { max_fee: self.settings.max_fee, now_ms: now, ..register::Limits::default() };
+        if self.settings.clock == ChainClock::Chain {
+            limits.max_skew_ms = CHAIN_CLOCK_SKEW_MS.max(self.chain_span(CHAIN_CLOCK_SKEW_REAL_MS));
+        }
+        limits
     }
 
     /// As [`ChainDesk::chain_now`], with the chain's clock read from the
@@ -348,10 +404,7 @@ impl ChainDesk {
         }
         let status = self.api().status().await.map_err(|e| e.to_string())?;
         self.saw(&status);
-        match status.newest_ms() {
-            Some(_) => Ok(lock(&self.snap).newest_ms),
-            None => Err("the node's status gives no block yet".into()),
-        }
+        status.newest_ms().ok_or_else(|| "the node's status gives no block yet".into())
     }
 
     /// Reads the chain now and then every `refresh`, until the task is
@@ -382,7 +435,11 @@ impl ChainDesk {
     /// when no read is held or it is too old already.
     fn freshness_turns_at(&self, now: u64) -> Option<u64> {
         if self.settings.clock == ChainClock::Chain {
-            return None;
+            // The last good read ages in real time.
+            let s = lock(&self.snap);
+            s.providers.as_ref()?;
+            let stale = s.read_ms.saturating_add(self.max_lag_ms()).saturating_add(1);
+            return (now < stale).then_some(stale);
         }
         let s = lock(&self.snap);
         let t = s.providers.as_ref()?.read.time_ms;
@@ -425,8 +482,13 @@ impl ChainDesk {
                 None => Ok(Vec::new()),
             };
         };
-        let against = if self.settings.clock == ChainClock::Chain { list.read.time_ms } else { now };
-        if list.read.check_fresh(against, self.max_lag_ms()).is_err() {
+        let stale = match self.settings.clock {
+            ChainClock::Computer => list.read.check_fresh(now, self.max_lag_ms()).is_err(),
+            // The block's time says nothing next to this computer's clock;
+            // the read's own age does.
+            ChainClock::Chain => now.saturating_sub(s.read_ms) > self.max_lag_ms(),
+        };
+        if stale {
             return Ok(Vec::new());
         }
         // "Now" for a key's times is the finalized block's, as the records
@@ -1024,7 +1086,8 @@ pub(crate) async fn prepare_action(
                 address(a.to.as_deref().ok_or_else(|| bad_request("a channel names `to`, the provider's account"))?)?;
             let text = a.amount.as_deref().ok_or_else(|| bad_request("a channel names `amount`, such as \"1\""))?;
             let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
-            let lifetime = channel_lifetime(a.days, a.hours).map_err(bad_request)?;
+            let margin = OPEN_MARGIN_MS.max(d.chain_span(OPEN_MARGIN_REAL_MS));
+            let lifetime = channel_lifetime(a.days, a.hours, margin).map_err(bad_request)?;
             let (_, provider) = read::provider_of(&api, &to).await.map_err(unreachable)?;
             match &provider {
                 Some(p)
@@ -1097,11 +1160,7 @@ pub(crate) async fn prepare_action(
             )))
         }
     };
-    let mut limits = register::Limits { max_fee: d.settings.max_fee, now_ms: now, ..register::Limits::default() };
-    if d.settings.clock == ChainClock::Chain {
-        limits.max_skew_ms = CHAIN_CLOCK_SKEW_MS;
-    }
-    let prepared = register::prepare(&api, &network, &account, body, limits).await.map_err(refuse)?;
+    let prepared = register::prepare(&api, &network, &account, body, d.draft_limits(now)).await.map_err(refuse)?;
     Ok((prepared, op))
 }
 
@@ -1112,14 +1171,18 @@ const MIN_LIFETIME_MS: u64 = 3_600_000;
 const MAX_LIFETIME_MS: u64 = 90 * 86_400_000;
 const OPEN_MARGIN_MS: u64 = 10 * 60_000;
 
+/// On a chain clock that runs fast, the opening's margin is at least this
+/// much real time at the chain's pace.
+const OPEN_MARGIN_REAL_MS: u64 = 60_000;
+
 /// The milliseconds from now to a channel's end date: `hours`, else `days`,
-/// else 7 days, each 1 hour to 90 days, plus up to 10 minutes for the
+/// else 7 days, each 1 hour to 90 days, plus up to `margin` for the
 /// opening to reach a block.
 ///
 /// # Errors
 ///
 /// Both given, or a lifetime out of bounds.
-fn channel_lifetime(days: Option<u64>, hours: Option<u64>) -> Result<u64, String> {
+fn channel_lifetime(days: Option<u64>, hours: Option<u64>, margin: u64) -> Result<u64, String> {
     let ms = match (days, hours) {
         (Some(_), Some(_)) => return Err("a channel names `days` or `hours`, not both".into()),
         (None, Some(h)) => h.saturating_mul(3_600_000),
@@ -1128,7 +1191,7 @@ fn channel_lifetime(days: Option<u64>, hours: Option<u64>) -> Result<u64, String
     if !(MIN_LIFETIME_MS..=MAX_LIFETIME_MS).contains(&ms) {
         return Err("a channel lasts 1 hour to 90 days".into());
     }
-    Ok(ms + OPEN_MARGIN_MS.min(MAX_LIFETIME_MS - ms))
+    Ok(ms + margin.min(MAX_LIFETIME_MS - ms))
 }
 
 /// Refuses a CHANNEL_OPEN whose end date is less than the chain's least
@@ -1333,39 +1396,44 @@ mod tests {
         assert_eq!(empty.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
     }
 
-    /// On the chain's clock a read counts as fresh, whatever this
-    /// computer's clock says, and "now" is the newest block time read.
+    /// On the chain's clock, the providers list ages in real time from its
+    /// read, whatever the block's time says next to this computer's clock.
     #[test]
-    fn on_the_chain_s_clock_a_read_is_fresh_and_now_is_the_newest_block() {
+    fn on_the_chain_s_clock_the_list_ages_in_real_time() {
         let t = 100 * HOUR;
+        let real = 5_000 * HOUR;
         let d = desk_on(vec![provider(1, records::ACTIVE, tcp(1), t - HOUR)], t, ChainClock::Chain);
-        assert_eq!(d.provider_entries_at(1).unwrap().len(), 1, "a computer clock far behind the chain's");
-        assert_eq!(d.provider_entries_at(t + 30 * 24 * HOUR).unwrap().len(), 1, "and far ahead of it");
-        assert_eq!(d.freshness_turns_at(t), None, "nothing turns stale");
+        lock(&d.snap).read_ms = real;
+        assert_eq!(d.provider_entries_at(real + 60_000).unwrap().len(), 1, "a block time far behind the clock");
+        assert!(d.provider_entries_at(real + 2 * HOUR).unwrap().is_empty(), "a read older than max_lag");
+        assert_eq!(d.freshness_turns_at(real), Some(real + HOUR + 1));
+        assert_eq!(d.freshness_turns_at(real + 2 * HOUR), None, "too old already");
+    }
+
+    /// On the chain's clock, "now" is the last block time carried forward
+    /// at the pace the chain kept; a block time that moves back starts
+    /// again from it. On this computer's clock, nothing of it counts.
+    #[test]
+    fn the_chain_s_clock_runs_at_its_measured_pace() {
+        let d = desk_on(Vec::new(), 0, ChainClock::Chain);
         assert_eq!(d.chain_now(), now_ms(), "before a status read, this computer's clock");
-        let status = |head: u64| ai_chain::api::Status {
-            node: String::new(),
-            ready: true,
-            rule_version: None,
-            finalized: None,
-            head: Some(Read {
-                at: "head".into(),
-                height: 2,
-                root: [0; 32],
-                slot: 2,
-                time_ms: head,
-                finalized_height: 1,
-                head_height: 2,
-                network: [1; 32],
-            }),
-        };
-        d.saw(&status(t + HOUR));
-        assert_eq!(d.chain_now(), t + HOUR);
-        d.saw(&status(t));
-        assert_eq!(d.chain_now(), t + HOUR, "an older answer doesn't move it back");
-        let computer = desk_with(Vec::new(), t);
-        computer.saw(&status(t + HOUR));
-        assert!(computer.chain_now() > t + HOUR, "this computer's clock unless the config says otherwise");
+        let real = now_ms();
+        // 180 chain ms to the real ms, seen across 60 real seconds.
+        d.saw_at(1_000 * HOUR, real - 60_000);
+        assert_eq!(d.chain_pace(), 1.0, "one block time measures no pace");
+        d.saw_at(1_000 * HOUR + 180 * 60_000, real);
+        assert!((d.chain_pace() - 180.0).abs() < 1e-9);
+        let now = d.chain_now();
+        assert!((1_000 * HOUR + 180 * 60_000..1_000 * HOUR + 180 * 120_000).contains(&now), "{now}");
+        assert_eq!(d.draft_limits(0).max_skew_ms, 180 * 120_000, "2 real minutes at the chain's pace");
+        // A test chain that starts again measures its pace anew.
+        d.saw_at(5 * HOUR, real);
+        assert_eq!(d.chain_pace(), 1.0);
+        assert!(d.chain_now() < 6 * HOUR);
+        let computer = desk_with(Vec::new(), 0);
+        computer.saw_at(1_000_000 * HOUR, real);
+        assert!(computer.chain_now() < 1_000_000 * HOUR, "this computer's clock unless the config says otherwise");
+        assert_eq!(computer.draft_limits(0).max_skew_ms, register::Limits::default().max_skew_ms);
     }
 
     /// A model listing that fails keeps the last one and notes why; the
@@ -1467,13 +1535,15 @@ mod tests {
     #[test]
     fn a_channel_lasts_its_hours_or_days_with_a_margin() {
         let h = 3_600_000;
-        assert_eq!(channel_lifetime(None, None), Ok(7 * 24 * h + 600_000));
-        assert_eq!(channel_lifetime(None, Some(1)), Ok(h + 600_000));
-        assert_eq!(channel_lifetime(Some(2), None), Ok(48 * h + 600_000));
-        assert_eq!(channel_lifetime(Some(90), None), Ok(MAX_LIFETIME_MS), "no margin past the most");
-        assert!(channel_lifetime(None, Some(0)).is_err());
-        assert!(channel_lifetime(Some(91), None).is_err());
-        assert!(channel_lifetime(Some(1), Some(1)).is_err());
+        let m = OPEN_MARGIN_MS;
+        assert_eq!(channel_lifetime(None, None, m), Ok(7 * 24 * h + 600_000));
+        assert_eq!(channel_lifetime(None, Some(1), m), Ok(h + 600_000));
+        assert_eq!(channel_lifetime(Some(2), None, m), Ok(48 * h + 600_000));
+        assert_eq!(channel_lifetime(None, Some(1), 3 * h), Ok(4 * h), "a wider margin on a fast chain clock");
+        assert_eq!(channel_lifetime(Some(90), None, m), Ok(MAX_LIFETIME_MS), "no margin past the most");
+        assert!(channel_lifetime(None, Some(0), m).is_err());
+        assert!(channel_lifetime(Some(91), None, m).is_err());
+        assert!(channel_lifetime(Some(1), Some(1), m).is_err());
     }
 
     #[test]

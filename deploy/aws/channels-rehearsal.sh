@@ -42,8 +42,10 @@
 #                       as /ip4/127.0.0.1/tcp/4529: TCP and QUIC on port
 #                       4529 of every interface unless set
 #   PRICE_IN, PRICE_OUT (provider) $fake6529 per million tokens: 10, 100
-#   AMOUNT_A, HOURS_A   (buyer) channel A: 1 $fake6529 for 2 hours
-#   AMOUNT_B, HOURS_B   (buyer) channel B: 0.1 $fake6529 for 1 hour
+#   AMOUNT_A, HOURS_A   (buyer) channel A: 1 $fake6529 for 2 hours, or
+#                       168 hours with CHAIN_CLOCK=1
+#   AMOUNT_B, HOURS_B   (buyer) channel B: 0.1 $fake6529 for 1 hour, or 24
+#                       hours with CHAIN_CLOCK=1
 #   REQUESTS            (buyer) paid requests on channel A: 5
 #   FUND_WAIT           minutes to wait for the wallet's funds: 120; 0
 #                       goes on without funds, for a dry run
@@ -60,8 +62,9 @@
 #   CHAIN_CLOCK         1 for a test chain whose clock runs faster than
 #                       real time: the service takes "now" for the chain's
 #                       times from the newest block, and reads the chain
-#                       every 30 s; the buyer then waits up to SETTLE_MAX
-#                       minutes for B to settle. Never on a live chain
+#                       every 30 s; the channels' hours are the chain's,
+#                       and the buyer waits up to SETTLE_MAX minutes for B
+#                       to settle. Never on a live chain
 #   DATA                the service's data folder: /opt/6529-ai-rehearsal
 #   API_PORT            the service's API port on 127.0.0.1: 8000
 set -uo pipefail
@@ -288,6 +291,10 @@ provider() {
   say "provider done"
 }
 
+# A channel's default hours: $1 on this computer's clock, $2 on a chain
+# clock that runs fast, about 56 and 8 real minutes at 180 times real time.
+chain_hours() { if [ "${CHAIN_CLOCK:-0}" = 1 ]; then echo "$2"; else echo "$1"; fi; }
+
 # The buyer's paying channel with `id` from the channels list.
 paying() { api GET /ai/v1/chain/channels | jq -c ".paying[] | select(.channelId == \"$1\")"; }
 
@@ -357,7 +364,7 @@ buyer() {
   pass "unpaid: the priced model refused a request with no channel"
   local before
   before=$(balance)
-  open_channel "${AMOUNT_A:-1}" "${HOURS_A:-2}"
+  open_channel "${AMOUNT_A:-1}" "${HOURS_A:-$(chain_hours 2 168)}"
   local a=$CHANNEL i total=0
   for i in $(seq 1 "${REQUESTS:-5}"); do
     local out
@@ -376,13 +383,15 @@ buyer() {
   closed() { [ "$(paying "$a" | jget .state)" = closed ]; }
   wait_for 40 closed || fail "close: $a isn't closed at the finalized block: $(paying "$a")"
   pass "close: CHANNEL_CLOSE_COOP $(echo "$r" | jget .txId) paid the provider $(paying "$a" | jget .closeFinalText); balance $before -> $(balance)"
-  open_channel "${AMOUNT_B:-0.1}" "${HOURS_B:-1}"
+  open_channel "${AMOUNT_B:-0.1}" "${HOURS_B:-$(chain_hours 1 24)}"
   local b=$CHANNEL
   local out
   out=$(paid_by_provider) || fail "settle: the request on $b: $out"
   local settle
   settle=$(paying "$b" | jget .settleAt)
-  pass "settle: $b paid one request; it settles by itself after $(date -u -d "@$((settle / 1000))" +%FT%TZ)"
+  local clock=""
+  [ "${CHAIN_CLOCK:-0}" = 1 ] && clock=" by the chain's clock"
+  pass "settle: $b paid one request; it settles by itself after $(date -u -d "@$((settle / 1000))" +%FT%TZ)$clock"
   if [ "${SETTLE_WAIT:-120}" = 0 ]; then
     skip "settled: SETTLE_WAIT=0"
     return

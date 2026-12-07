@@ -48,6 +48,10 @@ const CLAIM_GAP_MS: u64 = 5 * 60_000;
 const SETTLE_MARGIN_MS: u64 = 2 * 3_600_000;
 /// A channel this computer opened pays no request within this of its end.
 const END_MARGIN_MS: u64 = 5 * 60_000;
+/// On a chain clock that runs fast, the margins are at least this much
+/// real time at its pace, so a claims tick or a request still fits in.
+const SETTLE_MARGIN_REAL_MS: u64 = 10 * 60_000;
+const END_MARGIN_REAL_MS: u64 = 2 * 60_000;
 /// How long a channel's record read from the chain serves before the next.
 const RECORD_KEEP_MS: u64 = 60_000;
 
@@ -509,17 +513,22 @@ impl ChainDesk {
 }
 
 impl Channels for ChainDesk {
+    fn chain_now_ms(&self) -> u64 {
+        self.chain_now()
+    }
+
     fn payer_channel(&self, provider: &B32, now_ms: u64) -> Option<(ChainChannel, Progress)> {
         // The end date is the chain's, so it counts on the chain's clock
         // when the config says so.
         let now_ms = if self.settings().clock == crate::chain::ChainClock::Chain { self.chain_now() } else { now_ms };
+        let end_margin = END_MARGIN_MS.max(self.chain_span(END_MARGIN_REAL_MS));
         let network_id = self.chain_network()?;
         let key = self.pay_key()?;
         let st = self.channels.stored();
         let p = st.paying.iter().find(|p| {
             p.state == "open"
                 && Address::parse(&p.provider).is_ok_and(|a| word(&a) == *provider)
-                && now_ms.saturating_add(END_MARGIN_MS) < p.expires_at
+                && now_ms.saturating_add(end_margin) < p.expires_at
                 && p.progress.progress().authorized < amount(&p.deposited)
         })?;
         let channel = ChainChannel {
@@ -671,6 +680,7 @@ impl ChainDesk {
     /// this computer's clock, `now`; the settling on the chain's, `chain_now`.
     fn due_claims(&self, wallet: &Address, now: u64, chain_now: u64) -> Vec<B32> {
         let me = h32(&word(wallet));
+        let settle_margin = SETTLE_MARGIN_MS.max(self.chain_span(SETTLE_MARGIN_REAL_MS));
         self.channels
             .stored()
             .served
@@ -680,7 +690,7 @@ impl ChainDesk {
             .filter(|c| now.saturating_sub(c.last_voucher_ms) >= PAUSE_MS)
             .filter(|c| {
                 now.saturating_sub(c.claimed_ms) >= CLAIM_GAP_MS
-                    || c.settle_at.saturating_sub(chain_now) < SETTLE_MARGIN_MS
+                    || c.settle_at.saturating_sub(chain_now) < settle_margin
             })
             .map(|c| p32(&c.channel_id))
             .collect()

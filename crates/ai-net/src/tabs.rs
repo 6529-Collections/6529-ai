@@ -133,6 +133,11 @@ pub trait Channels: Send + Sync {
     fn provider_progress(&self, channel_id: &B32, progress: &Progress, best: Option<&SignedVoucher>);
     /// The provider's wallet's signature over a close, while it can sign.
     fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>>;
+    /// "Now" for a chain channel's end date, Unix ms: this computer's
+    /// clock, unless the chain's runs apart from it.
+    fn chain_now_ms(&self) -> u64 {
+        crate::now_ms()
+    }
 }
 
 /// The close a provider signs after a receipt: at the newest voucher's
