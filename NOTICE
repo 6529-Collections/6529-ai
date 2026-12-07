@@ -49,6 +49,15 @@ compiled into 6529-ai and 6529-ai-cli
   License, Version 2.0. Modified by this project; crates/ai-net/copied.tsv
   records the source, commit, SHA-256 and changes.
 
+The hybrid handshake's framing, session output and X25519 keys
+(crates/ai-net/src/pq_noise/framed.rs, io.rs and keys.rs), compiled into
+6529-ai and 6529-ai-cli
+  Copyright 2019, 2020 Parity Technologies (UK) Ltd. Licensed under the
+  MIT License, whose text heads each file. Copied from libp2p-noise
+  0.47.0 (github.com/libp2p/rust-libp2p) and modified by this project;
+  crates/ai-net/copied.tsv records each file's source, commit, SHA-256
+  and changes.
+
 This product also includes these fonts, each under its own license:
 
 Montserrat (crates/ai-web/static/assets/fonts/Montserrat-Variable.woff2,

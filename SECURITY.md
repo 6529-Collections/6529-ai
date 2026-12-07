@@ -152,6 +152,7 @@ stops. Known limits, below, gives each limit in full.
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
 | A forger of Ed25519 signatures, such as a large quantum computer, forges a provider's receipts | On `/6529/ai/3/infer` the serving key's ML-DSA-65 key signs each typed receipt too, and the requester checks both signatures and keeps both | A provider on `/6529/ai/2/infer`, as 0.1.0-rc.10 is, signs with Ed25519 alone. The account's authorization and the provider document stay classical, and the chain reads Ed25519 alone (The 6529 AI network) |
+| Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.10 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
 | The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain) |
 
@@ -839,6 +840,34 @@ MCP is off until the person turns it on in Settings
   those ranges.
   On `tor` without `allow_direct`, this computer dials only onion
   addresses, and its Kubo dials none from documents.
+- **Where both sides offer it, the hybrid handshake guards traffic
+  recorded now against a later quantum computer.** On TCP and inside Tor
+  streams, two computers that both offer `/6529/noise-mlkem768/1` run
+  Noise's XX handshake. An ML-KEM-768 shared secret is its pre-shared
+  key. Reading recorded traffic then takes breaking X25519 and
+  ML-KEM-768 both. Its limits:
+  - a peer on 0.1.0-rc.10 or earlier offers `/noise` alone, and the
+    connection uses X25519 alone. The Peers card and the log say which
+    one each connection uses;
+  - QUIC connections stay classical: libp2p's QUIC runs TLS 1.3 with a
+    key exchange this computer can't choose. A computer that offers the
+    hybrid handshake dials a provider's TCP or onion addresses when its
+    contact gives any, but a peer that dials it on QUIC gets QUIC;
+  - who a peer is rests on its Ed25519 peer key's signature and on
+    X25519, as before. Someone who can break those while a connection is
+    made can stand in the middle of it;
+  - Tor's own circuits stay classical. Over Tor the hybrid handshake
+    runs inside the Tor stream, and covers the bytes between the two
+    computers. What Tor protects, which relays a circuit uses and where a
+    computer is, rests on Tor's own X25519 and Ed25519 keys;
+  - multistream-select's choice isn't authenticated. Someone between two
+    computers that both offer the handshake can make them settle on
+    `/noise`. Each side closes such a connection once the other's
+    identify, sent inside it, lists the hybrid protocol, so the bytes
+    sent before identify arrives travel under X25519 alone;
+  - ML-KEM-768 comes from AWS-LC through aws-lc-rs. Its decapsulation and
+    its check of an encapsulation key pass NIST's ACVP vectors in the
+    tests.
 - **Tor hides where a computer is, never who it is.** An onion
   provider's document names its account, its serving key and its stable
   peer ID. It also names its models, the hosts of its upstreams and its

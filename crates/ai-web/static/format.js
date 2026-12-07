@@ -1168,6 +1168,23 @@ export function receiptRows(r) {
 }
 
 /**
+ * What secures a peer's connections, in words for the Peers card: each
+ * connection's key exchange, and whether it is post-quantum. A connection
+ * whose handshake wasn't recorded says so.
+ * @param {import("./api-types").ConnectionView[]} connections
+ * @returns {string}
+ */
+export function connectionWords(connections) {
+  const one = (/** @type {import("./api-types").ConnectionView} */ c) => {
+    if (!c.security || !c.keyExchange) return "key exchange unknown";
+    return `${c.postQuantum ? "post-quantum" : "classical"}, ${c.keyExchange}`;
+  };
+  if (connections.length === 0) return "";
+  if (connections.length === 1) return one(connections[0]);
+  return `${connections.length} connections: ${connections.map(one).join("; ")}`;
+}
+
+/**
  * The newest receipts as rows of data: when each came, then the model, the
  * provider, the tokens, what checking found and, for a receipt kept, its
  * signatures: Ed25519 alone, or ML-DSA-65 beside it.

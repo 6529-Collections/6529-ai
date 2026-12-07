@@ -68,6 +68,7 @@ pub mod network;
 pub mod onion;
 pub mod peer_key;
 pub mod policy;
+pub mod pq_noise;
 pub mod receipts;
 pub mod route;
 mod serve;
@@ -193,7 +194,8 @@ impl Net {
                 Some(tor::Tor::new(&settings).map_err(|e| format!("Tor: {e}"))?)
             }
         };
-        let host::Built { swarm, onion } = host::build_swarm(&cfg, tor.as_ref())?;
+        let security = Arc::new(pq_noise::SecurityTable::default());
+        let host::Built { swarm, onion, offer } = host::build_swarm(&cfg, tor.as_ref(), &security)?;
         let control = swarm.behaviour().stream.new_control();
         let local_peer = *swarm.local_peer_id();
         let receipts = receipts::Receipts::open(cfg.data_dir.as_deref(), *cfg.network.id(), &local_peer)?;
@@ -242,6 +244,8 @@ impl Net {
             wrong_typed: std::sync::atomic::AtomicBool::new(false),
             v1_only: std::sync::atomic::AtomicBool::new(false),
             post_quantum: cfg.post_quantum,
+            security,
+            offer_hybrid: offer,
             wrong_pq: std::sync::atomic::AtomicBool::new(false),
             pq_key: Mutex::default(),
             receipts,
@@ -432,6 +436,14 @@ impl Net {
     #[doc(hidden)]
     pub fn sign_wrong_typed_receipts(&self, on: bool) {
         self.inner.wrong_typed.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Offers `/noise` alone on new TCP and Tor connections while identify
+    /// still lists the hybrid handshake, as on a connection an attacker
+    /// downgraded: for tests of the check that closes such connections.
+    #[doc(hidden)]
+    pub fn offer_hybrid(&self, on: bool) {
+        self.inner.offer_hybrid.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Signs each typed receipt's ML-DSA signature over other bytes: for

@@ -325,7 +325,8 @@ mod tests {
         // the ML-DSA key's own signature is over another binding.
         let k2 = PqKey::of(&other).unwrap();
         let d = binding_digest(&s.public(), k2.public());
-        let stolen = Binding { key: k2.public().to_vec(), ed_sig: s.sign(&d), pq_sig: k2.binding(&other).unwrap().pq_sig };
+        let stolen =
+            Binding { key: k2.public().to_vec(), ed_sig: s.sign(&d), pq_sig: k2.binding(&other).unwrap().pq_sig };
         assert!(stolen.check(&s.public()).unwrap_err().contains("ML-DSA key's signature"));
         let mut w2 = w.clone();
         w2.alg = "ml-dsa-87".into();

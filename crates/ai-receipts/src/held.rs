@@ -851,10 +851,12 @@ mod tests {
             // binding: refused, since the store holds one.
             let second = crate::pq::PqKey::from_seed(&[9; 32]).unwrap();
             let d2 = crate::pq::binding_digest(&key.public(), second.public());
-            let rebind = Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
+            let rebind =
+                Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
             rebind.check(&key.public()).unwrap();
             assert!(h.bind(key.public(), &rebind).unwrap_err().contains("now offers"));
-            h.take_pq(rs[0].clone(), key.public(), "peer", 0, Some(HeldPq { key_id: b.id(), sig: sig.clone() })).unwrap();
+            h.take_pq(rs[0].clone(), key.public(), "peer", 0, Some(HeldPq { key_id: b.id(), sig: sig.clone() }))
+                .unwrap();
             h.take(rs[1].clone(), key.public(), "peer", 0).unwrap();
             h.compact().unwrap();
         }

@@ -141,6 +141,27 @@ pub struct PeerView {
     /// The last round trip to it that libp2p's ping measured, in
     /// milliseconds: a peer reached through Tor takes the circuit's.
     pub rtt_ms: Option<u64>,
+    /// Each connection up with it, oldest first.
+    pub connections: Vec<ConnectionView>,
+}
+
+/// One connection to a peer, and what secures it.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    /// Whether the peer dialed this computer.
+    pub inbound: bool,
+    /// Unix milliseconds when it came up.
+    pub since: u64,
+    /// `hybrid`: X25519 and ML-KEM-768. `classical`: X25519 alone, with a
+    /// peer that offered no hybrid handshake. `quic`: QUIC's TLS, classical.
+    /// Null when the handshake wasn't recorded.
+    pub security: Option<crate::pq_noise::Security>,
+    /// Whether the session keys depend on a post-quantum secret.
+    pub post_quantum: bool,
+    /// The key exchange in words, such as `X25519 and ML-KEM-768 (Noise)`.
+    pub key_exchange: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -357,6 +378,21 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
             agent: p.agent.clone(),
             since: p.since_ms,
             rtt_ms: p.rtt.map(|d| d.as_millis() as u64),
+            connections: {
+                let mut v: Vec<ConnectionView> = p
+                    .links
+                    .values()
+                    .map(|l| ConnectionView {
+                        inbound: l.inbound,
+                        since: l.since_ms,
+                        security: l.security,
+                        post_quantum: l.security.is_some_and(crate::pq_noise::Security::post_quantum),
+                        key_exchange: l.security.map(|s| s.words().to_string()),
+                    })
+                    .collect();
+                v.sort_by_key(|c| c.since);
+                v
+            },
         })
         .collect();
     let (docs, models) = {

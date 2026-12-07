@@ -4194,7 +4194,35 @@ Built, without bridges or release seed onions. `transport` in
 
 Over Tor, libp2p runs Noise and yamux over the Tor stream, as over TCP.
 A dial through Tor, the upgrade included, has 120 s, and an onion
-connect alone 100 s. Arti keeps its state, the onion service's key
+connect alone 100 s.
+
+**The hybrid handshake.** On TCP and inside Tor streams, a computer
+offers `/6529/noise-mlkem768/1` first and libp2p's `/noise` second, in
+multistream-select. Between two computers that both offer it, the
+connection runs `Noise_XXpsk3_25519_ChaChaPoly_SHA256` with the
+protocol's name as the prologue:
+- the initiator's first message carries a fresh ML-KEM-768
+  encapsulation key (FIPS 203), 1,184 bytes;
+- the responder checks the key's coefficients, encapsulates to it, and
+  sends the 1,088-byte ciphertext ahead of its identity in the second
+  message;
+- both mix the 32-byte shared secret in as the pre-shared key at the end
+  of the third message.
+
+The session keys then depend on the X25519 results and the ML-KEM
+secret together. An identity is a 2-byte length, the libp2p public key
+in protobuf, and its signature over the static X25519 key under
+`6529-ai-noise-mlkem768-static-key:`. A peer that offers `/noise` alone,
+as 0.1.0-rc.10 and earlier do, gets libp2p's Noise unchanged, X25519
+alone. Identify lists `/6529/noise-mlkem768/1` too. A computer that
+offers it closes a `/noise` connection to a peer whose identify lists
+it: multistream-select isn't authenticated, so such a connection is what
+someone between them gets by taking the offer out. QUIC's TLS 1.3 stays classical, so such a
+computer dials a provider's TCP or onion addresses when its contact
+gives any, and QUIC only when it gives nothing else. The service logs
+each connection's key exchange, and `GET /ai/v1/network` gives it for
+each connection under `peers[].connections`. Built, without the chain;
+ML-KEM-768 comes from AWS-LC through aws-lc-rs. Arti keeps its state, the onion service's key
 among it, in `tor/` in the data folder, so the onion address outlasts a
 restart. The service checks the onion service once a minute and
 launches it again, with the same key, when it stopped or Arti calls it

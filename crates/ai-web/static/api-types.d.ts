@@ -401,6 +401,33 @@ charges_egress: boolean, };
 export type CloudProvider = "aws" | "gcp" | "azure" | "other";
 
 /**
+ * One connection to a peer, and what secures it.
+ */
+export type ConnectionView = { 
+/**
+ * Whether the peer dialed this computer.
+ */
+inbound: boolean, 
+/**
+ * Unix milliseconds when it came up.
+ */
+since: number, 
+/**
+ * `hybrid`: X25519 and ML-KEM-768. `classical`: X25519 alone, with a
+ * peer that offered no hybrid handshake. `quic`: QUIC's TLS, classical.
+ * Null when the handshake wasn't recorded.
+ */
+security: Security | null, 
+/**
+ * Whether the session keys depend on a post-quantum secret.
+ */
+postQuantum: boolean, 
+/**
+ * The key exchange in words, such as `X25519 and ML-KEM-768 (Noise)`.
+ */
+keyExchange: string | null, };
+
+/**
  * Counts since the service started.
  */
 export type CountsView = { 
@@ -2002,7 +2029,11 @@ since: number,
  * The last round trip to it that libp2p's ping measured, in
  * milliseconds: a peer reached through Tor takes the circuit's.
  */
-rttMs: number | null, };
+rttMs: number | null, 
+/**
+ * Each connection up with it, oldest first.
+ */
+connections: Array<ConnectionView>, };
 
 /**
  * `POST /ai/v1/tools/folders`.
@@ -2654,6 +2685,11 @@ text: string, };
  * The search provider and its key, never the key itself.
  */
 export type SearchView = { provider: SearchProvider | null, keyed: boolean, };
+
+/**
+ * What secures a connection.
+ */
+export type Security = "hybrid" | "classical" | "quic";
 
 /**
  * `POST /ai/v1/registry/{name}/serve`.

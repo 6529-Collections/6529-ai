@@ -13,6 +13,7 @@ use ai_net::call::MAX_STREAMED_BYTES;
 use ai_net::doc::{model_id, DocModel, ModelManifest, Offer, ProviderDoc};
 use ai_net::frames::{DocsAnswer, Frame, Open, QuoteAnswer, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME};
 use ai_net::grant::{sign_for_tests, GrantProof};
+use ai_net::pq_noise::Security;
 use ai_net::signed::{hex32, Signed};
 use ai_net::sources::{entry_key, ListSource};
 use ai_net::status::{ListedState, ListedView};
@@ -114,7 +115,13 @@ async fn start_classical(providers: Vec<Multiaddr>) -> Net {
     start_as(Policy::default(), providers.into_iter().map(ProviderEntry::at).collect(), false, timing(), false).await
 }
 
-async fn start_as(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing, post_quantum: bool) -> Net {
+async fn start_as(
+    policy: Policy,
+    providers: Vec<ProviderEntry>,
+    quic: bool,
+    timing: Timing,
+    post_quantum: bool,
+) -> Net {
     let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
     Net::start(NetConfig {
         network: net(),
@@ -1113,6 +1120,100 @@ async fn a_receipt_whose_ml_dsa_signature_doesnt_check_is_recorded_unchecked() {
     assert!(why.contains("ML-DSA signature doesn't check"), "{why}");
     let held = r.status().receipts;
     assert_eq!((held.held, held.unchecked), (0, 1), "{held:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// What secures each of `n`'s connections to `peer`.
+fn security_to(n: &Net, peer: &libp2p::PeerId) -> Vec<Option<Security>> {
+    let peers = n.status().peers;
+    peers
+        .iter()
+        .find(|v| v.peer_id == peer.to_string())
+        .map_or_else(Vec::new, |v| v.connections.iter().map(|c| c.security).collect())
+}
+
+/// Waits until `n` has a connection to `peer`, and returns what secures
+/// each one.
+async fn wait_security(n: &Net, peer: &libp2p::PeerId) -> Vec<Option<Security>> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = security_to(n, peer);
+        if !s.is_empty() {
+            return s;
+        }
+        assert!(Instant::now() < deadline, "no connection to {peer}: {:#?}", n.status().peers);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Two computers that offer the hybrid handshake connect with X25519 and
+/// ML-KEM-768, and both say so. With a computer that speaks as
+/// 0.1.0-rc.10 does, either way round, they settle on libp2p's Noise, and
+/// requests are served as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connections_are_hybrid_where_both_offer_it_and_noise_otherwise() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x35, 75), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    assert_eq!(wait_security(&r, &p.peer_id()).await, vec![Some(Security::Hybrid)]);
+    assert_eq!(wait_security(&p, &r.peer_id()).await, vec![Some(Security::Hybrid)]);
+    let view = r.status().peers.into_iter().find(|v| v.peer_id == p.peer_id().to_string()).unwrap();
+    let c = &view.connections[0];
+    assert!(c.post_quantum && !c.inbound, "{c:?}");
+    assert_eq!(c.key_exchange.as_deref(), Some("X25519 and ML-KEM-768 (Noise)"));
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "a0 a1 a2 a3 a4 a5 ");
+
+    // A requester that speaks as 0.1.0-rc.10 does.
+    let old = start_classical(vec![addr_of(&p)]).await;
+    wait_for_providers(&old, 1).await;
+    assert_eq!(wait_security(&old, &p.peer_id()).await, vec![Some(Security::Classical)]);
+    assert_eq!(wait_security(&p, &old.peer_id()).await, vec![Some(Security::Classical)]);
+    let (_, rx) = old.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "a0 a1 a2 a3 a4 a5 ");
+
+    // A provider that speaks as 0.1.0-rc.10 does.
+    let oldp = start_classical(vec![]).await;
+    serve(&oldp, &account(0x36, 76), &Fake::new("b"));
+    let r2 = start(Policy::default(), vec![addr_of(&oldp)], false).await;
+    wait_for_providers(&r2, 1).await;
+    assert_eq!(wait_security(&r2, &oldp.peer_id()).await, vec![Some(Security::Classical)]);
+    let (_, rx) = r2.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    for n in [r, old, r2, oldp, p] {
+        n.stop().await;
+    }
+}
+
+/// A computer whose identify lists the hybrid handshake, on a connection
+/// that settled on `/noise` alone, as when someone between takes the
+/// offer out: both sides close the connection once identify comes, so no
+/// such connection stays up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_downgraded_to_noise_is_closed() {
+    let p = start(Policy::default(), vec![], false).await;
+    p.offer_hybrid(false);
+    serve(&p, &account(0x37, 77), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    for _ in 0..20 {
+        for (n, other) in [(&p, r.peer_id()), (&r, p.peer_id())] {
+            for v in n.status().peers.iter().filter(|v| v.peer_id == other.to_string()) {
+                for c in &v.connections {
+                    assert_ne!(c.security, Some(Security::Hybrid), "{v:?}");
+                    assert!(now().saturating_sub(c.since) < 1500, "a downgraded connection stays up: {v:?}");
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Offered again, the next connection is hybrid.
+    p.offer_hybrid(true);
+    assert_eq!(wait_security(&r, &p.peer_id()).await, vec![Some(Security::Hybrid)]);
     for n in [r, p] {
         n.stop().await;
     }

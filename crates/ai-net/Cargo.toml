@@ -43,6 +43,18 @@ arti-client = { version = "=0.47.0", default-features = false, features = ["toki
 # Arti's recommendation, when none is set.
 rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 safelog = "=0.10.2"
+# The hybrid handshake (src/pq_noise/): Noise from snow with ring's
+# ciphers and hashes and x25519-dalek's X25519, as libp2p's Noise builds
+# them; ML-KEM-768 from aws-lc-rs, with the features rustls turns on; the
+# framing crates and multistream-select libp2p's Noise and upgrades use.
+# Each is the version the workspace's graph holds already.
+asynchronous-codec = "=0.7.0"
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+bytes = "=1.12.1"
+multistream-select = "=0.14.0"
+snow = { version = "=0.10.2", default-features = false, features = ["ring-resolver"] }
+x25519-dalek = "=3.0.0"
+zeroize = "=1.9.1"
 # What arti-client doesn't re-export: the cells an onion service answers a
 # stream with, its incoming stream requests, its introduction rate limit and
 # status, the runtime, and the full vanguard mode.
