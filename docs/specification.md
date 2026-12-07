@@ -4733,12 +4733,14 @@ the ML-DSA signature in base64, the Ed25519 signature in `0x` hex. A
 requester that holds a binding for the provider's serving key names its
 key's ID in `open` as `pqKey`, and the provider then leaves `binding`
 out. The
-requester checks the binding, keeps it in `receipts/held.jsonl`, and
-from then on refuses another ML-DSA key for that serving key. It checks
-the ML-DSA signature after the Ed25519 one, and a receipt whose `pq`
-doesn't check is recorded as `unchecked`. A receipt without `pq`, from a
-provider on `/6529/ai/2/infer`, is kept with Ed25519 alone, and the page
-lists it as such. The AiReceipt's fields, CE and digest are the same on
+requester checks the binding, keeps it in `receipts/held.jsonl` for up
+to 4,096 serving keys, after their receipts go too, and from then on
+refuses another ML-DSA key for that serving key. It checks the ML-DSA
+signature after the Ed25519 one. A receipt is recorded as `unchecked`
+when its `pq` doesn't check, or when it has none on `/6529/ai/3/infer`
+or from a serving key whose binding the requester holds. Any other
+receipt without `pq`, from a provider on `/6529/ai/2/infer`, is kept
+with Ed25519 alone, and the page lists it as such. The AiReceipt's fields, CE and digest are the same on
 every version, and the chain's part B reads the Ed25519 signature alone.
 
 **Hourly leaves and paths.** Each serving key keeps an hour book in

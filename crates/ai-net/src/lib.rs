@@ -243,6 +243,8 @@ impl Net {
             v1_only: std::sync::atomic::AtomicBool::new(false),
             post_quantum: cfg.post_quantum,
             wrong_pq: std::sync::atomic::AtomicBool::new(false),
+            omit_pq: std::sync::atomic::AtomicBool::new(false),
+            v2_only: std::sync::atomic::AtomicBool::new(false),
             pq_key: Mutex::default(),
             receipts,
         });
@@ -432,6 +434,20 @@ impl Net {
     #[doc(hidden)]
     pub fn sign_wrong_typed_receipts(&self, on: bool) {
         self.inner.wrong_typed.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Sends each typed receipt without its ML-DSA signature, as an
+    /// Ed25519 forger would: for tests of a requester that requires it.
+    #[doc(hidden)]
+    pub fn omit_pq_signatures(&self, on: bool) {
+        self.inner.omit_pq.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Opens `/6529/ai/2/infer` at most, as 0.1.0-rc.10 does: for tests of
+    /// a requester that holds a provider's ML-DSA key.
+    #[doc(hidden)]
+    pub fn speak_v2_at_most(&self, on: bool) {
+        self.inner.v2_only.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Signs each typed receipt's ML-DSA signature over other bytes: for

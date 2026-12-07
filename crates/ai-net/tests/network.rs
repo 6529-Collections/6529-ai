@@ -1124,6 +1124,38 @@ async fn a_receipt_whose_ml_dsa_signature_doesnt_check_is_recorded_unchecked() {
     }
 }
 
+/// A receipt without its ML-DSA signature doesn't check on
+/// `/6529/ai/3/infer`, nor on `/6529/ai/2/infer` from a serving key whose
+/// ML-DSA key the requester holds: an Ed25519 forger would leave it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_receipt_without_its_ml_dsa_signature_is_unchecked_where_one_is_due() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x38, 78), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let ask = |r: &Net| r.chat("m", request(), ChatOptions::default()).unwrap().1;
+    // The first receipt binds the provider's ML-DSA key.
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{typed:?}") };
+    p.omit_pq_signatures(true);
+    let (events, text) = collect(ask(&r)).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("no ML-DSA signature on /6529/ai/3/infer"), "{why}");
+    // On /6529/ai/2/infer, where no ML-DSA signature comes: the binding held
+    // still asks for one.
+    r.speak_v2_at_most(true);
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{typed:?}") };
+    assert!(why.contains("whose ML-DSA key this computer holds"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.post_quantum, held.unchecked), (1, 1, 2), "{held:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
 /// A typed receipt over another output: the reply reaches the caller, the
 /// requester records the receipt as unchecked and sends no ack, and its
 /// next request starts a new tab.
