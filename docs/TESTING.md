@@ -1193,7 +1193,10 @@ Firecracker one in 0.8 to 1.0 seconds. On 6 December 2026, the
 `6529-ai` and runsc of `0.1.0-rc.10`'s x86_64 CPU `.tar.gz` passed all
 26 checks again, without the helper and with it, with the same two
 images by digest. That ran on a `c8i.2xlarge` with nested
-virtualization and Ubuntu 24.04.
+virtualization and Ubuntu 24.04. On 7 December 2026, the same two
+programs of `0.1.0-rc.11`'s x86_64 CPU `.tar.gz` passed all 26 checks,
+without the helper and with it, on a `c8i.2xlarge` with nested
+virtualization.
 
 ### GPU sessions
 
@@ -2222,7 +2225,10 @@ after, and the page shows the network screens with the network off. A
 fourth computer on `0.1.0-rc.9.1`, whose `[network]` section was changed
 for the network test, takes the same update, and its page shows no
 Network section and no network card. On Linux and the Mac, `0.1.0-rc.9.1`'s checkpoint
-and its checkpoint with pax headers restore on the new release.
+and its checkpoint with pax headers restore on the new release. For
+`0.1.0-rc.11` the copy of the list carries the post-quantum
+co-signature ([updates.md](updates.md), section 3.5), which
+`0.1.0-rc.10` doesn't check, and the old release updates from it.
 deploy/release/README.md, under each "Where VERSION ran", gives the
 times.
 
@@ -2466,5 +2472,13 @@ AWS computers and the EC2 Mac. Scripts outside the repository ran them:
 - After a reboot leaves the Mac's user at a locked screen, a session's
   sleep gets HTTP 400 and the session runs on.
 
-deploy/release/README.md, under "Where 0.1.0-rc.10 ran", has the
-results.
+For `0.1.0-rc.11`, with `[chain]` on, the check also makes a wallet
+with no $fake6529 and sends `open` for a channel to a provider on the
+chain. While the chain's rule version runs no channel operation, the
+service answers HTTP 409 `chain_refused`, keeps no channel and leaves
+the wallet as it was. The page's Payment channels card names the rule
+version. In the network test, one provider then sets prices, and a
+request to it that comes with no channel goes to the next provider.
+
+deploy/release/README.md, under "Where 0.1.0-rc.10 ran" and "Where
+0.1.0-rc.11 ran", has the results.

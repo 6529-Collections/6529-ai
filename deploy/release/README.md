@@ -4,12 +4,12 @@ The scripts in this folder build the packages a community member
 installs 6529 AI from, without a compiler. macOS gets a `.dmg` holding
 an app, Windows an installer `.exe`, and Linux a `.tar.gz` and a `.deb`.
 They build the service and the command line from this repository, at
-the version in `Cargo.toml`, `0.1.0-rc.10`. They build the engines from
+the version in `Cargo.toml`, `0.1.0-rc.11`. They build the engines from
 the commits in [pins/engines.tsv](../../pins/engines.tsv), then write a
 checksum file and a manifest of every package. A maintainer runs them for
 each release.
 
-Eleven release candidates, `0.1.0-rc.1` to `0.1.0-rc.10`, and
+Twelve release candidates, `0.1.0-rc.1` to `0.1.0-rc.11`, and
 `0.1.0-rc.9.1`, a fix of the ninth, are published as test releases at 6529.io/ai (Release checklist, below). 6529 signs
 the Windows installer and the macOS disk image with its own identities,
 which this repository never holds (Signing, below). A build of yours is
@@ -17,21 +17,21 @@ unsigned unless you sign it with identities of your own.
 
 ## The packages
 
-| Package | System | Engines run on | Size of `0.1.0-rc.10` |
+| Package | System | Engines run on | Size of `0.1.0-rc.11` |
 | --- | --- | --- | --- |
-| `6529-ai-0.1.0-rc.10-macos-arm64.dmg` | macOS 13.3 or later, Apple silicon | The GPU, through Metal | 264 MB |
-| `6529-ai-0.1.0-rc.10-windows-x64-setup.exe` | Windows 10 1809, Windows Server 2019 or later, x64 | The GPU through Vulkan, or the CPU, chosen at install | 101 MB |
-| `6529-ai-0.1.0-rc.10-linux-x86_64-cpu.tar.gz`, `6529-ai_0.1.0-rc.10_amd64.deb` | Linux on x86_64 with glibc 2.34 or later and systemd | The CPU | 145 MB, 112 MB |
-| `6529-ai-0.1.0-rc.10-linux-x86_64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.10_amd64.deb` | The same, with an NVIDIA GPU and its driver 575 or later | The GPU, through CUDA 12.9 | 1.26 GB, 1.05 GB |
-| `6529-ai-0.1.0-rc.10-linux-arm64-cpu.tar.gz`, `6529-ai_0.1.0-rc.10_arm64.deb` | Linux on 64-bit ARM with glibc 2.34 or later and systemd | The CPU | 123 MB, 92 MB |
-| `6529-ai-0.1.0-rc.10-linux-arm64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.10_arm64.deb` | The same, with an NVIDIA GPU and its driver 575 or later, such as NVIDIA's DGX Spark | The GPU, through CUDA 12.9 | 1.23 GB, 1.03 GB |
+| `6529-ai-0.1.0-rc.11-macos-arm64.dmg` | macOS 13.3 or later, Apple silicon | The GPU, through Metal | 265 MB |
+| `6529-ai-0.1.0-rc.11-windows-x64-setup.exe` | Windows 10 1809, Windows Server 2019 or later, x64 | The GPU through Vulkan, or the CPU, chosen at install | 101 MB |
+| `6529-ai-0.1.0-rc.11-linux-x86_64-cpu.tar.gz`, `6529-ai_0.1.0-rc.11_amd64.deb` | Linux on x86_64 with glibc 2.34 or later and systemd | The CPU | 146 MB, 112 MB |
+| `6529-ai-0.1.0-rc.11-linux-x86_64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.11_amd64.deb` | The same, with an NVIDIA GPU and its driver 575 or later | The GPU, through CUDA 12.9 | 1.26 GB, 1.05 GB |
+| `6529-ai-0.1.0-rc.11-linux-arm64-cpu.tar.gz`, `6529-ai_0.1.0-rc.11_arm64.deb` | Linux on 64-bit ARM with glibc 2.34 or later and systemd | The CPU | 124 MB, 92 MB |
+| `6529-ai-0.1.0-rc.11-linux-arm64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.11_arm64.deb` | The same, with an NVIDIA GPU and its driver 575 or later, such as NVIDIA's DGX Spark | The GPU, through CUDA 12.9 | 1.23 GB, 1.03 GB |
 
 Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take
 0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. In the Mac app of
 `0.1.0-rc.10`, `Contents/Resources/6529-ai` takes 682 MB, 457 MB of it
 MLX's engine. A file name carries the
 version as `Cargo.toml` gives it. Inside a `.deb` the version is
-`0.1.0~rc.10`: Debian sorts a version with `~` before the same version
+`0.1.0~rc.11`: Debian sorts a version with `~` before the same version
 without it, so 0.1.0 installs over the release candidate as an upgrade.
 
 Every package holds `6529-ai`, `6529-ai-cli`, `llama-server`,
@@ -504,8 +504,8 @@ the package's.
 - **The VM runner**, the seventh program, `bin/6529-ai-vm`, needs the
   entitlement `com.apple.security.virtualization` from
   [macos/vm/6529-ai-vm.entitlements](macos/vm/6529-ai-vm.entitlements),
-  and no `--deep` re-sign of the app after it. In `0.1.0-rc.10`, as
-  signed, it carries that entitlement alone. No package carries the
+  and no `--deep` re-sign of the app after it. In `0.1.0-rc.10` and
+  `0.1.0-rc.11`, as signed, it carries that entitlement alone. No package carries the
   Linux guest, so neither job meets a file of it.
 - **The tray icon** on Windows is `bin/6529-ai-tray.exe`, a program of
   the Windows subsystem, and `release.py bundle` puts it into every
@@ -880,13 +880,14 @@ app, a copy on a disk image, and `uninstall.sh`, as
 
 ## The packages' tests
 
-The ten packages of `0.1.0-rc.10`, as those of each release candidate
+The ten packages of `0.1.0-rc.11`, as those of each release candidate
 before it, came from one commit and a clean tree, so `release.py
 manifest` wrote `manifest.json` and `SHA256SUMS` with no
 `--allow-dirty` or `--allow-mixed`. No package of `0.1.0-rc.3` to
-`0.1.0-rc.10` is a test-feed build. For `0.1.0-rc.10` a `c8i.24xlarge`
-built both x86_64 targets, a `c8g.16xlarge` both arm64 targets, and an
-EC2 `mac2.metal`, an M1 with macOS 15.8.3, the disk image. For `0.1.0-rc.9.1`, `0.1.0-rc.9` and
+`0.1.0-rc.11` is a test-feed build.
+For `0.1.0-rc.11` and `0.1.0-rc.10` a `c8i.24xlarge` built both x86_64
+targets, a `c8g.16xlarge` both arm64 targets, and an EC2 `mac2.metal`,
+an M1 with macOS 15.8.3, the disk image. For `0.1.0-rc.9.1`, `0.1.0-rc.9` and
 `0.1.0-rc.8` a `c8i.24xlarge` built both x86_64 targets, a
 `c8g.16xlarge` both arm64 targets, and the `mac2.metal` of `0.1.0-rc.3`
 the disk image. For
@@ -904,6 +905,10 @@ with macOS 15.8.3. The Windows installer was built on Windows Server
 2025. Each machine had the tools under Build machines.
 
 The records below name the commits each package came from.
+`0.1.0-rc.11`'s, `c591e75`, adds the pins to `2c93dbe`, the head of
+#42, and is a commit of #48, which GitHub keeps. #48's head, `76aecfa`,
+merges main into it with the same tree, and main's squash merge of
+#48, `c0b9def`, has that tree too.
 `0.1.0-rc.10`'s, `6012f4f`, is the head of #35, which GitHub keeps;
 main's squash merge of it, `12dcad3`, has the same tree.
 `0.1.0-rc.9.1`'s, `ca91cbb`, is the head of #12; main's squash merge
@@ -912,6 +917,173 @@ candidates up to `0.1.0-rc.9` came from commits before this
 repository's first public commit, so those commits are not in its
 history. Each release's `build-info.json` and `manifest.json` name the
 commit too, and the published files carry them.
+
+### Where `0.1.0-rc.11` ran
+
+Each package went onto a computer with no 6529 AI on it. The Windows
+installer and the Mac disk image ran signed. `qwen3-0.6b` from the
+registry answered a chat request on each. Where the test timed it, on
+Linux and Windows, it answered 10 to 21 seconds after the request to
+serve it, its download included. On the
+T4G it took 83 seconds with the `.deb` and 95 with the `.tar.gz`.
+
+| Package | Computer | What ran |
+| --- | --- | --- |
+| `6529-ai-0.1.0-rc.11-macos-arm64.dmg` | EC2 `mac2.metal` (an M1 with 16 GB), macOS 15.8.3, the disk image given the quarantine mark Safari gives a download | `test-macos-app.sh`, the menu bar icon, a session in a Linux VM with this release's guest, a command and a fetch through the proxy in it, checkpoints, the updater's disk image check, and the page |
+| `6529-ai-0.1.0-rc.11-windows-x64-setup.exe` | EC2 `c8i.xlarge` with nested virtualization, a fresh Windows Server 2025 with no GPU | A silent install with `/SESSIONS=1` and the restart, `test-install.ps1`, the programs' signatures, the tray icon, VM sessions from the gateway and through Kubo, tools in Chat, checkpoints, and the uninstall |
+| `6529-ai_0.1.0-rc.11_amd64.deb` | EC2 `c8i.2xlarge` with Ubuntu 24.04, a second over `0.1.0-rc.10` on a `c8i.xlarge` with Ubuntu 24.04, and a third over `0.1.0-rc.10` with its network on | `test-install.sh`, `[chain]` off and on, a chain wallet, a channel the service refused, the page, and the network as computer A. On the second, and on the third, computer C of the network test, the update from `0.1.0-rc.10` |
+| `6529-ai-0.1.0-rc.11-linux-x86_64-cpu.tar.gz` | EC2 `c8i.xlarge` with Ubuntu 22.04; its `6529-ai` and runsc also on a `c8i.2xlarge` with nested virtualization | `test-install.sh` beside a validator and the network as computer B; `deploy/aws/sleep-test.sh` and `deploy/aws/oci-test.sh` |
+| `6529-ai-cuda_0.1.0-rc.11_amd64.deb`, `6529-ai-0.1.0-rc.11-linux-x86_64-cuda.tar.gz` | EC2 `g6.xlarge` with an NVIDIA L4 and NVIDIA's driver | `test-install.sh` with each; 29 of 29 layers on the GPU |
+| `6529-ai_0.1.0-rc.11_arm64.deb`, `6529-ai-0.1.0-rc.11-linux-arm64-cpu.tar.gz` | EC2 `c7g.xlarge` with Ubuntu 24.04 for the `.deb`, and Ubuntu 22.04 for the `.tar.gz` | `test-install.sh` with each; with the `.deb`, a session in gVisor, its checkpoint and the checkpoint with pax headers; the `.tar.gz` beside a validator |
+| `6529-ai-cuda_0.1.0-rc.11_arm64.deb`, `6529-ai-0.1.0-rc.11-linux-arm64-cuda.tar.gz` | EC2 `g5g.xlarge` with an NVIDIA T4G and NVIDIA's driver | `test-install.sh` with each; 29 of 29 layers on the GPU |
+
+On Windows, the installer carried 6529 Collection LLC's signature with a
+timestamp, and so did every program the test looked at: `6529-ai.exe`,
+`6529-ai-cli.exe`, the tray icon, `openvmm.exe`, `ipfs.exe`, both builds
+of `llama-server.exe` and the uninstaller. The install with
+`/SESSIONS=1` asked for its restart. `test-install.ps1` passed in 37
+seconds. On the tray icon's menu, the test clicked Stop 6529 AI, Start
+6529 AI and Open page with the mouse. VMs were refused until the guest
+was accepted, then ran 7 seconds after Download and turn on. In a VM
+from the gateway and in one through Kubo, a command ran and a fetch
+went through the proxy, and the old guest folder was removed. Tools in
+Chat passed their test. The uninstall removed the programs folder, the
+tasks, the firewall rule and the processes, and kept the data folder.
+`unins000.exe` reported exit code -1 to the test, as it did for
+`0.1.0-rc.10`.
+
+On the Mac, 6529's signing workflow had signed 43 programs in the app,
+with the hardened runtime and a timestamp, then the app, and notarized
+and stapled the app and the disk image. Gatekeeper accepted the disk
+image and the app copied from it as "Notarized Developer ID", and both
+carry a stapled ticket. `bin/6529-ai-vm` carried one entitlement,
+`com.apple.security.virtualization`. `test-macos-app.sh` passed in 252
+seconds, and the test checked the menu bar icon. VMs ran 4 seconds
+after Download and turn on, with this release's guest. In a VM a
+command ran, a fetch went through the proxy, and a checkpoint and the
+checkpoint with pax headers restored. `6529-ai-cli update
+check-disk-image` accepted this release's disk image with no developer
+tools. The page ran in the Chromium of Playwright 1.60. The test left
+out the speech part, which serves `chatterbox-turbo`, so Read aloud
+wasn't checked.
+
+**`[chain]` and payment channels**, on the amd64 `.deb`, against the
+6529 chain. The checks ran with `[chain]` off, as installed, then on,
+then off again. With it on, the service read rule version 12 and
+finalized height 64460. The chain API's `/v1/ops` listed 80
+operations, and none of them was `CHANNEL_OPEN` (0x1010),
+`CHANNEL_CLAIM` (0x1012) or `CHANNEL_CLOSE_COOP` (0x1013). `GET
+/ai/v1/chain` said the chain runs provider records and the model
+registry, and no payment channels. `GET /ai/v1/chain/channels`
+answered HTTP 200 with no channel. `POST /ai/v1/chain/wallet/create`
+made a throwaway wallet with no $fake6529 in it. `POST
+/ai/v1/chain/wallet/send` with `open`, for 0.01 $fake6529 to provider
+2's account for 1 hour, got HTTP 409 `chain_refused`: "the chain's rule
+version doesn't run payment channels yet". The wallet's view stayed as
+before, and the service kept no channel. With the config put back byte
+for byte at the end, the routes answered HTTP 503 `chain_off`. The
+page, in Chromium 159, signed in and showed the network screens. Its
+Payment channels card said "Paying a provider through a channel waits
+for a rule version that runs them; the chain runs 12."
+
+**Firecracker and container images.** The `6529-ai` and runsc of the
+x86_64 CPU `.tar.gz` ran on a `c8i.2xlarge` with nested virtualization.
+`deploy/aws/sleep-test.sh`, with Firecracker and this release's guest,
+passed its 14 checks on its own and 14 through the sandbox helper.
+`deploy/aws/oci-test.sh` passed its 26 checks on its own and 26 through
+the helper.
+
+**Checkpoints.** On the arm64 `.deb` a session's checkpoint in gVisor
+restored, and so did the checkpoint with pax headers. On the Mac both
+restored in a Linux VM. On Windows the checkpoint of a VM running
+Linux 6.18.63 for x86_64 held 4,608 bytes, kept its SHA-256 by
+`Get-FileHash`, and restored in a new VM. The checkpoint with pax
+headers put its three files in a VM.
+
+**The guest** these packages pin was built from `25e61bd`, the commit
+that set the version, with Ubuntu 24.04: on a `c7i.8xlarge` for x86_64
+in 253 seconds, and on a `c7g.8xlarge` for arm64 in 335. Its kernels
+match the pins of `0.1.0-rc.10`'s; its images and archives differ by
+`ai6529-init`. The folder holds 710,925,460 bytes, the x86_64 archive
+75,259,351 and the arm64 one 74,607,961. The x86_64 half was built
+twice from that commit, and both builds gave the same CIDs for the
+folder, its source and both archives. `release.py guest-check` found
+its 428 files as `SHA256SUMS` gives them. 6529's origin pinned the
+folder, the releases bucket holds a copy of its 429 files, each
+checked, and `release.py guest-served` fetched both archives from the
+default gateway with their SHA-256s.
+
+**The update from `0.1.0-rc.10`**, on a fresh Ubuntu 24.04 on a
+`c8i.xlarge`, with the amd64 `.deb` of `0.1.0-rc.10` from 6529.io. Its
+`[update] url` named a copy of the list signed for `0.1.0-rc.11`,
+sequence 1796630855, at an address only that config named, with
+`0.1.0-rc.11`'s files beside it. The release key in AWS KMS signed that
+list at 08:07:35 UTC, and the ML-DSA-87 key co-signed it.
+`0.1.0-rc.11`'s own `6529-ai-cli`, from the Windows build, printed
+"post-quantum co-signature verified" for it. `0.1.0-rc.10`, which
+checks no co-signature, took the list. Update now started at 08:11:56
+UTC, and "Updated to 0.1.0-rc.11." came at 08:16:31, 275 seconds later.
+After it:
+
+- the config, `served.json`, `update.json` and the JSON files in
+  `keys/` were as before, byte for byte, and one file was new:
+  `keys/serving.key`, this computer's serving key;
+- the app key made on `0.1.0-rc.10` chatted, and the page's sign-in
+  from `0.1.0-rc.10` still signed in;
+- the page showed the network screens, with the network off;
+- the gVisor checkpoint made on `0.1.0-rc.10` restored with the same
+  SHA-256, and its checkpoint with pax headers restored.
+
+On the Mac, over the published disk image of `0.1.0-rc.10` with
+Safari's quarantine mark, Update now started at 08:12:12 UTC and the
+update finished 424 seconds later. The config, `served.json`,
+`update.json` and the keys were as before, byte for byte, the app key
+chatted, and the sign-in held. The page showed the network screens with
+the network off. VMs ran with this release's guest, `0.1.0-rc.10`'s VM
+checkpoint and the checkpoint with pax headers restored, and
+`6529-ai-cli update check-disk-image` accepted the disk image offline
+with no developer tools.
+
+On a fresh Windows Server 2025 on a `t3.large`, over the published
+installer of `0.1.0-rc.10`, Update now started at 08:12:40 UTC. Setup
+ran from 08:13:43 to 08:14:37, and "Updated to 0.1.0-rc.11." came at
+08:16:52, 252 seconds after the start. The files the test compares were
+as before, byte for byte, and the app key chatted. The old sign-in held
+and a new one worked, and the page showed the network screens with the
+network off.
+
+C, the network test's computer on `0.1.0-rc.10`, had its network on,
+set through the page. Update now started at 08:56:56 UTC and the update
+finished 180 seconds later. The config, `served.json`, `update.json`,
+`network.json` and the checkpoint, pay, peer and serving keys were as
+before, byte for byte. The network stayed on, using and serving as the
+page had set it. The app key chatted, and the gVisor checkpoint and the
+checkpoint with pax headers restored.
+
+**The network** ran with the direct transport over TCP and QUIC on port
+4529, between three AWS computers on one network. A, the amd64 `.deb`,
+and B, the x86_64 `.tar.gz`, ran this release, and C the published
+`.deb` of `0.1.0-rc.10`, which took the update afterwards. Each linked
+its serving key to a throwaway account, and each was set up through the
+page's routes. A's providers were B and C, B's were A and C, and C's
+was A.
+
+- B's requests to A, whole and streamed, and A's to B: each reply
+  carried a typed receipt, signed by the provider's serving key. The
+  requester kept it as held, with a charge of 0.
+- A's requests to C and C's to A, whole and streamed: each reply carried
+  a typed receipt too, held, with a charge of 0.
+- A then set `price_in_per_m` to 10 and `price_out_per_m` to 100 in
+  `[network]`, and restarted. B's request went to A, which refused it,
+  as it came with no channel, and C served it, with C's receipt. C found
+  no provider for `qwen3-0.6b` and answered HTTP 404 `model_not_found`:
+  `0.1.0-rc.10` lists no priced offer.
+- With A's prices taken out and its config back byte for byte, A served
+  B's request again, with its receipt.
+
+AWS reclaimed A, a spot instance, at 08:50:21 UTC, 48 seconds after the
+network test ended, and the upload of its final log was lost. Its
+earlier results were read from it at 08:12 UTC.
 
 ### Where `0.1.0-rc.10` ran
 
@@ -2374,8 +2546,8 @@ build above:
   session slept and woke ("A Mac session's sleep, 5 December 2026",
   above). From `0.1.0-rc.10` on the service refuses such a sleep, and
   that release's signed app refused one in its release test.
-- The release tests of `0.1.0-rc.7`, `0.1.0-rc.9`, `0.1.0-rc.9.1` and
-  `0.1.0-rc.10` ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
+- The release tests of `0.1.0-rc.7`, `0.1.0-rc.9`, `0.1.0-rc.9.1`,
+  `0.1.0-rc.10` and `0.1.0-rc.11` ran Firecracker only in a VM with nested virtualization. Those of `0.1.0-rc.8` ran it
   there with the release's package, and on a `c7i.metal-24xl` with
   packages of an earlier commit of its code, where the warm pool's test
   ran a guest with no network device. The service's own Firecracker
@@ -2406,3 +2578,14 @@ build above:
   none was written from an installed package. No GPU session, vLLM, MCP
   through the official SDKs or Claude Desktop ran, and the updates from
   releases before `0.1.0-rc.9.1` weren't run.
+- The release tests of `0.1.0-rc.11` sent no paid request. The 6529
+  chain ran rule version 12, which runs no channel operation, so no
+  channel opened, and no voucher, claim or close reached the chain. The
+  wallet they made held no $fake6529, so no claim, transfer or provider
+  setup ran from an installed package, and the `[chain]` test wrote
+  nothing to the chain. B's `[chain]` off check didn't run: the check's
+  script needs Python 3.11's `tomllib`, and Ubuntu 22.04 has Python
+  3.10. A's final log was lost when AWS reclaimed it after the network
+  test. Read aloud and MLX weren't run again, and the Mac's test left
+  out text to speech. The network ran with the direct transport alone,
+  between AWS computers on one network.

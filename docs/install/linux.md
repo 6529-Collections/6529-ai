@@ -7,29 +7,31 @@ the computer reach them through an OpenAI-compatible API on 127.0.0.1.
 The packages install 6529 AI as a systemd service that starts with the
 computer.
 
-These steps install `0.1.0-rc.10`, the tenth release candidate, a test
-release. On AWS each of its eight packages installed on a fresh Ubuntu
-22.04 or 24.04 and served a model, which answered a chat. The CPU
-`.deb` and `.tar.gz` ran on x86_64 and on 64-bit ARM, the x86_64 CUDA
-packages on an NVIDIA L4 and those for ARM on an NVIDIA T4G. On both
-processors the `.deb` ran a session in gVisor through the sandbox
-helper, which made a checkpoint and restored it. On x86_64 the `.deb`
-and the `.tar.gz` kept a page's sign-in across a restart and
-uninstalled, and served each other over the network, each reply with a
-signed receipt. The amd64 `.deb` also started a session from a container
-image and read a reply aloud in the page. Over `0.1.0-rc.9.1` from
-6529.io, the amd64 `.deb` installed `0.1.0-rc.10` by itself with Update
-now, and kept the models, the settings and the page's sign-in.
-Nobody has run a package on a distribution other than Ubuntu.
+These steps install `0.1.0-rc.11`, the eleventh release candidate, a
+test release. On AWS each of its eight packages installed on a fresh
+computer and served a model, which answered a chat. The CPU `.deb` and
+`.tar.gz` ran on x86_64 and on 64-bit ARM, the x86_64 CUDA packages on
+an NVIDIA L4 and those for ARM on an NVIDIA T4G. On x86_64 the `.deb`
+and the `.tar.gz` served each other and a computer on `0.1.0-rc.10`
+over the network, each reply with a signed receipt. The arm64 `.deb`
+ran a session in gVisor through the
+sandbox helper, which made a checkpoint and restored it. The `6529-ai`
+and runsc of the x86_64 `.tar.gz` ran sessions in Firecracker and from
+container images. With `[chain]` on, the amd64 `.deb` made a chain
+wallet, and refused to open a payment channel, since the chain's rule
+version runs none. Over `0.1.0-rc.10` from 6529.io, the amd64 `.deb`
+installed `0.1.0-rc.11` by itself with Update now, and kept the models,
+the settings and the page's sign-in. Nobody has run a package on a
+distribution other than Ubuntu.
 
 ## Choose a package
 
 | Your computer | Package |
 | --- | --- |
-| x86_64, with an NVIDIA GPU and its driver | `6529-ai-cuda_0.1.0-rc.10_amd64.deb`, or `6529-ai-0.1.0-rc.10-linux-x86_64-cuda.tar.gz` |
-| x86_64, no NVIDIA GPU | `6529-ai_0.1.0-rc.10_amd64.deb`, or `6529-ai-0.1.0-rc.10-linux-x86_64-cpu.tar.gz` |
-| 64-bit ARM, with an NVIDIA GPU and its driver, such as an NVIDIA DGX Spark | `6529-ai-cuda_0.1.0-rc.10_arm64.deb`, or `6529-ai-0.1.0-rc.10-linux-arm64-cuda.tar.gz` |
-| 64-bit ARM, no NVIDIA GPU | `6529-ai_0.1.0-rc.10_arm64.deb`, or `6529-ai-0.1.0-rc.10-linux-arm64-cpu.tar.gz` |
+| x86_64, with an NVIDIA GPU and its driver | `6529-ai-cuda_0.1.0-rc.11_amd64.deb`, or `6529-ai-0.1.0-rc.11-linux-x86_64-cuda.tar.gz` |
+| x86_64, no NVIDIA GPU | `6529-ai_0.1.0-rc.11_amd64.deb`, or `6529-ai-0.1.0-rc.11-linux-x86_64-cpu.tar.gz` |
+| 64-bit ARM, with an NVIDIA GPU and its driver, such as an NVIDIA DGX Spark | `6529-ai-cuda_0.1.0-rc.11_arm64.deb`, or `6529-ai-0.1.0-rc.11-linux-arm64-cuda.tar.gz` |
+| 64-bit ARM, no NVIDIA GPU | `6529-ai_0.1.0-rc.11_arm64.deb`, or `6529-ai-0.1.0-rc.11-linux-arm64-cpu.tar.gz` |
 
 The `.deb` is for Debian, Ubuntu and their derivatives. The `.tar.gz`
 installs the same files on any distribution with systemd. `uname -m`
@@ -44,7 +46,7 @@ on a DGX Spark: AWS offers no computer with its GB10.
 
 A computer that runs the CPU `.deb`, such as a DGX Spark set up with
 `0.1.0-rc.3`, moves to the CUDA package by installing it by hand once:
-`sudo apt install ./6529-ai-cuda_0.1.0-rc.10_arm64.deb`. Each `.deb`
+`sudo apt install ./6529-ai-cuda_0.1.0-rc.11_arm64.deb`. Each `.deb`
 updates only from its own package's file ([updates.md](../updates.md),
 section 2.7), so the CPU package never brings the CUDA one. The CUDA
 package conflicts with the CPU one and replaces it, so apt removes the
@@ -104,7 +106,7 @@ the file and don't install it.
 ## Install the .deb
 
 ```bash
-sudo apt install ./6529-ai_0.1.0-rc.10_amd64.deb
+sudo apt install ./6529-ai_0.1.0-rc.11_amd64.deb
 ```
 
 apt asks whether a 6529 validator runs on this computer too:
@@ -128,8 +130,8 @@ echo "6529-ai 6529-ai/placement select validator" | sudo debconf-set-selections
 ## Install the .tar.gz
 
 ```bash
-tar -xzf 6529-ai-0.1.0-rc.10-linux-x86_64-cpu.tar.gz
-sudo ./6529-ai-0.1.0-rc.10-linux-x86_64-cpu/install.sh
+tar -xzf 6529-ai-0.1.0-rc.11-linux-x86_64-cpu.tar.gz
+sudo ./6529-ai-0.1.0-rc.11-linux-x86_64-cpu/install.sh
 ```
 
 It checks that the package fits the computer, asks the same question,
@@ -550,7 +552,7 @@ served, the updater goes back to the release before.
   for the list and its signature, through Tor, and this computer's file
   of each newer release. Nothing that names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.11` by hand once,
 as above, over it; it updates itself from then on.
 [updates.md](../updates.md) says how each part works and what it holds
 against.

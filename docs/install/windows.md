@@ -8,16 +8,17 @@ Program Files and starts it in the background whenever the computer
 starts, with an icon in the taskbar's notification area that stops and
 starts it.
 
-These steps install `0.1.0-rc.10`, the tenth release candidate, a test
-release. Its signed installer ran on a fresh Windows Server 2025 on an
-AWS computer with no GPU. It installed silently with sessions on and
-asked for the restart Windows Hypervisor Platform needs. It fetched and
-served a model from the registry, which answered a chat. Its tray
-icon's Stop and Start, clicked with the mouse, stopped and started 6529
-AI. Tools in Chat worked, and a session in a Linux VM through OpenVMM
-made and restored a checkpoint. In Edge the page read a reply aloud.
-Then it uninstalled. Over `0.1.0-rc.9.1` from 6529.io, Update now
-installed `0.1.0-rc.10` by itself, and kept the models, the settings
+These steps install `0.1.0-rc.11`, the eleventh release candidate, a
+test release. Its signed installer ran on a fresh Windows Server 2025
+on an AWS computer with no GPU, and every program of it the test looked
+at carried a valid signature with a timestamp. It installed silently
+with sessions on and asked for the restart Windows Hypervisor Platform
+needs. It fetched and served a model from the registry, which answered
+a chat 21 seconds after the request to serve it. The test clicked the tray
+icon's Stop and Start with the mouse. Tools in Chat worked, and a
+session in a Linux VM through OpenVMM made and restored a checkpoint.
+Then it uninstalled. Over `0.1.0-rc.10` from 6529.io, Update now
+installed `0.1.0-rc.11` by itself, and kept the models, the settings
 and the page's sign-in.
 
 ## What you need
@@ -61,11 +62,11 @@ and the page's sign-in.
 
 ## Download and check the installer
 
-Download `6529-ai-0.1.0-rc.10-windows-x64-setup.exe` and `SHA256SUMS` from the
+Download `6529-ai-0.1.0-rc.11-windows-x64-setup.exe` and `SHA256SUMS` from the
 same release. In PowerShell, in the folder you saved them to:
 
 ```powershell
-Get-FileHash .\6529-ai-0.1.0-rc.10-windows-x64-setup.exe
+Get-FileHash .\6529-ai-0.1.0-rc.11-windows-x64-setup.exe
 Select-String windows-x64-setup SHA256SUMS
 ```
 
@@ -431,7 +432,7 @@ served, the updater goes back to the release before.
   for the list and its signature, through Tor, and this computer's file
   of each newer release. Nothing that names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.11` by hand once,
 as above, over it; it updates itself from then on.
 [updates.md](../updates.md) says how each part works and what it holds
 against.
@@ -451,7 +452,7 @@ the page says so.
 From an administrator's PowerShell:
 
 ```powershell
-.\6529-ai-0.1.0-rc.10-windows-x64-setup.exe /VERYSILENT /PLACEMENT=validator /ENGINES=cpu
+.\6529-ai-0.1.0-rc.11-windows-x64-setup.exe /VERYSILENT /PLACEMENT=validator /ENGINES=cpu
 ```
 
 `/PLACEMENT` is `alone` or `validator`, and `/ENGINES` is `auto`,
@@ -468,7 +469,7 @@ doesn't open after a silent install.
 
 ## Uninstall
 
-In Settings, Apps, choose **6529 AI** `0.1.0-rc.10` and **Uninstall**. The
+In Settings, Apps, choose **6529 AI** `0.1.0-rc.11` and **Uninstall**. The
 uninstaller stops the service and the tray icon, removes the tasks, the programs, the
 updater's folders and the Start menu entry, then asks whether to delete the data folder too.
 For a standard account's install in `C:\Program Files\6529 AI`, that is
