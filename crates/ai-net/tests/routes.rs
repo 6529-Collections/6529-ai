@@ -433,7 +433,9 @@ async fn tool_calls_round_trip() {
     let r2 = start(vec![addr_of(&p2), addr_of(&p)]).await;
     wait_for(&r2, 1, 2).await;
     let request = json!({"model": "m", "messages": [{"role": "user", "content": "Weather?"}], "tools": tools});
-    let ev = events(r2.chat("m", request, ChatOptions { pin: Some(p2.peer_id()) }).unwrap().1).await;
+    let ev =
+        events(r2.chat("m", request, ChatOptions { pin: Some(p2.peer_id()), ..ChatOptions::default() }).unwrap().1)
+            .await;
     match ev.last() {
         Some(ChatEvent::Failed { message, .. }) => assert!(message.contains("tool call"), "{message}"),
         other => panic!("{other:?}"),
@@ -475,7 +477,8 @@ async fn a_registry_model_offered_by_two_providers_has_one_id() {
     assert!(r.resolve("qwen3-4b-gguf", Route::Embeddings).is_none());
     for (pin, name) in [(p1.peer_id(), "a"), (p2.peer_id(), "b")] {
         let request = json!({"model": sha, "messages": [{"role": "user", "content": "hi"}]});
-        let ev = events(r.chat(&sha, request, ChatOptions { pin: Some(pin) }).unwrap().1).await;
+        let ev =
+            events(r.chat(&sha, request, ChatOptions { pin: Some(pin), ..ChatOptions::default() }).unwrap().1).await;
         assert_eq!(text_of(&ev), format!("{name}0 {name}1"));
         let receipts = receipts_of(&ev);
         assert_eq!(receipts[0].body.model_id, ai_net::signed::hex32(&id));
@@ -499,7 +502,7 @@ async fn a_whole_reply_that_breaks_off_starts_again_on_the_next_provider() {
     let r = start(vec![addr_of(&hub), addr_of(&p1)]).await;
     wait_for(&r, 1, 2).await;
     let call = Call { route: Route::Images, request: json!({"model": "i", "prompt": "a cat"}), upload: None };
-    let (_, rx) = r.send("i", call, ChatOptions { pin: Some(p1.peer_id()) }).unwrap();
+    let (_, rx) = r.send("i", call, ChatOptions { pin: Some(p1.peer_id()), ..ChatOptions::default() }).unwrap();
     tokio::time::timeout(Duration::from_secs(20), made.recv()).await.unwrap().unwrap();
     p1.stop().await;
     let ev = events(rx).await;
@@ -528,7 +531,7 @@ async fn a_receipt_that_does_not_check_is_not_taken() {
     wait_for(&r, 2, 2).await;
 
     let call = Call { route: Route::Embeddings, request: json!({"model": "e", "input": "hi"}), upload: None };
-    let (_, rx) = r.send("e", call, ChatOptions { pin: Some(bad.peer_id()) }).unwrap();
+    let (_, rx) = r.send("e", call, ChatOptions { pin: Some(bad.peer_id()), ..ChatOptions::default() }).unwrap();
     let ev = events(rx).await;
     assert_eq!(providers_of(&ev), [bad.peer_id(), good.peer_id()], "{ev:?}");
     let receipts = receipts_of(&ev);
@@ -536,7 +539,7 @@ async fn a_receipt_that_does_not_check_is_not_taken() {
     assert_eq!(receipts[0].verify(&routes_net()).unwrap(), honest.key.public(), "the second provider's");
 
     let call = Call::chat(json!({"model": "c", "messages": [{"role": "user", "content": "hi"}]}));
-    let (_, rx) = r.send("c", call, ChatOptions { pin: Some(bad.peer_id()) }).unwrap();
+    let (_, rx) = r.send("c", call, ChatOptions { pin: Some(bad.peer_id()), ..ChatOptions::default() }).unwrap();
     let ev = events(rx).await;
     assert_eq!(text_of(&ev), "a0 a1");
     match ev.last() {

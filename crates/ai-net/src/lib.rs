@@ -510,6 +510,20 @@ impl Net {
         *lock(&self.inner.serving) == Serving::On
     }
 
+    /// The providers that offer the model `asked` for `route` now: each
+    /// one's account and the prices of its offer.
+    pub fn offers_of(&self, asked: &str, route: Route) -> Vec<(ai_keys::Address, ai_pay::tab::Prices)> {
+        let book = lock(&self.inner.book);
+        let now = now_ms();
+        let Some(g) = book.resolve(asked, Some(route.modality()), now, Some(&self.inner.local_peer)) else {
+            return Vec::new();
+        };
+        book.candidates(&g.model_id, now, Some(&self.inner.local_peer))
+            .into_iter()
+            .map(|c| (c.account, c.offer.prices().unwrap_or_default()))
+            .collect()
+    }
+
     /// The models the listed providers offer now.
     pub fn models(&self) -> Vec<ModelGroup> {
         lock(&self.inner.book).models(now_ms(), Some(&self.inner.local_peer))

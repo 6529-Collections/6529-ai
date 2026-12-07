@@ -118,7 +118,8 @@ pub struct ChampionFile {
     pub sources: Vec<SourceEntry>,
     #[serde(default)]
     pub next_source: u32,
-    /// The SHA-256 of what each address gave at the last read.
+    /// The SHA-256 of what each address gave at the last read the model
+    /// thought about.
     #[serde(default)]
     pub last_read: BTreeMap<String, String>,
     /// The CHAMPION_CREATE that put it on the chain, once sent.
@@ -314,7 +315,6 @@ impl Champion {
             let id = f.next_source;
             f.next_source += 1;
             f.sources.push(SourceEntry { id, url: url.into(), retrieved_ms: now, sha256: sha256.into(), trusted });
-            f.last_read.insert(url.to_string(), sha256.to_string());
             if f.sources.len() > MAX_SOURCES_KEPT {
                 f.sources.remove(0);
             }
@@ -665,6 +665,10 @@ pub fn spawn(state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(TICK).await;
             let Some(state) = weak.upgrade() else { return };
             let now = now_ms();
+            // The champions' channels pay for their own requests alone.
+            if let Some(d) = state.chain() {
+                d.keep_apart(state.champions.all().iter().map(|c| c.address));
+            }
             for c in state.champions.all() {
                 if !c.due(now) || c.waking.try_lock().is_err() {
                     continue;

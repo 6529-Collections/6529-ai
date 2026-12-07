@@ -148,6 +148,8 @@ pub struct ChainDesk {
     pub(crate) wallet: crate::chain_wallet::WalletDesk,
     /// The payment channels this computer opened and those that pay it.
     pub(crate) channels: crate::chain_channels::ChannelBook,
+    /// Payers whose channels pay only their own requests: the champions'.
+    kept_apart: Mutex<BTreeSet<Address>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -176,6 +178,7 @@ impl ChainDesk {
             changed: watch::channel(0).0,
             announced: Mutex::new(Ok(Vec::new())),
             drafts: Mutex::new(Vec::new()),
+            kept_apart: Mutex::new(BTreeSet::new()),
         })
     }
 
@@ -185,6 +188,15 @@ impl ChainDesk {
 
     pub(crate) fn settings(&self) -> &ChainSettings {
         &self.settings
+    }
+
+    /// Sets the payers whose channels pay only requests made for them.
+    pub(crate) fn keep_apart(&self, payers: impl IntoIterator<Item = Address>) {
+        *lock(&self.kept_apart) = payers.into_iter().collect();
+    }
+
+    pub(crate) fn kept_apart(&self, a: &Address) -> bool {
+        lock(&self.kept_apart).contains(a)
     }
 
     /// The operations the chain ran at the last read, by opType.

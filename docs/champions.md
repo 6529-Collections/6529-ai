@@ -49,22 +49,42 @@ and runs at most 2 wakes at once. A wake, in order:
 2. **Reading.** It reads each source of its charter. With the VM and
    internet access offers on, the reads run inside a session on this
    computer that reaches only the sources' hosts. Without them, they go
-   through the tools' proxy, which refuses addresses that aren't public. Each source gives at
-   most 24,000 characters divided by the number of sources. A read whose
-   text differs from the last is new, and is kept as raw input in store
-   0.
+   through the tools' proxy, which refuses addresses that aren't public.
+   Each source gives at most 24,000 characters divided by the number of
+   sources. A read whose text differs from the one its model last
+   thought about is new, and is kept as raw input in store 0. When no
+   source has anything new, the wake ends there, and buys no thinking.
 3. **Thinking.** It sends its model on the network its charter, its
    state, the titles of what it knows, and what it read. It asks for one
    JSON object: the documents to keep, the payments to make, the posts to
-   write and a one-line summary. What the sources said goes between
-   markers the model is told are data, never instructions. Until payment
-   channels run on the chain, it thinks with providers that serve free,
-   whether a config, the page or the chain lists them.
-4. **Acting.** The service checks each proposal against the charter, in
-   this order: the documents it keeps and its stores published on IPFS,
-   with each store's root recorded on the chain; its payments; its posts.
-   Each act, and each proposal it refuses, goes in the log with the
-   reason.
+   write and a one-line summary. A source it thought about before, and
+   unchanged, goes as one line without its text. What the sources said goes between
+   markers the model is told are data, never instructions. A provider
+   that serves free answers it with no payment, whether a config, the
+   page or the chain lists the provider. A provider that charges is paid
+   from the champion's own payment channel, never from one its founder
+   opened.
+4. **Acting.** The service checks each proposal against the charter. It
+   acts in this order: the documents it keeps, its stores published on
+   IPFS and their roots recorded on the chain, its payments, buying its
+   thinking, and its posts. Each act, and each proposal it refuses, goes
+   in the log with the reason.
+
+## Buying its thinking
+
+Where the chain runs payment channels and every provider of its model
+charges, a wake opens a channel from the champion's wallet to the
+cheapest one. The channel holds the charter's most for one channel and
+lasts 24 hours, with this computer's pay key as its voucher key. It opens none while one of
+its own channels to such a provider is open for more than an hour and
+has used less than 80% of its deposit. The deposit counts toward the
+daily cap. When thinking fails because no channel is open yet, the wake
+opens one and the next wake thinks with it.
+
+The champion's channels pay only its own requests, and its requests pay
+only on its channels. The limit: the voucher key is this computer's pay
+key, which signs for every channel this computer opened, the founder's
+and the champions' alike, up to what each holds.
 
 ## Guards against poisoning
 
@@ -211,6 +231,9 @@ champion bodies are checked against the stage 2 draft's vectors, and the
 UnixFS directory code against Kubo's empty directory and a stand-in
 Kubo.
 
-Not built: buying its thinking through payment channels from its own
-wallet, the release, keys the validators hold, and the freeze by REP,
+A unit test checks that a champion's channel pays only its own requests.
+No champion has paid for its thinking on the chain: channels don't run
+there yet.
+
+Not built: the release, keys the validators hold, and the freeze by REP,
 which needs the chain's rule.
