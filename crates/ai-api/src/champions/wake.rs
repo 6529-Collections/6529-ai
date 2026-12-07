@@ -806,12 +806,12 @@ async fn record_roots(state: &ApiState, c: &Champion, n: u64, caps: &Caps) {
     }
 }
 
-/// How long a channel the champion opens lasts, and the margin for its
-/// way to a block, as the chain counts its end from the block's time.
+/// How long a channel the champion opens lasts. Its end date also gets the
+/// desk's margin for the opening's way to a block, as the chain counts the
+/// end from the block's time.
 pub const CHANNEL_HOURS: u64 = 24;
 /// CHANNEL_OPEN's opType, from the stage 1 draft.
 const CHANNEL_OPEN: u16 = 0x1010;
-const OPEN_MARGIN_MS: u64 = 10 * 60_000;
 /// A channel counts as spent once its vouchers reach this share of its
 /// deposit, in percent.
 const SPENT_PERCENT: u128 = 80;
@@ -830,12 +830,15 @@ async fn buy_inference(state: &ApiState, c: &Champion, n: u64, caps: &Caps, f: &
         return false;
     }
     let me = c.address.to_string();
-    let now = now_ms();
+    // A channel's end date is the chain's, and this computer stops paying
+    // on one its end margin before it: room is left only past that.
+    let now = d.chain_now();
+    let room = 3_600_000.max(d.end_margin() + d.chain_span(60_000));
     let book = d.channels.stored();
     let has_room = book.paying.iter().any(|p| {
         p.payer.eq_ignore_ascii_case(&me)
             && matches!(p.state.as_str(), "opening" | "open")
-            && now.saturating_add(3_600_000) < p.expires_at
+            && now.saturating_add(room) < p.expires_at
             && p.progress.authorized.parse::<u128>().unwrap_or(0).saturating_mul(100)
                 < p.deposited.parse::<u128>().unwrap_or(0).saturating_mul(SPENT_PERCENT)
             && offers.iter().any(|(a, _)| a.to_string().eq_ignore_ascii_case(&p.provider))
@@ -852,10 +855,18 @@ async fn buy_inference(state: &ApiState, c: &Champion, n: u64, caps: &Caps, f: &
     if amount == 0 {
         return false;
     }
+    if CHANNEL_HOURS * 3_600_000 < 2 * d.end_margin() {
+        c.note(
+            n,
+            "problem",
+            "This chain's clock runs too fast for a channel of 24 of its hours to pay before its end.",
+        );
+        return false;
+    }
     let body = Body::ChannelOpen {
         provider: ai_chain::tx::address_word(&to),
         amount,
-        expires_at: now.saturating_add(CHANNEL_HOURS * 3_600_000 + OPEN_MARGIN_MS),
+        expires_at: now.saturating_add(CHANNEL_HOURS * 3_600_000 + d.open_margin()),
         key_type: 2,
         key,
     };

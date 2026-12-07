@@ -740,6 +740,11 @@ lists every setting.
   minutes past it, 120 unless set, only when the two come within
   `SETTLE_MAX` minutes, 300 unless set; otherwise it says when B
   settles.
+- On a test chain whose clock runs faster than real time, `CHAIN_CLOCK=1`
+  sets `[chain] clock = "chain"` on both sides, so the service takes
+  "now" for the chain's times from the newest block. The channels' hours
+  are the chain's then, 168 and 24 unless set: on a clock 180 times real
+  time, about 56 and 8 real minutes.
 - On a chain without channels, `REQUIRE_CHANNELS=0` and `FUND_WAIT=0`
   run the steps before them as a dry run. The provider then serves, and
   the buyer ends with `FAIL open`, since the chain refuses the channel.

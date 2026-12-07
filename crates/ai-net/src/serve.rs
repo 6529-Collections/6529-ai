@@ -207,7 +207,8 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                 (Some(c), Ok(id)) => c.provider_channel(&id).await,
                 _ => None,
             };
-            match inner.receipts.tabs.open_on(w, ai_receipts::typed::address_word(&own), now_ms(), served, prices) {
+            let at = tab_now(&inner, served.is_some());
+            match inner.receipts.tabs.open_on(w, ai_receipts::typed::address_word(&own), at, served, prices) {
                 Ok(t) => {
                     Counters::add(&inner.receipts.counts.vouchers);
                     let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
@@ -577,14 +578,33 @@ async fn wait_ack(
     paid: &mut tokio::sync::mpsc::Receiver<Frame>,
 ) {
     match tokio::time::timeout(RECEIPT_WAIT, paid.recv()).await {
-        Ok(Some(Frame::Ack { voucher })) => match crate::tabs::ack(tab, &voucher, digest, now_ms()) {
-            Ok(()) => Counters::add(&inner.receipts.counts.acks),
-            Err(e) => log::info!("network: {peer}'s ack: {e}"),
-        },
+        Ok(Some(Frame::Ack { voucher })) => {
+            match crate::tabs::ack(tab, &voucher, digest, tab_now(inner, chain_tab(tab))) {
+                Ok(()) => Counters::add(&inner.receipts.counts.acks),
+                Err(e) => log::info!("network: {peer}'s ack: {e}"),
+            }
+        }
         Ok(Some(_)) => log::info!("network: {peer} sent a voucher where its ack belongs"),
         Ok(None) => log::debug!("network: {peer} sent no ack"),
         Err(_) => log::info!("network: {peer} sent no ack within {} s", RECEIPT_WAIT.as_secs()),
     }
+}
+
+/// "Now" for a provider's tab: on the chain's clock for a tab that is a
+/// channel there, since the meter checks its end date; on this computer's
+/// otherwise.
+fn tab_now(inner: &Inner, chain: bool) -> u64 {
+    if chain {
+        if let Some(c) = inner.channels.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            return c.chain_now_ms();
+        }
+    }
+    now_ms()
+}
+
+/// Whether a provider's tab is a channel on the chain.
+fn chain_tab(tab: &std::sync::Mutex<crate::tabs::ProviderTab>) -> bool {
+    tab.lock().unwrap_or_else(|p| p.into_inner()).chain.is_some()
 }
 
 /// How long a priced stream waits for a voucher that covers its next token.
@@ -594,7 +614,7 @@ const VOUCHER_WAIT: Duration = Duration::from_secs(10);
 /// kept at once for a chain channel.
 fn take_voucher(inner: &Inner, peer: &PeerId, f: Frame, tab: Option<&std::sync::Mutex<crate::tabs::ProviderTab>>) {
     let taken = match (f, tab) {
-        (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, now_ms()),
+        (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, tab_now(inner, chain_tab(t))),
         _ => Err("a voucher with no tab, or an ack before the receipt".into()),
     };
     match taken {

@@ -48,6 +48,10 @@ const CLAIM_GAP_MS: u64 = 5 * 60_000;
 const SETTLE_MARGIN_MS: u64 = 2 * 3_600_000;
 /// A channel this computer opened pays no request within this of its end.
 const END_MARGIN_MS: u64 = 5 * 60_000;
+/// On a chain clock that runs fast, the margins are at least this much
+/// real time at its pace, so a claims tick or a request still fits in.
+const SETTLE_MARGIN_REAL_MS: u64 = 10 * 60_000;
+const END_MARGIN_REAL_MS: u64 = 2 * 60_000;
 /// How long a channel's record read from the chain serves before the next.
 const RECORD_KEEP_MS: u64 = 60_000;
 
@@ -298,6 +302,12 @@ fn word(a: &Address) -> B32 {
 }
 
 impl ChainDesk {
+    /// How long before a channel's end this computer stops paying on it:
+    /// 5 minutes, or 2 real minutes at a fast chain clock's pace.
+    pub(crate) fn end_margin(&self) -> u64 {
+        END_MARGIN_MS.max(self.chain_span(END_MARGIN_REAL_MS))
+    }
+
     fn chain_network(&self) -> Option<B32> {
         self.settings().network
     }
@@ -509,7 +519,15 @@ impl ChainDesk {
 }
 
 impl Channels for ChainDesk {
+    fn chain_now_ms(&self) -> u64 {
+        self.chain_now()
+    }
+
     fn payer_channel(&self, provider: &B32, payer: Option<&B32>, now_ms: u64) -> Option<(ChainChannel, Progress)> {
+        // The end date is the chain's, so it counts on the chain's clock
+        // when the config says so.
+        let now_ms = if self.settings().clock == crate::chain::ChainClock::Chain { self.chain_now() } else { now_ms };
+        let end_margin = self.end_margin();
         let network_id = self.chain_network()?;
         let key = self.pay_key()?;
         let st = self.channels.stored();
@@ -524,7 +542,7 @@ impl Channels for ChainDesk {
             p.state == "open"
                 && payer_fits(p)
                 && Address::parse(&p.provider).is_ok_and(|a| word(&a) == *provider)
-                && now_ms.saturating_add(END_MARGIN_MS) < p.expires_at
+                && now_ms.saturating_add(end_margin) < p.expires_at
                 && p.progress.progress().authorized < amount(&p.deposited)
         })?;
         let channel = ChainChannel {
@@ -672,18 +690,21 @@ impl ChainDesk {
 
     /// The channels this computer claims now: a best voucher above what was
     /// paid, streams paused, and either the gap since the last claim passed
-    /// or the channel near its settling.
-    fn due_claims(&self, wallet: &Address, now: u64) -> Vec<B32> {
+    /// or the channel near its settling. The pause and the gap count on
+    /// this computer's clock, `now`; the settling on the chain's, `chain_now`.
+    fn due_claims(&self, wallet: &Address, now: u64, chain_now: u64) -> Vec<B32> {
         let me = h32(&word(wallet));
+        let settle_margin = SETTLE_MARGIN_MS.max(self.chain_span(SETTLE_MARGIN_REAL_MS));
         self.channels
             .stored()
             .served
             .iter()
-            .filter(|c| !c.ended && c.provider == me && now < c.settle_at)
+            .filter(|c| !c.ended && c.provider == me && chain_now < c.settle_at)
             .filter(|c| c.best.as_ref().is_some_and(|b| amount(&b.cumulative) > amount(&c.paid)))
             .filter(|c| now.saturating_sub(c.last_voucher_ms) >= PAUSE_MS)
             .filter(|c| {
-                now.saturating_sub(c.claimed_ms) >= CLAIM_GAP_MS || c.settle_at.saturating_sub(now) < SETTLE_MARGIN_MS
+                now.saturating_sub(c.claimed_ms) >= CLAIM_GAP_MS
+                    || c.settle_at.saturating_sub(chain_now) < settle_margin
             })
             .map(|c| p32(&c.channel_id))
             .collect()
@@ -702,7 +723,7 @@ pub async fn claims(state: Weak<crate::ApiState>, desk: Arc<ChainDesk>) {
         desk.follow_served().await;
         let Some(state) = state.upgrade() else { return };
         let Some(account) = desk.wallet.unlocked() else { continue };
-        for id in desk.due_claims(&account, now_ms()) {
+        for id in desk.due_claims(&account, now_ms(), desk.chain_now()) {
             let a = crate::chain::Action { channel: Some(h32(&id)), ..crate::chain::Action::bare("collect") };
             match crate::chain_wallet::send_one(&state, &desk, &account, &a).await {
                 Ok(sent) => log::info!("chain: claimed channel {} in {}", h32(&id), h32(&sent.tx_id)),
@@ -801,6 +822,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The pause and the gap count on this computer's clock, the settling
+    /// on the chain's.
+    #[test]
+    fn a_claim_waits_on_this_computer_s_clock_and_stops_at_the_chain_s_settling() {
+        let settings = crate::chain::ChainSettings {
+            api: "http://127.0.0.1:9".into(),
+            network: None,
+            refresh: Duration::from_secs(60),
+            max_lag: Duration::from_secs(3_600),
+            max_fee: 1,
+            data_dir: None,
+            clock: crate::chain::ChainClock::Chain,
+        };
+        let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
+        let me = Address([7; 20]);
+        let h = 3_600_000;
+        // The chain's clock runs far ahead of this computer's.
+        let (now, chain) = (10 * h, 1_000 * h);
+        d.channels.change(|s| {
+            s.served.push(Served {
+                channel_id: h32(&[1; 32]),
+                payer: Address([4; 20]).to_string(),
+                provider: h32(&word(&me)),
+                deposited: "100".into(),
+                paid: "0".into(),
+                key_type: 2,
+                key: h32(&[2; 32]),
+                expires_at: chain + 10 * h,
+                settle_at: chain + 11 * h,
+                progress: ProgressFile::default(),
+                best: Some(VoucherFile {
+                    cumulative: "5".into(),
+                    increase: "5".into(),
+                    seq: 1,
+                    last_receipt: h32(&[0; 32]),
+                    issued_at: now,
+                    sig: "0x".into(),
+                }),
+                last_voucher_ms: now,
+                read_ms: 0,
+                claim_tx: None,
+                claimed_ms: 0,
+                ended: false,
+            })
+        });
+        assert!(d.due_claims(&me, now, chain).is_empty(), "the stream hasn't paused yet");
+        assert_eq!(d.due_claims(&me, now + PAUSE_MS, chain).len(), 1);
+        assert!(d.due_claims(&me, now + PAUSE_MS, chain + 11 * h).is_empty(), "settled by the chain's clock");
+    }
+
     #[test]
     fn the_file_keeps_what_changes() {
         let dir = std::env::temp_dir().join(format!("ai-api-channels-{}", std::process::id()));
@@ -842,6 +913,7 @@ mod tests {
             max_lag: Duration::from_secs(3_600),
             max_fee: 1,
             data_dir: Some(dir.clone()),
+            clock: crate::chain::ChainClock::Computer,
         };
         let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
         let (provider, founder, champion) = (Address([3; 20]), Address([4; 20]), Address([5; 20]));

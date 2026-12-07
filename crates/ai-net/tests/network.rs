@@ -3,7 +3,7 @@
 //! list.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1324,6 +1324,8 @@ struct OneChannel {
     /// The provider's wallet secret, which signs its closes.
     provider_wallet: [u8; 32],
     st: Mutex<ChannelSt>,
+    /// The chain's clock, Unix ms; this computer's while 0.
+    chain_now: AtomicU64,
 }
 
 #[derive(Default)]
@@ -1371,6 +1373,60 @@ impl ai_net::tabs::Channels for OneChannel {
     fn provider_close(&self, close: &ai_pay::messages::AiChannelClose) -> Option<Vec<u8>> {
         ai_keys::eip712::sign(&self.provider_wallet, &close.digest(&self.channel.network_id)).ok().map(|s| s.to_vec())
     }
+    fn chain_now_ms(&self) -> u64 {
+        match self.chain_now.load(Ordering::Relaxed) {
+            0 => ai_net::now_ms(),
+            t => t,
+        }
+    }
+}
+
+/// The provider's meter checks a chain channel's end date on the chain's
+/// clock: past the end by it, a voucher is refused though this computer's
+/// clock is still before the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chain_channel_ends_by_the_chain_s_clock() {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x33, 73);
+    let prices = ai_pay::tab::Prices { in_per_m: 1_000_000_000_000, out_per_m: 1_000_000_000_000_000 };
+    p.set_prices(prices);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    let provider = Address::parse(&pa.grant.account).unwrap();
+    let mut word = [0u8; 32];
+    word[12..].copy_from_slice(&provider.0);
+    let end = ai_net::now_ms() + 3_600_000;
+    let one = Arc::new(OneChannel {
+        channel: ai_net::tabs::ChainChannel {
+            network_id: [0xc5; 32],
+            channel_id: [6; 32],
+            payer: [0; 32],
+            provider: word,
+            deposited: 1_000_000_000_000_000_000,
+            paid: 0,
+            key: r.pay_key(),
+            expires_at: end,
+            settle_at: end + 3_600_000,
+        },
+        provider_wallet: [0x33; 32],
+        st: Mutex::default(),
+        chain_now: AtomicU64::new(end + 1),
+    });
+    p.set_channels(Some(one.clone()));
+    r.set_channels(Some(one.clone()));
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, _) = collect(rx).await;
+    assert!(!matches!(events.last(), Some(ChatEvent::Done { .. })), "served past the end: {events:?}");
+    assert!(p.status().receipts.vouchers_refused >= 1);
+    // Before the end by the chain's clock, the same channel pays.
+    one.chain_now.store(end - 600_000, Ordering::Relaxed);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (_, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    for n in [r, p] {
+        n.stop().await;
+    }
 }
 
 /// A priced model is paid on a chain channel: the offer names the price,
@@ -1404,6 +1460,7 @@ async fn a_priced_model_is_paid_on_a_chain_channel_and_the_provider_signs_a_clos
         },
         provider_wallet: [0x31; 32],
         st: Mutex::default(),
+        chain_now: AtomicU64::new(0),
     });
     p.set_channels(Some(one.clone()));
     wait_for_providers(&r, 1).await;

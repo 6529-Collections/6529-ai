@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ai_api::chain::{ChainDesk, ChainSettings};
+use ai_api::chain::{ChainClock, ChainDesk, ChainSettings};
 use ai_api::ApiState;
 use serde::Deserialize;
 
@@ -40,6 +40,21 @@ pub struct ChainConfig {
     /// currency, such as "0.1".
     #[serde(default = "default_max_fee")]
     pub max_fee: String,
+    /// Which clock gives "now" for the chain's times: `computer`, this
+    /// computer's, unless set; or `chain`, the newest block's time, for a
+    /// test chain whose clock runs faster than real time. Never `chain` on
+    /// a live chain: the service then takes the API's word for the time.
+    #[serde(default)]
+    pub clock: Clock,
+}
+
+/// `[chain] clock`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clock {
+    #[default]
+    Computer,
+    Chain,
 }
 
 fn default_refresh() -> u64 {
@@ -63,6 +78,7 @@ impl Default for ChainConfig {
             refresh_seconds: default_refresh(),
             max_lag_minutes: default_lag(),
             max_fee: default_max_fee(),
+            clock: Clock::Computer,
         }
     }
 }
@@ -109,6 +125,10 @@ impl ChainConfig {
             max_lag: Duration::from_secs(self.max_lag_minutes * 60),
             max_fee: base_units(&self.max_fee)?,
             data_dir: None,
+            clock: match self.clock {
+                Clock::Computer => ChainClock::Computer,
+                Clock::Chain => ChainClock::Chain,
+            },
         }))
     }
 }
@@ -172,6 +192,16 @@ mod tests {
         let id = format!("0x{}", "ab".repeat(32));
         let s = parse(&format!("{base}network_id = \"{id}\"\n")).settings().unwrap().unwrap();
         assert_eq!(s.network, Some([0xab; 32]));
+    }
+
+    #[test]
+    fn the_clock_is_this_computers_unless_set() {
+        let base = "[chain]\nenabled = true\napi = \"https://chain.example\"\n";
+        assert_eq!(parse(base).settings().unwrap().unwrap().clock, ChainClock::Computer);
+        let s = parse(&format!("{base}clock = \"chain\"\n")).settings().unwrap().unwrap();
+        assert_eq!(s.clock, ChainClock::Chain);
+        let bad = toml::from_str::<toml::Value>(&format!("{base}clock = \"wall\"\n")).unwrap();
+        assert!(bad["chain"].clone().try_into::<ChainConfig>().is_err(), "computer or chain only");
     }
 
     #[test]

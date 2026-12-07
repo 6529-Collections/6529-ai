@@ -163,6 +163,15 @@ pub struct Status {
     /// The rule version at the head's next slot.
     pub rule_version: Option<u32>,
     pub finalized: Option<Read>,
+    /// The head block's read stamp, when the node gives one that parses.
+    pub head: Option<Read>,
+}
+
+impl Status {
+    /// The newest block time the node gave, head or finalized, Unix ms.
+    pub fn newest_ms(&self) -> Option<u64> {
+        self.head.iter().chain(&self.finalized).map(|r| r.time_ms).max()
+    }
 }
 
 /// A transaction's state, as `/v1/tx/{id}` gives it.
@@ -352,11 +361,18 @@ impl ChainApi {
         if let Some(f) = &finalized {
             self.check_network(f)?;
         }
+        // An older node may give no head stamp; one that names another
+        // network is refused all the same.
+        let head = Read::parse(&d["head"]).ok();
+        if let Some(h) = &head {
+            self.check_network(h)?;
+        }
         Ok(Status {
             node: clean(d["node"].as_str().unwrap_or(""), 64),
             ready: d["ready"].as_bool().unwrap_or(false),
             rule_version: d["ruleVersion"].as_u64().and_then(|v| u32::try_from(v).ok()),
             finalized,
+            head,
         })
     }
 
@@ -497,6 +513,20 @@ impl ChainApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_block_time_is_the_head_s_or_the_finalized() {
+        let status = |finalized: Option<u64>, head: Option<u64>| Status {
+            node: String::new(),
+            ready: true,
+            rule_version: None,
+            finalized: finalized.map(read),
+            head: head.map(read),
+        };
+        assert_eq!(status(Some(5), Some(9)).newest_ms(), Some(9));
+        assert_eq!(status(Some(5), None).newest_ms(), Some(5), "an older node gives no head stamp");
+        assert_eq!(status(None, None).newest_ms(), None);
+    }
 
     fn read(time: u64) -> Read {
         Read {

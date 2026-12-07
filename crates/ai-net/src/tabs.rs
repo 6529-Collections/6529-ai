@@ -135,6 +135,11 @@ pub trait Channels: Send + Sync {
     fn provider_progress(&self, channel_id: &B32, progress: &Progress, best: Option<&SignedVoucher>);
     /// The provider's wallet's signature over a close, while it can sign.
     fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>>;
+    /// "Now" for a chain channel's end date, Unix ms: this computer's
+    /// clock, unless the chain's runs apart from it.
+    fn chain_now_ms(&self) -> u64 {
+        crate::now_ms()
+    }
 }
 
 /// The close a provider signs after a receipt: at the newest voucher's
@@ -519,8 +524,10 @@ impl ProviderTabs {
         }
         let held = {
             let mut st = lock(&self.st);
+            // When a tab was used counts on this computer's clock, whatever
+            // clock the meter checks a channel's end date on.
             st.get_mut(&v.voucher.channel_id).map(|k| {
-                k.used = now_ms;
+                k.used = crate::now_ms();
                 k.tab.clone()
             })
         };
@@ -582,7 +589,7 @@ impl ProviderTabs {
         }
         // Another stream may have opened the same tab meanwhile: the first
         // one in stays.
-        let kept = st.entry(v.voucher.channel_id).or_insert(Kept { tab: tab.clone(), used: now_ms });
+        let kept = st.entry(v.voucher.channel_id).or_insert(Kept { tab: tab.clone(), used: crate::now_ms() });
         if !Arc::ptr_eq(&kept.tab, &tab) {
             return Err("another stream opened this tab at the same time".into());
         }
