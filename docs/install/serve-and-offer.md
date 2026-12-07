@@ -20,7 +20,9 @@ network out of the page.
   [link-account.md](link-account.md) has the details.
 - For others to reach you: TCP and UDP port 4529 open in your firewall.
   Behind a home router, forward both ports to this computer, and name
-  the address others reach in `announce` in `[network]`.
+  the address others reach in `announce` in `[network]`. A computer that
+  offers the hybrid handshake dials TCP when your contact gives a TCP
+  address, and never falls back to QUIC, so TCP must be open.
 
 ## What serving means
 

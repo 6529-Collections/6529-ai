@@ -255,9 +255,6 @@ pub(crate) struct PeerState {
     /// Whether its identify lists `/6529/ai/3/infer`: a requester opens
     /// that to it, and its typed receipts carry an ML-DSA signature.
     pub infer3: bool,
-    /// Whether its identify lists the hybrid handshake's protocol: then a
-    /// connection to it on `/noise` alone is closed.
-    pub hybrid: bool,
     /// Each connection up, and what secures it: None for one the transport
     /// recorded nothing for.
     pub links: BTreeMap<ConnectionId, Link>,
@@ -289,6 +286,9 @@ pub(crate) struct Counters {
     pub sent: AtomicU64,
     pub failovers: AtomicU64,
     pub send_failed: AtomicU64,
+    /// Connections closed because they settled on `/noise` with a peer
+    /// that offers the hybrid handshake.
+    pub downgraded: AtomicU64,
 }
 
 impl Counters {
@@ -813,6 +813,7 @@ impl SwarmTask {
     /// Closes a connection that runs on `/noise` with a peer whose
     /// identify, sent inside it, lists the hybrid handshake.
     fn close_stripped(&mut self, peer: &PeerId, id: ConnectionId) {
+        Counters::add(&self.inner.counters.downgraded);
         log::warn!(
             "network: {peer} offers the hybrid handshake (X25519 and ML-KEM-768), and a connection to it settled on \
              X25519 alone; someone between may have taken the offer out; closing it"
@@ -845,16 +846,11 @@ impl SwarmTask {
                 }
                 p.connections += 1;
                 p.links.insert(connection_id, Link { security, inbound: endpoint.is_listener(), since_ms: now_ms() });
-                let stripped = (self.inner.post_quantum && p.hybrid && security == Some(Security::Classical))
-                    .then_some(connection_id);
                 // An onion client has no address: the Tor transport gives
                 // the service's own in its place.
                 let remote = endpoint.get_remote_address();
                 p.addr = (!(endpoint.is_listener() && crate::onion::is_onion(remote))).then(|| remote.clone());
                 drop(peers);
-                if let Some(id) = stripped {
-                    self.close_stripped(&peer_id, id);
-                }
                 self.changed();
             }
             SwarmEvent::ConnectionClosed { peer_id, connection_id, num_established, .. } => {
@@ -874,7 +870,12 @@ impl SwarmTask {
                 self.inner.listed.dial_failed(connection_id, format!("dialing it failed: {error}"), me);
                 self.changed();
             }
-            SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
+            SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
+                peer_id,
+                connection_id,
+                info,
+                ..
+            })) => {
                 let ours = info.protocol_version == self.inner.net.identify_version();
                 {
                     let mut peers = lock(&self.inner.peers);
@@ -883,27 +884,17 @@ impl SwarmTask {
                     p.agent = info.agent_version.chars().take(64).collect();
                     p.infer2 = info.protocols.contains(&INFER2_PROTOCOL);
                     p.infer3 = info.protocols.contains(&INFER3_PROTOCOL);
-                    p.hybrid = info.protocols.contains(&crate::network::PQ_NOISE_PROTOCOL);
                 }
-                // A peer that offers the hybrid handshake, on a connection
-                // that settled on /noise: someone between may have taken
-                // the offer out.
-                let stripped: Vec<ConnectionId> = if self.inner.post_quantum {
-                    lock(&self.inner.peers).get(&peer_id).map_or_else(Vec::new, |p| {
-                        if !p.hybrid {
-                            return Vec::new();
-                        }
-                        p.links
-                            .iter()
-                            .filter(|(_, l)| l.security == Some(Security::Classical))
-                            .map(|(id, _)| *id)
-                            .collect()
-                    })
-                } else {
-                    Vec::new()
-                };
-                for id in stripped {
-                    self.close_stripped(&peer_id, id);
+                // The identify of this connection, sent inside it, lists the
+                // hybrid handshake, and the connection isn't hybrid: someone
+                // between may have taken the offer out. A connection whose
+                // handshake wasn't recorded counts as such, but QUIC's
+                // can't be hybrid.
+                let hybrid = info.protocols.contains(&crate::network::PQ_NOISE_PROTOCOL);
+                let security =
+                    lock(&self.inner.peers).get(&peer_id).and_then(|p| p.links.get(&connection_id)).map(|l| l.security);
+                if self.inner.post_quantum && hybrid && matches!(security, Some(Some(Security::Classical) | None)) {
+                    self.close_stripped(&peer_id, connection_id);
                 }
                 self.changed();
                 if !ours {

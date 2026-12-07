@@ -1198,7 +1198,12 @@ async fn a_connection_downgraded_to_noise_is_closed() {
     p.offer_hybrid(false);
     serve(&p, &account(0x37, 77), &Fake::new("a"));
     let r = start(Policy::default(), vec![addr_of(&p)], false).await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // A connection forms, settles on /noise, and is closed for it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while r.status().counts.downgraded + p.status().counts.downgraded == 0 {
+        assert!(Instant::now() < deadline, "no downgraded connection closed: {:#?}", r.status().peers);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     for _ in 0..20 {
         for (n, other) in [(&p, r.peer_id()), (&r, p.peer_id())] {

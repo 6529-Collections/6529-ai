@@ -439,7 +439,13 @@ served: number, refused: number, failed: number,
  * Requests this computer sent to the network, how many times one moved
  * to another provider, and how many no provider served.
  */
-sent: number, failovers: number, sendFailed: number, };
+sent: number, failovers: number, sendFailed: number, 
+/**
+ * Connections closed because they settled on X25519 alone with a peer
+ * whose identify lists the hybrid handshake: someone between may have
+ * taken the offer out.
+ */
+downgraded: number, };
 
 export type Cpu = { model: string, physical_cores: number, logical_cores: number, 
 /**

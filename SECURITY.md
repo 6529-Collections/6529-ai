@@ -852,7 +852,12 @@ MCP is off until the person turns it on in Settings
   - QUIC connections stay classical: libp2p's QUIC runs TLS 1.3 with a
     key exchange this computer can't choose. A computer that offers the
     hybrid handshake dials a provider's TCP or onion addresses when its
-    contact gives any, but a peer that dials it on QUIC gets QUIC;
+    contact gives any, and doesn't fall back to QUIC when they fail, so
+    blocking TCP can't force QUIC. A peer that dials it on QUIC gets QUIC;
+  - the responder's identity travels under X25519 alone. Someone who
+    records a connection and later breaks X25519 learns which peer was
+    reached. The initiator's identity comes after the ML-KEM secret, and
+    its X25519 key is fresh for each connection;
   - who a peer is rests on its Ed25519 peer key's signature and on
     X25519, as before. Someone who can break those while a connection is
     made can stand in the middle of it;

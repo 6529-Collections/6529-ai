@@ -359,6 +359,10 @@ pub struct CountsView {
     pub sent: u64,
     pub failovers: u64,
     pub send_failed: u64,
+    /// Connections closed because they settled on X25519 alone with a peer
+    /// whose identify lists the hybrid handshake: someone between may have
+    /// taken the offer out.
+    pub downgraded: u64,
 }
 
 pub(crate) fn status(inner: &Inner) -> NetStatus {
@@ -497,6 +501,7 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
             failed: n(&c.failed),
             sent: n(&c.sent),
             failovers: n(&c.failovers),
+            downgraded: n(&c.downgraded),
             send_failed: n(&c.send_failed),
         },
         services: services(inner),

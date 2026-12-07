@@ -512,8 +512,12 @@ const PEERS_HOW =
 
 /** @param {NetStatus} s */
 function peers(s) {
+  const n = s.counts.downgraded;
+  const downgraded = n > 0
+    ? el("p", { className: "cap mt8", textContent: `Closed since the service started: ${n} ${n === 1 ? "connection" : "connections"} on X25519 alone with a peer that offers ML-KEM-768.` })
+    : null;
   if (!s.peers.length) {
-    return card("Peers", el("p", { className: "cap", textContent: "No peer is connected." }));
+    return card("Peers", el("p", { className: "cap", textContent: "No peer is connected." }), downgraded);
   }
   // A peer that reached this computer's onion service has no address.
   const none = s.transport.onion ? "through Tor, with no address" : "address unknown";
@@ -523,7 +527,7 @@ function peers(s) {
       shortHash(p.peerId),
       `${p.address || none}${p.network === "other" ? ", on another network" : ""}${p.agent ? `, ${p.agent}` : ""}${p.rttMs === null ? "" : `, round trip ${p.rttMs} ms`}${sec ? `; ${sec}` : ""}`,
     ];
-  })), howBox(PEERS_HOW, "What post-quantum means here"));
+  })), downgraded, howBox(PEERS_HOW, "What post-quantum means here"));
 }
 
 /** @type {import("./provider.js").Section} */

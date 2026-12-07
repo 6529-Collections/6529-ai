@@ -24,7 +24,9 @@
 //! signature over its static X25519 key, under
 //! `6529-ai-noise-mlkem768-static-key:`,
 //! as libp2p's Noise signs under its own. Who a peer is rests on that
-//! classical signature and on X25519, as with `/noise`.
+//! classical signature and on X25519, as with `/noise`. Each handshake
+//! makes a fresh static X25519 key. The responder's identity travels under
+//! X25519 alone; the initiator's comes after the ML-KEM secret is mixed in.
 //!
 //! A peer that offers `/noise` alone, as 0.1.0-rc.10 and earlier do, gets
 //! libp2p's Noise unchanged, X25519 alone ([`Security::Classical`]).
@@ -108,12 +110,12 @@ impl Security {
     }
 }
 
-/// This computer's side of the handshakes: its static X25519 key signed by
-/// its peer key, and libp2p's Noise for peers that don't offer the hybrid
-/// protocol.
+/// This computer's side of the handshakes: its peer key, which signs a
+/// fresh static X25519 key for each hybrid handshake, and libp2p's Noise
+/// for peers that don't offer the hybrid protocol.
 #[derive(Clone)]
 pub struct Config {
-    dh: Arc<keys::AuthenticKeypair>,
+    peer_key: Keypair,
     classical: noise::Config,
     /// Whether to offer [`PROTOCOL`]. Off, a computer offers `/noise`
     /// alone, as 0.1.0-rc.10 does.
@@ -122,15 +124,20 @@ pub struct Config {
 }
 
 impl Config {
-    /// A fresh static X25519 key for `peer_key`, which signs it.
+    /// The handshakes of `peer_key`.
     ///
     /// # Errors
     ///
-    /// No randomness, or the peer key can't sign.
+    /// libp2p's Noise can't make its key.
     pub fn new(peer_key: &Keypair, offer: Arc<AtomicBool>, table: Arc<SecurityTable>) -> Result<Config, String> {
-        let dh = keys::Keypair::new()?.into_authentic(peer_key)?;
         let classical = noise::Config::new(peer_key).map_err(|e| format!("Noise: {e}"))?;
-        Ok(Config { dh: Arc::new(dh), classical, offer, table })
+        Ok(Config { peer_key: peer_key.clone(), classical, offer, table })
+    }
+
+    /// A fresh static X25519 key for one handshake, signed by the peer key:
+    /// someone who later breaks X25519 can't link two connections by it.
+    fn static_key(&self) -> std::io::Result<keys::AuthenticKeypair> {
+        keys::Keypair::new().and_then(|k| k.into_authentic(&self.peer_key)).map_err(|e| err("the static key", e))
     }
 }
 
@@ -238,8 +245,8 @@ async fn recv<T: AsyncRead + Unpin>(
     }
 }
 
-fn session(cfg: &Config, initiator: bool) -> std::io::Result<snow::HandshakeState> {
-    let b = keys::noise_params_into_builder(keys::PARAMS_XX_PSK3.clone(), PROTOCOL.as_bytes(), cfg.dh.keypair.secret())
+fn session(dh: &keys::AuthenticKeypair, initiator: bool) -> std::io::Result<snow::HandshakeState> {
+    let b = keys::noise_params_into_builder(keys::PARAMS_XX_PSK3.clone(), PROTOCOL.as_bytes(), dh.keypair.secret())
         .map_err(|e| err("Noise", e))?;
     let built = if initiator { b.build_initiator() } else { b.build_responder() };
     built.map_err(|e| err("Noise", e))
@@ -251,7 +258,8 @@ async fn initiator<T>(cfg: &Config, io: T) -> std::io::Result<(PeerId, Output<T>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut framed = Framed::new(io, Codec::new(session(cfg, true)?));
+    let dh = cfg.static_key()?;
+    let mut framed = Framed::new(io, Codec::new(session(&dh, true)?));
     let dk = DecapsulationKey::generate(&ML_KEM_768).map_err(|e| err("ML-KEM-768", e))?;
     let ek = dk.encapsulation_key().and_then(|k| k.key_bytes()).map_err(|e| err("ML-KEM-768", e))?;
     framed.send(ek.as_ref()).await?;
@@ -262,7 +270,7 @@ where
     let secret = dk.decapsulate(Ciphertext::from(ct)).map_err(|e| err("ML-KEM-768", e))?;
     framed.codec_mut().session.set_psk(3, secret.as_ref()).map_err(|e| err("Noise", e))?;
     let remote = parse_identity(identity)?;
-    framed.send(identity_payload(&cfg.dh.identity).as_slice()).await?;
+    framed.send(identity_payload(&dh.identity).as_slice()).await?;
     finish(framed, remote)
 }
 
@@ -272,7 +280,8 @@ async fn responder<T>(cfg: &Config, io: T) -> std::io::Result<(PeerId, Output<T>
 where
     T: AsyncRead + AsyncWrite + Unpin,
 {
-    let mut framed = Framed::new(io, Codec::new(session(cfg, false)?));
+    let dh = cfg.static_key()?;
+    let mut framed = Framed::new(io, Codec::new(session(&dh, false)?));
     let msg = recv(&mut framed).await?;
     if msg.len() != ENCAPSULATION_KEY_BYTES {
         return Err(err("the first message", format!("{} bytes, not an encapsulation key", msg.len())));
@@ -284,7 +293,7 @@ where
     let (ct, secret) = ek.encapsulate().map_err(|e| err("ML-KEM-768", e))?;
     framed.codec_mut().session.set_psk(3, secret.as_ref()).map_err(|e| err("Noise", e))?;
     let mut payload = ct.as_ref().to_vec();
-    payload.extend_from_slice(&identity_payload(&cfg.dh.identity));
+    payload.extend_from_slice(&identity_payload(&dh.identity));
     framed.send(&payload[..]).await?;
     let msg = recv(&mut framed).await?;
     let remote = parse_identity(&msg)?;
@@ -362,8 +371,7 @@ impl SecurityTable {
             return Some(Security::Quic);
         }
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let exact = p.iter().rposition(|e| &e.peer == peer && e.dialer == endpoint.is_dialer() && &e.remote == remote);
-        let at = exact.or_else(|| p.iter().rposition(|e| &e.peer == peer))?;
+        let at = p.iter().rposition(|e| &e.peer == peer && e.dialer == endpoint.is_dialer() && &e.remote == remote)?;
         p.remove(at).map(|e| e.security)
     }
 }
