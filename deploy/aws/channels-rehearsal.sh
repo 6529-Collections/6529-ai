@@ -3,7 +3,9 @@
 # a provider that serves qwen3-0.6b at a price, and a buyer that pays it
 # through channels. Each computer runs this script as root, on Ubuntu 24.04
 # x86_64 with no GPU, from a clone of this repository, against one
-# validator's chain API:
+# validator's chain API. Both can run on one computer, each with its own
+# DATA and API_PORT; start the buyer once the provider has printed
+# `PASS build`:
 #
 #   sudo ROLE=provider CHAIN_API=URL NETWORK_ID=0x... REGISTRY_GATEWAYS=URL deploy/aws/channels-rehearsal.sh
 #   sudo ROLE=buyer PROVIDER=0x... CHAIN_API=URL NETWORK_ID=0x... deploy/aws/channels-rehearsal.sh
@@ -36,6 +38,9 @@
 #                       space-separated HTTPS base URLs
 #   TRANSPORT           tor (the default) or direct
 #   ANNOUNCE            (provider, direct) its address, /ip4/IP/tcp/4529
+#   LISTEN              (provider, direct) the address it listens on, such
+#                       as /ip4/127.0.0.1/tcp/4529: TCP and QUIC on port
+#                       4529 of every interface unless set
 #   PRICE_IN, PRICE_OUT (provider) $fake6529 per million tokens: 10, 100
 #   AMOUNT_A, HOURS_A   (buyer) channel A: 1 $fake6529 for 2 hours
 #   AMOUNT_B, HOURS_B   (buyer) channel B: 0.1 $fake6529 for 1 hour
@@ -53,6 +58,7 @@
 #                       pass it, the wait is reported and skipped
 #   STAY                (provider) minutes to keep serving: 600
 #   DATA                the service's data folder: /opt/6529-ai-rehearsal
+#   API_PORT            the service's API port on 127.0.0.1: 8000
 set -uo pipefail
 # A root shell from a remote runner, such as SSM's, may set no HOME.
 export HOME="${HOME:-/root}"
@@ -111,10 +117,10 @@ wait_for() {
 
 build() {
   say "packages"
-  apt-get update -q >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -yq build-essential cmake ninja-build pkg-config libssl-dev \
+  apt-get -o DPkg::Lock::Timeout=600 update -q >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq build-essential cmake ninja-build pkg-config libssl-dev \
     clang python3 curl jq socat openssl >/dev/null || fail "packages: apt-get failed"
-  if ! command -v cargo >/dev/null; then
+  if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
     local toolchain
     toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
     curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs | sh -s -- -y --profile minimal \
@@ -160,7 +166,7 @@ configure() {
   {
     echo 'mode = "local"'
     echo "data_dir = \"$DATA\""
-    echo 'port = 8000'
+    echo "port = ${API_PORT:-8000}"
     if [ "$ROLE" = provider ]; then
       echo '[engines]'
       echo "llama_server = \"$DATA/llama.cpp/build/bin/llama-server\""
@@ -176,6 +182,7 @@ configure() {
       echo "price_in_per_m = \"${PRICE_IN:-10}\""
       echo "price_out_per_m = \"${PRICE_OUT:-100}\""
       [ -n "${ANNOUNCE:-}" ] && echo "announce = [\"$ANNOUNCE\"]"
+      [ -n "${LISTEN:-}" ] && echo "listen = [\"$LISTEN\"]"
     fi
     [ "$TRANSPORT" = direct ] && echo 'dial_private_addrs = true'
     echo '[chain]'
