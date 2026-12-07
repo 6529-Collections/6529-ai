@@ -29,10 +29,14 @@
 //! With the chain's channels, [`Channels`] gives a tab a real channel:
 //! - a requester with an open channel to a provider's account pays on it,
 //!   at the offer's prices, one stream at a time, and resumes from the
-//!   totals it reached before. Without one, a priced offer gets no voucher;
+//!   totals it reached before. It dates each voucher at a time the chain
+//!   has reached ([`Channels::issued_at_ms`]). Without a channel, a priced
+//!   offer gets no voucher;
 //! - a provider reads the channel's record, takes vouchers up to its
-//!   deposit under its voucher key, and keeps its best voucher to claim. It
-//!   refuses a stream of a priced model with no channel of its own;
+//!   deposit under its voucher key, dated at most
+//!   [`ServedChannel::issued_ahead_ms`] past its view of the chain's time,
+//!   and keeps its best voucher to claim. It refuses a stream of a priced
+//!   model with no channel of its own;
 //! - after each receipt the provider signs a close at what it charged, or
 //!   what it claimed if more, which the requester keeps and can send.
 
@@ -105,12 +109,16 @@ impl ChainChannel {
 }
 
 /// A provider's channel as [`Channels::provider_channel`] gives it: the
-/// record, how far this provider got on it, and the best voucher it holds.
+/// record, how far this provider got on it, the best voucher it holds, and
+/// how far past the chain's time now a voucher on it may be dated.
 #[derive(Clone, Debug)]
 pub struct ServedChannel {
     pub channel: ChainChannel,
     pub progress: Progress,
     pub best: Option<SignedVoucher>,
+    /// [`ai_pay::tab::ISSUED_AHEAD_MS`], or that much real time at the pace
+    /// of a chain clock that runs fast, in the chain's milliseconds.
+    pub issued_ahead_ms: u64,
 }
 
 /// The chain's channels as this computer holds them, both sides: what the
@@ -139,6 +147,13 @@ pub trait Channels: Send + Sync {
     /// clock, unless the chain's runs apart from it.
     fn chain_now_ms(&self) -> u64 {
         crate::now_ms()
+    }
+    /// The date a voucher on a chain channel carries, `issuedAt`, Unix ms:
+    /// a time the chain has reached, so that the provider can claim it from
+    /// the next block on. The chain refuses a claim of a voucher dated
+    /// after the claim's block.
+    fn issued_at_ms(&self) -> u64 {
+        self.chain_now_ms()
     }
 }
 
@@ -235,6 +250,13 @@ pub struct TakenTab {
 }
 
 impl TakenTab {
+    /// The date of a voucher signed at `now_ms` on this computer's clock:
+    /// that, or on a chain channel [`Channels::issued_at_ms`], a time the
+    /// chain has reached.
+    fn dated(&self, now_ms: u64) -> u64 {
+        self.chain.as_ref().map_or(now_ms, |c| c.issued_at_ms())
+    }
+
     /// The opening voucher of a request whose input is at most `n_in`
     /// tokens, as the stream carries it.
     ///
@@ -242,7 +264,7 @@ impl TakenTab {
     ///
     /// When the tab can't authorize it: never at price 0.
     pub fn open(&mut self, n_in: u64, now_ms: u64) -> Result<VoucherWire, String> {
-        let v = self.tab.open(n_in, now_ms)?;
+        let v = self.tab.open(n_in, self.dated(now_ms))?;
         self.keep();
         Ok(to_wire(&v, &self.tab.pay_key()))
     }
@@ -250,7 +272,8 @@ impl TakenTab {
     /// The voucher due once `n_out` tokens have come, if one is.
     pub fn on_tokens(&mut self, n_out: u64, now_ms: u64) -> Option<VoucherWire> {
         let key = self.tab.pay_key();
-        let v = self.tab.on_tokens(n_out, now_ms).map(|v| to_wire(&v, &key));
+        let at = self.dated(now_ms);
+        let v = self.tab.on_tokens(n_out, at).map(|v| to_wire(&v, &key));
         if v.is_some() {
             self.keep();
         }
@@ -284,7 +307,7 @@ impl TakenTab {
     ///
     /// What doesn't add up. The request then gives the tab up.
     pub fn on_receipt(&mut self, money: &ReceiptMoney, n_out: u64, now_ms: u64) -> Result<VoucherWire, String> {
-        let v = self.tab.on_receipt(money, n_out, now_ms)?;
+        let v = self.tab.on_receipt(money, n_out, self.dated(now_ms))?;
         self.keep();
         Ok(to_wire(&v, &self.tab.pay_key()))
     }
@@ -321,7 +344,7 @@ impl PayerTabs {
         *self.channels.write().unwrap_or_else(|p| p.into_inner()) = channels;
     }
 
-    fn channels(&self) -> Option<Arc<dyn Channels>> {
+    pub(crate) fn channels(&self) -> Option<Arc<dyn Channels>> {
         self.channels.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
@@ -542,6 +565,7 @@ impl ProviderTabs {
             if let Some(s) = served {
                 t.meter.channel.paid = s.channel.paid;
                 t.meter.channel.deposited = s.channel.deposited;
+                t.meter.issued_ahead_ms = s.issued_ahead_ms;
                 t.chain = Some(s.channel);
             }
             t.settle_pending(&v.voucher.last_receipt);
@@ -552,7 +576,8 @@ impl ProviderTabs {
         // A new tab joins the table only once its first voucher is taken.
         let (mut meter, chain) = match served {
             Some(s) => {
-                let m = ProviderMeter::resume(s.channel.view(), Terms::new(prices), net, &s.progress, s.best);
+                let mut m = ProviderMeter::resume(s.channel.view(), Terms::new(prices), net, &s.progress, s.best);
+                m.issued_ahead_ms = s.issued_ahead_ms;
                 (m, Some(s.channel))
             }
             None => {
@@ -771,6 +796,104 @@ mod tests {
         assert!(provider.open(&w, PROVIDER, 99_999).err().unwrap().contains("stream open"));
         assert_eq!(provider.len(), MAX_PROVIDER_TABS);
         drop(held);
+    }
+
+    /// A chain channel, the newest block time the requester read, and the
+    /// provider's view of the chain's time.
+    struct Stub {
+        channel: ChainChannel,
+        head: u64,
+        view: u64,
+    }
+
+    impl Channels for Stub {
+        fn payer_channel(&self, provider: &B32, _: Option<&B32>, _: u64) -> Option<(ChainChannel, Progress)> {
+            (*provider == self.channel.provider).then(|| (self.channel.clone(), Progress::default()))
+        }
+        fn payer_progress(&self, _: &B32, _: &Progress) {}
+        fn payer_close(&self, _: &AiChannelClose, _: &[u8]) {}
+        fn provider_channel<'a>(&'a self, _: &'a B32) -> BoxFuture<'a, Option<ServedChannel>> {
+            Box::pin(async { None })
+        }
+        fn provider_progress(&self, _: &B32, _: &Progress, _: Option<&SignedVoucher>) {}
+        fn provider_close(&self, _: &AiChannelClose) -> Option<Vec<u8>> {
+            None
+        }
+        fn chain_now_ms(&self) -> u64 {
+            self.view
+        }
+        fn issued_at_ms(&self) -> u64 {
+            self.head
+        }
+    }
+
+    /// A requester dates its vouchers on a chain channel at the newest
+    /// block time it read, not at this computer's clock, and the provider
+    /// takes them, for a test chain's clock 34 hours behind this
+    /// computer's, a live chain's few seconds of lag, a fast chain clock
+    /// ahead, and a provider whose node is a block behind.
+    #[test]
+    fn a_chain_voucher_carries_the_chain_s_time_and_the_provider_takes_it() {
+        use ai_pay::tab::{claimable_at, DATED_AHEAD, ISSUED_AHEAD_MS};
+        let signer = PaySigner::from_secret([3; 32]);
+        let channel = ChainChannel {
+            network_id: NET,
+            channel_id: [6; 32],
+            payer: [0; 32],
+            provider: PROVIDER,
+            deposited: 1_000_000_000,
+            paid: 0,
+            key: signer.pay_key(),
+            expires_at: u64::MAX,
+            settle_at: u64::MAX,
+        };
+        let prices = Prices { in_per_m: 1_000_000_000, out_per_m: 1_000_000_000 };
+        let (real, h) = (1_796_774_400_000u64, 3_600_000);
+        // 60 real seconds on a test chain whose clock runs at 150 times
+        // real time.
+        let fast = 150 * ISSUED_AHEAD_MS;
+        for (case, head, view, ahead) in [
+            ("a chain clock 34 hours behind this computer's", real - 34 * h, real - 34 * h + 300_000, fast),
+            ("a live chain, its newest block 3 s old", real - 3_000, real, ISSUED_AHEAD_MS),
+            ("a fast chain clock 10 days ahead", real + 240 * h, real + 240 * h + 300_000, fast),
+            ("a provider whose node is a block behind", real - 3_000, real - 5_000, ISSUED_AHEAD_MS),
+        ] {
+            let payer = PayerTabs::new(signer.clone(), NET);
+            payer.set_channels(Some(Arc::new(Stub { channel: channel.clone(), head, view })));
+            let mut t = payer.take_priced([1; 32], PROVIDER, prices, None).unwrap();
+            assert!(t.on_chain());
+            let open = t.open(100, real).unwrap();
+            assert_eq!(open.issued_at, head, "{case}");
+            assert!(claimable_at(open.issued_at, head), "{case}: claimable from the next block");
+            let served = ServedChannel {
+                channel: channel.clone(),
+                progress: Progress::default(),
+                best: None,
+                issued_ahead_ms: ahead,
+            };
+            let provider = ProviderTabs::new(NET);
+            let tab =
+                provider.open_on(&open, PROVIDER, view, Some(served), prices).unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(lock(&tab).meter.issued_ahead_ms, ahead);
+            let more = t.on_tokens(200, real + 1_000).unwrap();
+            assert_eq!(more.issued_at, head, "{case}");
+            super::take(&tab, &more, view).unwrap();
+        }
+        // Dated at this computer's clock, 34 hours past the chain's, as
+        // buyers dated vouchers before, the voucher is refused, as the
+        // chain would refuse its claim.
+        let mut old =
+            PayerTab::new(channel.channel_id, PROVIDER, channel.deposited, Terms::new(prices), NET, signer.clone());
+        let dated_now = to_wire(&old.open(100, real).unwrap(), &signer.pay_key());
+        let served = ServedChannel {
+            channel: channel.clone(),
+            progress: Progress::default(),
+            best: None,
+            issued_ahead_ms: fast,
+        };
+        let e =
+            ProviderTabs::new(NET).open_on(&dated_now, PROVIDER, real - 34 * h, Some(served), prices).err().unwrap();
+        assert!(e.starts_with(DATED_AHEAD), "{e}");
     }
 
     #[test]

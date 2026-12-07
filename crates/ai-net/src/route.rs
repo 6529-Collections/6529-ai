@@ -65,6 +65,14 @@ use ai_receipts::typed::SignedReceipt;
 /// The most time a transcription's upload to one provider may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(120);
 
+/// A provider that refuses a chain channel's opening voucher as dated past
+/// its view of the chain's time ([`ai_pay::tab::DATED_AHEAD`]) gets the
+/// request once more, after the chain's time here has passed the voucher's
+/// date and at least the shorter wait, so a provider whose view lags can
+/// catch up. Past the longer wait, or the request's budget, it doesn't.
+const EARLY_RETRY_MIN: Duration = Duration::from_secs(5);
+const EARLY_RETRY_MAX: Duration = Duration::from_secs(20);
+
 /// What a routed request sends back, in order: `Provider` before each
 /// provider's reply; then `Delta`s on a streamed route, or one `Body`;
 /// then one `Done`. Or `Failed`, which ends it.
@@ -254,6 +262,14 @@ enum Outcome {
     /// A whole reply came, with a receipt that checks.
     Whole(Box<Whole>),
     Refused(RefuseCode, String),
+    /// The provider refused a chain channel's opening voucher as dated
+    /// past its view of the chain's time: the voucher's date, the reason,
+    /// and the request as sent, for the one retry.
+    Early {
+        issued_at: u64,
+        why: String,
+        request: Value,
+    },
     Failed(String),
     /// The streamed reply passed a bound on what this computer holds of it:
     /// the request ends.
@@ -364,6 +380,8 @@ async fn run(
     let mut answer: Option<Box<Whole>> = None;
     let mut stuck = false;
     let mut tried = 0usize;
+    // At most one provider gets the request a second time.
+    let mut retried_early = false;
     let count = ranked.len();
     for (i, cand) in ranked.into_iter().enumerate() {
         if tried >= t.max_providers || begun.elapsed() >= t.budget {
@@ -385,8 +403,35 @@ async fn run(
             Counters::add(&inner.counters.failovers);
         }
         let continued = reply.started();
-        let outcome =
+        let mut outcome =
             attempt(&inner, &cand, &model_id, &call, payer.as_ref(), req, continued, after, &mut reply, &tx).await;
+        if let Outcome::Early { issued_at, why, request } = outcome {
+            outcome = if !retried_early && wait_past(&inner, issued_at, begun, &tx).await {
+                retried_early = true;
+                log::info!(
+                    "network: {} refused the opening voucher as dated too late: {why}; sending the request once more",
+                    cand.peer
+                );
+                let again = attempt(
+                    &inner,
+                    &cand,
+                    &model_id,
+                    &call,
+                    payer.as_ref(),
+                    request,
+                    continued,
+                    after,
+                    &mut reply,
+                    &tx,
+                );
+                match again.await {
+                    Outcome::Early { why, .. } => Outcome::Refused(RefuseCode::Payment, why),
+                    o => o,
+                }
+            } else {
+                Outcome::Refused(RefuseCode::Payment, why)
+            };
+        }
         let failed = |why: &str| {
             let mut s = lock(&inner.stats);
             let st: &mut ProviderStats = s.entry(cand.peer).or_default();
@@ -445,6 +490,10 @@ async fn run(
             Outcome::Refused(code, why) => {
                 log::info!("network: {} refused: {}: {why}", cand.peer, code.as_str());
                 refusals.push(format!("{} refused ({}): {why}", short_peer(&cand.peer), code.as_str()));
+            }
+            // Turned into a refusal above, once tried again or not.
+            Outcome::Early { why, .. } => {
+                refusals.push(format!("{} refused ({}): {why}", short_peer(&cand.peer), RefuseCode::Payment.as_str()));
             }
             Outcome::Failed(why) => {
                 failed(&why);
@@ -511,6 +560,29 @@ async fn read_with(rd: &mut (impl futures::io::AsyncRead + Unpin), limit: Durati
         Ok(Err(WireError::Closed)) => Err("the provider closed the stream".into()),
         Ok(Err(e)) => Err(format!("the stream broke: {e}")),
         Err(_) => Err(format!("nothing for {} s", limit.as_secs_f32())),
+    }
+}
+
+/// Waits until the chain's time, as this computer's channels give it, has
+/// passed `issued_at`, and at least [`EARLY_RETRY_MIN`]. False, at once or
+/// after the wait, when that would take past [`EARLY_RETRY_MAX`] or the
+/// request's budget, or when the caller has gone.
+async fn wait_past(inner: &Inner, issued_at: u64, begun: Instant, tx: &mpsc::Sender<ChatEvent>) -> bool {
+    let Some(channels) = inner.receipts.payer.channels() else { return false };
+    let most = EARLY_RETRY_MAX.min(inner.timing.budget.saturating_sub(begun.elapsed()));
+    if most < EARLY_RETRY_MIN {
+        return false;
+    }
+    let start = Instant::now();
+    loop {
+        let waited = start.elapsed();
+        if waited >= EARLY_RETRY_MIN && channels.chain_now_ms() > issued_at {
+            return true;
+        }
+        if waited >= most || tx.is_closed() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(250).min(most - waited)).await;
     }
 }
 
@@ -627,6 +699,10 @@ async fn attempt(
     if voucher.is_none() {
         tab = None;
     }
+    // The date of an opening voucher on a chain channel, which a provider
+    // may refuse as too late for its view of the chain's time.
+    let chain_dated =
+        tab.as_mut().and_then(|u| u.tab()).filter(|t| t.on_chain()).and(voucher.as_ref()).map(|v| v.issued_at);
     let open = Open {
         version: if v3 {
             VERSION_3
@@ -663,7 +739,14 @@ async fn attempt(
                 return Outcome::Failed(format!("accepted with key {key}, not the offer's"));
             }
         }
-        Ok(Frame::Refused { code, reason }) => return Outcome::Refused(code, reason),
+        Ok(Frame::Refused { code, reason }) => {
+            return match chain_dated {
+                Some(issued_at) if code == RefuseCode::Payment && reason.contains(ai_pay::tab::DATED_AHEAD) => {
+                    Outcome::Early { issued_at, why: reason, request }
+                }
+                _ => Outcome::Refused(code, reason),
+            };
+        }
         Ok(Frame::Cancel { reason }) => return Outcome::Failed(reason),
         Ok(_) => {
             cancel(wr, "expected accepted or refused".into()).await;
