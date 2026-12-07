@@ -116,6 +116,10 @@ pub enum Typed {
 pub struct ChatOptions {
     /// Try this provider first.
     pub pin: Option<PeerId>,
+    /// Pay only on the chain channels this payer opened, an address word.
+    /// None pays on the channels of any payer but those the channels'
+    /// source keeps apart, such as a champion's.
+    pub payer: Option<B32>,
 }
 
 /// Why a request couldn't be routed at all.
@@ -200,7 +204,8 @@ pub(crate) fn send(
     let (tx, rx) = mpsc::channel(64);
     let inner = inner.clone();
     let model_id = group.model_id;
-    tokio::spawn(async move { run(inner, model_id, ranked, Arc::new(call), tx).await });
+    let payer = opts.payer;
+    tokio::spawn(async move { run(inner, model_id, ranked, Arc::new(call), payer, tx).await });
     Ok((group, rx))
 }
 
@@ -339,7 +344,14 @@ fn next_request(route: Route, request: &Value, reply: &Reply) -> Option<Value> {
     }
 }
 
-async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc<Call>, tx: mpsc::Sender<ChatEvent>) {
+async fn run(
+    inner: Arc<Inner>,
+    model_id: B32,
+    ranked: Vec<Candidate>,
+    call: Arc<Call>,
+    payer: Option<B32>,
+    tx: mpsc::Sender<ChatEvent>,
+) {
     let begun = Instant::now();
     let t = inner.timing.clone();
     let mut reply = Reply::default();
@@ -373,7 +385,8 @@ async fn run(inner: Arc<Inner>, model_id: B32, ranked: Vec<Candidate>, call: Arc
             Counters::add(&inner.counters.failovers);
         }
         let continued = reply.started();
-        let outcome = attempt(&inner, &cand, &model_id, &call, req, continued, after, &mut reply, &tx).await;
+        let outcome =
+            attempt(&inner, &cand, &model_id, &call, payer.as_ref(), req, continued, after, &mut reply, &tx).await;
         let failed = |why: &str| {
             let mut s = lock(&inner.stats);
             let st: &mut ProviderStats = s.entry(cand.peer).or_default();
@@ -551,6 +564,7 @@ async fn attempt(
     cand: &Candidate,
     model_id: &B32,
     call: &Call,
+    payer: Option<&B32>,
     mut request: Value,
     continued: bool,
     next: Next,
@@ -608,7 +622,7 @@ async fn attempt(
     let provider_word = ai_receipts::typed::address_word(&cand.account);
     let prices = cand.offer.prices().unwrap_or_default();
     let mut tab: Option<TabUse<'_>> =
-        if v2 { inner.receipts.payer.use_priced(cand.key, provider_word, prices) } else { None };
+        if v2 { inner.receipts.payer.use_priced(cand.key, provider_word, prices, payer) } else { None };
     let voucher = tab.as_mut().and_then(|u| u.tab()).and_then(|t| t.open(n_in_bound, opened_ms).ok());
     if voucher.is_none() {
         tab = None;

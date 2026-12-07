@@ -397,6 +397,18 @@ impl Wallet {
     pub fn sign(&self, digest: &B32) -> Result<[u8; 65], String> {
         ai_keys::eip712::sign(&self.secret, digest).map_err(|e| e.to_string())
     }
+
+    /// A 32-byte key for `label`, derived from the secret: HMAC-SHA256 under
+    /// the secret, over the label. Whoever holds the wallet's passphrase
+    /// derives it again, and the key gives away nothing of the secret.
+    pub fn derive_key(&self, label: &str) -> Zeroizing<B32> {
+        // HMAC takes a key of any length.
+        let mut mac =
+            <Hmac<Sha256> as KeyInit>::new_from_slice(self.secret.as_slice()).unwrap_or_else(|_| unreachable!());
+        mac.update(b"6529 AI wallet-derived key v1\0");
+        mac.update(label.as_bytes());
+        Zeroizing::new(mac.finalize().into_bytes().into())
+    }
 }
 
 #[cfg(test)]
@@ -459,6 +471,11 @@ mod tests {
         // Its signature recovers to its address.
         let sig = again.sign(&[7; 32]).unwrap();
         assert_eq!(ai_keys::eip712::recover(&[7; 32], &sig).unwrap(), w.address());
+        // A derived key comes back the same after an unlock, differs by
+        // label, and isn't the secret.
+        assert_eq!(*again.derive_key("store 0"), *w.derive_key("store 0"));
+        assert_ne!(*w.derive_key("store 0"), *w.derive_key("store 1"));
+        assert_ne!(*w.derive_key("store 0"), *w.secret);
         let _ = std::fs::remove_dir_all(&d);
     }
 

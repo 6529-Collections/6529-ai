@@ -118,8 +118,10 @@ pub struct ServedChannel {
 pub trait Channels: Send + Sync {
     /// The open channel this computer's wallet holds with the provider
     /// whose account's address word is `provider`, open at `now_ms`, and how
-    /// far its vouchers and receipts got.
-    fn payer_channel(&self, provider: &B32, now_ms: u64) -> Option<(ChainChannel, Progress)>;
+    /// far its vouchers and receipts got. With `payer`, an address word,
+    /// only a channel that payer opened; without, a channel of any payer
+    /// the source doesn't keep apart.
+    fn payer_channel(&self, provider: &B32, payer: Option<&B32>, now_ms: u64) -> Option<(ChainChannel, Progress)>;
     /// Keeps how far the requester got on a channel.
     fn payer_progress(&self, channel_id: &B32, progress: &Progress);
     /// Keeps a close the provider's wallet signed, which the requester's
@@ -327,15 +329,16 @@ impl PayerTabs {
     /// account's address word is `provider`: an idle one, or a new one while
     /// fewer than [`MAX_TABS_EACH`] are open. None past that.
     pub fn take(&self, key: [u8; 32], provider: B32) -> Option<TakenTab> {
-        self.take_priced(key, provider, PRICES)
+        self.take_priced(key, provider, PRICES, None)
     }
 
     /// A tab for a request at `prices`. With an open chain channel to the
-    /// provider's account, the tab pays on it, while no other stream does;
-    /// a priced offer gets no tab without one.
-    pub fn take_priced(&self, key: [u8; 32], provider: B32, prices: Prices) -> Option<TakenTab> {
+    /// provider's account, of `payer` when it names one, the tab pays on
+    /// it, while no other stream does; a priced offer gets no tab without
+    /// one.
+    pub fn take_priced(&self, key: [u8; 32], provider: B32, prices: Prices, payer: Option<&B32>) -> Option<TakenTab> {
         if let Some(ch) = self.channels() {
-            if let Some((c, at)) = ch.payer_channel(&provider, crate::now_ms()) {
+            if let Some((c, at)) = ch.payer_channel(&provider, payer, crate::now_ms()) {
                 if !lock(&self.busy).insert(c.channel_id) {
                     return None;
                 }
@@ -423,8 +426,8 @@ impl PayerTabs {
 
     /// A tab at `prices`, as [`PayerTabs::take_priced`], given back when the
     /// use ends.
-    pub fn use_priced(&self, key: [u8; 32], provider: B32, prices: Prices) -> Option<TabUse<'_>> {
-        self.take_priced(key, provider, prices).map(|t| TabUse { tabs: self, taken: Some(t), chained: false })
+    pub fn use_priced(&self, key: [u8; 32], provider: B32, prices: Prices, payer: Option<&B32>) -> Option<TabUse<'_>> {
+        self.take_priced(key, provider, prices, payer).map(|t| TabUse { tabs: self, taken: Some(t), chained: false })
     }
 }
 

@@ -18,6 +18,7 @@ pub mod auth;
 pub mod chain;
 pub mod chain_channels;
 pub mod chain_wallet;
+pub mod champions;
 pub mod checkpoint_cipher;
 pub mod checkpoints;
 mod cors;
@@ -151,6 +152,8 @@ pub struct ApiState {
     /// The counters `GET /metrics` shows, off until the service turns
     /// them on from the config.
     pub metrics: Arc<metrics::Metrics>,
+    /// The founder-run champions kept in the data folder's `champions/`.
+    pub champions: Arc<champions::Champions>,
     /// To engines on loopback ([`engine_client`]).
     local_client: reqwest::Client,
     /// To upstreams: no redirects, so a key never follows one to another host.
@@ -225,6 +228,7 @@ impl ApiState {
             loras: Arc::new(loras::Loras::load(data_dir.clone())),
             mcp: Arc::new(mcp::Mcp::load(data_dir.clone())),
             metrics: metrics::Metrics::new(),
+            champions: Arc::new(champions::Champions::load(data_dir.clone())),
             data_dir,
             forwards: network_offers::Forwards::default(),
             local_client,

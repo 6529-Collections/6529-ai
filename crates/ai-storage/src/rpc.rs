@@ -532,6 +532,35 @@ impl KuboClient {
         Ok(self.call("block/get", &query, None, MAX_BLOCK_BYTES, self.timeout).await?.to_vec())
     }
 
+    /// `block/put` of one dag-pb block, unpinned, such as a directory
+    /// [`crate::unixfs::directory`] built. Kubo hashes it with SHA2-256 and
+    /// answers its CIDv1, which must be the CID computed here.
+    pub async fn block_put_dag_pb(&self, block: &[u8]) -> Result<Cid, RpcError> {
+        #[derive(Deserialize)]
+        struct Put {
+            #[serde(rename = "Key")]
+            key: String,
+        }
+        let want = crate::proof::cid_for(crate::proof::DAG_PB, block);
+        let boundary = format!("6529-ai-{}", data_encoding::HEXLOWER.encode(&Sha256::digest(block)[..16]));
+        let (head, tail) = file_part(&boundary, "block", None);
+        let mut body = Vec::with_capacity(head.len() + block.len() + tail.len());
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(block);
+        body.extend_from_slice(tail.as_bytes());
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        let query = [("cid-codec", "dag-pb"), ("mhtype", "sha2-256"), ("pin", "false")];
+        let out = self
+            .call("block/put", &query, Some((content_type, whole(Bytes::from(body)))), MAX_JSON_BYTES, self.timeout)
+            .await?;
+        let put: Put = serde_json::from_slice(&out).map_err(|e| RpcError::Decode(format!("block/put: {e}")))?;
+        let got = Cid::from_str(&put.key).map_err(|e| RpcError::Decode(format!("block/put: {e}")))?;
+        if got != want {
+            return Err(RpcError::Decode(format!("block/put answered {got}, not {want}")));
+        }
+        Ok(got)
+    }
+
     /// `block/stat`: the block's size in bytes.
     pub async fn block_stat(&self, cid: &Cid, offline: bool) -> Result<u64, RpcError> {
         #[derive(Deserialize)]
@@ -1208,5 +1237,18 @@ mod tests {
         };
         let e = KuboClient::new(addr).version().await.unwrap_err();
         assert!(matches!(e, RpcError::Transport(_)), "{e}");
+    }
+    #[tokio::test]
+    async fn a_directory_put_as_a_block_lists_and_pins_its_files() {
+        let kubo = FakeKubo::start().await;
+        let c = kubo.client();
+        let a = c.add("a.md", b"alpha", false).await.unwrap();
+        let dir =
+            crate::unixfs::directory(vec![crate::unixfs::Entry { name: "a.md".into(), cid: a.cid, size: a.size }])
+                .unwrap();
+        assert_eq!(c.block_put_dag_pb(&dir.block).await.unwrap(), dir.cid);
+        c.pin_add(&dir.cid, Duration::from_secs(5)).await.unwrap();
+        assert!(c.is_pinned(&dir.cid).await.unwrap());
+        assert_eq!(c.refs_recursive(&dir.cid, true, 10).await.unwrap(), vec![a.cid]);
     }
 }

@@ -427,6 +427,7 @@ folder plus `6529-ai`: `%LOCALAPPDATA%` on Windows,
 | `host/checkpoints.json` | Which checkpoints here belong to requesters on the network: a hash of each key that opens one, and whom it counts against (13.7) |
 | `keys/checkpoint.key` | The key the checkpoints of this computer's own sessions are encrypted under on IPFS (13.7) |
 | `keys/chain-wallet.json` | The chain wallet's secp256k1 key, sealed under the owner's passphrase (3.1) |
+| `champions/<address>/` | A founder-run champion: `champion.json`, its key in `wallet.json` sealed under the founder's passphrase, its log in `log.jsonl`, and its knowledge stores in `stores/` (13) |
 | `host/egress/` | The egress proxy's records (13.7) |
 
 Not built: `tor/` (6529 AI's own Arti state; Arti locks the folder, so it
@@ -1831,6 +1832,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/chain/wallet/send` `{action, model, to, amount, channel, days}` | Draft one transaction as `POST /ai/v1/chain/draft` does, for the wallet's account, sign it with the wallet, and send it. HTTP 409 `wallet_locked` until the wallet is unlocked |
 | `POST /ai/v1/chain/draft` `{action: "open", to, amount, days}`, `{action: "collect", channel}`, `{action: "close", channel}` | Draft the stage 1 draft's CHANNEL_OPEN to the provider account `to`, under this computer's pay key, for `days` (7 unless given); its CHANNEL_CLAIM of the best voucher this computer holds on a channel that pays it; or its CHANNEL_CLOSE_COOP with the close the provider's wallet signed (3.5) |
 | `GET /ai/v1/chain/channels` | The payment channels this computer opened, with what each spent, what was claimed and whether a close is held, and those that pay it, with what each charged and collected |
+| `GET /ai/v1/champions`, `POST /ai/v1/champions`, `GET /ai/v1/champions/{address}`, `POST /ai/v1/champions/{address}/{control}` | Founder-run champions: list them, make one, read one, and the founder's controls ([champions.md](champions.md)) |
 | `POST /ai/v1/chain/wallet/provider` | Put this computer on the chain with the wallet: the account's authorization of this computer's serving key (2.4), then PROVIDER_REGISTER or PROVIDER_UPDATE, then SERVING_GRANT, each sent once the one before is final; a step the chain or the account folder holds already is skipped. HTTP 202 with the steps, which `GET /ai/v1/chain/wallet` follows |
 
 A run of code takes at most 256 KiB of code and 300 seconds, and answers
@@ -6692,6 +6694,14 @@ Not built: champions need the chain and new work in the validator, and
 none of section 13 runs today. The exceptions are the parts of 13.7 and
 13.8 on sessions, the egress proxy and IPFS, and each of them says what
 runs.
+
+Built in its place, for the chain's test network: founder-run champions
+([champions.md](champions.md)). A founder makes one on this computer,
+holds its key, and runs it. It wakes on a schedule, reads its charter's
+sources, decides with a model on the network, keeps knowledge stores on
+IPFS, and pays within its caps. Its founder holds its key, which 13.16
+leaves to a committee. The service checks its acts against its
+charter, and no auditor reviews them.
 
 A champion is an AI agent that the 6529 chain owns. It has its own
 account, wave, memory and purse, and nobody holds its key whole. It works

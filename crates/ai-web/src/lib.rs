@@ -29,7 +29,7 @@ macro_rules! files {
 }
 
 /// Every file of the page. A file served at `/x` is `static/x`.
-static FILES: [(&str, &[u8]); 50] = files![
+static FILES: [(&str, &[u8]); 51] = files![
     "index.html",
     "icon.svg",
     "ai.css",
@@ -59,6 +59,7 @@ static FILES: [(&str, &[u8]); 50] = files![
     "provider-ipfs.js",
     "provider-network.js",
     "provider-chain.js",
+    "provider-champions.js",
     "provider-registry.js",
     "provider-remote.js",
     "provider-sessions.js",

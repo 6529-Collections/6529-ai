@@ -5,6 +5,7 @@
 //! | Module | What |
 //! | --- | --- |
 //! | [`ce`] | The chain's canonical encoding (CE) |
+//! | [`champion`] | Founder-run champions: their three operations, the wallet's consent, and their records |
 //! | [`tx`] | Headers, bodies, the txId a wallet signs, and the signed transaction's bytes |
 //! | [`records`] | State keys and values of the Provider, ServingKey, ServingKeyOwner, ModelEntry, Balance and number records |
 //! | [`api`] | A client of a validator's chain API |
@@ -17,6 +18,7 @@
 
 pub mod api;
 pub mod ce;
+pub mod champion;
 pub mod read;
 pub mod records;
 pub mod register;

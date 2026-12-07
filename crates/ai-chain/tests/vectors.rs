@@ -4,7 +4,9 @@
 //! `part-a-models.json` (MODEL_REGISTER, MODEL_WITHDRAW) and
 //! `stage1-channels.json` (CHANNEL_OPEN, CHANNEL_CLAIM, CHANNEL_CLOSE_COOP,
 //! from the stage 1 draft). Each file's `source` names the vectors file and
-//! commit it was copied from.
+//! commit it was copied from. `stage2a-champions.json` holds seven vectors of
+//! the minimal page for founder-run champions: CHAMPION_CREATE with the
+//! champion wallet's consent, CHAMPION_UPDATE and STORE_ROOT_SET.
 //!
 //! For each transaction: the header's and the body's CE, both EIP-712
 //! hashes, the type string, the txId and the signed bytes. Where the
@@ -472,5 +474,66 @@ fn files_root_matches_part_as_cases() {
         let shas: Vec<B32> = c["sha256s"].as_array().unwrap().iter().map(b32).collect();
         assert_eq!(shas.len() as u64, c["files"].as_u64().unwrap());
         assert_eq!(ai_chain::register::files_root(&shas), b32(&c["filesRoot"]), "{}", c["name"]);
+    }
+}
+
+fn champion_body(v: &Value) -> Body {
+    let b = &v["body"];
+    match v["entry"].as_str().unwrap() {
+        "0x1101 CHAMPION_CREATE" => Body::ChampionCreate {
+            champion: b32(&b["champion"]),
+            charter_hash: b32(&b["charterHash"]),
+            daily_out_cap: num128(&b["dailyOutCap"]),
+            consent: bytes(&b["consent"]),
+        },
+        "0x1135 CHAMPION_UPDATE" => Body::ChampionUpdate {
+            champion: b32(&b["champion"]),
+            fields: num(&b["fields"]) as u8,
+            charter_hash: b32(&b["charterHash"]),
+            daily_out_cap: num128(&b["dailyOutCap"]),
+            paused: num(&b["paused"]) as u8,
+        },
+        "0x1134 STORE_ROOT_SET" => Body::StoreRootSet {
+            store: num(&b["store"]) as u8,
+            flags: num(&b["flags"]) as u8,
+            version: num(&b["version"]) as u32,
+            cid: bytes(&b["cid"]),
+            size_bytes: num(&b["sizeBytes"]),
+        },
+        other => panic!("no body for {other}"),
+    }
+}
+
+#[test]
+fn the_champions_transactions_match_the_stage_2a_vectors() {
+    let f = fixture(include_str!("stage2a-champions.json"));
+    let net = b32(&f["networkId"]);
+    let all = f["vectors"].as_array().unwrap();
+    assert_eq!(all.len(), 7);
+    assert_eq!(f["ruleVersion"], 16);
+    let wallet_of = |id: &B32| {
+        let persons = f["persons"].as_object().unwrap();
+        persons.values().find(|p| b32(&p["id"]) == *id).map(|p| addr(&p["address"]))
+    };
+    for v in all {
+        let name = v["name"].as_str().unwrap();
+        let t = &v["tx"];
+        let header = TxHeader::decode(&bytes(&t["ceHeader"])).unwrap();
+        let tx = Tx { header, body: champion_body(v) };
+        assert_eq!(tx.body.ce(), bytes(&t["ceBody"]), "{name}: body CE");
+        assert_eq!(keccak256(tx.body.encode_type().as_bytes()), b32(&t["typeHash"]), "{name}: type");
+        assert_eq!(tx.header_hash(), b32(&t["headerHash"]), "{name}: header hash");
+        assert_eq!(tx.payload_hash(), b32(&t["payloadHash"]), "{name}: payload hash");
+        let id = tx.tx_id(&net);
+        assert_eq!(id, b32(&t["txId"]), "{name}: txId");
+        assert_eq!(tx.signed(&net, &bytes(&t["signature"])), bytes(&t["signedTx"]), "{name}: signed bytes");
+        if let Body::ChampionCreate { champion, charter_hash, daily_out_cap, consent } = &tx.body {
+            // The consent recovers to the champion's own wallet in every
+            // vector but the one the chain refuses for its consent.
+            let d =
+                ai_chain::champion::consent_digest(&net, champion, &tx.header.principal, charter_hash, *daily_out_cap);
+            let by = recover(&d, &<[u8; 65]>::try_from(consent.as_slice()).unwrap()).unwrap();
+            assert_eq!(Some(by) == wallet_of(champion), v["expected"]["code"] != "0x3143", "{name}: consent");
+        }
     }
 }

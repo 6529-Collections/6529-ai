@@ -11,6 +11,7 @@ import { callJson, isAbort } from "./api.js";
 import { offerMeaning, pageSections, parseTerritory, territoryWords } from "./first-run.js";
 import { formatBytes, formatClock, formatDuration, formatUtc, guardText, machineFacts, offerName, offerNoun, offerOffWarning, offerPath, offerState, offersAnswer, offerSwitchBody, sentence } from "./format.js";
 import { $, btn, el, events, onView, readStored, shownView, state, writeStored } from "./page.js";
+import { championsSection } from "./provider-champions.js";
 import { egressSection } from "./provider-egress.js";
 import { guestAsk, guestAsksFirst, guestRetry, guestRow, guestSourceLink } from "./guest-words.js";
 import { ipfsOnWarning } from "./ipfs-words.js";
@@ -49,7 +50,7 @@ const CHANGING_POLL_MS = 3000;
 
 /** @type {Section} */
 const machineSection = { id: "machine", label: "Machine", load: loadMachine, poll: true };
-const SECTIONS = [startSection, machineSection, registrySection, networkSection, remoteSection, sessionsSection, ipfsSection, egressSection];
+const SECTIONS = [startSection, machineSection, registrySection, networkSection, remoteSection, championsSection, sessionsSection, ipfsSection, egressSection];
 
 let sectionId = readStored(STORE_SECTION, "start");
 

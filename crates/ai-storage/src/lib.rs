@@ -10,6 +10,8 @@
 //!   verifier's check. The service answers a challenge when one arrives
 //!   through its API. Nothing sends challenges on a schedule, and the
 //!   service never runs the verifier's check.
+//! - [`unixfs`] builds a UnixFS directory over files already added, for
+//!   a folder kept as one root.
 //! - [`Kubo::serving`] gives the gateway's loopback address, which the
 //!   operator publishes through a proxy or tunnel if they choose.
 //!
@@ -22,6 +24,7 @@ pub mod pins;
 pub mod proof;
 pub mod rpc;
 mod text;
+pub mod unixfs;
 
 #[cfg(test)]
 mod fake_kubo;
