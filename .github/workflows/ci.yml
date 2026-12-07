@@ -100,6 +100,12 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      # A test-feed build trusts the end to end tests' keys beside 6529's:
+      # it must still refuse a list whose post-quantum co-signature is
+      # missing, can't be read or is by another key (docs/updates.md 3.5).
+      - name: Tests, test-feed build of the release list
+        run: cargo test -p ai-releases --features test-feed --locked
+
       - name: API docs build without warnings
         if: runner.os == 'Linux'
         env:
