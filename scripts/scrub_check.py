@@ -325,6 +325,24 @@ ACCEPTED: list[tuple] = [
     *(
         (
             path,
+            {"eth-address"},
+            "the id of the end to end tests' ML-DSA-87 key, made from the public seed [0x65; 32]: the key the"
+            " co-signature's test vectors use and test-feed builds trust beside 6529's; a key id, no one's wallet",
+            {"0x1424d792f069405597873" + "acf4f2970d2e8812501"},
+        )
+        for path in (
+            "crates/ai-cli/src/update.rs",
+            "crates/ai-releases/src/pq.rs",
+            "crates/ai-releases/tests/data/test-releases.json",
+            "crates/ai-releases/tests/release_py.rs",
+            "deploy/release/release.py",
+            "docs/TESTING.md",
+            "docs/updates.md",
+        )
+    ),
+    *(
+        (
+            path,
             {"at-handle"},
             "the owner's handle on 6529.io, the direct-message route for a private vulnerability or conduct report;"
             " 6529 Provenance's SECURITY.md names the same route",

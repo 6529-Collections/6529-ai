@@ -9,15 +9,14 @@
 //! crate, copied and changed for 6529 AI: a build finds itself by its
 //! compiled version, and the chain's fields and floors are left out.
 //!
-//! What a list is worth rests on the signature alone, never on the host
-//! that serves it or its TLS certificate. [`verify`] checks the signature
-//! over `SHA-256(`[`DOMAIN`]` || 0x00 || releases.json)` with a key built
-//! into the release. The list's [`Feed::sequence`] only grows, so a
-//! service that holds a list refuses an older one ([`Held`]).
-//!
-//! The list also carries a post-quantum co-signature, made with a second
-//! key in AWS KMS (ML-DSA-87) and checked by [`pq::check`]. This release
-//! checks it and says what it found; nothing depends on it yet.
+//! What a list is worth rests on its two signatures alone, never on the
+//! host that serves it or its TLS certificate. [`verify`] checks the
+//! signature over `SHA-256(`[`DOMAIN`]` || 0x00 || releases.json)` with a key
+//! built into the release, then the post-quantum co-signature the list
+//! carries, made with a second key in AWS KMS (ML-DSA-87, [`pq::check`]).
+//! A list is taken only when both verify with the keys of a [`Trust`]
+//! ([`TRUSTED`] in a build). The list's [`Feed::sequence`] only grows, so
+//! a service that holds a list refuses an older one ([`Held`]).
 //!
 //! | Module | Contents |
 //! | --- | --- |
@@ -31,6 +30,9 @@
 //! | [`words`] | The words of each update state and result |
 //! | [`time`] | The UTC times and dates the list writes |
 //! | [`pq`] | The post-quantum co-signature inside the list: [`pq::check`], what it found ([`PqCheck`]), and 6529's key ([`PQ_KEYS`]) |
+//!
+//! The keys travel together, as a [`Trust`]: the service, the updater and
+//! the command line pass [`TRUSTED`], and the tests their own.
 
 #![warn(missing_docs)]
 
@@ -47,7 +49,7 @@ pub mod words;
 
 pub use assess::{assess, may_go_back, may_install, Assessment, Build, Urgent, Verdict};
 pub use feed::{Feed, Release, ReleaseFile, UnsafeVersion};
-pub use pq::{PqCheck, PQ_KEYS};
+pub use pq::{PqCheck, PqKey, PQ_KEYS};
 pub use sig::{verify, SigFile};
 pub use version::Version;
 
@@ -103,9 +105,9 @@ pub const TRUSTED_KEYS: &[[u8; 65]] = &[TEST_FEED_KEY];
 pub const TEST_FEED: bool = cfg!(feature = "test-feed");
 
 /// The end to end tests' list key, trusted by a test-feed build alone. Its
-/// secret is kept outside the repository. `release.py manifest` reads
-/// these bytes from this file and refuses a package whose programs hold
-/// them.
+/// secret is kept outside the repository. `release.py info` finds a
+/// test-feed build by [`TEST_FEED_MARK`], and `release.py manifest` refuses
+/// its packages.
 #[cfg(feature = "test-feed")]
 pub const TEST_FEED_KEY: [u8; 65] = [
     0x04, 0xe1, 0x66, 0x36, 0x36, 0xcf, 0x98, 0x7d, 0xdf, 0xce, 0xd3, 0xf5, 0x0b, 0xb6, 0x7c, 0xb6, 0x49, 0x22, 0xae,
@@ -124,6 +126,32 @@ pub const TEST_FEED_KEY_ADDRESS: &str = "0xbaF457835a4786d5bafa94cA52C1676e3c0Ef
 /// manifest` refuses that package.
 #[cfg(feature = "test-feed")]
 pub const TEST_FEED_MARK: &str = "6529 AI TEST-FEED build: trusts a test release key; never ship";
+
+/// The keys a list's post-quantum co-signature may be made with, in this
+/// build: 6529's ([`PQ_KEYS`]).
+#[cfg(not(feature = "test-feed"))]
+pub const TRUSTED_PQ_KEYS: &[PqKey<'static>] = PQ_KEYS;
+
+/// The post-quantum keys a test-feed build trusts: 6529's, then the end to
+/// end tests' ([`pq::TEST_PQ_KEY`], from the public seed `[0x65; 32]`).
+#[cfg(feature = "test-feed")]
+pub const TRUSTED_PQ_KEYS: &[PqKey<'static>] = &[pq::RELEASES_PQ, pq::TEST_PQ];
+
+/// The keys a list is checked with: the ECDSA keys of its signature,
+/// `releases.json.sig` (`docs/updates.md`, section 3), and the
+/// post-quantum keys of the co-signature inside it (section 3.5). A list is
+/// taken only when both verify ([`verify`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Trust<'a> {
+    /// secp256k1 keys, uncompressed SEC1 (`04 || x || y`).
+    pub ecdsa: &'a [[u8; 65]],
+    /// ML-DSA keys.
+    pub pq: &'a [PqKey<'a>],
+}
+
+/// What this build checks a list with: [`TRUSTED_KEYS`] and
+/// [`TRUSTED_PQ_KEYS`].
+pub const TRUSTED: Trust<'static> = Trust { ecdsa: TRUSTED_KEYS, pq: TRUSTED_PQ_KEYS };
 
 /// Whether `url` may be the list's address (`[update] url`): `https://`
 /// and a host, with no user name.
@@ -194,6 +222,10 @@ pub enum Error {
     UnknownKey(String),
     /// The signature does not verify with the key it names.
     BadSignature,
+    /// The list's post-quantum co-signature is missing, doesn't verify, is
+    /// by a key this release doesn't know, or can't be read: what
+    /// [`pq::check`] found, never [`PqCheck::Verified`].
+    Cosignature(PqCheck),
     /// The list breaks a rule of `docs/updates.md`.
     Invalid(String),
 }
@@ -206,6 +238,19 @@ impl std::fmt::Display for Error {
             Error::Format(n) => write!(f, "a release list of format {n}, which this release cannot read"),
             Error::UnknownKey(k) => write!(f, "signed by {k}, a key this release does not know"),
             Error::BadSignature => f.write_str("its signature is not 6529's"),
+            Error::Cosignature(PqCheck::Absent) => {
+                f.write_str("it carries no post-quantum co-signature, which this release requires")
+            }
+            Error::Cosignature(PqCheck::Failed(ids)) => {
+                write!(f, "its post-quantum co-signature by key {} does not verify", ids.join(", "))
+            }
+            Error::Cosignature(PqCheck::Unknown) => {
+                f.write_str("its post-quantum co-signature is by a key this release does not know")
+            }
+            Error::Cosignature(PqCheck::Malformed(why)) => {
+                write!(f, "its post-quantum co-signature cannot be read ({why})")
+            }
+            Error::Cosignature(PqCheck::Verified(_)) => f.write_str("its post-quantum co-signature verifies"),
             Error::Invalid(m) => write!(f, "the release list breaks its rules: {m}"),
         }
     }
@@ -226,24 +271,25 @@ pub struct Held {
 }
 
 impl Held {
-    /// Verifies `json` and `sig` with `keys` and parses the list.
+    /// Verifies `json` and `sig` with `trust`, its signature and its
+    /// post-quantum co-signature ([`verify`]), and parses the list.
     ///
     /// # Errors
     ///
     /// Why the pair was refused.
-    pub fn verify(json: &[u8], sig: &[u8], keys: &[[u8; 65]]) -> Result<Self, Error> {
-        let feed = verify(json, sig, keys)?;
+    pub fn verify(json: &[u8], sig: &[u8], trust: Trust<'_>) -> Result<Self, Error> {
+        let feed = verify(json, sig, trust)?;
         Ok(Held { feed, json: json.to_vec(), sig: sig.to_vec() })
     }
 
-    /// Verifies an envelope ([`envelope`]) with `keys`.
+    /// Verifies an envelope ([`envelope`]) with `trust`.
     ///
     /// # Errors
     ///
     /// Not an envelope, or a pair [`Held::verify`] refuses.
-    pub fn from_envelope(bytes: &[u8], keys: &[[u8; 65]]) -> Result<Self, Error> {
+    pub fn from_envelope(bytes: &[u8], trust: Trust<'_>) -> Result<Self, Error> {
         let (json, sig) = envelope::decode(bytes)?;
-        Held::verify(json, sig, keys)
+        Held::verify(json, sig, trust)
     }
 
     /// The list and its signature in one file.
@@ -277,6 +323,9 @@ mod tests {
         assert_eq!(TRUSTED_KEYS, RELEASE_KEYS);
         let test = ai_keys::ecdsa::public_key_of_secret(&[0x65; 32]).unwrap();
         assert!(!TRUSTED_KEYS.contains(&test));
+        assert_eq!(TRUSTED_PQ_KEYS, PQ_KEYS);
+        assert_eq!(TRUSTED, Trust { ecdsa: RELEASE_KEYS, pq: PQ_KEYS });
+        assert!(TRUSTED.pq.iter().all(|k| k.public_key != pq::TEST_PQ_KEY.as_slice() && k.id != pq::TEST_PQ_KEY_ID));
     }
 
     /// The key built in is 6529's: its address is the one the docs give, and
@@ -304,6 +353,31 @@ mod tests {
         assert_eq!(TRUSTED_KEYS.last(), Some(&TEST_FEED_KEY));
         let address = ai_keys::ecdsa::address_of_sec1(&TEST_FEED_KEY).unwrap();
         assert_eq!(address.to_string(), TEST_FEED_KEY_ADDRESS.to_ascii_lowercase());
+        assert_eq!(TRUSTED_PQ_KEYS, [pq::RELEASES_PQ, pq::TEST_PQ]);
+        assert_eq!(TRUSTED, Trust { ecdsa: TRUSTED_KEYS, pq: TRUSTED_PQ_KEYS });
+    }
+
+    /// A test-feed build's post-quantum keys take a list co-signed with the
+    /// test key, and refuse one without a co-signature, with one that
+    /// doesn't verify, or by another key.
+    #[cfg(feature = "test-feed")]
+    #[test]
+    fn a_test_feed_build_requires_the_co_signature_too() {
+        use crate::pq::tests::{cosign, entry_by, with_member};
+        use crate::sig::tests::{sign_with, test_key, TEST_SECRET};
+        let ecdsa = [test_key()];
+        let trust = Trust { ecdsa: &ecdsa, pq: TRUSTED.pq };
+        let signed = |json: &[u8]| verify(json, &sign_with(&TEST_SECRET, json), trust);
+        let body = feed::tests::sample().canonical();
+        assert_eq!(signed(&cosign(&body)), Ok(feed::tests::sample()));
+        assert_eq!(signed(&body), Err(Error::Cosignature(PqCheck::Absent)));
+        let other = with_member(&body, &entry_by(&[0x77; 32], &body));
+        assert_eq!(signed(&other), Err(Error::Cosignature(PqCheck::Unknown)));
+        let mut changed = cosign(&body);
+        let at = changed.len() - 10;
+        changed[at] = if changed[at] == b'A' { b'B' } else { b'A' };
+        assert_eq!(signed(&changed), Err(Error::Cosignature(PqCheck::Failed(vec![pq::TEST_PQ_KEY_ID.into()]))));
+        assert!(matches!(signed(&with_member(&body, "")), Err(Error::Cosignature(PqCheck::Malformed(_)))));
     }
 
     #[cfg(feature = "test-feed")]

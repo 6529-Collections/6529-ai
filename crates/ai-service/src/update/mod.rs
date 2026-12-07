@@ -107,17 +107,11 @@ pub fn next_after_failure(now: u64, failures: u32, pick: u64) -> u64 {
     }
 }
 
-/// Says in the log, when a new list is held, what its post-quantum
-/// co-signature check found (`ai_releases::pq`): a warning when the list has
-/// a co-signature that doesn't hold, a plain line otherwise. Only said: the
-/// list is held, kept and acted on as before, whatever the check finds.
-fn pq_said(held: &Held) {
-    let pq = ai_releases::pq::check(&held.json, ai_releases::PQ_KEYS);
-    if pq.warns() {
-        log::warn!("update: release list {}: {}", held.feed.sequence, pq.words());
-    } else {
-        log::info!("update: release list {}: {}", held.feed.sequence, pq.words());
-    }
+/// Says in the log, when a new list is held, which key co-signed it
+/// (`ai_releases::pq`). A list is held only once its co-signature verifies
+/// with `keys` (`docs/updates.md`, section 3.5).
+fn pq_said(held: &Held, keys: &[ai_releases::PqKey<'_>]) {
+    log::info!("update: release list {}: {}", held.feed.sequence, ai_releases::pq::check(&held.json, keys).words());
 }
 
 /// How many notes files a round fetches at most.
@@ -154,7 +148,8 @@ pub struct Updates {
     pub(crate) here: Here,
     pub(crate) client: http::Client,
     pub(crate) engines: ai_engines::Engines,
-    pub(crate) keys: &'static [[u8; 65]],
+    /// The keys a list is checked with: [`ai_releases::TRUSTED`].
+    pub(crate) keys: ai_releases::Trust<'static>,
     started: u64,
     started_mono: Instant,
     st: Mutex<State>,
@@ -198,7 +193,7 @@ impl Updates {
             cfg,
             here,
             engines,
-            keys: ai_releases::TRUSTED_KEYS,
+            keys: ai_releases::TRUSTED,
             started: now,
             started_mono: Instant::now(),
             st: Mutex::new(State {
@@ -249,6 +244,16 @@ impl Updates {
                     h.feed.published
                 );
                 self.lock().held = Some(h);
+            }
+            // A list from before 0.1.0-rc.11, with the ECDSA signature
+            // alone, or one whose co-signature this release can't take: it
+            // holds no list until a check brings a co-signed one, as when
+            // the list is unreachable (docs/updates.md, section 3.5).
+            Err(e @ ai_releases::Error::Cosignature(_)) => {
+                log::info!(
+                    "update: the release list kept in {} isn't held: {e}; the next check fetches a co-signed one",
+                    path.display()
+                );
             }
             Err(e) => {
                 log::warn!("update: the release list kept in {} doesn't verify: {e}", path.display());
@@ -390,7 +395,7 @@ impl Updates {
         }
         if let Err(e) = store::write_atomic(&store::envelope_path(&self.data), &held.envelope()) {
             log::warn!("update: couldn't keep the release list: {e}");
-            pq_said(&held);
+            pq_said(&held, self.keys.pq);
             st.held = Some(held);
             return Err(format!(
                 "the newest release list couldn't be saved in {} ({e}); after a restart 6529 AI holds the one saved \
@@ -403,7 +408,7 @@ impl Updates {
             held.feed.sequence,
             held.feed.published
         );
-        pq_said(&held);
+        pq_said(&held, self.keys.pq);
         st.held = Some(held);
         Ok(())
     }
