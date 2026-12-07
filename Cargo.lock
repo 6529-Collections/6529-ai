@@ -353,6 +353,8 @@ name = "ai-releases"
 version = "0.1.0-rc.11"
 dependencies = [
  "ai-keys",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "sha2 0.11.1",

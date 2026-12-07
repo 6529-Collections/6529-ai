@@ -356,6 +356,34 @@ fn a_good_release_installs_is_watched_and_kept() {
     f.now.set(f.now.get() + 25 * 3600);
     assert_eq!(run(&f).unwrap(), Ran::Nothing);
     assert_eq!(f.state().phase, Phase::Idle);
+    // Said once a list, not on every run.
+    let said: Vec<String> = f.lines.borrow().iter().filter(|l| l.starts_with("release list 10: ")).cloned().collect();
+    assert_eq!(said, ["release list 10: no post-quantum co-signature"]);
+}
+
+/// A post-quantum co-signature that doesn't verify changes nothing
+/// (docs/updates.md, section 3.5): the release installs as before, and the
+/// log says what the check found.
+#[test]
+fn a_co_signature_that_fails_changes_nothing() {
+    let f = Fake::new("pq");
+    let body = f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET).canonical();
+    // 4,627 zero bytes under 6529's key id: the right size, not 6529's.
+    let entry = format!(
+        "{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{}\",\"signature\":\"{}AA==\"}}",
+        ai_releases::pq::RELEASES_PQ_KEY_ID,
+        "A".repeat(6168)
+    );
+    let mut json = body[..body.len() - 2].to_vec();
+    json.extend_from_slice(b",\"pq_signatures\":[");
+    json.extend_from_slice(entry.as_bytes());
+    json.extend_from_slice(b"]}\n");
+    let sig = ai_keys::ecdsa::sign_prehash(&SECRET, &ai_releases::digest(&json)).unwrap();
+    let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(&SECRET).unwrap().to_string(), &sig).to_bytes();
+    std::fs::write(f.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3.1");
+    assert!(f.lines.borrow().iter().any(|l| l.starts_with("release list 10: ") && l.contains("does not verify")));
 }
 
 /// Each pair of an installed `.deb` flavor and a downloaded one: an install

@@ -423,6 +423,7 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
     let (cfg_check, cfg_auto) = sys.config_switches();
     let (check, auto) = records::in_force(cfg_check, cfg_auto, page);
 
+    let floor_before = st.floor;
     let held = match newest_list(sys, st) {
         Ok(h) => h,
         Err(e) => {
@@ -432,6 +433,15 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
             return Ok(Ran::Waiting(e));
         }
     };
+    // Said only, once a list: whatever the post-quantum co-signature check
+    // finds, the list counts as before (docs/updates.md, section 3.5).
+    if held.feed.sequence > floor_before {
+        sys.log(&format!(
+            "release list {}: {}",
+            held.feed.sequence,
+            ai_releases::pq::check(&held.json, ai_releases::PQ_KEYS).words()
+        ));
+    }
 
     match st.phase {
         Phase::Installing => return resume(sys, st, status, &held.feed, &installed),

@@ -23,7 +23,7 @@ it runs on and its command. The Rust tests need the build in
 | The writing check and its tests | Any system with Python 3.10 or later | `python -I scripts/check_writing.py FILE...` and `python -I -m unittest discover -s scripts -p "test_*.py"` |
 | The link check | Any system with Python 3.10 and Git | `python -I scripts/check_links.py` |
 | The pin check | Any system with Python 3.10 or later | `python -I scripts/check_pins.py CACHE_DIR` |
-| The release list's self-test | Any system with Python 3 | `python -I deploy/release/release.py self-test` |
+| The release list's self-test | Any system with Python 3; OpenSSL 3.5 or later for the co-signature's cases | `python -I deploy/release/release.py self-test` |
 | The icons match the glyph | Any system with Python 3 | `python -I deploy/release/icons/make_icons.py --check` |
 | An installed package's test | The computer it is installed on, with a gateway that serves the registry | `deploy/release/test-install.sh DATA_DIR`, or `test-install.ps1` on Windows |
 | The macOS app's test | A Mac with the app in `/Applications`, its person logged in at the screen | `deploy/release/test-macos-app.sh [alone\|validator]` |
@@ -2068,7 +2068,21 @@ then goes through `feed`, `sign-feed`, `verify-feed`, `feed-bundle`,
 `withdraw` and `resign` in a temporary folder. These must be refused: one
 byte of the list changed, another key, notes over 1,000 characters or
 empty, a reason of two lines, a version listed twice, a list breaking a
-rule. It prints one line a case and exits 0 when every case passes:
+rule.
+
+The post-quantum co-signature ([updates.md](updates.md), section 3.5)
+comes next. Without OpenSSL, the self-test checks that
+`release-key-pq.pub` holds 6529's key and its id, and that the member
+goes last and cuts back to the list. It also checks that a misplaced or
+empty member is refused, and that `resign` drops a member. With OpenSSL
+3.5 or later on the PATH, it makes two test ML-DSA-87 keys and co-signs
+the made-up release's list. The signature over the list's `mu` must
+verify over the whole message, and the member must cut back to the list
+`feed` wrote. These must be refused: one byte of the co-signature
+changed, and a co-signature by another key. Without OpenSSL 3.5, it
+prints that it skipped them.
+
+It prints one line a case and exits 0 when every case passes:
 
 ```text
 ok  list, resign: the same releases, a higher sequence

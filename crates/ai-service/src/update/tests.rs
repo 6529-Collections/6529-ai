@@ -263,6 +263,32 @@ async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A post-quantum co-signature that doesn't verify changes nothing
+/// (docs/updates.md, section 3.5): the list is held, and kept byte for
+/// byte with its member.
+#[tokio::test]
+async fn a_list_whose_co_signature_fails_is_held_as_before() {
+    let dir = tmp("pq");
+    let u = updates(9, &dir, Here::default());
+    let body = feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    // 4,627 zero bytes under 6529's key id: the right size, not 6529's.
+    let entry = format!(
+        "{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{}\",\"signature\":\"{}AA==\"}}",
+        ai_releases::pq::RELEASES_PQ_KEY_ID,
+        "A".repeat(6168)
+    );
+    let mut json = body[..body.len() - 2].to_vec();
+    json.extend_from_slice(b",\"pq_signatures\":[");
+    json.extend_from_slice(entry.as_bytes());
+    json.extend_from_slice(b"]}\n");
+    assert!(ai_releases::pq::check(&json, ai_releases::PQ_KEYS).warns());
+    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().json, json);
+    let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
+    assert_eq!(ai_releases::Held::from_envelope(&kept, &[test_key()]).unwrap().json, json);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_mixed_pair_is_fetched_again_and_never_refused() {
     let server = Server::default();
