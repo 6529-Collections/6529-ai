@@ -159,6 +159,10 @@ pub fn check(json: &[u8], keys: &[PqKey<'_>]) -> PqCheck {
     }
 }
 
+/// A list cut at its member ([`split`]): the bytes the co-signature covers
+/// (the list without the member) and the member's array, from `[` to `]`.
+pub type Cut<'a> = (Vec<u8>, &'a [u8]);
+
 /// The list cut at its member: the bytes the co-signature covers (the list
 /// without the member) and the member's array, from `[` to `]`. `Ok(None)`
 /// when the list has no member.
@@ -170,7 +174,7 @@ pub fn check(json: &[u8], keys: &[PqKey<'_>]) -> PqCheck {
 /// # Errors
 ///
 /// The member is there but isn't an array at the end of the list.
-pub fn split(json: &[u8]) -> Result<Option<(Vec<u8>, &[u8])>, String> {
+pub fn split(json: &[u8]) -> Result<Option<Cut<'_>>, String> {
     let Some(at) = json.windows(START.len()).rposition(|w| w == START) else {
         if json.windows(QUOTED.len()).any(|w| w == QUOTED) {
             return Err(format!("{FIELD} is not an array at the end of the list"));
