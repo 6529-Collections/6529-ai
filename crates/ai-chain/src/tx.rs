@@ -1,6 +1,7 @@
 //! Transactions of module 0x10, and the two of the bank a wallet needs,
 //! as the chain's `SignedTx v1`. The channel operations follow the stage 1
-//! draft of 6529 AI's chain pages, which the chain hasn't adopted yet.
+//! draft of 6529 AI's chain pages, and the champions' CHAMPION_CREATE and
+//! STORE_ROOT_SET its stage 2 draft. The chain has adopted neither yet.
 //!
 //! A transaction is a [`TxHeader`] and a [`Body`]. Its txId is the EIP-712
 //! digest of both under the chain's domain, `EIP712Domain(string
@@ -382,6 +383,13 @@ pub enum Body {
     /// 0x1013: a close at `final_paid` both sides signed; the sending
     /// side's own signature may be empty.
     ChannelCloseCoop { channel_id: B32, final_paid: u128, payer_sig: Vec<u8>, provider_sig: Vec<u8>, valid_until: u64 },
+    /// 0x1101: a champion's account, with its founders, charter, daily cap
+    /// and knowledge stores ([`crate::champion`]).
+    ChampionCreate(crate::champion::ChampionCreate),
+    /// 0x1134: the champion records a new root of one of its knowledge
+    /// stores: the store's index, the next version, the root's CID, its
+    /// size and the hash of its manifest.
+    StoreRootSet { store: u8, version: u32, cid: Vec<u8>, size_bytes: u64, manifest_hash: B32 },
 }
 
 /// MODEL_REGISTER's body.
@@ -479,6 +487,13 @@ const CHANNEL_CLAIM_MEMBERS: &[(&str, &str)] = &[
     ("uint64", "issuedAt"),
     ("bytes", "signature"),
 ];
+const STORE_ROOT_SET_MEMBERS: &[(&str, &str)] = &[
+    ("uint8", "store"),
+    ("uint32", "version"),
+    ("bytes", "cid"),
+    ("uint64", "sizeBytes"),
+    ("bytes32", "manifestHash"),
+];
 const CHANNEL_CLOSE_COOP_MEMBERS: &[(&str, &str)] = &[
     ("bytes32", "channelId"),
     ("uint128", "finalPaid"),
@@ -555,6 +570,8 @@ impl Body {
             Body::ChannelOpen { .. } => 0x1010,
             Body::ChannelClaim { .. } => 0x1012,
             Body::ChannelCloseCoop { .. } => 0x1013,
+            Body::ChampionCreate(_) => 0x1101,
+            Body::StoreRootSet { .. } => 0x1134,
         }
     }
 
@@ -571,6 +588,8 @@ impl Body {
             Body::ChannelOpen { .. } => "CHANNEL_OPEN",
             Body::ChannelClaim { .. } => "CHANNEL_CLAIM",
             Body::ChannelCloseCoop { .. } => "CHANNEL_CLOSE_COOP",
+            Body::ChampionCreate(_) => "CHAMPION_CREATE",
+            Body::StoreRootSet { .. } => "STORE_ROOT_SET",
         }
     }
 
@@ -588,6 +607,8 @@ impl Body {
             Body::ChannelOpen { .. } => "ChannelOpen",
             Body::ChannelClaim { .. } => "ChannelClaim",
             Body::ChannelCloseCoop { .. } => "ChannelCloseCoop",
+            Body::ChampionCreate(_) => "ChampionCreate",
+            Body::StoreRootSet { .. } => "StoreRootSet",
         }
     }
 
@@ -604,6 +625,8 @@ impl Body {
             Body::ChannelOpen { .. } => CHANNEL_OPEN_MEMBERS,
             Body::ChannelClaim { .. } => CHANNEL_CLAIM_MEMBERS,
             Body::ChannelCloseCoop { .. } => CHANNEL_CLOSE_COOP_MEMBERS,
+            Body::ChampionCreate(_) => crate::champion::CHAMPION_CREATE_MEMBERS,
+            Body::StoreRootSet { .. } => STORE_ROOT_SET_MEMBERS,
         }
     }
 
@@ -618,6 +641,10 @@ impl Body {
         let mut t = vec![(self.body_type(), self.members()), ("TxHeader".to_string(), TX_HEADER_MEMBERS)];
         if matches!(self, Body::ModelRegister(_)) {
             t.push(("AuditRef".to_string(), AUDIT_REF_MEMBERS));
+        }
+        if matches!(self, Body::ChampionCreate(_)) {
+            t.push(("StoreDecl".to_string(), crate::champion::STORE_DECL_MEMBERS));
+            t.push(("Assent".to_string(), crate::champion::ASSENT_MEMBERS));
         }
         t
     }
@@ -748,6 +775,10 @@ impl Body {
                 .bytes(provider_sig)
                 .u64(*valid_until)
                 .finish(),
+            Body::ChampionCreate(c) => c.ce(),
+            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => {
+                Writer::new().u8(*store).u32(*version).bytes(cid).u64(*size_bytes).fixed(manifest_hash).finish()
+            }
         }
     }
 
@@ -857,6 +888,10 @@ impl Body {
                 word_dynamic(provider_sig),
                 u(*valid_until),
             ],
+            Body::ChampionCreate(c) => c.words(),
+            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => {
+                vec![u((*store).into()), u((*version).into()), word_dynamic(cid), u(*size_bytes), *manifest_hash]
+            }
         }
     }
 
@@ -928,6 +963,11 @@ impl Body {
             Body::ChannelCloseCoop { channel_id, final_paid, payer_sig, provider_sig, valid_until } => json!({
                 "channelId": hx(channel_id), "finalPaid": final_paid.to_string(), "payerSig": hx(payer_sig),
                 "providerSig": hx(provider_sig), "validUntil": valid_until.to_string(),
+            }),
+            Body::ChampionCreate(c) => c.json(),
+            Body::StoreRootSet { store, version, cid, size_bytes, manifest_hash } => json!({
+                "store": store, "version": version, "cid": hx(cid), "sizeBytes": size_bytes.to_string(),
+                "manifestHash": hx(manifest_hash),
             }),
         }
     }

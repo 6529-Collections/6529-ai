@@ -20,6 +20,7 @@
 | [install/link-account.md](install/link-account.md) | Signing in to the page, and linking this computer's serving key to your 6529 account | How-to |
 | [install/privacy.md](install/privacy.md) | What others see when you use or serve, what your computer does for them, and each limit | Explanation |
 | [install/troubleshooting.md](install/troubleshooting.md) | What each message on the page means, and what fixes it | Reference |
+| [champions.md](champions.md) | Founder-run champions: making one, what a wake does, the guards against poisoning, the knowledge stores and their encryption, the founder's controls, and each limit | Explanation |
 | [champion-controls.md](champion-controls.md) | Internal control for champions, in short, and where the specification's section 13 describes it. Not built: a proposal that needs the chain | Explanation |
 | [sleeping-sessions.md](sleeping-sessions.md) | Sessions that sleep with their memory and wake where they left off, on their provider or another: what is saved, who wakes them, the keys, and what each backend needs. Partly built, on Linux | Explanation |
 | [sealed-champions.md](sealed-champions.md) | Sealed champions on the validators, in short, and where the specification's section 13 describes them. Not built: a proposal that needs the chain | Explanation |

@@ -406,6 +406,9 @@ async fn run(cfg: Config) -> Result<(), String> {
     // and then about once a day.
     let upstream_reads = state.upstreams.spawn_reads();
     let chain_reads = chain::start(&cfg.chain, &state)?;
+    // Founder-run champions wake on their schedules once their founders
+    // unlock them in the page.
+    let champion_wakes = ai_api::champions::spawn(&state);
     let port = match cfg.port {
         Some(p) => p,
         None => ai_api::local_port(&data).map_err(|e| format!("cannot keep a port in ui/port.json: {e}"))?,
@@ -460,6 +463,7 @@ async fn run(cfg: Config) -> Result<(), String> {
     wait_for_signal().await;
     log::info!("stopping");
     upstream_reads.abort();
+    champion_wakes.abort();
     if let Some(c) = chain_reads {
         c.abort();
     }

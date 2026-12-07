@@ -271,7 +271,7 @@ export function startAnswer(shown, net, network = true, runs = true) {
  * the offers of other providers. The page leaves them out while it hides
  * the network.
  */
-export const NETWORK_SECTIONS = ["network", "remote"];
+export const NETWORK_SECTIONS = ["network", "remote", "champions"];
 
 /**
  * The Provider sections the page shows.

@@ -330,6 +330,16 @@ async fn handle(state: Arc<Mutex<State>>, req: Request<Incoming>) -> Result<Resp
             let line = json!({ "Name": "file", "Hash": cid.to_string(), "Size": data.len().to_string() });
             Response::new(Full::new(Bytes::from(format!("{line}\n"))))
         }
+        "block/put" => {
+            let text = body.as_ref();
+            let start = text.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let end = text.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+            let data = &text[start..end];
+            let codec = if q.get("cid-codec").map(String::as_str) == Some("dag-pb") { DAG_PB } else { RAW };
+            let cid = cid_for(codec, data);
+            s.blocks.insert(cid, data.to_vec());
+            ok_json(json!({ "Key": cid.to_string(), "Size": data.len() }))
+        }
         "pin/add" => {
             let cid = arg.unwrap();
             match walk(&s.blocks, &cid) {

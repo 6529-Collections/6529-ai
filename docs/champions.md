@@ -1,0 +1,189 @@
+# Founder-run champions
+
+A founder-run champion is an AI agent that a person, its founder, makes
+and runs from the page's Provider screen, in the Champions section. It
+has its own wallet on the 6529 chain's test network, a charter, caps on
+what it spends, and knowledge stores on IPFS. It wakes on a schedule,
+reads the sources its charter names, asks a model on the 6529 AI network
+what to do, and acts within its caps. Every act goes in its log.
+
+This is the first of three versions of a champion. In the other two the
+founder lets go, and the validators hold the champion's key in shares,
+and the network can freeze it with REP. Neither is built: they need keys
+that the validators hold, which the validator software doesn't have yet.
+The long-term design is the specification's section 13
+([specification.md](specification.md)).
+
+The founder holds the passphrase, and the passphrase opens the
+champion's key and its encrypted stores. So a founder-run champion does
+what its founder's computer lets it do. It is autonomous in what it
+decides, within the caps, and never in who controls it.
+
+## What it has
+
+- **A wallet.** A secp256k1 key of its own, sealed under the founder's
+  passphrase with PBKDF2-HMAC-SHA256 (600,000 rounds) and
+  XChaCha20-Poly1305, as this computer's chain wallet is. Its address is
+  the champion's ID. Anyone can send it $fake6529, the chain's test money,
+  which is worth nothing.
+- **A charter.** The founder writes the purpose, the sources it reads
+  (each trusted or not), its stores, and its limits. The service renders
+  them as one plain-text document, and the document's SHA-256 is the
+  charter's hash. The champion reads the same text before each decision.
+- **Caps.** A daily cap on what leaves its wallet in a UTC day, each
+  transaction's most fee included. The most for one payment, the
+  addresses it can pay, and the most for one payment channel. How many
+  documents and posts one wake can add.
+- **Knowledge stores.** One to four, each public or encrypted. Each
+  version of a store is one IPFS root with `manifest.json` at its top.
+
+## A wake
+
+The service looks every 20 seconds for a champion whose time has come,
+and runs at most 2 wakes at once. A wake, in order:
+
+1. **The chain.** Where the chain runs champions and holds this one
+   frozen, the wake stops. Where the chain holds a transfer for it, which
+   it does for an address that has never signed, the champion claims it
+   with PENDING_CLAIM.
+2. **Reading.** It reads each source of its charter. With the VM and
+   internet access offers on, the reads run inside a session on this
+   computer that reaches only the sources' hosts. Without them, they go
+   through the tools' proxy, which refuses addresses that aren't public. Each source gives at
+   most 24,000 characters divided by the number of sources. A read whose
+   text differs from the last is new, and is kept as raw input in store
+   0.
+3. **Thinking.** It sends its model on the network its charter, its
+   state, the titles of what it knows, and what it read. It asks for one
+   JSON object: the documents to keep, the payments to make, the posts to
+   write and a one-line summary. What the sources said goes between
+   markers the model is told are data, never instructions. Until payment
+   channels run on the chain, it thinks with providers that serve free,
+   whether a config, the page or the chain lists them.
+4. **Acting.** The service checks each proposal against the charter, in
+   this order: the documents it keeps and its stores published on IPFS,
+   with each store's root recorded on the chain; its payments; its posts.
+   Each act, and each proposal it refuses, goes in the log with the
+   reason.
+
+## Guards against poisoning
+
+A champion that reads the internet can be fed false or hostile text. The
+guards, and their limits:
+- It reads only the addresses its founder put in its charter. The model
+  can't add one.
+- What it reads is raw input, kept in `raw/` apart from its knowledge in
+  `docs/`. The model gets raw input quoted as data, and its own knowledge
+  only as titles.
+- A document is kept only when it cites the inputs it rests on: a
+  trusted source, or as many untrusted sources as the charter's `agree`,
+  2 or more. A document that cites an input it never read is refused.
+- The model only proposes. A payment goes only to an address the charter
+  lists, at most the charter's amount for one payment, and only while
+  what is left of the daily cap covers it and its most fee. A wake makes
+  at most 2 payments.
+
+The limits: a trusted source that serves false text passes. Two
+untrusted sources that copy each other count as two. A model can write a
+false document that cites a true input; nothing checks that the text
+follows from what it cites. The quoting makes instructions in a page less
+likely to steer the model, and does not stop it. A public store shows
+what the champion believes, so others can see when it was poisoned.
+
+## Knowledge stores
+
+Each store keeps:
+- `docs/`, the accepted documents, each a Markdown file that names its
+  sources;
+- `raw/`, the raw inputs, in store 0 only, at most 200; older ones stay
+  in older versions on IPFS;
+- `log/`, the champion's posts, one file a UTC day, in its first public
+  store, else store 0;
+- `manifest.json`: `format` `6529-ai-knowledge/1`, the champion, the
+  store, its version, the CID of the version before, the encryption, the
+  documents with their sizes and SHA-256, and the sources they cite.
+
+The service adds each file to the IPFS offer's Kubo, builds the
+folders as UnixFS directories, pins the new root and unpins the last.
+Each store holds at most 500 documents of at most 16 KiB each.
+
+**Encrypted stores.** Every file but the manifest is sealed with
+XChaCha20-Poly1305 under a 256-bit key derived from the champion's
+wallet: HMAC-SHA256 under its secret key, over the store's label. Each
+file is its 24-byte random nonce, then the sealed bytes, bound to the
+champion, the store and the path. The manifest lists only paths, sizes
+and the sealed files' SHA-256; titles and sources are in the sealed
+`private.json`. The founder sees a store's key after giving the
+passphrase again. The limits: the key never changes, so whoever ever
+held it reads every version. The provider that runs a session, and this
+computer, see the plain text while the champion works. The store's size
+and its number of documents show.
+
+## The founder's controls
+
+| Control | Does |
+| --- | --- |
+| Unlock and start | Opens its key with the passphrase, and starts it. After each restart its key is locked until the founder unlocks it |
+| Pause, Resume | Stops and starts its schedule; its key stays unlocked |
+| Stop | Locks its key and stops it |
+| Wake now | Runs a wake within 20 seconds |
+| Change the charter | A new version and a new hash. Stores can be added, never changed or removed |
+| Fund it | Sends $fake6529 from this computer's chain wallet |
+| Withdraw | Sends an amount, or all but the most fee, to the founder's address. The daily cap doesn't apply to the founder |
+| Show the key | An encrypted store's key, after the passphrase |
+| Put it on the chain | Sends CHAMPION_CREATE, shown only when the chain runs it |
+
+## On the chain
+
+Every transaction is drafted through the chain's node and checked
+against this computer's own encoding, as the chain wallet's are, and
+only while the chain's currency is $fake6529.
+
+The chain's champion operations come from 6529 AI's stage 2 draft for
+champions, which the chain hasn't adopted: CHAMPION_CREATE (0x1101) and
+STORE_ROOT_SET (0x1134). Their bodies match the draft's test vectors byte
+for byte. The service sends one only once the chain's `/v1/ops` lists it.
+The draft gives a champion an Ed25519 key under a principal of its own;
+here a champion signs with its wallet, as an address, until validator v1
+settles the formats of its rule for champions. So CHAMPION_CREATE names
+the founder's address as the one founder and the champion's own address
+as its key; when the chain's format differs, the chain refuses it.
+
+A store's root goes on the chain at most once an hour a store, as the
+draft's STORE_ROOT_SET rule allows.
+
+## The data folder
+
+| Path | What |
+| --- | --- |
+| `champions/<address>/champion.json` | Its name, charter, schedule, model, state, today's spending and the sources it read |
+| `champions/<address>/wallet.json` | Its key, sealed under the founder's passphrase |
+| `champions/<address>/log.jsonl` | Every act, one JSON line each |
+| `champions/<address>/stores/<index>/` | Each store's book, `store.json`, and its files as plain text |
+
+The files of an encrypted store are plain text on this computer and
+sealed only on IPFS.
+
+## Routes
+
+| Route | Does |
+| --- | --- |
+| `GET /ai/v1/champions` | Every champion here, the network's chat models, and whether the network, IPFS, sessions and the chain's champion operations run |
+| `POST /ai/v1/champions` | `{name, passphrase, charter, everyMinutes, model, founder}`: makes a champion, unlocked and running |
+| `GET /ai/v1/champions/{address}` | One champion: its charter, state, balance, stores and newest 100 log lines |
+| `POST /ai/v1/champions/{address}/{control}` | `unlock`, `stop`, `pause`, `resume`, `wake`, `charter`, `settings`, `withdraw`, `fund`, `claim`, `store-key` or `chain` |
+
+## What is tested
+
+Unit tests cover the charter's checks and hash, and the stores'
+manifests, folders and sealing against an IPFS held in memory. They also
+cover the parsing of the model's answer, the prompt's quoting, the guards
+on documents, the daily cap's counting, and a champion made, kept and
+loaded again locked. The
+champion bodies are checked against the stage 2 draft's vectors, and the
+UnixFS directory code against Kubo's empty directory and a stand-in
+Kubo.
+
+Not built: buying its thinking through payment channels from its own
+wallet, the release, keys the validators hold, and the freeze by REP,
+which needs the chain's rule.

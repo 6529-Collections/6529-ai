@@ -187,6 +187,11 @@ impl ChainDesk {
         &self.settings
     }
 
+    /// The operations the chain ran at the last read, by opType.
+    pub(crate) fn ops(&self) -> Vec<u16> {
+        lock(&self.snap).ops.clone()
+    }
+
     /// Reads the chain, and follows and claims the payment channels, until
     /// the task is aborted.
     pub fn spawn_all(self: &Arc<Self>, state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
@@ -1067,7 +1072,7 @@ fn channel_of(a: &Action) -> Result<B32, hyper::Response<crate::reply::Body>> {
 
 /// The credits one claim takes: the chain's set, ascending and each once,
 /// at most as many as a claim holds.
-fn claim_ids(held: &ai_chain::api::Held) -> Vec<B32> {
+pub(crate) fn claim_ids(held: &ai_chain::api::Held) -> Vec<B32> {
     let mut ids: Vec<B32> = held.waiting.iter().map(|c| c.pending_id).collect();
     ids.sort_unstable();
     ids.dedup();

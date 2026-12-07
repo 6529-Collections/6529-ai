@@ -218,6 +218,19 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             let id = p["/ai/v1/chain/tx/".len()..].to_string();
             chain::tx(ctx, &id).await
         }
+        (&Method::GET, "/ai/v1/champions") => crate::champions::routes::list(ctx).await,
+        (&Method::POST, "/ai/v1/champions") => crate::champions::routes::create(req, ctx).await,
+        (method, p) if p.starts_with("/ai/v1/champions/") => {
+            let rest = p["/ai/v1/champions/".len()..].to_string();
+            match (method, rest.split_once('/')) {
+                (&Method::GET, None) => crate::champions::routes::one(ctx, &rest).await,
+                (&Method::POST, Some((address, act))) if !act.contains('/') => {
+                    let (address, act) = (address.to_string(), act.to_string());
+                    crate::champions::routes::act(req, ctx, &address, &act).await
+                }
+                _ => Err(crate::reply::not_found()),
+            }
+        }
         (&Method::GET, "/ai/v1/account") => account::account(ctx),
         (&Method::POST, "/ai/v1/account/draft") => account::draft(req, ctx).await,
         (&Method::GET, "/ai/v1/account/authorization") => account::signed(ctx),
