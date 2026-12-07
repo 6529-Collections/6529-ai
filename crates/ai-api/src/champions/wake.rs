@@ -171,7 +171,7 @@ async fn chain_checks(state: &ApiState, c: &Champion, n: u64, caps: &Caps) -> Re
             if let Ok((read, Some(v))) = api.state(&champion::champion_key(&super::chain_id(c))).await {
                 if let Ok(rec) = champion::ChampionRecord::decode(&v) {
                     if rec.frozen_at(read.time_ms) {
-                        return Err("The chain holds it frozen: its REP total went below zero. It does nothing \
+                        return Err("The chain holds it frozen: its level went below zero. It does nothing \
                                     until the freeze ends."
                             .into());
                     }
@@ -485,6 +485,8 @@ async fn think(
         "max_tokens": MAX_ANSWER_TOKENS,
         "temperature": 0.2,
         "stream": true,
+        // Engines that take it hold the answer to one JSON object.
+        "response_format": { "type": "json_object" },
     });
     let (_, mut rx) = net.chat(&f.model, request, ChatOptions::default()).map_err(|e| format!("{e}"))?;
     let (mut text, mut provider) = (String::new(), None);
@@ -500,7 +502,7 @@ async fn think(
                     }
                     text.push_str(v["choices"][0]["message"]["content"].as_str().unwrap_or_default());
                 }
-                ChatEvent::Done { usage, .. } => return Ok(usage),
+                ChatEvent::Done { usage, finish, .. } => return Ok((usage, finish)),
                 ChatEvent::Failed { message, .. } => return Err(message),
             }
         }
@@ -508,13 +510,18 @@ async fn think(
     })
     .await
     .map_err(|_| format!("the model took over {} s", THINK_WAIT.as_secs()))??;
+    let (usage, finish) = ended;
     let by = provider.map_or("a provider".to_string(), |a: Address| format!("provider {a}"));
+    let cut = if finish == "length" { ", cut off at its most tokens" } else { "" };
     c.note(
         n,
         "think",
         format!(
-            "Asked {} on the network; {by} answered with {} tokens for {} in.",
-            f.model, ended.completion_tokens, ended.prompt_tokens
+            "Asked {} on the network; {by} answered with {} tokens for {} in, {} characters{cut}.",
+            f.model,
+            usage.completion_tokens,
+            usage.prompt_tokens,
+            text.chars().count()
         ),
     );
     parse_decision(&text).map_err(|e| {

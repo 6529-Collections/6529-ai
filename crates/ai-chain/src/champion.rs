@@ -300,7 +300,7 @@ pub struct ChampionRecord {
 
 /// The record's modes.
 pub const MODE_FOUNDER_RUN: u8 = 1;
-/// How long after its score returns to 0 or above a frozen champion
+/// How long after its level returns to 0 or above a frozen champion
 /// unfreezes, ms.
 pub const UNFREEZE_WAIT_MS: u64 = 7 * 86_400_000;
 
@@ -349,7 +349,7 @@ impl ChampionRecord {
     }
 
     /// Whether the chain holds the champion frozen at block time `t`: a
-    /// freeze began and either its score is still below zero or the 7 days
+    /// freeze began and either its level is still below zero or the 7 days
     /// since it came back haven't passed.
     pub fn frozen_at(&self, t: u64) -> bool {
         self.frozen_since_ms != 0 && (self.clear_at_ms == 0 || t < self.clear_at_ms)
@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn the_freeze_holds_until_seven_days_after_the_score_came_back() {
+    fn the_freeze_holds_until_seven_days_after_the_level_came_back() {
         let r = ChampionRecord {
             mode: MODE_FOUNDER_RUN,
             version: 1,
