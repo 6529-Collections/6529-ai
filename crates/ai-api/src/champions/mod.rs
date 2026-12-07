@@ -665,6 +665,10 @@ pub fn spawn(state: &Arc<crate::ApiState>) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(TICK).await;
             let Some(state) = weak.upgrade() else { return };
             let now = now_ms();
+            // The champions' channels pay for their own requests alone.
+            if let Some(d) = state.chain() {
+                d.keep_apart(state.champions.all().iter().map(|c| c.address));
+            }
             for c in state.champions.all() {
                 if !c.due(now) || c.waking.try_lock().is_err() {
                     continue;

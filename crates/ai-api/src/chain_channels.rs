@@ -509,12 +509,20 @@ impl ChainDesk {
 }
 
 impl Channels for ChainDesk {
-    fn payer_channel(&self, provider: &B32, now_ms: u64) -> Option<(ChainChannel, Progress)> {
+    fn payer_channel(&self, provider: &B32, payer: Option<&B32>, now_ms: u64) -> Option<(ChainChannel, Progress)> {
         let network_id = self.chain_network()?;
         let key = self.pay_key()?;
         let st = self.channels.stored();
+        // A champion's channel pays only for the champion's requests, and
+        // the champion's requests only on its own channels.
+        let payer_fits = |p: &Paying| match (Address::parse(&p.payer), payer) {
+            (Ok(a), Some(w)) => word(&a) == *w,
+            (Ok(a), None) => !self.kept_apart(&a),
+            (Err(_), _) => false,
+        };
         let p = st.paying.iter().find(|p| {
             p.state == "open"
+                && payer_fits(p)
                 && Address::parse(&p.provider).is_ok_and(|a| word(&a) == *provider)
                 && now_ms.saturating_add(END_MARGIN_MS) < p.expires_at
                 && p.progress.progress().authorized < amount(&p.deposited)
@@ -819,6 +827,50 @@ mod tests {
         let again = ChannelBook::open(Some(&dir));
         assert_eq!(again.stored().paying.len(), 1);
         assert_eq!(again.stored().paying[0].deposited, "100");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A champion's channel pays only the champion's requests, and the
+    /// champion's requests pay only on its channels.
+    #[test]
+    fn a_champions_channel_is_kept_apart() {
+        let dir = std::env::temp_dir().join(format!("ai-api-channels-apart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let settings = crate::chain::ChainSettings {
+            api: "http://127.0.0.1:9".into(),
+            network: Some([9; 32]),
+            refresh: Duration::from_secs(60),
+            max_lag: Duration::from_secs(3_600),
+            max_fee: 1,
+            data_dir: Some(dir.clone()),
+        };
+        let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
+        let (provider, founder, champion) = (Address([3; 20]), Address([4; 20]), Address([5; 20]));
+        let paying = |id: u8, payer: &Address| Paying {
+            channel_id: h32(&[id; 32]),
+            open_tx: h32(&[id; 32]),
+            provider: provider.to_string(),
+            payer: payer.to_string(),
+            deposited: "100".into(),
+            paid: "0".into(),
+            expires_at: u64::MAX,
+            settle_at: 0,
+            state: "open".into(),
+            problem: None,
+            progress: ProgressFile::default(),
+            close: None,
+            close_tx: None,
+        };
+        // The champion's channel comes first, so a request with no payer
+        // would take it if nothing kept it apart.
+        d.channels.change(|s| s.paying.extend([paying(1, &champion), paying(2, &founder)]));
+        d.keep_apart([champion]);
+        let pw = word(&provider);
+        let got = |payer: Option<&B32>| d.payer_channel(&pw, payer, 1).map(|(c, _)| c.channel_id[0]);
+        assert_eq!(got(None), Some(2), "the founder's requests pay on the founder's channel");
+        assert_eq!(got(Some(&word(&champion))), Some(1), "the champion's on its own");
+        assert_eq!(got(Some(&word(&Address([6; 20])))), None, "another payer has none");
+        d.keep_apart([]);
+        assert_eq!(got(None), Some(1), "once nothing is kept apart, the first channel pays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

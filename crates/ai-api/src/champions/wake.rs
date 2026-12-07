@@ -129,7 +129,18 @@ async fn run(state: &Arc<ApiState>, c: &Arc<Champion>, n: u64) -> Result<String,
     let fresh: Vec<&Input> = inputs.iter().filter(|i| i.new).collect();
     keep_raw(c, n, &f, &inputs)?;
     c.set_doing(Some("thinking"));
-    let decision = think(state, c, n, &f, &caps, &inputs).await?;
+    let decision = match think(state, c, n, &f, &caps, &inputs).await {
+        Ok(d) => d,
+        Err(e) => {
+            // With only priced providers and no channel yet, thinking fails:
+            // a channel opened now lets the next wake think.
+            if buy_inference(state, c, n, &caps, &f).await {
+                c.note(n, "problem", e);
+                return Ok("Slept after opening a channel to think with at the next wake.".into());
+            }
+            return Err(e);
+        }
+    };
     c.set_doing(Some("acting"));
     let mut done = Vec::new();
     let accepted = accept_documents(c, n, &f, &caps, &inputs, &decision.accept)?;
@@ -145,6 +156,9 @@ async fn run(state: &Arc<ApiState>, c: &Arc<Champion>, n: u64) -> Result<String,
     let paid = pay(state, c, n, &caps, &decision.payments).await;
     if paid > 0 {
         done.push(format!("made {paid} payment{}", if paid == 1 { "" } else { "s" }));
+    }
+    if buy_inference(state, c, n, &caps, &f).await {
+        done.push("opened a channel to think with".into());
     }
     for p in &posts {
         c.note(n, "post", p.clone());
@@ -494,7 +508,9 @@ async fn think(
         // Engines that take it hold the answer to one JSON object.
         "response_format": { "type": "json_object" },
     });
-    let (_, mut rx) = net.chat(&f.model, request, ChatOptions::default()).map_err(|e| format!("{e}"))?;
+    // It pays only on its own channels, never on its founder's.
+    let opts = ChatOptions { payer: Some(ai_chain::tx::address_word(&c.address)), ..ChatOptions::default() };
+    let (_, mut rx) = net.chat(&f.model, request, opts).map_err(|e| format!("{e}"))?;
     let (mut text, mut provider) = (String::new(), None);
     let ended = tokio::time::timeout(THINK_WAIT, async {
         while let Some(ev) = rx.recv().await {
@@ -772,6 +788,82 @@ async fn record_roots(state: &ApiState, c: &Champion, n: u64, caps: &Caps) {
                 });
             }
             Err(e) => c.note(n, "problem", format!("Store {i}'s root wasn't recorded on the chain: {e}")),
+        }
+    }
+}
+
+/// How long a channel the champion opens lasts, and the margin for its
+/// way to a block, as the chain counts its end from the block's time.
+pub const CHANNEL_HOURS: u64 = 24;
+/// CHANNEL_OPEN's opType, from the stage 1 draft.
+const CHANNEL_OPEN: u16 = 0x1010;
+const OPEN_MARGIN_MS: u64 = 10 * 60_000;
+/// A channel counts as spent once its vouchers reach this share of its
+/// deposit, in percent.
+const SPENT_PERCENT: u128 = 80;
+
+/// Buys its thinking: where the chain runs payment channels and the
+/// providers of its model all charge, opens a channel from its own wallet
+/// to the cheapest, under this computer's pay key, unless one of its own
+/// is open with room left. Whether it opened one.
+async fn buy_inference(state: &ApiState, c: &Champion, n: u64, caps: &Caps, f: &ChampionFile) -> bool {
+    let (Some(d), Some(net)) = (state.chain(), state.network()) else { return false };
+    if !d.ops().contains(&CHANNEL_OPEN) {
+        return false;
+    }
+    let offers = net.offers_of(&f.model, ai_net::Route::Chat);
+    if offers.is_empty() || offers.iter().any(|(_, p)| p.is_free()) {
+        return false;
+    }
+    let me = c.address.to_string();
+    let now = now_ms();
+    let book = d.channels.stored();
+    let has_room = book.paying.iter().any(|p| {
+        p.payer.eq_ignore_ascii_case(&me)
+            && matches!(p.state.as_str(), "opening" | "open")
+            && now.saturating_add(3_600_000) < p.expires_at
+            && p.progress.authorized.parse::<u128>().unwrap_or(0).saturating_mul(100)
+                < p.deposited.parse::<u128>().unwrap_or(0).saturating_mul(SPENT_PERCENT)
+            && offers.iter().any(|(a, _)| a.to_string().eq_ignore_ascii_case(&p.provider))
+    });
+    if has_room {
+        return false;
+    }
+    let Some((to, _)) = offers.iter().min_by_key(|(_, p)| (p.out_per_m, p.in_per_m)).copied() else { return false };
+    let Some(ai_pay::messages::PayKey::Ed25519(key)) = d.pay_key() else {
+        c.note(n, "problem", "This computer has no pay key to sign its channel's vouchers.");
+        return false;
+    };
+    let amount = caps.per_channel;
+    if amount == 0 {
+        return false;
+    }
+    let body = Body::ChannelOpen {
+        provider: ai_chain::tx::address_word(&to),
+        amount,
+        expires_at: now.saturating_add(CHANNEL_HOURS * 3_600_000 + OPEN_MARGIN_MS),
+        key_type: 2,
+        key,
+    };
+    match send_body(state, c, &[0; 32], body, amount, Some(caps)).await {
+        Ok(s) => {
+            c.note_entry(LogEntry {
+                t: now_ms(),
+                wake: n,
+                kind: "channel".into(),
+                text: format!(
+                    "Opened a payment channel of {} $fake6529 to provider {to} for {CHANNEL_HOURS} hours, to buy its thinking.",
+                    amount_text(amount)
+                ),
+                tx_id: Some(crate::chain::hx(&s.tx_id)),
+                cid: None,
+                amount: Some(amount_text(amount)),
+            });
+            true
+        }
+        Err(e) => {
+            c.note(n, "problem", format!("No channel opened to buy its thinking: {e}"));
+            false
         }
     }
 }
