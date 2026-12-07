@@ -7,7 +7,7 @@ the service downloads the newer release by itself, and a separate
 program, the updater, installs it while 6529 AI is idle: answering no
 request and loading no model. When a new release doesn't answer within
 its watch, the updater goes back to the one before. Only a release in a
-list signed with 6529's key installs, and from `0.1.0-rc.11` on the list
+list signed with 6529's key installs, and from `0.1.0-rc.12` on the list
 must also carry 6529's post-quantum co-signature (section 3.5).
 
 The list, its signature and the rules are the 6529 validator's (its
@@ -294,7 +294,7 @@ service also accepts the high form.
    list is refused ("signed by a key this release does not know").
 4. The ECDSA signature verifies over the digest of section 3.2 with that
    key.
-5. From `0.1.0-rc.11` on, the list's post-quantum co-signature verifies
+5. From `0.1.0-rc.12` on, the list's post-quantum co-signature verifies
    with a key built into this release (section 3.5).
 6. Only then is `releases.json` parsed and checked against section 2.
 
@@ -351,10 +351,12 @@ member, as section 3.2 says.
 **Older releases.** Every release from `0.1.0-rc.3` to `0.1.0-rc.10`
 reads the list as before, because a list's fields it doesn't know are
 ignored. The service and the updater keep and check its bytes unchanged.
+`0.1.0-rc.11` checks the co-signature, logs what it found, and takes the
+list either way.
 `releases.json.sig`, the bundle of section 1, the envelope of section 4.3
 and the sizes of section 3.4 don't change.
 
-**From `0.1.0-rc.11` on, a release requires it.** `ai_releases::verify`
+**From `0.1.0-rc.12` on, a release requires it.** `ai_releases::verify`
 checks the co-signature right after the ECDSA signature, with the
 post-quantum keys built into the release (`ai_releases::TRUSTED_PQ_KEYS`:
 6529's key above). It takes the list only when an entry by such a key
@@ -379,19 +381,33 @@ look, for example "Couldn't check for updates. The release list at
 https://6529.io/ai/releases.json: it carries no post-quantum co-signature,
 which this release requires. 6529 AI keeps working." With a list held,
 the screen goes on showing what that list says, with this line under it.
-The service fetches again within 5 to 15 minutes, as after any failed
-check (section 4.1). The updater acts on the list it kept, or, with none,
+The service fetches again as after any failed check (section 4.1):
+within 5 to 15 minutes, up to three times, then hourly. The updater acts on the list it kept, or, with none,
 installs nothing and logs "waiting: no release list that verifies:" with
 the reason. The service logs the list it holds once for each new list,
 with the key that co-signed it.
 
 **A list kept from before.** A list the service kept from before the
 co-signature has the ECDSA signature alone. At start the service doesn't
-hold it, and says so in an info line of its log. The Update screen says
+hold it, and says so in an info line of its log. A kept list whose
+co-signature fails or can't be read gets a warning line instead: the
+file changed after it was kept. The Update screen says
 "Not checked yet." until the first check, 15 to 75 seconds after the
 start, brings a co-signed list. Until then the service has no floor of
 its own. The updater keeps its own floor in its folder (section 8.1), so
-an older list still installs nothing.
+an older list still installs nothing while that file reads.
+
+**Co-signed lists come first.** A release that requires the
+co-signature goes out only in a co-signed list, once co-signed lists are
+already served. `sign-feed` with 6529's key always co-signs, and a real
+`release.py publish` refuses a list without a co-signature that
+verifies with 6529's key. The automatic way back depends on it. From
+`0.1.0-rc.12` on, an updater that holds no list it can take installs
+nothing, and an install or a restart it began waits. In a new release's
+watch (section 8.5) it can't go back to the release before, because it
+goes back by the list. Releases before `0.1.0-rc.12` take a list
+without a co-signature. Such a list offering `0.1.0-rc.12` would install
+it and leave each computer with no automatic way back.
 
 **The command line.** `6529-ai-cli update check --feed` runs the same
 check. It exits 0 only for a list the release takes, and prints "post-quantum
@@ -1064,9 +1080,10 @@ computer?", and [install/privacy.md](install/privacy.md) lists it.
 - **The floor stops a rollback only once a list is held.** A fresh install
   holds no list, and takes any list the key signed, an older one too. The
   updater acts on no list published more than 30 days ago.
-- **Releases before `0.1.0-rc.11` trust the ECDSA key alone.** They don't
-  check the post-quantum co-signature, so whoever can forge the ECDSA key
-  can sign a list those releases take. From `0.1.0-rc.11` on, a forger
+- **Releases before `0.1.0-rc.12` take a list on the ECDSA key alone.**
+  `0.1.0-rc.11` checks the post-quantum co-signature and logs what it
+  found; older releases don't check it. Whoever can forge the ECDSA key
+  can sign a list those releases take. From `0.1.0-rc.12` on, a forger
   needs both keys.
 - **Tor hides this computer's address from 6529.io; the fetch shows.** The
   site sees the list fetched, at the hour's random second, and the file

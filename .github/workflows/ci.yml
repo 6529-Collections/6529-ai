@@ -60,9 +60,14 @@ jobs:
 
       # The Ed25519 and secp256k1 code that checks a release's signatures,
       # against RFC 8032's tests and signatures by the release key; then the
-      # release list's steps on a made-up release.
+      # release list's steps on a made-up release. The co-signature's cases
+      # need OpenSSL 3.5 or later, which the runner's image carries: a
+      # skipped case fails the step.
       - name: Release key self-test
-        run: python -I deploy/release/release.py self-test
+        run: |
+          set -o pipefail
+          python -I deploy/release/release.py self-test | tee "$RUNNER_TEMP/self-test.txt"
+          if grep -n '^skip' "$RUNNER_TEMP/self-test.txt"; then exit 1; fi
 
       # The installer's and the Mac app's pictures, drawn again from the
       # glyph the page carries, must match the committed ones.
@@ -100,9 +105,10 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
-      # A test-feed build trusts the end to end tests' keys beside 6529's:
-      # it must still refuse a list whose post-quantum co-signature is
-      # missing, can't be read or is by another key (docs/updates.md 3.5).
+      # A test-feed build trusts the end to end tests' ECDSA key alone, and
+      # their post-quantum key beside 6529's: it must still refuse a list
+      # whose co-signature is missing, can't be read or is by another key
+      # (docs/updates.md 3.5).
       - name: Tests, test-feed build of the release list
         run: cargo test -p ai-releases --features test-feed --locked
 

@@ -2117,7 +2117,7 @@ the cases below say.
   computers' `[update] url` names. The test releases are listed on the
   channel `endtoend`, which only a computer whose config says `[update]
   channel = "endtoend"` follows.
-- **The co-signature.** From `0.1.0-rc.11` on, a test-feed build refuses
+- **The co-signature.** From `0.1.0-rc.12` on, a test-feed build refuses
   a list without a valid post-quantum co-signature
   ([updates.md](updates.md), section 3.5). It trusts 6529's key and the
   test key, ML-DSA-87 from the public seed `[0x65; 32]`, key id

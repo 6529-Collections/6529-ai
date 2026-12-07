@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use ai_api::update::{DeskFuture, UpdateDesk, UpdateView};
 use ai_releases::records::{self, Gap, GapKind, ModelState, Ready, Settings, UpdaterResult, UpdaterStatus};
-use ai_releases::{assess, Build, Held};
+use ai_releases::{assess, Build, Held, PqCheck};
 use serde::Deserialize;
 use tokio::sync::Notify;
 
@@ -245,12 +245,22 @@ impl Updates {
                 );
                 self.lock().held = Some(h);
             }
-            // A list from before 0.1.0-rc.11, with the ECDSA signature
-            // alone, or one whose co-signature this release can't take: it
+            // A list kept before co-signing began, with the ECDSA signature
+            // alone, or one co-signed by a key this release doesn't know: it
             // holds no list until a check brings a co-signed one, as when
             // the list is unreachable (docs/updates.md, section 3.5).
-            Err(e @ ai_releases::Error::Cosignature(_)) => {
+            Err(e @ ai_releases::Error::Cosignature(PqCheck::Absent | PqCheck::Unknown)) => {
                 log::info!(
+                    "update: the release list kept in {} isn't held: {e}; the next check fetches a co-signed one",
+                    path.display()
+                );
+            }
+            // A co-signature that fails, or can't be read, under a valid
+            // ECDSA signature: 6529's list producer checks the co-signature
+            // before it signs, so the file changed after it was kept, or the
+            // list key signed what it shouldn't have.
+            Err(e @ ai_releases::Error::Cosignature(_)) => {
+                log::warn!(
                     "update: the release list kept in {} isn't held: {e}; the next check fetches a co-signed one",
                     path.display()
                 );

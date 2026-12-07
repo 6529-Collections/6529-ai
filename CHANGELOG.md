@@ -107,6 +107,15 @@ Today the code does this:
   at a random minute. Settings counts the models a company added since
   Choose models was last opened, and marks a chosen model the company no
   longer lists, in Settings and in Chat, without unchoosing it.
+- **A release list needs 6529's post-quantum co-signature**
+  (docs/updates.md, section 3.5). From `0.1.0-rc.12` on, the service,
+  the updater and `6529-ai-cli update check --feed` take a list only
+  when its ML-DSA-87 co-signature by 6529's key verifies beside its ECDSA
+  signature. Any other list is refused, and the Update screen says why;
+  6529 AI keeps working. `0.1.0-rc.11` checks the co-signature and logs
+  what it found. `release.py` co-signs each list with a key in AWS KMS
+  and publishes none without it, and lists a test-feed build's packages
+  only on the end-to-end tests' channel.
 - **Your own LoRAs for images.** Signed in, the Image screen adds a
   LoRA as a `.safetensors` file of at most 1 GiB. The service keeps it
   by its SHA-256 in `loras/` in the data folder, and the screen lists,

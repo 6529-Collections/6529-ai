@@ -537,9 +537,10 @@ the package's.
   only with `ML_DSA_SHAKE_256`; the account's administrators can't.
   `release.py sign-feed` co-signs with it through the profile
   `RELEASE_SIGNING_PQ_PROFILE` names, after `aws kms get-public-key`
-  shows it is the key in `release-key-pq.pub`. From `0.1.0-rc.11` on, a
+  shows it is the key in `release-key-pq.pub`. From `0.1.0-rc.12` on, a
   release refuses a list without a co-signature by this key that
-  verifies. Releases before it ignore the co-signature.
+  verifies. `0.1.0-rc.11` checks it and logs what it found, and releases
+  before it ignore it.
 
 ### Check a release
 
@@ -716,7 +717,7 @@ header `X-Release-List-Pair`, and each release's files at
 
 `--test-key` signs and checks with the test secret `[0x65; 32]`, and
 `--secret-file FILE` with a test key's secret, for the end-to-end tests'
-lists. From `0.1.0-rc.11` on, a test-feed build refuses a list without a
+lists. From `0.1.0-rc.12` on, a test-feed build refuses a list without a
 valid co-signature, so `sign-feed --secret-file` refuses to sign without
 `--pq-secret-file` and the test ML-DSA-87 key (docs/TESTING.md, Automatic
 updates). `--import-ed25519 DIR` reads the list in the format 0.1.0-rc.1's
@@ -815,8 +816,11 @@ looks like.
 3. **Build.** On each machine, from a clean checkout of the commit, as
    Build a release says. When pins/guest.tsv names a guest that isn't
    published yet, publish it first, as Publish a new guest says: the
-   packages download it from there. A test-feed build (`CARGO_FEATURES`) is for the
-   end-to-end tests alone; `release.py manifest` refuses its packages.
+   packages download it from there. A test-feed build (`CARGO_FEATURES`)
+   is for the end-to-end tests alone. `release.py manifest` refuses its
+   packages without `--allow-test-feed`, and `release.py feed` lists them
+   only on the channel `endtoend`, which `sign-feed` with 6529's key
+   refuses.
 4. **Sign.** The signing repository's macOS runners sign 6529's other
    products too: start no run while another product's signing waits,
    and ask 6529 when unsure. Then `sign-remote.sh windows` and `sign-remote.sh macos`, as
@@ -835,7 +839,7 @@ looks like.
    3. `release.py sign-feed --feed DIST/feed --expect-sha256 H`.
    4. `release.py verify-feed --feed DIST/feed --files DIST`, and
       `6529-ai-cli update check --feed DIST/feed/releases.json` with the
-      release's own command line. From `0.1.0-rc.11` on, it exits 0 only
+      release's own command line. From `0.1.0-rc.12` on, it exits 0 only
       when the co-signature verifies with the key built into that release,
       and prints "post-quantum co-signature verified (key 0x...)". A list it
       refuses doesn't go out: the release would refuse it too.

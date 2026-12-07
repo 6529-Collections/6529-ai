@@ -379,7 +379,7 @@ async fn a_list_without_a_valid_co_signature_is_refused_and_a_later_co_signed_on
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A list kept before 0.1.0-rc.11, with the ECDSA signature alone, isn't
+/// A list kept before co-signing began, with the ECDSA signature alone, isn't
 /// held at start, quietly: no error shows, as before the first check
 /// (docs/updates.md, section 3.5). The next co-signed list is taken.
 #[tokio::test]

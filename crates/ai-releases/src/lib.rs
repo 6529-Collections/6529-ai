@@ -97,7 +97,8 @@ pub const RELEASE_KEY_ADDRESS: &str = "0xe8FA289405f8Bd4227aec6256cCD412aE9d0a37
 #[cfg(not(feature = "test-feed"))]
 pub const TRUSTED_KEYS: &[[u8; 65]] = RELEASE_KEYS;
 
-/// The keys a test-feed build trusts: 6529's, then the end to end tests'.
+/// The key a test-feed build trusts: the end to end tests' alone. Its
+/// post-quantum keys are 6529's and the end to end tests' (`TRUSTED_PQ_KEYS`).
 #[cfg(feature = "test-feed")]
 pub const TRUSTED_KEYS: &[[u8; 65]] = &[TEST_FEED_KEY];
 

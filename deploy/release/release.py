@@ -102,7 +102,7 @@ later checks the signature before it goes in the list. With --test-key or
 --secret-file, --pq-secret-file names a test ML-DSA-87 key in PEM that
 co-signs instead. With --secret-file, the end to end tests' lists, it is
 required and must hold the test key from the seed [0x65; 32], key id
-TEST_PQ_KEY_ID: from 0.1.0-rc.11 on, a test-feed build refuses a list
+TEST_PQ_KEY_ID: from 0.1.0-rc.12 on, a test-feed build refuses a list
 without a valid co-signature by that key or 6529's. With --test-key and
 no --pq-secret-file, a list has no co-signature.
 
@@ -1494,6 +1494,9 @@ QUIET_START, QUIET_END = 23 * 3600, 3600 + 30 * 60
 # The site's one object, which serves both files.
 BUNDLE_KEY = "feed/releases.bundle.json"
 SERVED_URL = "https://6529.io/ai/releases.json"
+# The end to end tests' channel. A test-feed build is listed on it alone,
+# and a list signed with 6529's key holds no release on it.
+E2E_CHANNEL = "endtoend"
 
 
 def version_key(v):
@@ -2008,6 +2011,12 @@ def release_entry(dist, notes_path, channel, severity, reason, date):
     if not man_path.is_file() or not sums_path.is_file():
         die(f"no manifest.json or SHA256SUMS in {dist}: run release.py manifest first")
     man = json.loads(man_path.read_text(encoding="utf-8"))
+    # A test-feed build trusts the end to end tests' keys: it goes only on
+    # their channel, which sign-feed never signs with 6529's key. A
+    # manifest that doesn't say is taken as one.
+    if man.get("test_feed") is not False and channel != E2E_CHANNEL:
+        die(f"{man_path} is of a test-feed build, or doesn't say: list it on the channel {E2E_CHANNEL}, "
+            "for the end to end tests alone, never on 6529's list")
     version, commit = man.get("version"), man.get("commit")
     if not isinstance(version, str) or not isinstance(commit, str) or not HEX40.match(commit):
         die("manifest.json names more than one version or commit: build the release from one commit")
@@ -2195,7 +2204,7 @@ def cmd_sign_feed(a):
     pub, address = pinned(a.test_key, a.secret_file)
     cosigner = None
     if a.secret_file and not a.pq_secret_file:
-        die("an end to end test list must be co-signed: from 0.1.0-rc.11 on, a test-feed build refuses a list "
+        die("an end to end test list must be co-signed: from 0.1.0-rc.12 on, a test-feed build refuses a list "
             f"without a valid co-signature. Pass --pq-secret-file with the test ML-DSA-87 key, {TEST_PQ_KEY_ID}")
     if a.test_key or a.secret_file:
         # A test list is co-signed only with a test key's PEM.
@@ -2216,6 +2225,13 @@ def cmd_sign_feed(a):
     else:
         if not a.expect_sha256:
             die("signing with the release key needs --expect-sha256, the SHA-256 feed printed")
+        nxt = Path(a.feed) / "releases.json.next"
+        if nxt.is_file():
+            e2e = [r.get("version") for r in json.loads(nxt.read_bytes()).get("releases", [])
+                   if r.get("channel") == E2E_CHANNEL]
+            if e2e:
+                die(f"the list holds {', '.join(map(str, e2e))} on the channel {E2E_CHANNEL}, the end to end "
+                    "tests' (test-feed builds): 6529's key never signs it; nothing signed")
         signer = kms_sign_digest
         # Checked first: a co-signature KMS made must be checked before
         # it goes in.
@@ -2607,10 +2623,10 @@ def self_test_guest():
     return failed
 
 
-def _made_up_release(dist, version, commit, ticket=True):
+def _made_up_release(dist, version, commit, ticket=True, test_feed=False):
     """A release folder as the build machines leave it, with a few bytes in
     place of each package; the disk image laid out as a signed one, stapled
-    if ticket."""
+    if ticket; a test-feed build's if test_feed."""
     dist.mkdir(parents=True)
     names = [f"6529-ai-{version}-macos-arm64.dmg", f"6529-ai-{version}-windows-x64-setup.exe",
              f"6529-ai_{version}_amd64.deb", f"6529-ai-{version}-linux-x86_64-cpu.tar.gz"]
@@ -2619,11 +2635,12 @@ def _made_up_release(dist, version, commit, ticket=True):
         (dist / name).write_bytes(made_up_disk_image(data, ticket) if name.endswith(".dmg") else data)
         info = {"name": "6529 AI", "version": version, "target": "linux-x86_64-cpu", "commit": commit, "dirty": False,
                 "built": "2026-11-17T00:00:00Z", "engines": [], "kubo": "v0.43.1", "cuda": None, "tools": {},
-                "requires": {}, "files": []}
+                "requires": {}, "files": [], "test_feed": test_feed}
         write(dist / f"{name}.build-info.json", json.dumps(info) + "\n")
     write(dist / NOTES_MD, f"# {version}\n\n- A made-up release.\n")
     with contextlib.redirect_stdout(io.StringIO()):
-        cmd_manifest(argparse.Namespace(dist=str(dist), allow_dirty=False, allow_mixed=False, allow_test_feed=False))
+        cmd_manifest(argparse.Namespace(dist=str(dist), allow_dirty=False, allow_mixed=False,
+                                        allow_test_feed=test_feed))
 
 
 def self_test_list():
@@ -2718,6 +2735,30 @@ def self_test_list():
         case("a disk image with no stapled ticket: refused",
              refused(lambda: cmd_feed(ns(dist=str(nostaple), notes=str(notes), channel="test", out=str(tmp / "f3"))),
                      "no stapled notarization ticket"))
+        testfeed = tmp / "0.1.0-rc.3.3"
+        _made_up_release(testfeed, "0.1.0-rc.3.3", commit, test_feed=True)
+        case("a test-feed build on the channel test: refused",
+             refused(lambda: cmd_feed(ns(dist=str(testfeed), notes=str(notes), channel="test", out=str(tmp / "f4"))),
+                     "test-feed build"))
+        man = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
+        silent = tmp / "silent"
+        shutil.copytree(dist, silent)
+        write(silent / "manifest.json", json.dumps({k: v for k, v in man.items() if k != "test_feed"}) + "\n")
+        case("a manifest that doesn't say whether it is a test-feed build: refused",
+             refused(lambda: cmd_feed(ns(dist=str(silent), notes=str(notes), channel="test", out=str(tmp / "f5"))),
+                     "test-feed build"))
+        try:
+            quiet(lambda: cmd_feed(ns(dist=str(testfeed), notes=str(notes), channel=E2E_CHANNEL, out=str(tmp / "f4"))))
+            on_e2e = json.loads((tmp / "f4" / "releases.json.next").read_bytes())
+        except SystemExit as e:
+            on_e2e = e.code
+        case("a test-feed build on the end to end tests' channel: listed",
+             isinstance(on_e2e, dict) and on_e2e["releases"][0]["channel"] == E2E_CHANNEL)
+        sums = (tmp / "f4" / "releases.json.next").read_bytes() if isinstance(on_e2e, dict) else b""
+        case("6529's key asked to sign a list with a release on that channel: refused before KMS, nothing signed",
+             refused(lambda: cmd_sign_feed(ns(feed=str(tmp / "f4"), test_key=False,
+                                              expect_sha256=hashlib.sha256(sums).hexdigest())), E2E_CHANNEL)
+             and not (tmp / "f4" / "releases.json").exists())
         image = tmp / "image.dmg"
         stapled = made_up_disk_image(b"x" * 100)
         looks = []

@@ -14,13 +14,14 @@
 //! list with it. A release that doesn't know the member reads the list as
 //! before, and keeps and hands on its bytes unchanged.
 //!
-//! From 0.1.0-rc.11 on, a release requires the co-signature:
+//! From 0.1.0-rc.12 on, a release requires the co-signature:
 //! [`crate::verify`] takes a list only when [`check`] finds it
 //! [`PqCheck::Verified`] with a key the release trusts
 //! ([`crate::Trust::pq`]). A list without one, with one that doesn't
 //! verify, by a key the release doesn't know, or with a member that can't be
 //! read is refused as a whole ([`crate::Error::Cosignature`]). Releases
-//! 0.1.0-rc.3 to 0.1.0-rc.10 ignore the member.
+//! 0.1.0-rc.3 to 0.1.0-rc.10 ignore the member, and 0.1.0-rc.11 checks it
+//! and logs what it found.
 
 use serde::Deserialize;
 
@@ -537,8 +538,8 @@ pub(crate) mod tests {
         assert_eq!(array.last(), Some(&b']'));
     }
 
-    /// The ECDSA signature alone, as every list before 0.1.0-rc.11 was
-    /// signed: refused, by each entry point.
+    /// The ECDSA signature alone, as lists were signed before co-signing
+    /// began: refused, by each entry point.
     #[test]
     fn a_list_without_a_co_signature_is_refused() {
         let json = sample().canonical();
