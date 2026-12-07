@@ -152,7 +152,7 @@ stops. Known limits, below, gives each limit in full.
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
 | A forger of Ed25519 signatures, such as a large quantum computer, forges a provider's receipts | On `/6529/ai/3/infer` the serving key's ML-DSA-65 key signs each typed receipt too, and the requester checks both signatures and keeps both | A provider on `/6529/ai/2/infer`, as 0.1.0-rc.10 is, signs with Ed25519 alone. The account's authorization and the provider document stay classical, and the chain reads Ed25519 alone (The 6529 AI network) |
-| Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.10 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
+| Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.11 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
 | The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain) |
 
@@ -846,7 +846,7 @@ MCP is off until the person turns it on in Settings
   Noise's XX handshake. An ML-KEM-768 shared secret is its pre-shared
   key. Reading recorded traffic then takes breaking X25519 and
   ML-KEM-768 both. Its limits:
-  - a peer on 0.1.0-rc.10 or earlier offers `/noise` alone, and the
+  - a peer on 0.1.0-rc.11 or earlier offers `/noise` alone, and the
     connection uses X25519 alone. The Peers card and the log say which
     one each connection uses;
   - QUIC connections stay classical: libp2p's QUIC runs TLS 1.3 with a

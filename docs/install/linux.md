@@ -493,11 +493,12 @@ them. With IPFS on, whatever the transport, Kubo takes peers on port
 4001, or the one `swarm_port` names, and those peers see this
 computer's IP address.
 
-Between two computers that both offer it, a connection's keys mix an
-ML-KEM-768 secret in beside X25519. Someone who records the traffic now
-and later breaks X25519 with a quantum computer still can't read it,
-unless ML-KEM-768 falls too. A connection with a computer on
-0.1.0-rc.10 or earlier, or over QUIC, uses X25519 alone. The Peers card
+6529 AI after `0.1.0-rc.11` offers a hybrid handshake. Between two
+computers that both offer it, a connection's keys mix an ML-KEM-768
+secret in beside X25519. Someone who records the traffic now and later
+breaks X25519 with a quantum computer still can't read it, unless
+ML-KEM-768 falls too. A connection with a computer on `0.1.0-rc.11` or
+earlier, or over QUIC, uses X25519 alone. The Peers card
 in the Network section says which each connection uses. Tor's own
 circuits stay classical: over Tor the handshake runs inside the Tor
 stream, and what Tor hides, where this computer is, rests on Tor's

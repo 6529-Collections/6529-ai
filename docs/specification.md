@@ -4213,7 +4213,7 @@ The session keys then depend on the X25519 results and the ML-KEM
 secret together. An identity is a 2-byte length, the libp2p public key
 in protobuf, and its signature over the static X25519 key under
 `6529-ai-noise-mlkem768-static-key:`. A peer that offers `/noise` alone,
-as 0.1.0-rc.10 and earlier do, gets libp2p's Noise unchanged, X25519
+as 0.1.0-rc.11 and earlier do, gets libp2p's Noise unchanged, X25519
 alone. Identify lists `/6529/noise-mlkem768/1` too. A computer that
 offers it closes a `/noise` connection to a peer whose identify lists
 it: multistream-select isn't authenticated, so such a connection is what

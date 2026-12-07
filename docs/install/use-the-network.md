@@ -33,11 +33,12 @@ can keep or pass them on. Nothing checks its reply: a provider can answer
 from another model, or with anything. [privacy.md](privacy.md) lists
 what each side learns.
 
-**A connection is post-quantum when both computers offer it.** Its keys
-then mix an ML-KEM-768 secret in beside X25519, so reading traffic
-recorded now takes breaking both. With a computer on 0.1.0-rc.10 or
-earlier, or over QUIC, a connection uses X25519 alone. The Peers card
-says which each connection uses. Tor's own circuits stay classical.
+**A connection with a computer on `0.1.0-rc.11` or earlier uses X25519
+alone,** and so does any connection over QUIC. Between two computers on
+later releases, which offer a hybrid handshake, the keys mix an
+ML-KEM-768 secret in beside X25519, so reading traffic recorded now
+takes breaking both. The Peers card says which each connection uses.
+Tor's own circuits stay classical.
 
 Using the network sends nothing about the models you serve here. Unless
 `listen` in `[network]` names addresses, this computer listens for no
