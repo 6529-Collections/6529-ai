@@ -414,12 +414,14 @@ pub(crate) struct SendArgs {
     pub amount: Option<String>,
     pub channel: Option<String>,
     pub days: Option<u64>,
+    pub hours: Option<u64>,
 }
 
 /// `chain wallet send ACTION [OPTIONS]`.
 pub(crate) async fn wallet_send(api: &Api, a: &SendArgs) -> Result<String, String> {
     let body = json!({
         "action": a.action, "model": a.model, "to": a.to, "amount": a.amount, "channel": a.channel, "days": a.days,
+        "hours": a.hours,
     });
     let r = api.call(reqwest::Method::POST, "/ai/v1/chain/wallet/send", Some(body)).await?;
     Ok(format!("sent {} {}, at most {} $fake6529 in fees\n", s(&r["op"]), s(&r["txId"]), s(&r["maxFeeText"])))

@@ -572,7 +572,7 @@ async fn send_close(
         let t = lock(tab);
         let Some(chain) = &t.chain else { return };
         channels.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
-        crate::tabs::close_after(chain, t.meter.charged())
+        crate::tabs::close_after(chain, t.meter.authorized())
     };
     let Some(sig) = channels.provider_close(&close) else { return };
     let wire = crate::frames::CloseWire {

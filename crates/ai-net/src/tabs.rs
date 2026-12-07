@@ -135,13 +135,17 @@ pub trait Channels: Send + Sync {
     fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>>;
 }
 
-/// The close a provider signs after a receipt: at what it charged, or at
-/// what it claimed when that is more, until the channel settles.
-pub fn close_after(channel: &ChainChannel, charged: u128) -> AiChannelClose {
+/// The close a provider signs after a receipt: at the newest voucher's
+/// total, `authorized`, or at what it claimed when that is more, until the
+/// channel settles. The provider claims the newest voucher, a credit
+/// window past what the receipts charged, so a close at the charged total
+/// would fall below what it claimed, and the chain refuses a close below
+/// `paid`.
+pub fn close_after(channel: &ChainChannel, authorized: u128) -> AiChannelClose {
     AiChannelClose {
         channel_id: channel.channel_id,
         provider: channel.provider,
-        final_paid: charged.max(channel.paid).min(channel.deposited),
+        final_paid: authorized.max(channel.paid).min(channel.deposited),
         valid_until: channel.settle_at,
     }
 }

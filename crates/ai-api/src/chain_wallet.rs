@@ -343,6 +343,8 @@ struct SendBody {
     channel: Option<String>,
     #[serde(default)]
     days: Option<u64>,
+    #[serde(default)]
+    hours: Option<u64>,
 }
 
 /// Drafts `a` for `account`, signs it with the wallet while that is still
@@ -384,7 +386,15 @@ pub(crate) async fn send(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: SendBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad send request: {e}")))?;
     let account = d.wallet.unlocked().ok_or_else(locked)?;
-    let a = Action { action: b.action, model: b.model, to: b.to, amount: b.amount, channel: b.channel, days: b.days };
+    let a = Action {
+        action: b.action,
+        model: b.model,
+        to: b.to,
+        amount: b.amount,
+        channel: b.channel,
+        days: b.days,
+        hours: b.hours,
+    };
     let sent = send_one(&ctx.state, &d, &account, &a).await?;
     Ok(json(
         StatusCode::OK,

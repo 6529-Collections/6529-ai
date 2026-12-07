@@ -16,7 +16,7 @@
 //! A draft's `action` may also be `claim`, a PENDING_CLAIM of the credits
 //! the chain holds for the account, or `transfer` with `{to, amount}`, a
 //! BALANCE_TRANSFER of $fake6529. With the stage 1 draft's channels:
-//! `open` with `{to, amount, days}`, a CHANNEL_OPEN to a provider's account
+//! `open` with `{to, amount, days}` or `{to, amount, hours}`, a CHANNEL_OPEN to a provider's account
 //! under this computer's pay key; `collect` with `{channel}`, a
 //! CHANNEL_CLAIM of the best voucher held; and `close` with `{channel}`, a
 //! CHANNEL_CLOSE_COOP with the close the provider signed. The wallet this
@@ -645,6 +645,8 @@ struct DraftBody {
     channel: Option<String>,
     #[serde(default)]
     days: Option<u64>,
+    #[serde(default)]
+    hours: Option<u64>,
 }
 
 /// What a draft is for.
@@ -662,6 +664,8 @@ pub(crate) struct Action {
     pub channel: Option<String>,
     /// For `open`: the days until the channel's end date, 7 unless given.
     pub days: Option<u64>,
+    /// For `open`, in place of `days`: the hours until the end date.
+    pub hours: Option<u64>,
 }
 
 impl Action {
@@ -781,8 +785,15 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let raw = read_body(req, 16 << 10).await?;
     let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad draft request: {e}")))?;
     let account = address(&b.account)?;
-    let action =
-        Action { action: b.action, model: b.model, to: b.to, amount: b.amount, channel: b.channel, days: b.days };
+    let action = Action {
+        action: b.action,
+        model: b.model,
+        to: b.to,
+        amount: b.amount,
+        channel: b.channel,
+        days: b.days,
+        hours: b.hours,
+    };
     let (prepared, op) = prepare_action(&ctx.state, &d, &action, &account).await?;
     let reply = json!({
         "op": op,
@@ -928,10 +939,7 @@ pub(crate) async fn prepare_action(
                 address(a.to.as_deref().ok_or_else(|| bad_request("a channel names `to`, the provider's account"))?)?;
             let text = a.amount.as_deref().ok_or_else(|| bad_request("a channel names `amount`, such as \"1\""))?;
             let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
-            let days = a.days.unwrap_or(7);
-            if !(1..=90).contains(&days) {
-                return Err(bad_request("a channel lasts 1 to 90 days"));
-            }
+            let lifetime = channel_lifetime(a.days, a.hours).map_err(bad_request)?;
             let (_, provider) = read::provider_of(&api, &to).await.map_err(unreachable)?;
             match &provider {
                 Some(p)
@@ -946,7 +954,7 @@ pub(crate) async fn prepare_action(
             let body = Body::ChannelOpen {
                 provider: ai_chain::tx::address_word(&to),
                 amount,
-                expires_at: now_ms().saturating_add(days * 86_400_000),
+                expires_at: now_ms().saturating_add(lifetime),
                 key_type: 2,
                 key,
             };
@@ -1009,6 +1017,48 @@ pub(crate) async fn prepare_action(
     Ok((prepared, op))
 }
 
+/// The most and least a channel lasts, as the stage 1 draft's defaults
+/// bound them, and the margin added for the opening's way to a block: the
+/// chain counts the lifetime from the block's time.
+const MIN_LIFETIME_MS: u64 = 3_600_000;
+const MAX_LIFETIME_MS: u64 = 90 * 86_400_000;
+const OPEN_MARGIN_MS: u64 = 10 * 60_000;
+
+/// The milliseconds from now to a channel's end date: `hours`, else `days`,
+/// else 7 days, each 1 hour to 90 days, plus up to 10 minutes for the
+/// opening to reach a block.
+///
+/// # Errors
+///
+/// Both given, or a lifetime out of bounds.
+fn channel_lifetime(days: Option<u64>, hours: Option<u64>) -> Result<u64, String> {
+    let ms = match (days, hours) {
+        (Some(_), Some(_)) => return Err("a channel names `days` or `hours`, not both".into()),
+        (None, Some(h)) => h.saturating_mul(3_600_000),
+        (d, None) => d.unwrap_or(7).saturating_mul(86_400_000),
+    };
+    if !(MIN_LIFETIME_MS..=MAX_LIFETIME_MS).contains(&ms) {
+        return Err("a channel lasts 1 hour to 90 days".into());
+    }
+    Ok(ms + OPEN_MARGIN_MS.min(MAX_LIFETIME_MS - ms))
+}
+
+/// Refuses a CHANNEL_OPEN whose end date is less than the chain's least
+/// lifetime and a minute away: a draft signed late would reach a block too
+/// late for the chain to take it.
+///
+/// # Errors
+///
+/// The open's draft is too old to send.
+pub(crate) fn open_still_fresh(b: &Body, now: u64) -> Result<(), String> {
+    match b {
+        Body::ChannelOpen { expires_at, .. } if *expires_at < now.saturating_add(MIN_LIFETIME_MS + 60_000) => {
+            Err("the channel's end date is now less than an hour away: draft the channel again".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The channel an action names.
 fn channel_of(a: &Action) -> Result<B32, hyper::Response<crate::reply::Body>> {
     let c = a.channel.as_deref().ok_or_else(|| bad_request("the action names `channel`, a channel's ID"))?;
@@ -1051,6 +1101,7 @@ pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     // noted before it goes out.
     let body = lock(&d.drafts).iter().find(|p| p.prepared.tx_id == id).map(|p| p.prepared.tx.body.clone());
     if let Some(b) = &body {
+        open_still_fresh(b, now_ms()).map_err(refuse)?;
         d.note_body(op, b, &account, &id, false);
     }
     let sent = match d.api().submit(&signed).await {
@@ -1270,6 +1321,29 @@ mod tests {
         let files = ModelRegister { files_root: [9; 32], ..body.clone() };
         assert!(chain_entry_agrees(&files, e, None).is_ok(), "the index alone gives no file hashes");
         assert!(chain_entry_agrees(&files, e, Some(&m)).unwrap_err().ends_with("filesRoot"));
+    }
+
+    #[test]
+    fn an_old_draft_of_an_open_is_refused() {
+        let h = 3_600_000;
+        let open =
+            |expires_at| Body::ChannelOpen { provider: [1; 32], amount: 1, expires_at, key_type: 2, key: [2; 32] };
+        assert!(open_still_fresh(&open(10 * h), 8 * h).is_ok());
+        assert!(open_still_fresh(&open(10 * h), 9 * h - 60_000).is_ok());
+        assert!(open_still_fresh(&open(10 * h), 9 * h).is_err(), "less than an hour and a minute left");
+        assert!(open_still_fresh(&Body::ModelWithdraw { model_id: [0; 32] }, u64::MAX).is_ok());
+    }
+
+    #[test]
+    fn a_channel_lasts_its_hours_or_days_with_a_margin() {
+        let h = 3_600_000;
+        assert_eq!(channel_lifetime(None, None), Ok(7 * 24 * h + 600_000));
+        assert_eq!(channel_lifetime(None, Some(1)), Ok(h + 600_000));
+        assert_eq!(channel_lifetime(Some(2), None), Ok(48 * h + 600_000));
+        assert_eq!(channel_lifetime(Some(90), None), Ok(MAX_LIFETIME_MS), "no margin past the most");
+        assert!(channel_lifetime(None, Some(0)).is_err());
+        assert!(channel_lifetime(Some(91), None).is_err());
+        assert!(channel_lifetime(Some(1), Some(1)).is_err());
     }
 
     #[test]

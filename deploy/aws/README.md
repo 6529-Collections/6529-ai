@@ -74,6 +74,7 @@ DeepSeek's 501 GB itself and serves it when it lands. The log is
 | [bench.sh](bench.sh) | A fresh Ubuntu machine, as root | Installs a published release from 6529.io once the release list's signature and the package's SHA-256 check out, turns on the sandbox helper and the VM offer, and runs the benchmark of [docs/benchmarks.md](../../docs/benchmarks.md) |
 | [gpu-test.sh](gpu-test.sh) | An instance with an NVIDIA GPU, as root | Runs a 6529-ai of its own with GPU grants on, and tests sessions with and without a GPU through the API, with and without the sandbox helper |
 | [gpuleak.cu](gpuleak.cu) | The same instance, built with `nvcc` | Fills GPU memory with one byte value, or reads back what a new allocation holds, for gpu-test.sh's memory check |
+| [channels-rehearsal.sh](channels-rehearsal.sh) | Two fresh Ubuntu machines, as root | Runs one side of a paid exchange on the 6529 chain's channels, the provider or the buyer, from a throwaway wallet |
 | [sleep-test.sh](sleep-test.sh) | A bare-metal instance, as root | Runs a 6529-ai of its own with Firecracker sessions, puts them to sleep and wakes them through the API, across a restart of the service and, with `HELPER=1`, of the sandbox helper |
 | [mac-test.toml](mac-test.toml) | | A small chat model from the registry on an EC2 Mac, with Metal |
 | [registry-cpu.toml](registry-cpu.toml) | | All five offers on an instance with no GPU, x86_64 or Graviton, with the registry models `REGISTRY_SERVE` names |
@@ -677,6 +678,54 @@ and the smoke test passed 22 checks:
   `fork` failed, and the agent outside that limit still ran the next
   command and stopped the session.
 - A hosting session ran Python's web server on port 80 as user 1000.
+
+## A rehearsal of the payment channels
+
+[channels-rehearsal.sh](channels-rehearsal.sh) runs one side of a paid
+exchange through the 6529 chain's payment channels on each of two
+Ubuntu 24.04 x86_64 machines, with no GPU, against one validator's chain
+API. The chain must run rule version 15, the first with the channels,
+and the script stops on one that doesn't run them. Start the provider
+first:
+
+```bash
+sudo ROLE=provider CHAIN_API=URL NETWORK_ID=0x... REGISTRY_GATEWAYS=URL deploy/aws/channels-rehearsal.sh
+```
+
+It prints the wallet it made. Once the chain's currency reaches that
+wallet, it serves qwen3-0.6b, registers the computer as a provider with
+its serving key, and registers the model. It then prints `PROVIDER
+READY` and its address. Start the buyer with that address:
+
+```bash
+sudo ROLE=buyer PROVIDER=0x... CHAIN_API=URL NETWORK_ID=0x... deploy/aws/channels-rehearsal.sh
+```
+
+Fund the buyer's wallet once it prints it. Each step prints `PASS`,
+`FAIL` or `SKIP` with what it found, and the logs to send back are
+`rehearsal.log` and `service.log` in the data folder,
+`/opt/6529-ai-rehearsal` unless `DATA` sets another. The script's header
+lists every setting.
+
+- The chain API must be HTTPS, or plain HTTP to the machine's loopback.
+  For a plain-HTTP API on another machine, `CHAIN_FORWARD=host:port`
+  forwards loopback port 57800 to it. That connection is plain TCP, and
+  the client takes the API's word for every record, so use it only on a
+  network you trust, or through an authenticated tunnel.
+- Each wallet's passphrase is `wallet.pass` in the data folder, beside
+  the sealed wallet, so whoever reads the folder or a copy of it can
+  spend what the wallet holds. Keep the folder to the rehearsal, and
+  delete it and its copies afterwards.
+- A serving key counts from the second hour boundary after its grant,
+  so the buyer waits up to 3 hours to find the provider.
+- Channel B settles a grace after its end date. The stage 1 draft's
+  grace is 24 hours. The buyer waits for the settling, and `SETTLE_WAIT`
+  minutes past it, 120 unless set, only when the two come within
+  `SETTLE_MAX` minutes, 300 unless set; otherwise it says when B
+  settles.
+- On a chain without channels, `REQUIRE_CHANNELS=0` and `FUND_WAIT=0`
+  run the steps before them as a dry run. The provider then serves, and
+  the buyer ends with `FAIL open`, since the chain refuses the channel.
 
 ## Smaller GPU instances
 
