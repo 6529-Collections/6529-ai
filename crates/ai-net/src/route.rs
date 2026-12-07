@@ -949,7 +949,7 @@ async fn take_typed(
     let pq = match pq {
         Some(w) => Some(check_pq(inner, cand, &r, &w).map_err(|why| (why, Some(digest)))?),
         None if asked.v3 => return Err(("no ML-DSA signature on /6529/ai/3/infer".into(), Some(digest))),
-        None if inner.receipts.held.binding(&cand.key).is_some() => {
+        None if inner.post_quantum && inner.receipts.held.binding(&cand.key).is_some() => {
             let why = "no ML-DSA signature, from a serving key whose ML-DSA key this computer holds";
             return Err((why.into(), Some(digest)));
         }
@@ -988,16 +988,24 @@ async fn take_typed(
 /// ML-DSA key to a serving key this computer holds one for doesn't check.
 fn check_pq(inner: &Inner, cand: &Candidate, r: &SignedReceipt, w: &PqWire) -> Result<HeldPq, String> {
     let held = &inner.receipts.held;
-    if let Some(b) = &w.binding {
-        let b = Binding::from_wire(b).map_err(|e| format!("its ML-DSA key's binding doesn't parse: {e}"))?;
-        held.bind(cand.key, &b, now_ms()).map_err(|e| format!("its ML-DSA key: {e}"))?;
-    }
-    let Some(b) = held.binding(&cand.key) else {
-        return Err("an ML-DSA signature without its key's binding".into());
-    };
     let sig = w.sig().map_err(|e| format!("its ML-DSA signature doesn't parse: {e}"))?;
+    let now = now_ms();
+    let b = match &w.binding {
+        // A new binding is kept only once the receipt's signature checks
+        // with its key.
+        Some(b) => {
+            let b = Binding::from_wire(b).map_err(|e| format!("its ML-DSA key's binding doesn't parse: {e}"))?;
+            b.check(&cand.key).map_err(|e| format!("its ML-DSA key: {e}"))?;
+            b
+        }
+        None => held.use_binding(&cand.key, now).ok_or("an ML-DSA signature without its key's binding")?,
+    };
     if !ai_receipts::pq::verify_receipt(&b.key, &r.receipt, inner.net.id(), &sig) {
         return Err("its ML-DSA signature doesn't check".into());
+    }
+    if w.binding.is_some() {
+        held.bind(cand.key, &b, now).map_err(|e| format!("its ML-DSA key: {e}"))?;
+        held.use_binding(&cand.key, now);
     }
     Ok(HeldPq { key_id: b.id(), sig })
 }

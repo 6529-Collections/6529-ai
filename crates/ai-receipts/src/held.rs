@@ -22,7 +22,7 @@
 //! serving key's ML-DSA key the first time it checks one. A later binding
 //! of another ML-DSA key to the same serving key is refused: one serving
 //! key has one ML-DSA key. Bindings stay when their receipts go, up to
-//! [`MAX_BINDINGS`], the oldest going first.
+//! [`MAX_BINDINGS`]: the one used longest ago goes first.
 //!
 //! The file is `held.jsonl`: one line per receipt taken, one per check and
 //! one per binding, replayed when the store opens. Receipts older than the store's keep are
@@ -53,7 +53,7 @@ pub const GIVE_UP_MS: u64 = 48 * HOUR_MS;
 /// The most receipts held; the oldest go first.
 pub const MAX_HELD: usize = 100_000;
 /// The most serving keys whose ML-DSA key's binding the store keeps; the
-/// one first seen longest ago goes first.
+/// one used longest ago goes first.
 pub const MAX_BINDINGS: usize = 4_096;
 
 /// What checking a receipt found.
@@ -173,7 +173,8 @@ enum Line {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leaf: Option<Wire>,
     },
-    /// A serving key's ML-DSA key, its binding checked, and when.
+    /// A serving key's ML-DSA key, its binding checked, and when a receipt
+    /// last used it.
     #[serde(rename = "k")]
     Bound {
         key: String,
@@ -191,8 +192,8 @@ struct State {
     /// authorization holds two positions, as the chain's equivocation rule
     /// counts them.
     leaves: HashMap<([u8; 32], u16, u32), SignedLeaf>,
-    /// The binding of each serving key's ML-DSA key, and when it was first
-    /// seen.
+    /// The binding of each serving key's ML-DSA key, and when a receipt
+    /// last used it: in memory, and in the file as of its last rewrite.
     bindings: HashMap<[u8; 32], (Binding, u64)>,
 }
 
@@ -253,12 +254,16 @@ impl Held {
             let cutoff = now_ms.saturating_sub(keep_ms);
             st.by_digest.retain(|_, r| r.received_ms >= cutoff);
             trim(&mut st);
+            trim_bindings(&mut st);
         }
         // Rewrite when the replay dropped or folded lines, so the file
         // doesn't grow without end.
-        let kept = lock(&held.st).by_digest.len();
+        let (kept, bound) = {
+            let st = lock(&held.st);
+            (st.by_digest.len(), st.bindings.len())
+        };
         held.lines.store(lines, std::sync::atomic::Ordering::Relaxed);
-        if lines > kept * 3 + 16 {
+        if grown(lines, kept, bound) {
             held.rewrite()?;
         }
         Ok(held)
@@ -364,13 +369,13 @@ impl Held {
     /// When the file can't be written.
     pub fn prune(&self, now_ms: u64, keep_ms: u64) -> Result<usize, String> {
         let cutoff = now_ms.saturating_sub(keep_ms);
-        let (dropped, kept) = {
+        let (dropped, kept, bound) = {
             let mut st = lock(&self.st);
             let before = st.by_digest.len();
             st.by_digest.retain(|_, r| r.received_ms >= cutoff);
-            (before - st.by_digest.len(), st.by_digest.len())
+            (before - st.by_digest.len(), st.by_digest.len(), st.bindings.len())
         };
-        if dropped > 0 || self.lines.load(std::sync::atomic::Ordering::Relaxed) > kept * 3 + 16 {
+        if dropped > 0 || grown(self.lines.load(std::sync::atomic::Ordering::Relaxed), kept, bound) {
             self.rewrite()?;
         }
         Ok(dropped)
@@ -458,6 +463,15 @@ impl Held {
         lock(&self.st).bindings.get(key).map(|(b, _)| b.clone())
     }
 
+    /// [`Held::binding`], for a receipt that uses it at `now_ms`: the
+    /// binding counts as used then, which keeps it from going first.
+    pub fn use_binding(&self, key: &[u8; 32], now_ms: u64) -> Option<Binding> {
+        let mut st = lock(&self.st);
+        let (b, at) = st.bindings.get_mut(key)?;
+        *at = (*at).max(now_ms);
+        Some(b.clone())
+    }
+
     /// Keeps the binding of `key`'s ML-DSA key, once it checks, as first
     /// seen at `now_ms`. The same binding again is kept once.
     ///
@@ -483,12 +497,7 @@ impl Held {
         }
         self.append(&Line::Bound { key: hex(&key), binding: binding.wire(), at: now_ms })?;
         st.bindings.insert(key, (binding.clone(), now_ms));
-        if st.bindings.len() > MAX_BINDINGS {
-            let oldest = st.bindings.iter().min_by_key(|(k, (_, at))| (*at, **k)).map(|(k, _)| *k);
-            if let Some(k) = oldest {
-                st.bindings.remove(&k);
-            }
-        }
+        trim_bindings(&mut st);
         Ok(())
     }
 
@@ -640,6 +649,30 @@ impl Held {
     pub fn get(&self, digest: &B32) -> Option<HeldReceipt> {
         lock(&self.st).by_digest.get(digest).cloned()
     }
+}
+
+/// Drops the bindings used longest ago past [`MAX_BINDINGS`], those of
+/// serving keys with a receipt held here last. A binding dropped here
+/// leaves the file at its next rewrite.
+fn trim_bindings(st: &mut State) {
+    if st.bindings.len() <= MAX_BINDINGS {
+        return;
+    }
+    let held: std::collections::HashSet<[u8; 32]> =
+        st.by_digest.values().filter(|r| r.pq.is_some()).map(|r| r.key).collect();
+    let mut v: Vec<(bool, u64, [u8; 32])> =
+        st.bindings.iter().map(|(k, (_, at))| (held.contains(k), *at, *k)).collect();
+    v.sort_unstable();
+    let extra = st.bindings.len() - MAX_BINDINGS;
+    for (_, _, k) in v.into_iter().take(extra) {
+        st.bindings.remove(&k);
+    }
+}
+
+/// Whether the file has grown past two lines for each receipt and one for
+/// each binding, with room for 16 more: then it is written again.
+fn grown(lines: usize, receipts: usize, bindings: usize) -> bool {
+    lines > receipts * 2 + bindings + 16
 }
 
 /// Drops the oldest receipts past [`MAX_HELD`].
@@ -917,6 +950,47 @@ mod tests {
         let rebind =
             Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
         assert!(h.bind(key.public(), &rebind, 100_000).unwrap_err().contains("now offers"));
+    }
+
+    /// The file is written again only once it has grown past what the
+    /// receipts and bindings it holds need, so a store of bindings alone
+    /// isn't written again at each open.
+    #[test]
+    fn the_file_is_written_again_only_once_it_has_grown() {
+        assert!(!grown(1 + 16, 0, 1), "one binding and no receipt");
+        assert!(!grown(2 * 10 + 5 + 16, 10, 5));
+        assert!(grown(2 * 10 + 5 + 17, 10, 5));
+        assert!(!grown(4_096 + 16, 0, 4_096), "the full set of bindings alone");
+    }
+
+    /// Past [`MAX_BINDINGS`], the binding used longest ago goes, and a
+    /// binding a receipt uses counts as used then.
+    #[test]
+    fn the_binding_used_longest_ago_goes_first() {
+        let mut st = State::default();
+        let b = |s: u8| {
+            let k = ServingKey::from_secret([s; 32]);
+            crate::pq::PqKey::of(&k).unwrap().binding(&k).unwrap()
+        };
+        let (b1, b2) = (b(1), b(2));
+        for i in 0..MAX_BINDINGS as u64 {
+            let mut k = [0u8; 32];
+            k[..8].copy_from_slice(&i.to_be_bytes());
+            st.bindings.insert(k, (b1.clone(), 100 + i));
+        }
+        st.bindings.insert([0xff; 32], (b2.clone(), 50));
+        let mut first = [0u8; 32];
+        first[..8].copy_from_slice(&0u64.to_be_bytes());
+        trim_bindings(&mut st);
+        assert_eq!(st.bindings.len(), MAX_BINDINGS);
+        assert!(!st.bindings.contains_key(&[0xff; 32]), "the one used longest ago");
+        assert!(st.bindings.contains_key(&first));
+        let h = Held::open(None, NET, 0, u64::MAX).unwrap();
+        let k = ServingKey::from_secret([1; 32]);
+        h.bind(k.public(), &b1, 10).unwrap();
+        assert_eq!(h.use_binding(&k.public(), 20), Some(b1));
+        assert_eq!(lock(&h.st).bindings[&k.public()].1, 20);
+        assert_eq!(h.use_binding(&[9; 32], 30), None);
     }
 
     /// A line 0.1.0-rc.10 wrote reads as before, with no ML-DSA signature.

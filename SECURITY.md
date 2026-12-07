@@ -914,7 +914,8 @@ MCP is off until the person turns it on in Settings
   key. The requester checks both signatures and the binding, keeps the
   binding beside its receipts, and refuses a second ML-DSA key for a
   serving key it holds one for. It keeps bindings for up to 4,096 serving
-  keys after their receipts go. On `/6529/ai/3/infer`, and from a serving
+  keys after their receipts go, dropping the one a receipt used longest
+  ago, and those of serving keys with receipts held here last. On `/6529/ai/3/infer`, and from a serving
   key whose binding it holds, a receipt without the ML-DSA signature is
   recorded as `unchecked`. A forger of Ed25519 signatures, such as a
   large enough quantum computer, still can't make a receipt that passes
