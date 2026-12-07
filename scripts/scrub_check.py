@@ -300,6 +300,31 @@ ACCEPTED: list[tuple] = [
     *(
         (
             path,
+            {"eth-address"},
+            "the id of 6529 AI's post-quantum release-list key in AWS KMS (ML-DSA-87): the first 20 bytes of"
+            " keccak-256 of its public key, which each list's co-signature names; a key id, no one's wallet",
+            {"0x2b508766bdbe8baaf07b" + "42aeb8e7cbad855ff5cc"},
+        )
+        for path in (
+            "crates/ai-releases/src/pq.rs",
+            "deploy/release/README.md",
+            "deploy/release/release-key-pq.pub",
+            "deploy/release/release.py",
+            "docs/updates.md",
+        )
+    ),
+    (
+        "crates/ai-releases/vectors/pq-cosign.json",
+        {"eth-address", "link-6529"},
+        "the co-signature's test vectors, which make_pq_vectors.py beside them writes: the id of an ML-DSA-87"
+        " test key made from the public seed in the file, no one's wallet; and the download page of 6529.io/ai"
+        " in a real release list kept as a JSON string, where the backslash of an escaped quote reads as part"
+        " of the link",
+        {"0x1424d792f069405597873" + "acf4f2970d2e8812501", "6529.io/ai" + "\\"},
+    ),
+    *(
+        (
+            path,
             {"at-handle"},
             "the owner's handle on 6529.io, the direct-message route for a private vulnerability or conduct report;"
             " 6529 Provenance's SECURITY.md names the same route",

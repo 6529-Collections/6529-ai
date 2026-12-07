@@ -24,7 +24,7 @@ The code:
 
 | Crate or file | What it holds |
 | --- | --- |
-| `crates/ai-releases` | The list's format and rules, the signature check, the envelope, the order of versions, what a list says to a build, the records the service and the updater pass each other, and the words of each state and result |
+| `crates/ai-releases` | The list's format and rules, both signature checks, the envelope, the order of versions, what a list says to a build, the records the service and the updater pass each other, and the words of each state and result |
 | `crates/ai-service/src/update/` | The service's side: the check, the held list, the automatic download, Update now and the safe gap |
 | `crates/ai-api/src/update.rs` | The routes the page, the command line and the updater read |
 | `crates/ai-cli/src/update.rs` | `6529-ai-cli update check`, `update auto`, `update now` |
@@ -298,6 +298,78 @@ service also accepts the high form.
 `6529-ai-cli update check --feed releases.json` checks a list and its
 `.sig` beside it with the keys built into the program, offline, and lists
 its releases.
+
+### 3.5 The post-quantum co-signature
+
+6529 also signs each list with a second key, made for a time when the
+ECDSA key above can be forged: ML-DSA-87 (FIPS 204), in AWS KMS.
+
+| | |
+| --- | --- |
+| Where | AWS KMS, in 6529's release-signing account; alias `alias/6529-ai-releases-pq` |
+| Kind | `ML_DSA_87`, `SIGN_VERIFY`, made 2026-12-06 |
+| Who signs | One AWS role can call `Sign`, only with `ML_DSA_SHAKE_256`; the account's administrators can't. The private key can't leave KMS |
+| Key id | `0x2b508766bdbe8baaf07b42aeb8e7cbad855ff5cc`: the first 20 bytes of keccak-256 of the public key |
+| Public key | `crates/ai-releases/keys/releases-pq.ml-dsa-87.hex` (2,592 bytes, raw), built into each release (`ai_releases::pq::RELEASES_PQ_KEY`), and [deploy/release/release-key-pq.pub](../deploy/release/release-key-pq.pub) |
+
+**Where it goes.** The co-signature travels inside `releases.json`, as its
+last member:
+
+```text
+...,"pq_signatures":[{"algorithm":"ml-dsa-87","key":"0x<key id>","signature":"<base64>"}]}
+```
+
+`signature` is the 4,627-byte ML-DSA signature in padded base64. A list
+holds at most 8 entries.
+
+**What it covers.** The list without that member: the bytes before
+`,"pq_signatures":` and the closing `}` with what follows it.
+
+```text
+message = "6529 AI releases v1" || 0x00 || the list without the member
+```
+
+It is pure ML-DSA with an empty context string. The ECDSA signature of
+section 3.2 covers the whole list, the member included. KMS signs with
+`MessageType = EXTERNAL_MU`, because a list is longer than the 4,096 bytes
+KMS signs whole. `release.py sign-feed` computes `mu`, and KMS signs that:
+
+```text
+tr = SHAKE256(public key), 64 bytes
+mu = SHAKE256(tr || 0x00 || 0x00 || message), 64 bytes
+```
+
+The result is the signature of the whole message. Before it puts the
+member in the list, `sign-feed` checks that KMS holds the key in
+`release-key-pq.pub` and checks the signature over the whole message with
+OpenSSL 3.5 or later. Then it has the ECDSA key sign the list with the
+member, as section 3.2 says.
+
+**Older releases.** Every release from `0.1.0-rc.3` to `0.1.0-rc.10`
+reads the list as before, because a list's fields it doesn't know are
+ignored. The service and the updater keep and check its bytes unchanged.
+`releases.json.sig`, the bundle of section 1, the envelope of section 4.3
+and the sizes of section 3.4 don't change.
+
+**What this release does with it.** After the ECDSA check passes, the
+service checks the co-signature. It logs what it found once for each new
+list it holds: verified, none, or a key it doesn't know. A co-signature
+that doesn't verify or can't be read is logged as a warning. The updater
+logs the same line once for each newer list it reads. **Nothing depends
+on the result yet**: the service and the updater take, keep and act on a
+list exactly as before,
+whatever the check finds. A later release refuses a list without a valid
+co-signature.
+
+`6529-ai-cli update check --feed` prints the line too, and exits 1 when
+the list has a co-signature that doesn't verify with this release's key.
+A list with none still passes. The release procedure runs it on every list
+before it goes out (deploy/release/README.md, Release checklist).
+
+The check is `ai_releases::pq::check`, with ML-DSA from aws-lc-rs.
+`crates/ai-releases/vectors/pq-cosign.json` holds its test vectors: every
+verdict, made with a test key and OpenSSL by `make_pq_vectors.py` beside
+it.
 
 ## 4. The check
 
@@ -1018,6 +1090,8 @@ validator" becoming "6529 AI", it isn't listed.
 - `cargo test -p ai-releases`: the format's rules, the order of versions,
   signature vectors made with the test secret `[0x65; 32]`, a list signed
   with another key or naming the wrong key, the envelope and the words.
+  The co-signature's vectors, made with OpenSSL, give each verdict of
+  section 3.5.
   Two lists come from outside the crate. One `release.py` wrote and
   signed, which the service reads and writes again byte for byte. The
   other is the validator's own published list, which 6529 AI refuses

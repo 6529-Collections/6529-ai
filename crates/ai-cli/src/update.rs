@@ -77,11 +77,14 @@ pub fn status_line(v: &Value) -> Option<String> {
 }
 
 /// `update check --feed FILE`: a list and its signature, `FILE.sig`
-/// beside it, checked with the keys built into this program, offline.
+/// beside it, checked with the keys built into this program, offline. The
+/// list's post-quantum co-signature is checked too (`docs/updates.md`,
+/// section 3.5).
 ///
 /// # Errors
 ///
-/// A file that can't be read, or a list this release refuses.
+/// A file that can't be read, a list this release refuses, or a
+/// co-signature that doesn't verify with this program's key.
 pub fn check_feed(file: &Path) -> Result<String, String> {
     let json = std::fs::read(file).map_err(|e| format!("couldn't read {}: {e}", file.display()))?;
     let sig_path = std::path::PathBuf::from(format!("{}.sig", file.display()));
@@ -111,7 +114,27 @@ pub fn check_feed(file: &Path) -> Result<String, String> {
             r.files.len()
         ));
     }
+    let pq = ai_releases::pq::check(&json, ai_releases::PQ_KEYS);
+    out.push_str(&format!("  {}\n", pq.words()));
+    cosignature_gate(&pq).map_err(|why| format!("{out}{}: {why}", file.display()))?;
     Ok(out)
+}
+
+/// The makers' check of `update check --feed` on the list's post-quantum
+/// co-signature (docs/updates.md, section 3.5): a list whose co-signature
+/// verifies with this release's key passes, and so does one without a
+/// co-signature (release.py's publish requires one). A co-signature that
+/// doesn't verify, can't be read or is by a key this release doesn't know
+/// fails: exit 1.
+///
+/// # Errors
+///
+/// Why the list must not go out.
+pub fn cosignature_gate(pq: &ai_releases::PqCheck) -> Result<(), String> {
+    match pq {
+        ai_releases::PqCheck::Verified(_) | ai_releases::PqCheck::Absent => Ok(()),
+        _ => Err(pq.words()),
+    }
 }
 
 /// `update check`: the running service checks now.
@@ -198,6 +221,20 @@ pub fn install_ready() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `update check --feed`'s exit on the co-signature: verified and none
+    /// pass (exit 0); a key this release doesn't know, a failure and a
+    /// member that can't be read fail (exit 1).
+    #[test]
+    fn the_makers_check_fails_a_co_signature_that_doesnt_verify() {
+        use ai_releases::PqCheck as Q;
+        let id = ai_releases::pq::RELEASES_PQ_KEY_ID.to_string();
+        assert!(cosignature_gate(&Q::Verified(vec![id.clone()])).is_ok());
+        assert!(cosignature_gate(&Q::Absent).is_ok());
+        assert!(cosignature_gate(&Q::Unknown).is_err());
+        assert!(cosignature_gate(&Q::Failed(vec![id])).is_err());
+        assert!(cosignature_gate(&Q::Malformed("not last".into())).is_err());
+    }
 
     #[test]
     fn the_view_reads_as_lines() {
