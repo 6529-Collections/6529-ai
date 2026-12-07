@@ -1715,11 +1715,13 @@ def kms_pq_sign(message):
     region = os.environ.get("RELEASE_SIGNING_PQ_REGION")
     where = ["--region", region] if region else []
     public, _ = pq_pinned()
+    # OpenSSL checks the signature KMS makes: refuse before any KMS call.
+    openssl()
     got = subprocess.run([aws, "--profile", profile, "kms", "get-public-key", *where, "--key-id", key,
                           "--output", "json"], capture_output=True, text=True)
     if got.returncode != 0:
         die(f"aws kms get-public-key {key} through {profile} failed: {got.stderr.strip()}")
-    if base64.b64decode(json.loads(got.stdout)["PublicKey"]) != PQ_SPKI_HEADER + public:
+    if aws_b64(got.stdout, "PublicKey", "aws kms get-public-key") != PQ_SPKI_HEADER + public:
         die(f"the KMS key {key} is not the key in {RELEASE_PQ_KEY.name}: refusing to sign")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "mu"
@@ -1730,7 +1732,29 @@ def kms_pq_sign(message):
                              capture_output=True, text=True)
     if run.returncode != 0:
         die(f"aws kms sign with {key} through the profile {profile} failed: {run.stderr.strip()}")
-    return base64.b64decode(json.loads(run.stdout)["Signature"])
+    return aws_b64(run.stdout, "Signature", "aws kms sign")
+
+
+def aws_b64(stdout, field, what):
+    """The base64 field `field` of the AWS CLI's JSON answer, as bytes; or die."""
+    try:
+        return base64.b64decode(json.loads(stdout)[field], validate=True)
+    except (ValueError, KeyError, TypeError):
+        die(f"{what} answered without a base64 {field}")
+
+
+def strict_b64(text):
+    """The bytes of padded base64 as the apps read it (Rust's STANDARD
+    engine: canonical padding, no stray bits in the last character), else
+    None. Python accepts stray bits, so the bytes must encode back to the
+    text."""
+    if not isinstance(text, str):
+        return None
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except ValueError:
+        return None
+    return raw if base64.b64encode(raw).decode("ascii") == text else None
 
 
 def plain(s, limit, multiline=False):
@@ -2325,17 +2349,17 @@ def require_cosignature(data):
     release-key-pq.pub that verifies; or die."""
     public, kid = pq_pinned()
     body, member = pq_split(data)
-    for e in pq_entries(member) if member is not None else []:
-        if e["algorithm"] != PQ_ALGORITHM or e["key"].lower() != kid:
-            continue
-        try:
-            signature = base64.b64decode(e["signature"], validate=True)
-        except ValueError:
-            continue
-        if pq_verify(public, pq_message(body), signature):
-            return
-    die(f"the bundle's list has no post-quantum co-signature by {kid} that verifies: a real publish refuses it "
-        "(run sign-feed again)")
+    ours = [e for e in (pq_entries(member) if member is not None else [])
+            if e["algorithm"] == PQ_ALGORITHM and e["key"].lower() == kid]
+    # As the apps judge it: one entry by the key that fails fails the list.
+    for e in ours:
+        signature = strict_b64(e["signature"])
+        if signature is None or not pq_verify(public, pq_message(body), signature):
+            die(f"the bundle's list has a post-quantum co-signature by {kid} that doesn't verify: a real publish "
+                "refuses it (run sign-feed again)")
+    if not ours:
+        die(f"the bundle's list has no post-quantum co-signature by {kid}: a real publish refuses it "
+            "(run sign-feed again)")
 
 
 def publish_bundle(a):
@@ -2948,6 +2972,9 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
          publish(f, feed3, "changed in the bucket after it was read") and f.body == four)
     f = FakeBucket(None, urllib.error.HTTPError(SERVED_URL, 404, "Not Found", {}, None))
     test("an empty bucket without --first: refused", publish(f, feed3, "pass --first") and not f.puts)
+    test("base64 as the apps read it: canonical padding, no stray bits",
+         strict_b64("AA==") == b"\x00" and strict_b64("AB==") is None and strict_b64("AA") is None
+         and strict_b64(7) is None)
     # A real publish (the release key, not a dry run) of a list without the
     # co-signature: refused before the bucket is read. The test key stands
     # in for the release key here.

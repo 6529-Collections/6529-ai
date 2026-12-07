@@ -133,7 +133,7 @@ pub fn check(json: &[u8], keys: &[PqKey<'_>]) -> PqCheck {
     };
     let entries: Vec<Entry> = match serde_json::from_slice(array) {
         Ok(e) => e,
-        Err(e) => return PqCheck::Malformed(format!("{FIELD}: {e}")),
+        Err(e) => return PqCheck::Malformed(capped(&format!("{FIELD}: {e}"))),
     };
     if entries.is_empty() || entries.len() > MAX_ENTRIES {
         return PqCheck::Malformed(format!("{FIELD} holds {} entries, not 1 to {MAX_ENTRIES}", entries.len()));
@@ -191,6 +191,17 @@ pub fn split(json: &[u8]) -> Result<Option<(Vec<u8>, &[u8])>, String> {
     body.extend_from_slice(before);
     body.extend_from_slice(after);
     Ok(Some((body, array)))
+}
+
+/// The most characters of a reason the log says.
+const MAX_REASON_CHARS: usize = 160;
+
+/// `why`, cut to [`MAX_REASON_CHARS`] characters.
+fn capped(why: &str) -> String {
+    match why.char_indices().nth(MAX_REASON_CHARS) {
+        Some((at, _)) => format!("{}...", &why[..at]),
+        None => why.to_string(),
+    }
 }
 
 /// What the co-signature is made over: `DOMAIN || 0x00 || body`, where
@@ -403,6 +414,13 @@ mod tests {
         assert!(matches!(check(first.as_bytes(), PQ_KEYS), PqCheck::Malformed(_)));
         let too_many = with_member(&body, &["{\"algorithm\":\"x\",\"key\":\"y\",\"signature\":\"z\"}"; 9].join(","));
         assert!(matches!(check(&too_many, PQ_KEYS), PqCheck::Malformed(_)));
+    }
+
+    #[test]
+    fn a_long_reason_is_cut() {
+        assert_eq!(capped("short"), "short");
+        assert_eq!(capped(&"x".repeat(500)).chars().count(), MAX_REASON_CHARS + 3);
+        assert_eq!(capped(&"é".repeat(200)).chars().count(), MAX_REASON_CHARS + 3);
     }
 
     #[test]
