@@ -189,17 +189,24 @@ wallet's address, where "Fund it" sends it.
   at most once an hour a store.
 
 The chain then refuses the champion's transactions while it is frozen or
-paused, or past its daily cap, fees included. Before each send the
-service reads the chain's record at the head block and says so by name.
+paused. Its daily cap counts how far the champion's balances, its
+wallet's and its identity's, fall in a UTC day, fees included, whatever
+the transaction. Admission checks the most fee against what is left;
+a transaction that would then pass the cap fails in its handler and
+still pays its fee. So before each send the service reads the chain's
+record at the head block, and sends nothing whose amount and most fee
+pass what is left, nor anything while the champion is frozen or paused.
 The page shows the record: the cap, what is left of it today, the pause
 and the freeze, and whether the chain's charter hash is this charter's.
 
 ## The freeze
 
-The chain freezes a champion while its level is below zero, and lifts the
-freeze 7 days after the level comes back to zero or above. How a level
-goes below zero is validator v1's to confirm, so the service takes the
-freeze from the chain's record and computes no level of its own. The
+The chain freezes a champion while its level is below zero: while REP
+plus TDH for the day, the value its level comes from, is below zero. It
+checks when a rating of it lands, once a day after the TDH day, and in
+each of its transactions. It lifts the freeze 7 days after that value
+comes back to zero or above. The service takes the freeze from
+the chain's record and computes no level of its own. The
 page shows the level, REP and TDH the node's `/v1/level` read gives,
 computed with the chain's own code, once the node has that read. A
 frozen champion's wakes stop at their start, and money sent to it still
