@@ -77,20 +77,25 @@ pub fn status_line(v: &Value) -> Option<String> {
 }
 
 /// `update check --feed FILE`: a list and its signature, `FILE.sig`
-/// beside it, checked with the keys built into this program, offline. The
-/// list's post-quantum co-signature is checked too (`docs/updates.md`,
-/// section 3.5).
+/// beside it, checked with the keys built into this program, offline: the
+/// signature and the post-quantum co-signature (`docs/updates.md`, section
+/// 3.5). It passes only a list whose co-signature verifies with this
+/// release's key, as the service and the updater take only such a list. A
+/// list without one fails too: exit 1.
 ///
 /// # Errors
 ///
-/// A file that can't be read, a list this release refuses, or a
-/// co-signature that doesn't verify with this program's key.
+/// A file that can't be read, or a list this release refuses, with why.
 pub fn check_feed(file: &Path) -> Result<String, String> {
+    check_feed_with(file, ai_releases::TRUSTED)
+}
+
+/// [`check_feed`] with the keys of `trust`.
+fn check_feed_with(file: &Path, trust: ai_releases::Trust<'_>) -> Result<String, String> {
     let json = std::fs::read(file).map_err(|e| format!("couldn't read {}: {e}", file.display()))?;
     let sig_path = std::path::PathBuf::from(format!("{}.sig", file.display()));
     let sig = std::fs::read(&sig_path).map_err(|e| format!("couldn't read {}: {e}", sig_path.display()))?;
-    let feed = ai_releases::verify(&json, &sig, ai_releases::TRUSTED_KEYS)
-        .map_err(|e| format!("{} is refused: {e}", file.display()))?;
+    let feed = ai_releases::verify(&json, &sig, trust).map_err(|e| format!("{} is refused: {e}", file.display()))?;
     let mut out = format!(
         "{}: signed by a key this release trusts; sequence {}, published {}\n",
         file.display(),
@@ -114,27 +119,8 @@ pub fn check_feed(file: &Path) -> Result<String, String> {
             r.files.len()
         ));
     }
-    let pq = ai_releases::pq::check(&json, ai_releases::PQ_KEYS);
-    out.push_str(&format!("  {}\n", pq.words()));
-    cosignature_gate(&pq).map_err(|why| format!("{out}{}: {why}", file.display()))?;
+    out.push_str(&format!("  {}\n", ai_releases::pq::check(&json, trust.pq).words()));
     Ok(out)
-}
-
-/// The makers' check of `update check --feed` on the list's post-quantum
-/// co-signature (docs/updates.md, section 3.5): a list whose co-signature
-/// verifies with this release's key passes, and so does one without a
-/// co-signature (release.py's publish requires one). A co-signature that
-/// doesn't verify, can't be read or is by a key this release doesn't know
-/// fails: exit 1.
-///
-/// # Errors
-///
-/// Why the list must not go out.
-pub fn cosignature_gate(pq: &ai_releases::PqCheck) -> Result<(), String> {
-    match pq {
-        ai_releases::PqCheck::Verified(_) | ai_releases::PqCheck::Absent => Ok(()),
-        _ => Err(pq.words()),
-    }
 }
 
 /// `update check`: the running service checks now.
@@ -222,18 +208,46 @@ pub fn install_ready() -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// `update check --feed`'s exit on the co-signature: verified and none
-    /// pass (exit 0); a key this release doesn't know, a failure and a
-    /// member that can't be read fail (exit 1).
+    /// `update check --feed` passes a list only when its co-signature
+    /// verifies (docs/updates.md, section 3.5): a list without one, with
+    /// one that doesn't verify, by another key or that can't be read fails,
+    /// exit 1, and says why.
     #[test]
-    fn the_makers_check_fails_a_co_signature_that_doesnt_verify() {
-        use ai_releases::PqCheck as Q;
-        let id = ai_releases::pq::RELEASES_PQ_KEY_ID.to_string();
-        assert!(cosignature_gate(&Q::Verified(vec![id.clone()])).is_ok());
-        assert!(cosignature_gate(&Q::Absent).is_ok());
-        assert!(cosignature_gate(&Q::Unknown).is_err());
-        assert!(cosignature_gate(&Q::Failed(vec![id])).is_err());
-        assert!(cosignature_gate(&Q::Malformed("not last".into())).is_err());
+    fn the_offline_check_passes_only_a_co_signed_list() {
+        use crate::updater::tests::{cosign, entry_by, feed, test_trust, with_member, SECRET};
+        let dir = std::env::temp_dir().join(format!("ai-cli-feed-pq-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("releases.json");
+        let check = |json: &[u8]| {
+            let sig = ai_keys::ecdsa::sign_prehash(&SECRET, &ai_releases::digest(json)).unwrap();
+            let address = ai_keys::ecdsa::address_of_secret(&SECRET).unwrap().to_string();
+            std::fs::write(&f, json).unwrap();
+            std::fs::write(dir.join("releases.json.sig"), ai_releases::SigFile::new(&address, &sig).to_bytes())
+                .unwrap();
+            check_feed_with(&f, test_trust())
+        };
+        let body = feed(10, "0.1.0-rc.3.1", b"rc31", &1_795_000_000).canonical();
+        let said = check(&cosign(&body)).unwrap();
+        assert!(said.contains("sequence 10"), "{said}");
+        assert!(
+            said.contains("post-quantum co-signature verified (key 0x1424d792f069405597873acf4f2970d2e8812501)"),
+            "{said}"
+        );
+        let changed = String::from_utf8(cosign(&body)).unwrap().replacen("\"sequence\":10", "\"sequence\":11", 1);
+        for (json, why) in [
+            (body.clone(), "it carries no post-quantum co-signature, which this release requires"),
+            (changed.into_bytes(), "does not verify"),
+            (with_member(&body, &entry_by(&[0x77; 32], &body)), "by a key this release does not know"),
+            (with_member(&body, ""), "cannot be read"),
+        ] {
+            let e = check(&json).unwrap_err();
+            assert!(e.contains("is refused: ") && e.contains(why), "{e}");
+        }
+        // The keys built in refuse the test keys' list.
+        let co_signed = cosign(&body);
+        check(&co_signed).unwrap();
+        assert!(check_feed(&f).unwrap_err().contains("is refused"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -537,8 +537,10 @@ the package's.
   only with `ML_DSA_SHAKE_256`; the account's administrators can't.
   `release.py sign-feed` co-signs with it through the profile
   `RELEASE_SIGNING_PQ_PROFILE` names, after `aws kms get-public-key`
-  shows it is the key in `release-key-pq.pub`. Nothing depends on the
-  co-signature yet: releases check it and log what they found.
+  shows it is the key in `release-key-pq.pub`. From `0.1.0-rc.12` on, a
+  release refuses a list without a co-signature by this key that
+  verifies. `0.1.0-rc.11` checks it and logs what it found, and releases
+  before it ignore it.
 
 ### Check a release
 
@@ -707,7 +709,7 @@ header `X-Release-List-Pair`, and each release's files at
 | `resign --feed FEED` | The same list, with a new sequence and date |
 | `withdraw --feed FEED --version V [--unsafe REASON]` | A list that supersedes FEED's, without V or listing it unsafe; the list is never deleted |
 | `sign-feed --feed FEED --expect-sha256 H` | Co-signs the list first (docs/updates.md, section 3.5). Then checks that the KMS key is the one in `release-key.pub`, has KMS sign the digest, converts the signature to a low `s`, checks it, and only then writes `releases.json` and `.sig` |
-| `sign-feed ... --pq-secret-file PEM` | With `--test-key` or `--secret-file`: co-signs with a test ML-DSA-87 key, as `openssl genpkey -algorithm ML-DSA-87` writes it. A test list has no co-signature without it |
+| `sign-feed ... --pq-secret-file PEM` | Co-signs a test list with a test ML-DSA-87 key in PEM. Required with `--secret-file`, and then only the test key from the seed `[0x65; 32]`. A `--test-key` list has no co-signature without it |
 | `verify-feed --feed FEED [--files DIR]` | Checks the signature, the rules and the canonical bytes, and the co-signature's form, then each file of the release found in DIR. `6529-ai-cli update check --feed` checks the co-signature itself |
 | `feed-bundle --feed FEED` | Writes `releases.bundle.json`, checked to decode back to the exact pair |
 | `publish --feed FEED --bucket B --profile P` | Refuses the vote window (23:00 to 01:30 UTC), a sequence not above 6529.io's, and a real list without a valid co-signature; then one `put-object` with S3's SHA-256 check |
@@ -715,7 +717,10 @@ header `X-Release-List-Pair`, and each release's files at
 
 `--test-key` signs and checks with the test secret `[0x65; 32]`, and
 `--secret-file FILE` with a test key's secret, for the end-to-end tests'
-lists. `--import-ed25519 DIR` reads the list in the format 0.1.0-rc.1's
+lists. From `0.1.0-rc.12` on, a test-feed build refuses a list without a
+valid co-signature, so `sign-feed --secret-file` refuses to sign without
+`--pq-secret-file` and the test ML-DSA-87 key (docs/TESTING.md, Automatic
+updates). `--import-ed25519 DIR` reads the list in the format 0.1.0-rc.1's
 and 0.1.0-rc.2's site read, checked with `release-key-ed25519.pub`, and adds its
 releases; DIR also holds `manifests/VERSION/manifest.json` of each, for
 its software ID.
@@ -725,11 +730,15 @@ its software ID.
 each refusal: a changed byte, another key, notes over 1,000 characters or
 empty, a reason of two lines, a version twice. A list `release.py` signed
 is a test file of `crates/ai-releases`, which checks that the service
-reads it and writes the same bytes. With OpenSSL 3.5 or later, the
-self-test also co-signs with test ML-DSA-87 keys that OpenSSL makes. The
-member goes last, the signature verifies over the list without it, a
-changed byte or another key is refused, and `resign` leaves the member
-out. Without OpenSSL 3.5, those cases are skipped and say so.
+reads it, that its co-signature verifies, and that it writes the same
+bytes. The self-test checks that `sign-feed --secret-file` refuses a list
+without `--pq-secret-file`. With OpenSSL 3.5 or later, it also co-signs
+with test ML-DSA-87 keys that OpenSSL makes. The member goes last, the
+signature verifies over the list without it, a changed byte or another
+key is refused, and `resign` leaves the member out. The key from the seed
+`[0x65; 32]` has the test key's id, and an end-to-end test list is signed
+when that key co-signs it and refused with another. Without OpenSSL 3.5,
+those cases are skipped and say so.
 
 ## The Linux guest
 
@@ -807,8 +816,11 @@ looks like.
 3. **Build.** On each machine, from a clean checkout of the commit, as
    Build a release says. When pins/guest.tsv names a guest that isn't
    published yet, publish it first, as Publish a new guest says: the
-   packages download it from there. A test-feed build (`CARGO_FEATURES`) is for the
-   end-to-end tests alone; `release.py manifest` refuses its packages.
+   packages download it from there. A test-feed build (`CARGO_FEATURES`)
+   is for the end-to-end tests alone. `release.py manifest` refuses its
+   packages without `--allow-test-feed`, and `release.py feed` lists them
+   only on the channel `endtoend`, which `sign-feed` with 6529's key
+   refuses.
 4. **Sign.** The signing repository's macOS runners sign 6529's other
    products too: start no run while another product's signing waits,
    and ask 6529 when unsure. Then `sign-remote.sh windows` and `sign-remote.sh macos`, as
@@ -827,7 +839,10 @@ looks like.
    3. `release.py sign-feed --feed DIST/feed --expect-sha256 H`.
    4. `release.py verify-feed --feed DIST/feed --files DIST`, and
       `6529-ai-cli update check --feed DIST/feed/releases.json` with the
-      release's own command line.
+      release's own command line. From `0.1.0-rc.12` on, it exits 0 only
+      when the co-signature verifies with the key built into that release,
+      and prints "post-quantum co-signature verified (key 0x...)". A list it
+      refuses doesn't go out: the release would refuse it too.
    5. `release.py feed-bundle --feed DIST/feed`, then `release.py publish
       --feed DIST/feed --bucket BUCKET --profile PROFILE`.
    6. `release.py served --feed DIST/feed`, then check that 6529.io/ai

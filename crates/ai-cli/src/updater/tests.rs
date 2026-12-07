@@ -1,5 +1,6 @@
 //! The updater's rules, with a stand-in system: each refusal, the gap, the
-//! watch, the probation, going back, and what was installed by hand.
+//! watch, the probation, going back, and what was installed by hand. Its
+//! test keys and co-signed lists serve `update check --feed`'s tests too.
 
 use std::cell::{Cell, RefCell};
 
@@ -9,11 +10,69 @@ use ai_releases::SigFile;
 
 use super::*;
 
-const SECRET: [u8; 32] = [0x65; 32];
+pub(crate) const SECRET: [u8; 32] = [0x65; 32];
 
-fn test_keys() -> &'static [[u8; 65]] {
-    static K: std::sync::OnceLock<[[u8; 65]; 1]> = std::sync::OnceLock::new();
-    K.get_or_init(|| [ai_keys::ecdsa::public_key_of_secret(&SECRET).unwrap()])
+/// The seed of the test post-quantum key: ML-DSA-87 from `[0x65; 32]`, the
+/// key test-feed builds trust beside 6529's (docs/updates.md, section 3.5).
+const PQ_SEED: [u8; 32] = [0x65; 32];
+
+/// The ML-DSA-87 key from `seed`, and its id.
+fn pq_pair(seed: &[u8; 32]) -> (aws_lc_rs::signature::PqdsaKeyPair, String) {
+    use aws_lc_rs::signature::KeyPair as _;
+    let pair = aws_lc_rs::signature::PqdsaKeyPair::from_seed(&aws_lc_rs::signature::ML_DSA_87_SIGNING, seed).unwrap();
+    let id = format!("0x{}", ai_releases::hex(&ai_keys::keccak256(pair.public_key().as_ref())[..20]));
+    (pair, id)
+}
+
+/// What the tests' lists are checked with: the test ECDSA key and the test
+/// post-quantum key.
+pub(crate) fn test_trust() -> ai_releases::Trust<'static> {
+    use aws_lc_rs::signature::KeyPair as _;
+    static ECDSA: std::sync::OnceLock<[[u8; 65]; 1]> = std::sync::OnceLock::new();
+    static PQ_KEY: std::sync::OnceLock<(Vec<u8>, String)> = std::sync::OnceLock::new();
+    static PQ: std::sync::OnceLock<[ai_releases::PqKey<'static>; 1]> = std::sync::OnceLock::new();
+    let (public, id) = PQ_KEY.get_or_init(|| {
+        let (pair, id) = pq_pair(&PQ_SEED);
+        let public: &[u8] = pair.public_key().as_ref();
+        (public.to_vec(), id)
+    });
+    ai_releases::Trust {
+        ecdsa: ECDSA.get_or_init(|| [ai_keys::ecdsa::public_key_of_secret(&SECRET).unwrap()]),
+        pq: PQ.get_or_init(move || {
+            [ai_releases::PqKey {
+                algorithm: ai_releases::pq::ML_DSA_87,
+                id: id.as_str(),
+                public_key: public.as_slice(),
+            }]
+        }),
+    }
+}
+
+/// `body` with the member holding `entries` put last, as release.py writes
+/// it.
+pub(crate) fn with_member(body: &[u8], entries: &str) -> Vec<u8> {
+    let end = body.strip_suffix(b"\n").unwrap_or(body);
+    let mut out = end[..end.len() - 1].to_vec();
+    out.extend_from_slice(b",\"pq_signatures\":[");
+    out.extend_from_slice(entries.as_bytes());
+    out.extend_from_slice(b"]}");
+    out.extend_from_slice(&body[end.len()..]);
+    out
+}
+
+/// The entry of the ML-DSA-87 signature of `body` by the key from `seed`.
+pub(crate) fn entry_by(seed: &[u8; 32], body: &[u8]) -> String {
+    use base64::Engine as _;
+    let (pair, id) = pq_pair(seed);
+    let mut sig = [0u8; ai_releases::pq::ML_DSA_87_SIGNATURE_BYTES];
+    pair.sign(&ai_releases::pq::signed_message(body), &mut sig).unwrap();
+    let sig = base64::engine::general_purpose::STANDARD.encode(sig);
+    format!("{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{id}\",\"signature\":\"{sig}\"}}")
+}
+
+/// `body`, a list as `canonical()` writes it, co-signed with the test key.
+pub(crate) fn cosign(body: &[u8]) -> Vec<u8> {
+    with_member(body, &entry_by(&PQ_SEED, body))
 }
 
 const T0: u64 = 1_795_000_000 - 1_795_000_000 % 86_400 + 12 * 3600;
@@ -85,13 +144,18 @@ impl Fake {
         *self.installed.borrow_mut() = Installed { version: v.into(), file_id: format!("f{n}") };
     }
 
-    /// The service's list, signed with `secret`, and its download.
+    /// `json` as the service's list, signed with `secret`.
+    fn list(&self, json: &[u8], secret: &[u8; 32]) {
+        let sig = ai_keys::ecdsa::sign_prehash(secret, &ai_releases::digest(json)).unwrap();
+        let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(secret).unwrap().to_string(), &sig).to_bytes();
+        std::fs::write(self.data.join("update/releases.envelope"), ai_releases::envelope::encode(json, &sig)).unwrap();
+    }
+
+    /// The service's list, co-signed with the test post-quantum key and
+    /// signed with `secret`, and its download.
     fn offer(&self, seq: u64, version: &str, body: &[u8], secret: &[u8; 32]) -> Feed {
         let f = feed(seq, version, body, &self.now.get());
-        let json = f.canonical();
-        let sig = ai_keys::ecdsa::sign_prehash(secret, &ai_releases::digest(&json)).unwrap();
-        let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(secret).unwrap().to_string(), &sig).to_bytes();
-        std::fs::write(self.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+        self.list(&cosign(&f.canonical()), secret);
         let name = format!("6529-ai-{version}-windows-x64-setup.exe");
         std::fs::write(self.data.join("update/download").join(&name), body).unwrap();
         let ready = Ready {
@@ -111,8 +175,8 @@ impl Fake {
     }
 
     /// A list whose releases each carry the four `.deb` flavors' files,
-    /// signed with the test key, and the service's download of `ready`'s
-    /// file of `version`, as if the service had picked that one.
+    /// co-signed and signed with the test keys, and the service's download
+    /// of `ready`'s file of `version`, as if the service had picked that one.
     fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) {
         let body = |p: DebPackage, v: &str| format!("{} {} {v}", p.package(), p.arch()).into_bytes();
         let rel = |v: &str| Release {
@@ -148,10 +212,7 @@ impl Fake {
             unsafe_versions: vec![],
             releases: vec![rel(version), rel("0.1.0-rc.3")],
         };
-        let json = f.canonical();
-        let sig = ai_keys::ecdsa::sign_prehash(&SECRET, &ai_releases::digest(&json)).unwrap();
-        let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(&SECRET).unwrap().to_string(), &sig).to_bytes();
-        std::fs::write(self.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+        self.list(&cosign(&f.canonical()), &SECRET);
         let name = records::file_name(Install::Deb, Some(ready), version).unwrap();
         let b = body(ready, version);
         std::fs::write(self.data.join("update/download").join(&name), &b).unwrap();
@@ -184,7 +245,7 @@ impl Fake {
     }
 }
 
-fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
+pub(crate) fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
     let rel = |v: &str, files: Vec<ReleaseFile>| Release {
         version: v.into(),
         channel: "test".into(),
@@ -221,8 +282,8 @@ fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
 }
 
 impl Sys for Fake {
-    fn keys(&self) -> &'static [[u8; 65]] {
-        test_keys()
+    fn keys(&self) -> ai_releases::Trust<'static> {
+        test_trust()
     }
     fn install(&self) -> (Install, Option<DebPackage>) {
         match self.deb.get() {
@@ -358,32 +419,67 @@ fn a_good_release_installs_is_watched_and_kept() {
     assert_eq!(f.state().phase, Phase::Idle);
     // Said once a list, not on every run.
     let said: Vec<String> = f.lines.borrow().iter().filter(|l| l.starts_with("release list 10: ")).cloned().collect();
-    assert_eq!(said, ["release list 10: no post-quantum co-signature"]);
+    let id = pq_pair(&PQ_SEED).1;
+    assert_eq!(said, [format!("release list 10: post-quantum co-signature verified (key {id})")]);
 }
 
-/// A post-quantum co-signature that doesn't verify changes nothing
-/// (docs/updates.md, section 3.5): the release installs as before, and the
-/// log says what the check found.
+/// A list without a valid post-quantum co-signature installs nothing
+/// (docs/updates.md, section 3.5): none, one that doesn't verify, one by a
+/// key this release doesn't know, one that can't be read. The updater has
+/// no list that verifies, and says why.
 #[test]
-fn a_co_signature_that_fails_changes_nothing() {
-    let f = Fake::new("pq");
-    let body = f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET).canonical();
-    // 4,627 zero bytes under 6529's key id: the right size, not 6529's.
-    let entry = format!(
-        "{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{}\",\"signature\":\"{}AA==\"}}",
-        ai_releases::pq::RELEASES_PQ_KEY_ID,
-        "A".repeat(6168)
+fn a_list_without_a_valid_co_signature_installs_nothing() {
+    fn refused(name: &str, list: impl Fn(&[u8]) -> Vec<u8>, why: &str) {
+        let f = Fake::new(name);
+        let body = f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET).canonical();
+        f.list(&list(&body), &SECRET);
+        let ran = run(&f).unwrap();
+        assert!(
+            matches!(&ran, Ran::Waiting(w) if w.contains("no release list that verifies") && w.contains(why)),
+            "{name}: {ran:?}"
+        );
+        assert_eq!(f.installs.get(), 0, "{name}");
+        assert_eq!(f.installed.borrow().version, "0.1.0-rc.3", "{name}");
+    }
+    refused("pq-none", |b: &[u8]| b.to_vec(), "it carries no post-quantum co-signature, which this release requires");
+    refused(
+        "pq-fails",
+        |b: &[u8]| String::from_utf8(cosign(b)).unwrap().replacen("\"sequence\":10", "\"sequence\":11", 1).into_bytes(),
+        "does not verify",
     );
-    let mut json = body[..body.len() - 2].to_vec();
-    json.extend_from_slice(b",\"pq_signatures\":[");
-    json.extend_from_slice(entry.as_bytes());
-    json.extend_from_slice(b"]}\n");
-    let sig = ai_keys::ecdsa::sign_prehash(&SECRET, &ai_releases::digest(&json)).unwrap();
-    let sig = SigFile::new(&ai_keys::ecdsa::address_of_secret(&SECRET).unwrap().to_string(), &sig).to_bytes();
-    std::fs::write(f.data.join("update/releases.envelope"), ai_releases::envelope::encode(&json, &sig)).unwrap();
+    refused("pq-other", |b: &[u8]| with_member(b, &entry_by(&[0x77; 32], b)), "by a key this release does not know");
+    refused("pq-unread", |b: &[u8]| with_member(b, ""), "cannot be read");
+}
+
+/// A later co-signed list follows the one held (docs/updates.md, section
+/// 3.5): the updater takes it, keeps it, raises its floor and installs
+/// what it offers. A newer list without a co-signature before it is
+/// refused, and the list kept stands.
+#[test]
+fn a_later_co_signed_list_is_taken() {
+    let f = Fake::new("pq-later");
+    f.offer(10, "0.1.0-rc.3", b"", &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert_eq!(f.state().floor, 10);
+    // A newer list with the ECDSA signature alone: refused.
+    f.list(&feed(12, "0.1.0-rc.3.1", b"rc31", &f.now.get()).canonical(), &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert!(f
+        .lines
+        .borrow()
+        .iter()
+        .any(|l| l.starts_with("the service's release list doesn't verify")
+            && l.contains("no post-quantum co-signature")));
+    assert_eq!(f.state().floor, 10);
+    assert_eq!(kept_list(&f).unwrap().feed.sequence, 10);
+    assert_eq!(f.installs.get(), 0);
+    // A later list, co-signed, at the next run: taken, kept, and its
+    // release installs.
+    f.sleep(900);
+    f.offer(11, "0.1.0-rc.3.1", b"rc31", &SECRET);
     assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
-    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3.1");
-    assert!(f.lines.borrow().iter().any(|l| l.starts_with("release list 10: ") && l.contains("does not verify")));
+    assert_eq!(f.state().floor, 11);
+    assert_eq!(kept_list(&f).unwrap().feed.sequence, 11);
 }
 
 /// Each pair of an installed `.deb` flavor and a downloaded one: an install

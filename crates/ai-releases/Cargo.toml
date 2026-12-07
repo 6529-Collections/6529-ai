@@ -10,12 +10,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# `test-feed` builds a 6529 AI that also trusts the end to end tests' key
-# (TEST_FEED_KEY), for testing automatic updates with test releases on
-# real computers. Its secret is kept outside the repository, and
-# `6529-ai --version` says so on a second line. No release is such a
-# build: release.py manifest refuses a package whose programs hold the
-# key's bytes or TEST_FEED_MARK.
+# `test-feed` builds a 6529 AI that trusts the end to end tests' keys, for
+# testing automatic updates with test releases on real computers: the
+# list key TEST_FEED_KEY, whose secret is kept outside the repository, and
+# beside 6529's the ML-DSA-87 key from the public seed [0x65; 32]
+# (pq::TEST_PQ_KEY) for the co-signature. `6529-ai --version` says so on a
+# second line. No release is such a build: release.py info finds
+# TEST_FEED_MARK in its programs, and release.py manifest refuses the
+# package.
 [features]
 test-feed = []
 

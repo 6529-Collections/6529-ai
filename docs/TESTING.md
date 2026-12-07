@@ -2074,13 +2074,16 @@ The post-quantum co-signature ([updates.md](updates.md), section 3.5)
 comes next. Without OpenSSL, the self-test checks that
 `release-key-pq.pub` holds 6529's key and its id, and that the member
 goes last and cuts back to the list. It also checks that a misplaced or
-empty member is refused, and that `resign` drops a member. With OpenSSL
-3.5 or later on the PATH, it makes two test ML-DSA-87 keys and co-signs
-the made-up release's list. The signature over the list's `mu` must
-verify over the whole message, and the member must cut back to the list
-`feed` wrote. These must be refused: one byte of the co-signature
-changed, and a co-signature by another key. Without OpenSSL 3.5, it
-prints that it skipped them.
+empty member is refused, that `resign` drops a member, and that
+`sign-feed --secret-file` refuses an end-to-end test list without
+`--pq-secret-file`. With OpenSSL 3.5 or later on the PATH, it makes two
+test ML-DSA-87 keys and co-signs the made-up release's list. The
+signature over the list's `mu` must verify over the whole message, and
+the member must cut back to the list `feed` wrote. The key from the seed
+`[0x65; 32]` must have the id test-feed builds trust. These must be
+refused: one byte of the co-signature changed, a co-signature by another
+key, and an end-to-end test list co-signed by another key. Without
+OpenSSL 3.5, it prints that it skipped them.
 
 It prints one line a case and exits 0 when every case passes:
 
@@ -2114,6 +2117,19 @@ the cases below say.
   computers' `[update] url` names. The test releases are listed on the
   channel `endtoend`, which only a computer whose config says `[update]
   channel = "endtoend"` follows.
+- **The co-signature.** From `0.1.0-rc.12` on, a test-feed build refuses
+  a list without a valid post-quantum co-signature
+  ([updates.md](updates.md), section 3.5). It trusts 6529's key and the
+  test key, ML-DSA-87 from the public seed `[0x65; 32]`, key id
+  `0x1424d792f069405597873acf4f2970d2e8812501`. So every test list is
+  co-signed with that key: `sign-feed --secret-file` refuses to sign
+  without `--pq-secret-file`, or with another key. OpenSSL 3.5 or later
+  makes the key's PEM; its seed is public, so the PEM is no secret:
+
+  ```bash
+  openssl genpkey -algorithm ML-DSA-87 -pkeyopt hexseed:$(python3 -c "print('65' * 32)") -out pq-test.pem
+  python3 -I deploy/release/release.py sign-feed --feed FEED --secret-file SECRET --pq-secret-file pq-test.pem
+  ```
 
 The rules, so a test list can never hide or replace a public release:
 
@@ -2130,8 +2146,8 @@ The rules, so a test list can never hide or replace a public release:
 4. The test's own versions, such as `0.1.0-rc.3.1` and `0.1.0-rc.3.2`, are
    never published on `test` or `stable`, and no build for release is
    ever made with them.
-5. A list signed with the test key verifies in a test-feed build alone;
-   no release trusts that key.
+5. A list signed and co-signed with the test keys verifies in a
+   test-feed build alone; no release trusts either key.
 
 ### The cases
 

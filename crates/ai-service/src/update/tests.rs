@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ai_releases::feed::{Release, ReleaseFile};
 use ai_releases::{Feed, SigFile};
@@ -16,11 +16,78 @@ fn test_key() -> [u8; 65] {
     ai_keys::ecdsa::public_key_of_secret(&SECRET).unwrap()
 }
 
-static TEST_KEYS: std::sync::OnceLock<[[u8; 65]; 1]> = std::sync::OnceLock::new();
-
 fn sign(secret: &[u8; 32], json: &[u8]) -> Vec<u8> {
     let sig = ai_keys::ecdsa::sign_prehash(secret, &ai_releases::digest(json)).unwrap();
     SigFile::new(&ai_keys::ecdsa::address_of_secret(secret).unwrap().to_string(), &sig).to_bytes()
+}
+
+/// The seed of the test post-quantum key: ML-DSA-87 from `[0x65; 32]`, the
+/// key test-feed builds trust beside 6529's (docs/updates.md, section 3.5).
+const PQ_SEED: [u8; 32] = [0x65; 32];
+
+/// The ML-DSA-87 key from `seed`, and its id.
+fn pq_pair(seed: &[u8; 32]) -> (aws_lc_rs::signature::PqdsaKeyPair, String) {
+    use aws_lc_rs::signature::KeyPair as _;
+    let pair = aws_lc_rs::signature::PqdsaKeyPair::from_seed(&aws_lc_rs::signature::ML_DSA_87_SIGNING, seed).unwrap();
+    let id = format!("0x{}", ai_releases::hex(&ai_keys::keccak256(pair.public_key().as_ref())[..20]));
+    (pair, id)
+}
+
+/// What the tests' lists are checked with: the test ECDSA key and the test
+/// post-quantum key.
+fn test_trust() -> ai_releases::Trust<'static> {
+    use aws_lc_rs::signature::KeyPair as _;
+    static ECDSA: OnceLock<[[u8; 65]; 1]> = OnceLock::new();
+    static PQ_KEY: OnceLock<(Vec<u8>, String)> = OnceLock::new();
+    static PQ: OnceLock<[ai_releases::PqKey<'static>; 1]> = OnceLock::new();
+    let (public, id) = PQ_KEY.get_or_init(|| {
+        let (pair, id) = pq_pair(&PQ_SEED);
+        let public: &[u8] = pair.public_key().as_ref();
+        (public.to_vec(), id)
+    });
+    ai_releases::Trust {
+        ecdsa: ECDSA.get_or_init(|| [test_key()]),
+        pq: PQ.get_or_init(move || {
+            [ai_releases::PqKey {
+                algorithm: ai_releases::pq::ML_DSA_87,
+                id: id.as_str(),
+                public_key: public.as_slice(),
+            }]
+        }),
+    }
+}
+
+/// `body` with the member holding `entries` put last, as release.py writes
+/// it.
+fn with_member(body: &[u8], entries: &str) -> Vec<u8> {
+    let end = body.strip_suffix(b"\n").unwrap_or(body);
+    let mut out = end[..end.len() - 1].to_vec();
+    out.extend_from_slice(b",\"pq_signatures\":[");
+    out.extend_from_slice(entries.as_bytes());
+    out.extend_from_slice(b"]}");
+    out.extend_from_slice(&body[end.len()..]);
+    out
+}
+
+/// The entry of the ML-DSA-87 signature of `body` by the key from `seed`.
+fn entry_by(seed: &[u8; 32], body: &[u8]) -> String {
+    use base64::Engine as _;
+    let (pair, id) = pq_pair(seed);
+    let mut sig = [0u8; ai_releases::pq::ML_DSA_87_SIGNATURE_BYTES];
+    pair.sign(&ai_releases::pq::signed_message(body), &mut sig).unwrap();
+    let sig = base64::engine::general_purpose::STANDARD.encode(sig);
+    format!("{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{id}\",\"signature\":\"{sig}\"}}")
+}
+
+/// `body`, a list as `canonical()` writes it, co-signed with the test key.
+fn cosign(body: &[u8]) -> Vec<u8> {
+    with_member(body, &entry_by(&PQ_SEED, body))
+}
+
+/// `body` co-signed and signed with the test keys, as a held list.
+fn verified(body: &[u8]) -> ai_releases::Held {
+    let json = cosign(body);
+    ai_releases::Held::verify(&json, &sign(&SECRET, &json), test_trust()).unwrap()
 }
 
 fn feed(seq: u64, newest: &str, file: (&str, &[u8])) -> Feed {
@@ -173,7 +240,7 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
         here,
         client: http::Client::new(http::Route::LocalPlain).unwrap(),
         engines,
-        keys: TEST_KEYS.get_or_init(|| [test_key()]),
+        keys: test_trust(),
         started: now_unix(),
         started_mono: Instant::now(),
         st: Mutex::new(State {
@@ -231,17 +298,17 @@ async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
     let port = server.start().await;
     let dir = tmp("check");
     let u = updates(port, &dir, Here::default());
-    let json = feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let json = cosign(&feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
     let sig = sign(&SECRET, &json);
     server.set("/ai/releases.json", vec![ok(&json, Some("p1"))]);
     server.set("/ai/releases.json.sig", vec![ok(&sig, Some("p1"))]);
     u.check_once().await.unwrap();
     assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
     let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
-    assert_eq!(ai_releases::Held::from_envelope(&kept, &[test_key()]).unwrap().feed.sequence, 100);
+    assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().feed.sequence, 100);
 
     // A lower sequence: refused, the held list stays.
-    let old = feed(99, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let old = cosign(&feed(99, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
     server.set("/ai/releases.json", vec![ok(&old, None)]);
     server.set("/ai/releases.json.sig", vec![ok(&sign(&SECRET, &old), None)]);
     let e = u.check_once().await.unwrap_err();
@@ -249,7 +316,7 @@ async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
     assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
 
     // A bad signature, and a key 6529 AI doesn't trust.
-    let newer = feed(101, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let newer = cosign(&feed(101, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
     server.set("/ai/releases.json", vec![ok(&newer, None)]);
     server.set("/ai/releases.json.sig", vec![ok(&sig, None)]);
     assert!(u.check_once().await.unwrap_err().contains("its signature is not 6529's"));
@@ -263,29 +330,75 @@ async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A post-quantum co-signature that doesn't verify changes nothing
-/// (docs/updates.md, section 3.5): the list is held, and kept byte for
-/// byte with its member.
+/// A list without a valid post-quantum co-signature is refused like any
+/// list that doesn't verify (docs/updates.md, section 3.5): none, one that
+/// doesn't verify, one by a key this release doesn't know, one that can't be
+/// read. The list held stays, and a later co-signed list is taken.
 #[tokio::test]
-async fn a_list_whose_co_signature_fails_is_held_as_before() {
+async fn a_list_without_a_valid_co_signature_is_refused_and_a_later_co_signed_one_taken() {
+    let server = Server::default();
+    let port = server.start().await;
     let dir = tmp("pq");
-    let u = updates(9, &dir, Here::default());
-    let body = feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
-    // 4,627 zero bytes under 6529's key id: the right size, not 6529's.
-    let entry = format!(
-        "{{\"algorithm\":\"ml-dsa-87\",\"key\":\"{}\",\"signature\":\"{}AA==\"}}",
-        ai_releases::pq::RELEASES_PQ_KEY_ID,
-        "A".repeat(6168)
-    );
-    let mut json = body[..body.len() - 2].to_vec();
-    json.extend_from_slice(b",\"pq_signatures\":[");
-    json.extend_from_slice(entry.as_bytes());
-    json.extend_from_slice(b"]}\n");
-    assert!(ai_releases::pq::check(&json, ai_releases::PQ_KEYS).warns());
-    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
-    assert_eq!(u.lock().held.as_ref().unwrap().json, json);
+    let u = updates(port, &dir, Here::default());
+    let serve = |json: &[u8]| {
+        server.set("/ai/releases.json", vec![ok(json, None)]);
+        server.set("/ai/releases.json.sig", vec![ok(&sign(&SECRET, json), None)]);
+    };
+    let first = cosign(&feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
+    serve(&first);
+    u.check_once().await.unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
+
+    let body = feed(101, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let changed = String::from_utf8(cosign(&body)).unwrap().replacen("\"sequence\":101", "\"sequence\":102", 1);
+    let refused = [
+        (body.clone(), "it carries no post-quantum co-signature, which this release requires"),
+        (changed.into_bytes(), "does not verify"),
+        (with_member(&body, &entry_by(&[0x77; 32], &body)), "by a key this release does not know"),
+        (with_member(&body, ""), "cannot be read"),
+    ];
+    for (json, why) in &refused {
+        serve(json);
+        let e = u.check_once().await.unwrap_err();
+        assert!(e.contains(*why), "{e}");
+        assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
+        let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
+        assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().json, first);
+    }
+
+    // A later list, co-signed: taken, kept, and held again after a restart.
+    let later = cosign(&body);
+    serve(&later);
+    u.check_once().await.unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 101);
     let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
-    assert_eq!(ai_releases::Held::from_envelope(&kept, &[test_key()]).unwrap().json, json);
+    assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().json, later);
+    let again = updates(port, &dir, Here::default());
+    again.load_held();
+    assert_eq!(again.lock().held.as_ref().unwrap().json, later);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A list kept before co-signing began, with the ECDSA signature alone, isn't
+/// held at start, quietly: no error shows, as before the first check
+/// (docs/updates.md, section 3.5). The next co-signed list is taken.
+#[tokio::test]
+async fn a_kept_list_without_a_co_signature_is_not_held_at_start() {
+    let dir = tmp("pq-start");
+    let body = feed(100, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let unsigned = ai_releases::envelope::encode(&body, &sign(&SECRET, &body));
+    store::write_atomic(&store::envelope_path(&dir), &unsigned).unwrap();
+    let u = updates(9, &dir, Here::default());
+    u.load_held();
+    {
+        let st = u.lock();
+        assert!(st.held.is_none());
+        assert_eq!(st.error, None);
+    }
+    u.take(verified(&feed(101, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical())).unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 101);
+    let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
+    assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().feed.sequence, 101);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -295,7 +408,7 @@ async fn a_mixed_pair_is_fetched_again_and_never_refused() {
     let port = server.start().await;
     let dir = tmp("pair");
     let u = updates(port, &dir, Here::default());
-    let json = feed(200, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
+    let json = cosign(&feed(200, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
     let sig = sign(&SECRET, &json);
     // The first pair came from two publishes; the second is whole.
     server.set("/ai/releases.json", vec![ok(&json, Some("new")), ok(&json, Some("new"))]);
@@ -328,7 +441,7 @@ async fn a_download_resumes_and_is_kept_only_when_it_matches() {
     let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     let name = "6529-ai-9.9.9-windows-x64-setup.exe";
     let json = feed(300, "9.9.9", (name, &body)).canonical();
-    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    u.take(verified(&json)).unwrap();
     let (t, urgent) = u.target().unwrap();
     assert_eq!((t.name.as_str(), urgent), (name, false));
     // The first answer breaks off; the second resumes with a range.
@@ -368,7 +481,7 @@ async fn a_download_resumes_and_is_kept_only_when_it_matches() {
     // A file that doesn't match the list twice is removed, and fails.
     let dir2 = tmp("download-bad");
     let u2 = updates(port, &dir2, Here { updater_dir: None, ..u.here.clone() });
-    u2.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    u2.take(verified(&json)).unwrap();
     let mut wrong = body.clone();
     wrong[5] ^= 1;
     server.set(&path, vec![ok(&wrong, None)]);
@@ -398,7 +511,7 @@ async fn a_list_naming_another_file_counts_the_failures_again() {
     let name = "6529-ai-9.9.9-windows-x64-setup.exe";
     let hold = |seq: u64, body: &[u8]| {
         let json = feed(seq, "9.9.9", (name, body)).canonical();
-        u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+        u.take(verified(&json)).unwrap();
     };
     hold(400, b"one");
     let later = now_unix() + 86_400;
@@ -438,7 +551,7 @@ async fn the_releases_own_file_comes_only_while_it_is_the_newest() {
     let noon = ai_releases::time::parse_utc("2026-11-17T12:00:00Z").unwrap();
     let plan_of = |dir: &std::path::Path| store::read_json::<store::WayBackPlan>(&store::way_back_plan_path(dir));
     let hold = |u: &Arc<Updates>, json: Vec<u8>| {
-        u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+        u.take(verified(&json)).unwrap();
     };
     // The newest in the list held: a time within 6 hours, then the download.
     let dir = tmp("wayback-newest");
@@ -489,7 +602,7 @@ async fn a_download_of_another_file_is_not_ready() {
     let u = updates(1, &dir, here);
     let name = "6529-ai-9.9.9-windows-x64-setup.exe";
     let json = feed(800, "9.9.9", (name, b"signed")).canonical();
-    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    u.take(verified(&json)).unwrap();
     let mut ready = ai_releases::records::Ready {
         format: 1,
         version: "9.9.9".into(),
@@ -536,7 +649,7 @@ async fn a_download_no_longer_to_install_is_removed() {
     assert!(store::ready_path(&dir).exists());
     // A list that no longer offers 9.9.9: it goes.
     let json = feed(500, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical();
-    u.take(ai_releases::Held::verify(&json, &sign(&SECRET, &json), &[test_key()]).unwrap()).unwrap();
+    u.take(verified(&json)).unwrap();
     u.auto_tick();
     assert!(!store::ready_path(&dir).exists());
     assert!(!store::download_dir(&dir).join(name).exists());

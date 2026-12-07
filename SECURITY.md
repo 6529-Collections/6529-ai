@@ -150,7 +150,7 @@ stops. Known limits, below, gives each limit in full.
 | A container image writes outside its root, or someone swaps its bytes | Every layer's SHA-256 is checked against the digest the reference names, and every entry against a checkpoint restore's rules, before the layer writes anything | A bug in those checks or in the decoders would write outside the images folder, as root under the sandbox helper. The digest doesn't vouch for what the image's programs do (Sessions from container images) |
 | A wrong model file runs | A download is kept only when its size and SHA-256 match its pin | The pin is as good as its source: a catalog entry or registry manifest with a wrong hash gets a wrong file accepted |
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
-| An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
+| An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, from 0.1.0-rc.12 its post-quantum co-signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
 | A forger of Ed25519 signatures, such as a large quantum computer, forges a provider's receipts | On `/6529/ai/3/infer` the serving key's ML-DSA-65 key signs each typed receipt too, and the requester checks both signatures and keeps both | A provider on `/6529/ai/2/infer`, as 0.1.0-rc.10 is, signs with Ed25519 alone. The account's authorization and the provider document stay classical, and the chain reads Ed25519 alone (The 6529 AI network) |
 | Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.11 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
@@ -1608,7 +1608,8 @@ docs/updates.md, section 10, says what each part holds against. In short:
 
 - **The updater runs as SYSTEM on Windows and root on Linux,** and acts
   on what a user's service wrote. It checks the release list's signature
-  with the keys built into it, and the list's sequence against its own
+  and, from 0.1.0-rc.12 on, its post-quantum co-signature with the keys
+  built into it, and the list's sequence against its own
   floor. On its own copy of the file, it checks the size, the SHA-256
   and, on Windows and the Mac, the code signature. A program running as
   the service's user can make the updater install a genuine, newer release 6529 listed, or stop
@@ -1663,13 +1664,17 @@ docs/updates.md, section 10, says what each part holds against. In short:
   0.1.0-rc.2's `SHA256SUMS.sig` were signed with an Ed25519 key,
   `release-key-ed25519.pub`; from 0.1.0-rc.3 on, `SHA256SUMS` is unsigned and
   the signed release list carries each file's SHA-256.
-- **Nothing requires the post-quantum co-signature yet.** Each list
-  can carry an ML-DSA-87 co-signature by a second key in AWS KMS
-  (docs/updates.md, section 3.5). The service, the updater and the
-  command line check it, and only log what they find. A list whose ECDSA
-  signature verifies is taken without a co-signature, or with one that
-  doesn't verify. So whoever can forge the ECDSA key can still sign a
-  list that installs.
+- **Releases before 0.1.0-rc.12 take a list on the ECDSA key alone.** Each
+  list carries an ML-DSA-87 co-signature by a second key in AWS KMS
+  (docs/updates.md, section 3.5). From 0.1.0-rc.12 on, the service, the
+  updater and the command line take a list only when its ECDSA signature
+  and its co-signature both verify, so a forger needs both keys. Releases
+  0.1.0-rc.3 to 0.1.0-rc.11 take a list without it (0.1.0-rc.11 checks it
+  and logs what it found): whoever can forge the ECDSA key can still sign
+  a list that they take. Both keys are
+  in 6529's release-signing account: the co-signature holds against a
+  forged ECDSA signature, not against someone who can sign with both keys
+  there.
 - **macOS's check of the signed app names no publisher.** 6529 signs
   the macOS app and disk image with its Developer ID, and Apple
   notarizes both. Gatekeeper opens any notarized app with a valid
