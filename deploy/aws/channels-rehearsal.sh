@@ -57,6 +57,11 @@
 #                       when the minutes to B's settling plus SETTLE_WAIT
 #                       pass it, the wait is reported and skipped
 #   STAY                (provider) minutes to keep serving: 600
+#   CHAIN_CLOCK         1 for a test chain whose clock runs faster than
+#                       real time: the service takes "now" for the chain's
+#                       times from the newest block, and reads the chain
+#                       every 30 s; the buyer then waits up to SETTLE_MAX
+#                       minutes for B to settle. Never on a live chain
 #   DATA                the service's data folder: /opt/6529-ai-rehearsal
 #   API_PORT            the service's API port on 127.0.0.1: 8000
 set -uo pipefail
@@ -189,7 +194,12 @@ configure() {
     echo 'enabled = true'
     echo "api = \"$CHAIN_API\""
     echo "network_id = \"$NETWORK_ID\""
-    echo 'refresh_seconds = 60'
+    if [ "${CHAIN_CLOCK:-0}" = 1 ]; then
+      echo 'clock = "chain"'
+      echo 'refresh_seconds = 30'
+    else
+      echo 'refresh_seconds = 60'
+    fi
   } >"$DATA/ai.toml"
   pkill -f "6529-ai --config $DATA/ai.toml" || true
   sleep 1
@@ -378,6 +388,9 @@ buyer() {
     return
   fi
   local minutes=$(((settle / 1000 - $(date +%s)) / 60 + ${SETTLE_WAIT:-120}))
+  # A chain clock that runs faster than real time says nothing of how many
+  # real minutes the settling takes.
+  [ "${CHAIN_CLOCK:-0}" = 1 ] && minutes=${SETTLE_MAX:-300}
   if [ "$minutes" -gt "${SETTLE_MAX:-300}" ]; then
     skip "settled: $b settles more than ${SETTLE_MAX:-300} minutes from now; the chain's grace sets when"
     return

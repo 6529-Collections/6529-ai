@@ -1109,7 +1109,10 @@ page has no chain section yet.
   read turns older than that, without waiting for the next read. A key retired by a grant stops at the next
   hour boundary, so a requester can count a stolen key for up to that
   lag plus an hour after the retiring grant's block. The check rests on
-  this computer's clock.
+  this computer's clock. With `[chain] clock = "chain"`, for a test chain
+  whose clock runs faster than real time, the service takes the API's
+  word for the time and makes no such check, so a stale or lying API
+  goes unnoticed. That setting is never for a live chain.
 - **The chain's providers aren't filtered.** A provider record costs
   only its fee and can name any address. The service doesn't filter
   providers by TDH, NIC or REP before it dials them, as the

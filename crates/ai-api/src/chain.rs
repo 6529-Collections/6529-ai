@@ -86,7 +86,29 @@ pub struct ChainSettings {
     pub max_fee: u128,
     /// The data folder, where the wallet's file is kept.
     pub data_dir: Option<std::path::PathBuf>,
+    /// Which clock gives "now" for the chain's times.
+    pub clock: ChainClock,
 }
+
+/// Which clock gives "now" for the chain's times: a read's freshness, a
+/// transaction's validity window, a channel's end date, whether a close has
+/// lapsed and when a channel nears its settling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChainClock {
+    /// This computer's clock, the only one for a live chain, whose block
+    /// times follow real time.
+    #[default]
+    Computer,
+    /// The newest block time the node gave, for a test chain whose clock
+    /// runs faster than real time. A read then counts as fresh whatever
+    /// its age, and the service takes the API's word for the time.
+    Chain,
+}
+
+/// With [`ChainClock::Chain`], how far a drafted transaction's validity
+/// window may sit from the newest block time: a fast clock moves on
+/// between that read and the node's draft.
+const CHAIN_CLOCK_SKEW_MS: u64 = 6 * 3_600_000;
 
 /// What the desk read last.
 #[derive(Default)]
@@ -101,6 +123,8 @@ struct Snapshot {
     models: Option<Listing<ChainModel>>,
     /// Unix ms of the last read that succeeded, and the last problem.
     read_ms: u64,
+    /// The newest block time any read gave, Unix ms by the chain's clock.
+    newest_ms: u64,
     problem: Option<String>,
     /// Why the model registry wasn't read last time, while the providers
     /// were; the last model listing is kept then.
@@ -241,6 +265,7 @@ impl ChainDesk {
         let api = self.api();
         let status = api.status().await.map_err(|e| e.to_string())?;
         let finalized = status.finalized.clone().ok_or("the node has no finalized block yet")?;
+        self.saw(&status);
         if api.network().is_none() {
             // The first answer names the network; every later one must too.
             *lock(&self.api) = api.clone().with_network(finalized.network);
@@ -248,7 +273,7 @@ impl ChainDesk {
         }
         let api = self.api();
         let (rule_version, ops, currency) = api.ops().await.map_err(|e| e.to_string())?;
-        finalized.check_fresh(now_ms(), self.max_lag_ms())?;
+        finalized.check_fresh(self.fresh_against(&finalized), self.max_lag_ms())?;
         let providers = if FIRST_CUT.iter().all(|o| ops.contains(o)) {
             Some(read::providers(&api).await.map_err(|e| e.to_string())?)
         } else {
@@ -279,6 +304,56 @@ impl ChainDesk {
         u64::try_from(self.settings.max_lag.as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// Keeps the newest block time a status gave.
+    fn saw(&self, status: &ai_chain::api::Status) {
+        if let Some(t) = status.newest_ms() {
+            let mut s = lock(&self.snap);
+            s.newest_ms = s.newest_ms.max(t);
+        }
+    }
+
+    /// The time a read's block is checked against for freshness: this
+    /// computer's clock, or with [`ChainClock::Chain`] the block's own time,
+    /// so every read counts as fresh.
+    fn fresh_against(&self, read: &ai_chain::api::Read) -> u64 {
+        match self.settings.clock {
+            ChainClock::Computer => now_ms(),
+            ChainClock::Chain => read.time_ms,
+        }
+    }
+
+    /// "Now" for the chain's times: this computer's clock, or with
+    /// [`ChainClock::Chain`] the newest block time read, which is up to a
+    /// refresh old. Before the first read, this computer's clock.
+    pub(crate) fn chain_now(&self) -> u64 {
+        match self.settings.clock {
+            ChainClock::Computer => now_ms(),
+            ChainClock::Chain => match lock(&self.snap).newest_ms {
+                0 => now_ms(),
+                t => t,
+            },
+        }
+    }
+
+    /// As [`ChainDesk::chain_now`], with the chain's clock read from the
+    /// node now, for a time that goes into a transaction.
+    ///
+    /// # Errors
+    ///
+    /// With [`ChainClock::Chain`], the node's status can't be read or gives
+    /// no block.
+    pub(crate) async fn chain_now_fresh(&self) -> Result<u64, String> {
+        if self.settings.clock == ChainClock::Computer {
+            return Ok(now_ms());
+        }
+        let status = self.api().status().await.map_err(|e| e.to_string())?;
+        self.saw(&status);
+        match status.newest_ms() {
+            Some(_) => Ok(lock(&self.snap).newest_ms),
+            None => Err("the node's status gives no block yet".into()),
+        }
+    }
+
     /// Reads the chain now and then every `refresh`, until the task is
     /// aborted. Between reads it wakes when the last good read turns too
     /// old, or a block ahead of this computer's clock turns current, and
@@ -306,6 +381,9 @@ impl ChainDesk {
     /// current to too old, or from ahead of the clock to current; `None`
     /// when no read is held or it is too old already.
     fn freshness_turns_at(&self, now: u64) -> Option<u64> {
+        if self.settings.clock == ChainClock::Chain {
+            return None;
+        }
         let s = lock(&self.snap);
         let t = s.providers.as_ref()?.read.time_ms;
         let lag = self.max_lag_ms();
@@ -347,7 +425,8 @@ impl ChainDesk {
                 None => Ok(Vec::new()),
             };
         };
-        if list.read.check_fresh(now, self.max_lag_ms()).is_err() {
+        let against = if self.settings.clock == ChainClock::Chain { list.read.time_ms } else { now };
+        if list.read.check_fresh(against, self.max_lag_ms()).is_err() {
             return Ok(Vec::new());
         }
         // "Now" for a key's times is the finalized block's, as the records
@@ -848,6 +927,7 @@ pub(crate) async fn prepare_action(
     // The operations and currency as the chain has them now, not as the
     // last read found them.
     let (_, ops, currency) = api.ops().await.map_err(unreachable)?;
+    let now = d.chain_now_fresh().await.map_err(unreachable)?;
     if currency != register::fake6529() {
         return Err(refuse(
             "the chain's currency isn't $fake6529, so this computer drafts nothing that would spend it",
@@ -886,7 +966,7 @@ pub(crate) async fn prepare_action(
             // The grant lapses a day after the later of this computer's
             // clock and the chain's, so a clock behind the chain's doesn't
             // draft one that lapsed already.
-            let now = now_ms().max(read.time_ms);
+            let now = now.max(read.time_ms);
             match register::grant_body(&account, &current, &public, owner, &proof, now).map_err(refuse)? {
                 Some(body) => (body, "SERVING_GRANT"),
                 None => return Err(holds_it("the provider record lists this computer's serving key already")),
@@ -959,7 +1039,7 @@ pub(crate) async fn prepare_action(
             let body = Body::ChannelOpen {
                 provider: ai_chain::tx::address_word(&to),
                 amount,
-                expires_at: now_ms().saturating_add(lifetime),
+                expires_at: now.saturating_add(lifetime),
                 key_type: 2,
                 key,
             };
@@ -988,7 +1068,7 @@ pub(crate) async fn prepare_action(
             let (final_paid, valid_until, sig) = d.held_close(&id).ok_or_else(|| {
                 refuse("the provider hasn't signed a close for this channel yet: it signs one after each paid request")
             })?;
-            if valid_until <= now_ms() {
+            if valid_until <= now {
                 return Err(refuse("the provider's close has lapsed: the channel settles by itself now"));
             }
             // The chain refuses a close below what the provider has claimed.
@@ -1017,7 +1097,10 @@ pub(crate) async fn prepare_action(
             )))
         }
     };
-    let limits = register::Limits { max_fee: d.settings.max_fee, ..register::Limits::default() };
+    let mut limits = register::Limits { max_fee: d.settings.max_fee, now_ms: now, ..register::Limits::default() };
+    if d.settings.clock == ChainClock::Chain {
+        limits.max_skew_ms = CHAIN_CLOCK_SKEW_MS;
+    }
     let prepared = register::prepare(&api, &network, &account, body, limits).await.map_err(refuse)?;
     Ok((prepared, op))
 }
@@ -1106,7 +1189,9 @@ pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     // noted before it goes out.
     let body = lock(&d.drafts).iter().find(|p| p.prepared.tx_id == id).map(|p| p.prepared.tx.body.clone());
     if let Some(b) = &body {
-        open_still_fresh(b, now_ms()).map_err(refuse)?;
+        if matches!(b, Body::ChannelOpen { .. }) {
+            open_still_fresh(b, d.chain_now_fresh().await.map_err(unreachable)?).map_err(refuse)?;
+        }
         d.note_body(op, b, &account, &id, false);
     }
     let sent = match d.api().submit(&signed).await {
@@ -1190,6 +1275,10 @@ mod tests {
     }
 
     fn desk_with(items: Vec<ChainProvider>, block_ms: u64) -> Arc<ChainDesk> {
+        desk_on(items, block_ms, ChainClock::Computer)
+    }
+
+    fn desk_on(items: Vec<ChainProvider>, block_ms: u64, clock: ChainClock) -> Arc<ChainDesk> {
         let settings = ChainSettings {
             api: "http://127.0.0.1:9".into(),
             network: None,
@@ -1197,6 +1286,7 @@ mod tests {
             max_lag: Duration::from_secs(3_600),
             max_fee: 1,
             data_dir: None,
+            clock,
         };
         let d = ChainDesk::new(settings, reqwest::Client::builder().build().unwrap());
         let read = Read {
@@ -1241,6 +1331,41 @@ mod tests {
         let empty = desk_with(Vec::new(), t);
         lock(&empty.snap).problem = Some("the chain API didn't answer".into());
         assert_eq!(empty.provider_entries_at(t).unwrap_err(), "the chain API didn't answer");
+    }
+
+    /// On the chain's clock a read counts as fresh, whatever this
+    /// computer's clock says, and "now" is the newest block time read.
+    #[test]
+    fn on_the_chain_s_clock_a_read_is_fresh_and_now_is_the_newest_block() {
+        let t = 100 * HOUR;
+        let d = desk_on(vec![provider(1, records::ACTIVE, tcp(1), t - HOUR)], t, ChainClock::Chain);
+        assert_eq!(d.provider_entries_at(1).unwrap().len(), 1, "a computer clock far behind the chain's");
+        assert_eq!(d.provider_entries_at(t + 30 * 24 * HOUR).unwrap().len(), 1, "and far ahead of it");
+        assert_eq!(d.freshness_turns_at(t), None, "nothing turns stale");
+        assert_eq!(d.chain_now(), now_ms(), "before a status read, this computer's clock");
+        let status = |head: u64| ai_chain::api::Status {
+            node: String::new(),
+            ready: true,
+            rule_version: None,
+            finalized: None,
+            head: Some(Read {
+                at: "head".into(),
+                height: 2,
+                root: [0; 32],
+                slot: 2,
+                time_ms: head,
+                finalized_height: 1,
+                head_height: 2,
+                network: [1; 32],
+            }),
+        };
+        d.saw(&status(t + HOUR));
+        assert_eq!(d.chain_now(), t + HOUR);
+        d.saw(&status(t));
+        assert_eq!(d.chain_now(), t + HOUR, "an older answer doesn't move it back");
+        let computer = desk_with(Vec::new(), t);
+        computer.saw(&status(t + HOUR));
+        assert!(computer.chain_now() > t + HOUR, "this computer's clock unless the config says otherwise");
     }
 
     /// A model listing that fails keeps the last one and notes why; the
