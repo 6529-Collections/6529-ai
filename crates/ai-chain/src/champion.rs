@@ -30,7 +30,6 @@ pub mod ids {
     /// Record families.
     pub const CHAMPION: u16 = 0x1401;
     pub const CHAMPION_STORE: u16 = 0x1423;
-    pub const CHAMPION_WALLET: u16 = 0x1424;
     /// Every champion in order of creation, and the singleton of the
     /// champions' count and freeze scan.
     pub const CHAMPION_AT: u16 = 0x1425;
@@ -120,10 +119,39 @@ pub fn champion_key(champion: &B32) -> Vec<u8> {
     Writer::new().u16(ids::CHAMPION).fixed(champion).finish()
 }
 
-/// The ChampionWallet record's key: its family, then the wallet's address
-/// word. Validator v1 settles whether it is the word or the 20 bytes.
-pub fn champion_wallet_key(wallet: &ai_keys::Address) -> Vec<u8> {
-    Writer::new().u16(ids::CHAMPION_WALLET).fixed(&crate::tx::address_word(wallet)).finish()
+/// IDENTITY_CREATE's opType.
+pub const IDENTITY_CREATE: u16 = 0x0101;
+/// The Principal and AddressBinding record families.
+pub const PRINCIPAL: u16 = 0x0101;
+pub const ADDRESS_BINDING: u16 = 0x0102;
+
+/// The identity an IDENTITY_CREATE makes: `ObjectId(txId, 0, 0x0101)`.
+pub fn identity_of_create(tx_id: &B32) -> B32 {
+    crate::records::object_id(tx_id, 0, u64::from(IDENTITY_CREATE))
+}
+
+/// The AddressBinding record's key: its family, then the wallet's 20
+/// bytes. The chain has no record from a champion's wallet to the
+/// champion: the wallet's binding names its identity.
+pub fn address_binding_key(wallet: &ai_keys::Address) -> Vec<u8> {
+    Writer::new().u16(ADDRESS_BINDING).fixed(&wallet.0).finish()
+}
+
+/// The identity an AddressBinding record's value binds its wallet to: the
+/// first field after the record header. The record's other fields follow
+/// and aren't read.
+///
+/// # Errors
+///
+/// A header of another family, or a value too short for the identity.
+pub fn bound_identity(value: &[u8]) -> Result<B32, DecodeError> {
+    let mut r = Reader::new(value);
+    let family = r.u16("AddressBinding")?;
+    if family != ADDRESS_BINDING {
+        return Err(DecodeError(format!("AddressBinding: header names family {family:#06x}")));
+    }
+    let _schema = r.u16("AddressBinding")?;
+    r.b32("principalId")
 }
 
 /// The ChampionStore record's key: its family, the champion, the store.
@@ -148,6 +176,8 @@ impl ChampionRecord {
     /// The record's CE bytes.
     pub fn encode(&self) -> Vec<u8> {
         Writer::new()
+            .u16(ids::CHAMPION)
+            .u16(1)
             .fixed(&self.founder)
             .fixed(&self.charter_hash)
             .u128(self.daily_out_cap)
@@ -165,7 +195,7 @@ impl ChampionRecord {
     ///
     /// Bytes that aren't one Champion record.
     pub fn decode(value: &[u8]) -> Result<ChampionRecord, DecodeError> {
-        let mut r = Reader::new(value);
+        let mut r = crate::records::open(value, ids::CHAMPION, "Champion")?;
         let c = ChampionRecord {
             founder: r.b32("founder")?,
             charter_hash: r.b32("charterHash")?,
@@ -210,6 +240,8 @@ impl ChampionStore {
     /// The record's CE bytes.
     pub fn encode(&self) -> Vec<u8> {
         Writer::new()
+            .u16(ids::CHAMPION_STORE)
+            .u16(1)
             .u8(self.flags)
             .u32(self.version)
             .bytes(&self.cid)
@@ -224,7 +256,7 @@ impl ChampionStore {
     ///
     /// Bytes that aren't one ChampionStore record.
     pub fn decode(value: &[u8]) -> Result<ChampionStore, DecodeError> {
-        let mut r = Reader::new(value);
+        let mut r = crate::records::open(value, ids::CHAMPION_STORE, "ChampionStore")?;
         let s = ChampionStore {
             flags: r.u8("flags")?,
             version: r.u32("version")?,
@@ -285,6 +317,16 @@ mod tests {
         let mut longer = s.encode();
         longer.push(0);
         assert!(ChampionStore::decode(&longer).is_err());
+        // A value starts with its record header: family, then schema version.
+        assert_eq!(&c.encode()[..4], &[0x14, 0x01, 0, 1]);
+        assert!(ChampionRecord::decode(&s.encode()).is_err(), "another family");
+        assert!(ChampionStore::decode(&s.encode()[4..]).is_err(), "no header");
+        let mut binding = vec![0x01, 0x02, 0, 1];
+        binding.extend_from_slice(&[7; 32]);
+        binding.extend_from_slice(&[0; 9]);
+        assert_eq!(bound_identity(&binding).unwrap(), [7; 32]);
+        binding[1] = 0x03;
+        assert!(bound_identity(&binding).is_err(), "another family");
     }
 
     #[test]

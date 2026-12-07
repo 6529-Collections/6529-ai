@@ -1213,11 +1213,13 @@ page has no chain section yet.
   sealed as the chain wallet's is. Once unlocked, the key stays in the
   service's memory until it stops or the founder stops the champion.
   Whoever runs code as the service's user can sign for it then.
-- **The caps are the service's, not the chain's.** The service counts
-  each transaction's amount and most fee against the charter's daily cap
-  before it signs. Until the chain runs a champion rule with its own cap,
-  a copy of the passphrase and the key file spends everything the
-  champion holds.
+- **The caps are the service's until the chain's rule runs.** The
+  service counts each transaction's amount and most fee against the
+  charter's daily cap before it signs. Until the chain runs its champion
+  rule and holds the champion's record, a copy of the passphrase and the
+  key file spends everything the champion holds. Once it does, the
+  chain also stops what passes the record's cap in a UTC day; the
+  founder sets that cap, and a stolen founder's key can raise it.
 - **Poisoning.** A champion reads only its charter's sources, and quotes
   what they said to its model as data. A page can still steer the model.
   The service keeps a document only when it cites a trusted source or as

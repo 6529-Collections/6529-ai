@@ -537,3 +537,32 @@ fn the_champions_transactions_match_the_stage_2a_vectors() {
         }
     }
 }
+
+/// T1 of the chain's reference vectors: a native IDENTITY_CREATE, the
+/// operation a champion's fresh wallet sends to become an identity.
+#[test]
+fn identity_create_matches_the_chains_reference_vector() {
+    let f = fixture(include_str!("identity-create.json"));
+    let net = b32(&f["networkId"]);
+    let t = &f["tx"];
+    let header = TxHeader::decode(&bytes(&t["ceHeader"])).unwrap();
+    let body = Body::IdentityCreate {
+        legacy_id: None,
+        handle: f["body"]["handle"].as_str().unwrap().into(),
+        profile_doc_cid: bytes(&f["body"]["profileDocCid"]),
+    };
+    let tx = Tx { header, body };
+    assert_eq!(tx.body.ce(), bytes(&t["ceBody"]), "body CE");
+    assert_eq!(tx.body.encode_type(), t["encodeType"].as_str().unwrap());
+    assert_eq!(keccak256(tx.body.encode_type().as_bytes()), b32(&t["typeHash"]));
+    assert_eq!(chain_domain(&net).separator(), b32(&t["domainSeparator"]));
+    assert_eq!(tx.header_hash(), b32(&t["headerHash"]));
+    assert_eq!(tx.payload_hash(), b32(&t["payloadHash"]));
+    let id = tx.tx_id(&net);
+    assert_eq!(id, b32(&t["txId"]));
+    assert_eq!(tx.signed(&net, &bytes(&t["signature"])), bytes(&t["signedTx"]));
+    let sig = <[u8; 65]>::try_from(bytes(&t["signature"]).as_slice()).unwrap();
+    // The signature recovers to the wallet the header names as its keyId.
+    assert_eq!(ai_chain::tx::address_word(&recover(&id, &sig).unwrap()), tx.header.key_id);
+    assert_eq!(ai_chain::champion::identity_of_create(&id), b32(&t["principalId"]), "the identity it makes");
+}

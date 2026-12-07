@@ -479,6 +479,18 @@ impl ChainApi {
         })
     }
 
+    /// `GET /v1/level/{principal}?at=finalized`: an identity's level as the
+    /// chain computes it, with its REP, its TDH, the value the freeze tests
+    /// and, for a champion, its freeze, pause and daily cap. The answer as
+    /// the node gives it; None while the node has no such read.
+    ///
+    /// # Errors
+    ///
+    /// The node can't be reached or answers with another error.
+    pub async fn level(&self, principal: &B32) -> Result<Option<Value>, ApiError> {
+        Ok(self.get_opt(&format!("level/{}?at=finalized", ai_keys::hex32(principal))).await?.map(|(_, d)| d))
+    }
+
     /// `POST /v1/submit` with the signed bytes: the txId the node took.
     pub async fn submit(&self, signed: &[u8]) -> Result<B32, ApiError> {
         let d = self.post("submit", &json!({ "signed": ai_keys::hex::encode0x(signed) })).await?;

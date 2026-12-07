@@ -19,10 +19,11 @@ import { card, copyRow, errorRow, facts, field, howBox, mark, pressed, setrow } 
  * @typedef {{ t: number, wake: number, kind: string, text: string, txId?: string, cid?: string, amount?: string }} LogEntry
  * @typedef {{ index: number, name: string, encrypted: boolean, version?: number, root?: string | null, size?: number, publishedMs?: number, documents?: number, raw?: number, logDays?: number, waiting?: boolean, newest?: { path: string, title: string, addedMs: number }[], problem?: string }} StoreView
  * @typedef {{ chain: boolean, balance?: string | null, held?: string | null, problem?: string | null, readAt?: { height: number, timeMs: number } | null }} ChampionWallet
- * @typedef {{ address: string, name: string, founder: string | null, state: "running" | "paused" | "stopped", unlocked: boolean, doing: string | null, charter: Charter, charterVersion: number, charterSha256: string, charterText: string, everyMinutes: number, model: string, lastWakeMs: number, nextWakeMs: number | null, wakes: number, spentToday: string, leftToday: string | null, chainCreateTx: string | null, identity: string | null, founderIdentity: string | null, stores?: StoreView[], log?: LogEntry[], wallet?: ChampionWallet, onChain?: OnChain | null }} ChampionView
+ * @typedef {{ address: string, name: string, founder: string | null, state: "running" | "paused" | "stopped", unlocked: boolean, doing: string | null, charter: Charter, charterVersion: number, charterSha256: string, charterText: string, everyMinutes: number, model: string, lastWakeMs: number, nextWakeMs: number | null, wakes: number, spentToday: string, leftToday: string | null, chainCreateTx: string | null, identity: string | null, founderIdentity: string | null, stores?: StoreView[], log?: LogEntry[], wallet?: ChampionWallet, onChain?: OnChain | null, level?: ChainLevel | null }} ChampionView
  * @typedef {{ founder?: string, charterMatches?: boolean, dailyCap?: string, leftToday?: string, paused?: boolean, frozen?: boolean, frozenSinceMs?: number, clearAtMs?: number, readAt?: { height: number, timeMs: number }, problem?: string }} OnChain
+ * @typedef {{ level?: number, rep?: number | string, tdh?: number | string, problem?: string }} ChainLevel
  * @typedef {{ id: string, name: string, providers: number, free: boolean }} NetModel
- * @typedef {{ champions: ChampionView[], problem: string | null, network: boolean, models: NetModel[], ipfs: boolean, sessions: boolean, chain: { on: boolean, champions: boolean, roots: boolean, updates: boolean, channels: boolean }, limits: { champions: number, minEvery: number, maxEvery: number, sources: number, stores: number }, dataFolder: boolean }} ChampionsList
+ * @typedef {{ champions: ChampionView[], problem: string | null, network: boolean, models: NetModel[], ipfs: boolean, sessions: boolean, chain: { on: boolean, champions: boolean, roots: boolean, updates: boolean, identities?: boolean, channels: boolean }, limits: { champions: number, minEvery: number, maxEvery: number, sources: number, stores: number }, dataFolder: boolean }} ChampionsList
  */
 
 /** What is being typed, kept across redraws. */
@@ -425,7 +426,16 @@ function chainRows(c, v, ctx) {
   } else if (o && o.problem && c.chainCreateTx) {
     rows.push(el("p", { className: "small mt8", textContent: `The chain: ${o.problem}.` }));
   }
+  const lv = c.level;
+  if (lv && !lv.problem && lv.level !== undefined) {
+    rows.push(setrow("Level", `REP ${lv.rep}, TDH ${lv.tdh}, as the chain computes them.`, el("b", { textContent: String(lv.level) })));
+  }
   if (c.chainCreateTx) return rows;
+  if (!c.identity && v.chain.identities && c.unlocked) {
+    const make = btn("Make its identity", "btn-sm btn-quiet", null);
+    make.addEventListener("click", () => pressed(make, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/identity`, "POST", {}), ctx)));
+    rows.push(setrow("Its identity", "Its wallet creates a 6529 identity of its own; the fee comes from its balance.", make), failed(`chain-${c.address}`));
+  }
   if (!c.identity || !c.founderIdentity) {
     const save = btn("Save the identities", "btn-sm btn-quiet", null);
     save.addEventListener("click", () => pressed(save, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/settings`, "POST", {
