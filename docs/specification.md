@@ -4761,9 +4761,10 @@ the ML-DSA signature in base64, the Ed25519 signature in `0x` hex. A
 requester that holds a binding for the provider's serving key names its
 key's ID in `open` as `pqKey`, and the provider then leaves `binding`
 out. The
-requester checks the binding, keeps it in `receipts/held.jsonl` for up
-to 4,096 serving keys, after their receipts go too, and from then on
-refuses another ML-DSA key for that serving key. It checks the ML-DSA
+requester checks the binding and keeps it in `receipts/held.jsonl`,
+after its receipts go too, for up to 4,096 serving keys: past that, the
+one a receipt used longest ago goes. From then on it refuses another
+ML-DSA key for that serving key. It checks the ML-DSA
 signature after the Ed25519 one. A receipt is recorded as `unchecked`
 when its `pq` doesn't check, or when it has none on `/6529/ai/3/infer`
 or from a serving key whose binding the requester holds. Any other

@@ -526,16 +526,19 @@ async fn send_typed(
     let omit = inner.omit_pq.load(std::sync::atomic::Ordering::Relaxed);
     let pq = pq.filter(|_| !omit).and_then(|ask| match pq_wire(inner, key, &signed.receipt, ask) {
         Ok(w) => Some(w),
-        // The Ed25519 receipt still goes: the requester keeps it as classical.
+        // The Ed25519 receipt still goes, and the requester records it as
+        // unchecked: one on /6529/ai/3/infer requires the ML-DSA signature.
         Err(e) => {
             log::error!("network: no ML-DSA signature on {peer}'s receipt: {e}");
             None
         }
     });
-    if pq.is_some() {
+    let signed_pq = pq.is_some();
+    let sent = send(wr, &Frame::Typed { receipt: signed.wire(), pq }).await;
+    if sent && signed_pq {
         Counters::add(&inner.receipts.counts.pq_signed);
     }
-    send(wr, &Frame::Typed { receipt: signed.wire(), pq }).await.then_some(digest)
+    sent.then_some(digest)
 }
 
 /// What a requester's `open` on `/6529/ai/3/infer` said of the ML-DSA key:

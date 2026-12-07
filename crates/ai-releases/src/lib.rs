@@ -15,6 +15,10 @@
 //! into the release. The list's [`Feed::sequence`] only grows, so a
 //! service that holds a list refuses an older one ([`Held`]).
 //!
+//! The list also carries a post-quantum co-signature, made with a second
+//! key in AWS KMS (ML-DSA-87) and checked by [`pq::check`]. This release
+//! checks it and says what it found; nothing depends on it yet.
+//!
 //! | Module | Contents |
 //! | --- | --- |
 //! | [`feed`] | [`Feed`], [`Release`], [`ReleaseFile`], [`UnsafeVersion`]: the list's JSON and its rules |
@@ -26,6 +30,7 @@
 //! | [`records`] | The files the service and the updater pass each other |
 //! | [`words`] | The words of each update state and result |
 //! | [`time`] | The UTC times and dates the list writes |
+//! | [`pq`] | The post-quantum co-signature inside the list: [`pq::check`], what it found ([`PqCheck`]), and 6529's key ([`PQ_KEYS`]) |
 
 #![warn(missing_docs)]
 
@@ -33,6 +38,7 @@ pub mod assess;
 pub mod envelope;
 pub mod feed;
 pub mod notes;
+pub mod pq;
 pub mod records;
 pub mod sig;
 pub mod time;
@@ -41,6 +47,7 @@ pub mod words;
 
 pub use assess::{assess, may_go_back, may_install, Assessment, Build, Urgent, Verdict};
 pub use feed::{Feed, Release, ReleaseFile, UnsafeVersion};
+pub use pq::{PqCheck, PQ_KEYS};
 pub use sig::{verify, SigFile};
 pub use version::Version;
 

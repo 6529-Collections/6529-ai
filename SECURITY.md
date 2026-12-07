@@ -943,7 +943,8 @@ MCP is off until the person turns it on in Settings
   key. The requester checks both signatures and the binding, keeps the
   binding beside its receipts, and refuses a second ML-DSA key for a
   serving key it holds one for. It keeps bindings for up to 4,096 serving
-  keys after their receipts go. On `/6529/ai/3/infer`, and from a serving
+  keys after their receipts go, dropping the one a receipt used longest
+  ago, and those of serving keys with receipts held here last. On `/6529/ai/3/infer`, and from a serving
   key whose binding it holds, a receipt without the ML-DSA signature is
   recorded as `unchecked`. A forger of Ed25519 signatures, such as a
   large enough quantum computer, still can't make a receipt that passes
@@ -1621,6 +1622,13 @@ docs/updates.md, section 10, says what each part holds against. In short:
   0.1.0-rc.2's `SHA256SUMS.sig` were signed with an Ed25519 key,
   `release-key-ed25519.pub`; from 0.1.0-rc.3 on, `SHA256SUMS` is unsigned and
   the signed release list carries each file's SHA-256.
+- **Nothing requires the post-quantum co-signature yet.** Each list
+  can carry an ML-DSA-87 co-signature by a second key in AWS KMS
+  (docs/updates.md, section 3.5). The service, the updater and the
+  command line check it, and only log what they find. A list whose ECDSA
+  signature verifies is taken without a co-signature, or with one that
+  doesn't verify. So whoever can forge the ECDSA key can still sign a
+  list that installs.
 - **macOS's check of the signed app names no publisher.** 6529 signs
   the macOS app and disk image with its Developer ID, and Apple
   notarizes both. Gatekeeper opens any notarized app with a valid
