@@ -1500,7 +1500,8 @@ docs/updates.md, section 10, says what each part holds against. In short:
 
 - **The updater runs as SYSTEM on Windows and root on Linux,** and acts
   on what a user's service wrote. It checks the release list's signature
-  with the keys built into it, and the list's sequence against its own
+  and, from 0.1.0-rc.11 on, its post-quantum co-signature with the keys
+  built into it, and the list's sequence against its own
   floor. On its own copy of the file, it checks the size, the SHA-256
   and, on Windows and the Mac, the code signature. A program running as
   the service's user can make the updater install a genuine, newer release 6529 listed, or stop
@@ -1555,13 +1556,16 @@ docs/updates.md, section 10, says what each part holds against. In short:
   0.1.0-rc.2's `SHA256SUMS.sig` were signed with an Ed25519 key,
   `release-key-ed25519.pub`; from 0.1.0-rc.3 on, `SHA256SUMS` is unsigned and
   the signed release list carries each file's SHA-256.
-- **Nothing requires the post-quantum co-signature yet.** Each list
-  can carry an ML-DSA-87 co-signature by a second key in AWS KMS
-  (docs/updates.md, section 3.5). The service, the updater and the
-  command line check it, and only log what they find. A list whose ECDSA
-  signature verifies is taken without a co-signature, or with one that
-  doesn't verify. So whoever can forge the ECDSA key can still sign a
-  list that installs.
+- **Releases before 0.1.0-rc.11 trust the ECDSA key alone.** Each list
+  carries an ML-DSA-87 co-signature by a second key in AWS KMS
+  (docs/updates.md, section 3.5). From 0.1.0-rc.11 on, the service, the
+  updater and the command line take a list only when its ECDSA signature
+  and its co-signature both verify, so a forger needs both keys. Releases
+  0.1.0-rc.3 to 0.1.0-rc.10 don't check the co-signature: whoever can
+  forge the ECDSA key can still sign a list that they take. Both keys are
+  in 6529's release-signing account: the co-signature holds against a
+  forged ECDSA signature, not against someone who can sign with both keys
+  there.
 - **macOS's check of the signed app names no publisher.** 6529 signs
   the macOS app and disk image with its Developer ID, and Apple
   notarizes both. Gatekeeper opens any notarized app with a valid

@@ -100,7 +100,11 @@ is the key in release-key-pq.pub beside this file. Both must be set;
 RELEASE_SIGNING_PQ_REGION, if set, names the key's region. OpenSSL 3.5 or
 later checks the signature before it goes in the list. With --test-key or
 --secret-file, --pq-secret-file names a test ML-DSA-87 key in PEM that
-co-signs instead; without it a test list has no co-signature.
+co-signs instead. With --secret-file, the end to end tests' lists, it is
+required and must hold the test key from the seed [0x65; 32], key id
+TEST_PQ_KEY_ID: from 0.1.0-rc.11 on, a test-feed build refuses a list
+without a valid co-signature by that key or 6529's. With --test-key and
+no --pq-secret-file, a list has no co-signature.
 
 Python 3.9 runs this file, as macOS ships.
 """
@@ -1549,6 +1553,10 @@ PQ_SPKI_HEADER = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
 PQ_PUBLIC_KEY_BYTES = 2592
 PQ_SIGNATURE_BYTES = 4627
 PQ_MAX_ENTRIES = 8
+# The id of the end to end tests' ML-DSA-87 key, made from the public seed
+# [0x65; 32] (ai_releases::pq::TEST_PQ_KEY): the key test-feed builds trust
+# beside 6529's, and the one the co-signature's test vectors use.
+TEST_PQ_KEY_ID = "0x1424d792f069405597873acf4f2970d2e8812501"
 # The member's length with one entry: room write_next leaves in the list.
 PQ_MEMBER_BYTES = len(PQ_FIELD) + len(json.dumps(
     {"algorithm": PQ_ALGORITHM, "key": "0x" + "0" * 40, "signature": "A" * (4 * -(-PQ_SIGNATURE_BYTES // 3))},
@@ -2186,11 +2194,18 @@ def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None):
 def cmd_sign_feed(a):
     pub, address = pinned(a.test_key, a.secret_file)
     cosigner = None
+    if a.secret_file and not a.pq_secret_file:
+        die("an end to end test list must be co-signed: from 0.1.0-rc.11 on, a test-feed build refuses a list "
+            f"without a valid co-signature. Pass --pq-secret-file with the test ML-DSA-87 key, {TEST_PQ_KEY_ID}")
     if a.test_key or a.secret_file:
         # A test list is co-signed only with a test key's PEM.
         if a.pq_secret_file:
             public, pq_signer = pq_local(a.pq_secret_file)
-            cosigner = (pq_signer, public, pq_key_id(public))
+            kid = pq_key_id(public)
+            if a.secret_file and kid != TEST_PQ_KEY_ID:
+                die(f"{a.pq_secret_file} holds the ML-DSA-87 key {kid}, not the test key {TEST_PQ_KEY_ID} that "
+                    "test-feed builds trust: they would refuse the list")
+            cosigner = (pq_signer, public, kid)
     elif a.pq_secret_file:
         die("--pq-secret-file goes with --test-key or --secret-file: the release key co-signs with the key in KMS")
     if a.test_key:
@@ -2787,6 +2802,11 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
     test("--pq-secret-file with the release key: refused",
          refused(lambda: cmd_sign_feed(ns(feed=str(tmp), test_key=False, expect_sha256="0" * 64,
                                           pq_secret_file=str(notes))), "goes with --test-key"))
+    e2e_secret = tmp / "e2e.secret"
+    write(e2e_secret, "77" * 32)
+    test("an end to end test list (--secret-file) without --pq-secret-file: refused",
+         refused(lambda: cmd_sign_feed(ns(feed=str(tmp), test_key=False, secret_file=str(e2e_secret))),
+                 "must be co-signed"))
 
     # A list with a member another program put in, re-signed: verify-feed
     # reads it, and resign writes a list without it.
@@ -2819,6 +2839,8 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
                        check=True, capture_output=True)
     test_public, test_sign = pq_local(pem)
     _, other_sign = pq_local(other)
+    test("the key from the seed [0x65; 32] is the test key test-feed builds trust",
+         pq_key_id(test_public) == TEST_PQ_KEY_ID)
     message = pq_message(body)
     test("a signature over mu verifies over the whole message; another key's doesn't",
          pq_verify(test_public, message, test_sign(message)) and not pq_verify(test_public, message, other_sign(message))
@@ -2862,6 +2884,31 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
                                        address_of(public_of(TEST_SECRET)), None,
                                        (other_sign, test_public, pq_key_id(test_public))), "doesn't verify")
          and signed_files(feed) == before)
+
+    # An end to end test list: --secret-file, co-signed with the test key
+    # alone.
+    e2e = tmp / "pq-e2e"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=str(dist), notes=str(notes), channel="test", out=str(e2e), test_key=False,
+                        secret_file=str(e2e_secret)))
+    except SystemExit as e:
+        test(f"an end to end test list: {e.code}", False)
+        return failed
+    test("an end to end test list co-signed with another key: refused, nothing signed",
+         refused(lambda: cmd_sign_feed(ns(feed=str(e2e), test_key=False, secret_file=str(e2e_secret),
+                                          pq_secret_file=str(other))), "not the test key")
+         and not (e2e / "releases.json").exists())
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_sign_feed(ns(feed=str(e2e), test_key=False, secret_file=str(e2e_secret), pq_secret_file=str(pem)))
+            cmd_verify_feed(ns(feed=str(e2e), test_key=False, secret_file=str(e2e_secret)))
+    except SystemExit as e:
+        test(f"an end to end test list co-signed with the test key: {e.code}", False)
+        return failed
+    _, member = pq_split((e2e / "releases.json").read_bytes())
+    test("an end to end test list co-signed with the test key: signed, its member by the test key",
+         member is not None and [e["key"] for e in pq_entries(member)] == [TEST_PQ_KEY_ID])
     return failed
 
 
@@ -3244,7 +3291,8 @@ def main():
     c.add_argument("--feed", required=True, help="the folder holding releases.json.next")
     c.add_argument("--expect-sha256", help="the SHA-256 of releases.json.next that feed printed")
     c.add_argument("--pq-secret-file", help="with --test-key or --secret-file: a test ML-DSA-87 key, PEM, that "
-                   "co-signs the list; a test list has no co-signature without it")
+                   "co-signs the list; required with --secret-file, where it must be the test key from the seed "
+                   "[0x65; 32]")
     keys(c)
     c = sub.add_parser("verify-feed")
     c.add_argument("--feed", required=True, help="the folder holding releases.json and releases.json.sig")
