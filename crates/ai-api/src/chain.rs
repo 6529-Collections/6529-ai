@@ -1043,6 +1043,22 @@ fn channel_lifetime(days: Option<u64>, hours: Option<u64>) -> Result<u64, String
     Ok(ms + OPEN_MARGIN_MS.min(MAX_LIFETIME_MS - ms))
 }
 
+/// Refuses a CHANNEL_OPEN whose end date is less than the chain's least
+/// lifetime and a minute away: a draft signed late would reach a block too
+/// late for the chain to take it.
+///
+/// # Errors
+///
+/// The open's draft is too old to send.
+pub(crate) fn open_still_fresh(b: &Body, now: u64) -> Result<(), String> {
+    match b {
+        Body::ChannelOpen { expires_at, .. } if *expires_at < now.saturating_add(MIN_LIFETIME_MS + 60_000) => {
+            Err("the channel's end date is now less than an hour away: draft the channel again".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The channel an action names.
 fn channel_of(a: &Action) -> Result<B32, hyper::Response<crate::reply::Body>> {
     let c = a.channel.as_deref().ok_or_else(|| bad_request("the action names `channel`, a channel's ID"))?;
@@ -1085,6 +1101,7 @@ pub(crate) async fn submit(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     // noted before it goes out.
     let body = lock(&d.drafts).iter().find(|p| p.prepared.tx_id == id).map(|p| p.prepared.tx.body.clone());
     if let Some(b) = &body {
+        open_still_fresh(b, now_ms()).map_err(refuse)?;
         d.note_body(op, b, &account, &id, false);
     }
     let sent = match d.api().submit(&signed).await {
@@ -1304,6 +1321,17 @@ mod tests {
         let files = ModelRegister { files_root: [9; 32], ..body.clone() };
         assert!(chain_entry_agrees(&files, e, None).is_ok(), "the index alone gives no file hashes");
         assert!(chain_entry_agrees(&files, e, Some(&m)).unwrap_err().ends_with("filesRoot"));
+    }
+
+    #[test]
+    fn an_old_draft_of_an_open_is_refused() {
+        let h = 3_600_000;
+        let open =
+            |expires_at| Body::ChannelOpen { provider: [1; 32], amount: 1, expires_at, key_type: 2, key: [2; 32] };
+        assert!(open_still_fresh(&open(10 * h), 8 * h).is_ok());
+        assert!(open_still_fresh(&open(10 * h), 9 * h - 60_000).is_ok());
+        assert!(open_still_fresh(&open(10 * h), 9 * h).is_err(), "less than an hour and a minute left");
+        assert!(open_still_fresh(&Body::ModelWithdraw { model_id: [0; 32] }, u64::MAX).is_ok());
     }
 
     #[test]

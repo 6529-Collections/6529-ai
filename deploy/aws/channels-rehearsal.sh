@@ -49,7 +49,8 @@
 #   SETTLE_WAIT         (buyer) minutes past B's settling to wait: 120;
 #                       0 skips the wait
 #   SETTLE_MAX          (buyer) the most minutes to wait for it in all: 300;
-#                       a settling further off is reported and skipped
+#                       when the minutes to B's settling plus SETTLE_WAIT
+#                       pass it, the wait is reported and skipped
 #   STAY                (provider) minutes to keep serving: 600
 #   DATA                the service's data folder: /opt/6529-ai-rehearsal
 set -uo pipefail
@@ -73,7 +74,7 @@ fail() {
   say "FAIL $*"
   exit 1
 }
-CLI="$REPO/target/release/6529-ai-cli --data $DATA"
+CLI=("$REPO/target/release/6529-ai-cli" --data "$DATA")
 
 # The service's API with its owner token: api METHOD PATH [JSON]. Prints the
 # JSON answer, or exits 1 with it.
@@ -203,9 +204,9 @@ wallet() {
     (umask 077 && openssl rand -base64 24 >"$DATA/wallet.pass")
   fi
   if [ "$(api GET /ai/v1/chain/wallet | jget .exists)" = true ]; then
-    $CLI chain wallet unlock <"$DATA/wallet.pass" >/dev/null || fail "wallet: it doesn't unlock"
+    "${CLI[@]}" chain wallet unlock <"$DATA/wallet.pass" >/dev/null || fail "wallet: it doesn't unlock"
   else
-    $CLI chain wallet create <"$DATA/wallet.pass" >/dev/null || fail "wallet: it wasn't made"
+    "${CLI[@]}" chain wallet create <"$DATA/wallet.pass" >/dev/null || fail "wallet: it wasn't made"
   fi
   ADDRESS=$(api GET /ai/v1/chain/wallet | jget .address)
   pass "wallet: $ADDRESS (fund it with the chain's currency)"
@@ -232,12 +233,12 @@ fund() {
 }
 
 provider() {
-  $CLI registry fetch "$MODEL" >/dev/null || fail "model: the fetch failed"
-  $CLI registry serve "$MODEL" >/dev/null || fail "model: serve failed"
+  "${CLI[@]}" registry fetch "$MODEL" >/dev/null || fail "model: the fetch failed"
+  "${CLI[@]}" registry serve "$MODEL" >/dev/null || fail "model: serve failed"
   ready() { api GET /ai/v1/status | jq -e ".models | index(\"$MODEL\")" >/dev/null; }
   wait_for 10 ready || fail "model: $MODEL isn't ready; see $DATA/service.log"
   pass "model: $MODEL served at ${PRICE_OUT:-100} out and ${PRICE_IN:-10} in, \$fake6529 per million tokens"
-  $CLI chain wallet provider --wait || fail "provider: the setup stopped"
+  "${CLI[@]}" chain wallet provider --wait || fail "provider: the setup stopped"
   local w
   w=$(api GET /ai/v1/chain/wallet)
   pass "provider: number $(echo "$w" | jget .provider.number), key listed $(echo "$w" | jget .keyListed), active from $(echo "$w" | jget .keyActiveFrom) ms"
@@ -287,12 +288,36 @@ open_channel() {
   pass "open: $CHANNEL, CHANNEL_OPEN $tx, $1 \$fake6529 for $2 hours"
 }
 
-# One paid chat request; prints its charge and the channel's total.
+# One chat request. Prints its charge, the channel's total, the account
+# that served it and the start of the reply; on a refusal, prints the
+# API's error and returns 1.
 paid_request() {
   local r
-  r=$(api POST /v1/chat/completions "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Name one color.\"}],\"max_tokens\":32,\"chat_template_kwargs\":{\"enable_thinking\":false}}") ||
+  if ! r=$(api POST /v1/chat/completions "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Name one color.\"}],\"max_tokens\":32,\"chat_template_kwargs\":{\"enable_thinking\":false}}"); then
+    echo "$r"
     return 1
+  fi
   echo "$r" | jq -r '"\(.x6529.charge // 0) \(.x6529.cumulative // 0) \(.x6529.provider.account // "") \(.choices[0].message.content | gsub("\\s+"; " ") | .[0:40])"'
+}
+
+# A paid request on the open channel, served by the provider at a charge
+# above 0. Prints what paid_request prints.
+paid_by_provider() {
+  local out charge cumulative account
+  out=$(paid_request) || {
+    echo "the request failed: $out"
+    return 1
+  }
+  read -r charge cumulative account _ <<<"$out"
+  [ "$account" = "$PROVIDER" ] || {
+    echo "served by $account, not the provider"
+    return 1
+  }
+  [ "$charge" != 0 ] || {
+    echo "the receipt charges nothing"
+    return 1
+  }
+  echo "$out"
 }
 
 buyer() {
@@ -305,9 +330,13 @@ buyer() {
   }
   wait_for "${DISCOVER_WAIT:-180}" found || fail "discover: $PROVIDER isn't usable from the chain; its key counts from the second hour boundary after its grant"
   pass "discover: $PROVIDER from the chain, serving $MODEL"
-  if paid_request >/dev/null; then
+  local refused
+  if refused=$(paid_request); then
     fail "unpaid: the priced model served a request with no channel"
   fi
+  # The provider's refusal names the price and the channel; anything else,
+  # such as no connection, is another failure.
+  echo "$refused" | grep -qi 'priced\|channel' || fail "unpaid: refused for another reason: $refused"
   pass "unpaid: the priced model refused a request with no channel"
   local before
   before=$(balance)
@@ -315,10 +344,8 @@ buyer() {
   local a=$CHANNEL i total=0
   for i in $(seq 1 "${REQUESTS:-5}"); do
     local out
-    out=$(paid_request) || fail "paid $i: the request failed"
-    read -r charge cumulative account _ <<<"$out"
-    [ "$account" = "$PROVIDER" ] || fail "paid $i: served by $account, not the provider"
-    [ "$charge" != 0 ] || fail "paid $i: the receipt charges nothing"
+    out=$(paid_by_provider) || fail "paid $i: $out"
+    read -r charge cumulative _ <<<"$out"
     say "paid $i: charge $charge, channel total $cumulative: $out"
     total=$cumulative
   done
@@ -334,7 +361,8 @@ buyer() {
   pass "close: CHANNEL_CLOSE_COOP $(echo "$r" | jget .txId) paid the provider $(paying "$a" | jget .closeFinalText); balance $before -> $(balance)"
   open_channel "${AMOUNT_B:-0.1}" "${HOURS_B:-1}"
   local b=$CHANNEL
-  paid_request >/dev/null || fail "settle: the request on $b failed"
+  local out
+  out=$(paid_by_provider) || fail "settle: the request on $b: $out"
   local settle
   settle=$(paying "$b" | jget .settleAt)
   pass "settle: $b paid one request; it settles by itself after $(date -u -d "@$((settle / 1000))" +%FT%TZ)"

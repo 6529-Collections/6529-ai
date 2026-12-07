@@ -1100,7 +1100,9 @@ page has no chain section yet.
   a channel at the head block, so it can serve against a channel a later
   block replaces, and then go unpaid. A requester signs vouchers a credit
   window ahead of what it was charged, 256 output tokens at the offer's
-  price, which a provider can claim without serving them. The chain
+  price, which a provider can claim without serving them. The provider's
+  close pays it that window too, since the chain refuses a close below
+  what the provider claimed. The chain
   checks a claim's signature, not whether the service came, and the
   client checks no price against any other provider's.
 - **A channel's vouchers and totals sit in the data folder.**
