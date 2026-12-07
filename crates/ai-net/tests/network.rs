@@ -13,6 +13,7 @@ use ai_net::call::MAX_STREAMED_BYTES;
 use ai_net::doc::{model_id, DocModel, ModelManifest, Offer, ProviderDoc};
 use ai_net::frames::{DocsAnswer, Frame, Open, QuoteAnswer, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME};
 use ai_net::grant::{sign_for_tests, GrantProof};
+use ai_net::pq_noise::Security;
 use ai_net::signed::{hex32, Signed};
 use ai_net::sources::{entry_key, ListSource};
 use ai_net::status::{ListedState, ListedView};
@@ -106,6 +107,21 @@ async fn start(policy: Policy, providers: Vec<Multiaddr>, quic: bool) -> Net {
 }
 
 async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing) -> Net {
+    start_as(policy, providers, quic, timing, true).await
+}
+
+/// A computer that speaks as 0.1.0-rc.10 does: no `/6529/ai/3/infer`.
+async fn start_classical(providers: Vec<Multiaddr>) -> Net {
+    start_as(Policy::default(), providers.into_iter().map(ProviderEntry::at).collect(), false, timing(), false).await
+}
+
+async fn start_as(
+    policy: Policy,
+    providers: Vec<ProviderEntry>,
+    quic: bool,
+    timing: Timing,
+    post_quantum: bool,
+) -> Net {
     let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
     Net::start(NetConfig {
         network: net(),
@@ -121,6 +137,7 @@ async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, t
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum,
     })
     .await
     .unwrap()
@@ -657,6 +674,7 @@ async fn computers_on_another_network_are_dropped() {
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     })
     .await
     .unwrap();
@@ -875,6 +893,7 @@ async fn a_provider_stops_when_a_requester_that_stopped_reading_cancels() {
         salt_out: hex32(&[3; 32]),
         requester: None,
         voucher: None,
+        pq_key: None,
     };
     ai_net::wire::write_frame(&mut s, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await.unwrap();
     let accepted: Frame = ai_net::wire::read_frame(&mut s, MAX_PROVIDER_FRAME).await.unwrap();
@@ -999,6 +1018,239 @@ async fn a_requester_on_the_first_protocol_is_served_and_records_no_typed_receip
     assert_eq!(r.receipts(5)[0].status, "without");
     let seen = p.status().receipts;
     assert_eq!((seen.signed, seen.vouchers_taken), (0, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// Two requests between computers that both offer `/6529/ai/3/infer`: each
+/// typed receipt carries the serving key's ML-DSA-65 signature, which the
+/// requester checks and keeps beside the Ed25519 one, with the key's
+/// binding. The page lists both receipts as post-quantum.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn typed_receipts_carry_an_ml_dsa_signature_between_computers_that_offer_it() {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x31, 71);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    for n in 1..=2u64 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, text) = collect(rx).await;
+        assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+        let typed = typed_of(&events);
+        let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+        let seen = wait_receipts(&p, |x| x.acks == n).await;
+        assert_eq!((seen.signed, seen.pq_signed), (n, n), "{seen:#?}");
+    }
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.post_quantum, held.unchecked), (2, 2, 0), "{held:#?}");
+    let list = r.receipts(5);
+    assert!(list.iter().all(|v| v.post_quantum), "{list:#?}");
+    let pq = ai_receipts::pq::PqKey::of(&pa.key).unwrap();
+    for v in &list {
+        let d = ai_net::signed::parse32(v.digest.as_deref().unwrap()).unwrap();
+        let h = r.receipt(&d).unwrap();
+        let sig = h.pq.expect("an ML-DSA signature");
+        assert_eq!(sig.key_id, pq.id(), "the provider's serving key's own ML-DSA key");
+        assert!(ai_receipts::pq::verify_receipt(pq.public(), &h.receipt.receipt, net().id(), &sig.sig));
+    }
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// Mixed versions, both ways. A provider that speaks as 0.1.0-rc.10 does
+/// serves a requester that offers `/6529/ai/3/infer` on `/6529/ai/2/infer`,
+/// and the requester keeps its Ed25519-only receipt as classical. A
+/// requester that speaks as 0.1.0-rc.10 does is served on `/6529/ai/2/infer`
+/// by a provider that offers more, and gets no ML-DSA signature.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn computers_of_mixed_versions_keep_classical_receipts_both_ways() {
+    let old = start_classical(vec![]).await;
+    serve(&old, &account(0x32, 72), &Fake::new("a"));
+    let new = start(Policy::default(), vec![addr_of(&old)], false).await;
+    wait_for_providers(&new, 1).await;
+    let (_, rx) = new.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+    let held = new.status().receipts;
+    assert_eq!((held.held, held.post_quantum), (1, 0), "{held:#?}");
+    assert!(!new.receipts(1)[0].post_quantum);
+    let seen = wait_receipts(&old, |x| x.acks == 1).await;
+    assert_eq!((seen.signed, seen.pq_signed), (1, 0), "{seen:#?}");
+    for n in [new, old] {
+        n.stop().await;
+    }
+
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x33, 73), &Fake::new("b"));
+    let r = start_classical(vec![addr_of(&p)]).await;
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "b0 b1 b2 b3 b4 b5 ");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+    assert_eq!(r.status().receipts.post_quantum, 0);
+    let seen = wait_receipts(&p, |x| x.acks == 1).await;
+    assert_eq!((seen.signed, seen.pq_signed), (1, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// An ML-DSA signature that doesn't check: the reply still reaches the
+/// caller, and the requester records the receipt as unchecked, as it does
+/// one whose Ed25519 signature fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_receipt_whose_ml_dsa_signature_doesnt_check_is_recorded_unchecked() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x34, 74), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    p.sign_wrong_pq_receipts(true);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("ML-DSA signature doesn't check"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.unchecked), (0, 1), "{held:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// What secures each of `n`'s connections to `peer`.
+fn security_to(n: &Net, peer: &libp2p::PeerId) -> Vec<Option<Security>> {
+    let peers = n.status().peers;
+    peers
+        .iter()
+        .find(|v| v.peer_id == peer.to_string())
+        .map_or_else(Vec::new, |v| v.connections.iter().map(|c| c.security).collect())
+}
+
+/// Waits until `n` has a connection to `peer`, and returns what secures
+/// each one.
+async fn wait_security(n: &Net, peer: &libp2p::PeerId) -> Vec<Option<Security>> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = security_to(n, peer);
+        if !s.is_empty() {
+            return s;
+        }
+        assert!(Instant::now() < deadline, "no connection to {peer}: {:#?}", n.status().peers);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Two computers that offer the hybrid handshake connect with X25519 and
+/// ML-KEM-768, and both say so. With a computer that speaks as
+/// 0.1.0-rc.10 does, either way round, they settle on libp2p's Noise, and
+/// requests are served as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connections_are_hybrid_where_both_offer_it_and_noise_otherwise() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x35, 75), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    assert_eq!(wait_security(&r, &p.peer_id()).await, vec![Some(Security::Hybrid)]);
+    assert_eq!(wait_security(&p, &r.peer_id()).await, vec![Some(Security::Hybrid)]);
+    let view = r.status().peers.into_iter().find(|v| v.peer_id == p.peer_id().to_string()).unwrap();
+    let c = &view.connections[0];
+    assert!(c.post_quantum && !c.inbound, "{c:?}");
+    assert_eq!(c.key_exchange.as_deref(), Some("X25519 and ML-KEM-768 (Noise)"));
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "a0 a1 a2 a3 a4 a5 ");
+
+    // A requester that speaks as 0.1.0-rc.10 does.
+    let old = start_classical(vec![addr_of(&p)]).await;
+    wait_for_providers(&old, 1).await;
+    assert_eq!(wait_security(&old, &p.peer_id()).await, vec![Some(Security::Classical)]);
+    assert_eq!(wait_security(&p, &old.peer_id()).await, vec![Some(Security::Classical)]);
+    let (_, rx) = old.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "a0 a1 a2 a3 a4 a5 ");
+
+    // A provider that speaks as 0.1.0-rc.10 does.
+    let oldp = start_classical(vec![]).await;
+    serve(&oldp, &account(0x36, 76), &Fake::new("b"));
+    let r2 = start(Policy::default(), vec![addr_of(&oldp)], false).await;
+    wait_for_providers(&r2, 1).await;
+    assert_eq!(wait_security(&r2, &oldp.peer_id()).await, vec![Some(Security::Classical)]);
+    let (_, rx) = r2.chat("m", request(), ChatOptions::default()).unwrap();
+    assert_eq!(collect(rx).await.1, "b0 b1 b2 b3 b4 b5 ");
+    for n in [r, old, r2, oldp, p] {
+        n.stop().await;
+    }
+}
+
+/// A computer whose identify lists the hybrid handshake, on a connection
+/// that settled on `/noise` alone, as when someone between takes the
+/// offer out: both sides close the connection once identify comes, so no
+/// such connection stays up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_downgraded_to_noise_is_closed() {
+    let p = start(Policy::default(), vec![], false).await;
+    p.offer_hybrid(false);
+    serve(&p, &account(0x37, 77), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    // A connection forms, settles on /noise, and is closed for it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while r.status().counts.downgraded + p.status().counts.downgraded == 0 {
+        assert!(Instant::now() < deadline, "no downgraded connection closed: {:#?}", r.status().peers);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    for _ in 0..20 {
+        for (n, other) in [(&p, r.peer_id()), (&r, p.peer_id())] {
+            for v in n.status().peers.iter().filter(|v| v.peer_id == other.to_string()) {
+                for c in &v.connections {
+                    assert_ne!(c.security, Some(Security::Hybrid), "{v:?}");
+                    assert!(now().saturating_sub(c.since) < 1500, "a downgraded connection stays up: {v:?}");
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Offered again, the next connection is hybrid.
+    p.offer_hybrid(true);
+    assert_eq!(wait_security(&r, &p.peer_id()).await, vec![Some(Security::Hybrid)]);
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A receipt without its ML-DSA signature doesn't check on
+/// `/6529/ai/3/infer`, nor on `/6529/ai/2/infer` from a serving key whose
+/// ML-DSA key the requester holds: an Ed25519 forger would leave it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_receipt_without_its_ml_dsa_signature_is_unchecked_where_one_is_due() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x38, 78), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let ask = |r: &Net| r.chat("m", request(), ChatOptions::default()).unwrap().1;
+    // The first receipt binds the provider's ML-DSA key.
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{typed:?}") };
+    p.omit_pq_signatures(true);
+    let (events, text) = collect(ask(&r)).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("no ML-DSA signature on /6529/ai/3/infer"), "{why}");
+    // On /6529/ai/2/infer, where no ML-DSA signature comes: the binding held
+    // still asks for one.
+    r.speak_v2_at_most(true);
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{typed:?}") };
+    assert!(why.contains("whose ML-DSA key this computer holds"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.post_quantum, held.unchecked), (1, 1, 2), "{held:#?}");
     for n in [r, p] {
         n.stop().await;
     }

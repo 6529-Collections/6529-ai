@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, count, holdBody, holdText, latencyWords, listedText, networkOffers,
-  newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, receiptStatusWords, receiptWords, removeWords, servingText,
+  connectionWords, newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, receiptStatusWords, receiptWords, removeWords, servingText,
   sourceWords, toggleOffer, transportText, transportWarning, whomWords, widenWarning, widens,
 } from "../static/format.js";
 import { NETWORK_NOTE, modelLabel, onNetwork } from "../static/models.js";
@@ -248,20 +248,23 @@ test("Chat marks a model another computer serves, and says what its provider rea
 function receiptCounts(r) {
   return {
     payKey: `0x${"ab".repeat(32)}`, held: 0, included: 0, missing: 0, conflict: 0, refused: 0, expired: 0, without: 0, unchecked: 0,
-    pathsAsked: 0, signed: 0, vouchersTaken: 0, vouchersRefused: 0, acks: 0, pathsAnswered: 0, tabs: 0, ...r,
+    postQuantum: 0, pathsAsked: 0, signed: 0, pqSigned: 0, vouchersTaken: 0, vouchersRefused: 0, acks: 0, pathsAnswered: 0, tabs: 0, ...r,
   };
 }
 
 test("the Receipts card counts what it keeps, and leaves out counts of 0", () => {
   assert.deepEqual(receiptRows(receiptCounts({})), [["Kept here", "0"], ["Pay key", "0xababababab...abab"]]);
-  const rows = receiptRows(receiptCounts({ held: 2, included: 5, missing: 1, without: 3, signed: 4, acks: 4, vouchersTaken: 4, vouchersRefused: 1 }));
+  const rows = receiptRows(receiptCounts({
+    held: 2, included: 5, missing: 1, postQuantum: 6, without: 3, signed: 4, pqSigned: 3, acks: 4, vouchersTaken: 4, vouchersRefused: 1,
+  }));
   assert.deepEqual(rows, [
     ["Kept here", "8"],
+    ["Signed with ML-DSA-65 too", "6 of 8"],
     ["Under their provider's leaf", "5"],
     ["Waiting for their hour's leaf", "2"],
     ["Left out of a leaf, the provider says", "1"],
     ["Served with no signed receipt", "3"],
-    ["Signed for others", "4, 4 acknowledged"],
+    ["Signed for others", "4, 4 acknowledged, 3 with ML-DSA-65 too"],
     ["Vouchers taken", "4, each for 0; 1 refused"],
     ["Pay key", "0xababababab...abab"],
   ]);
@@ -270,15 +273,30 @@ test("the Receipts card counts what it keeps, and leaves out counts of 0", () =>
   assert.ok(RECEIPT_HOW.split(/\s+/).length <= 35, "a How? holds 35 words at most");
 });
 
+test("the Peers card says what secures each connection", () => {
+  /** @type {import("../static/api-types").ConnectionView} */
+  const hybrid = { inbound: false, since: 1, security: "hybrid", postQuantum: true, keyExchange: "X25519 and ML-KEM-768 (Noise)" };
+  const noise = { ...hybrid, security: /** @type {const} */ ("classical"), postQuantum: false, keyExchange: "X25519 (Noise)" };
+  const quic = { ...noise, security: /** @type {const} */ ("quic"), keyExchange: "TLS 1.3 (QUIC)" };
+  assert.equal(connectionWords([]), "");
+  assert.equal(connectionWords([hybrid]), "post-quantum, X25519 and ML-KEM-768 (Noise)");
+  assert.equal(connectionWords([noise]), "classical, X25519 (Noise)");
+  assert.equal(
+    connectionWords([hybrid, quic, { ...noise, security: null, keyExchange: null }]),
+    "3 connections: post-quantum, X25519 and ML-KEM-768 (Noise); classical, TLS 1.3 (QUIC); key exchange unknown",
+  );
+});
+
 test("each receipt in the list says what checking it found", () => {
   /** @type {ReceiptView} */
   const v = {
     at: Date.UTC(2026, 11, 5, 16, 13), peer: "12D3KooWPRHLfT1dZQHmjWjVUK3SV2gfyfx2wEgLKfg6GHRrhefJ", account: "0x11", modelId: "0xaa",
     model: "qwen3-4b", route: "chat/completions", tokensIn: 21, tokensOut: 26, ttftMs: 31, durationMs: 786, finish: "stop",
-    digest: "0xdd", status: "included", note: "",
+    digest: "0xdd", status: "included", note: "", postQuantum: true,
   };
-  assert.deepEqual(receiptListRows([v, { ...v, model: null, status: "without", tokensOut: 0 }]), [
-    ["2026-12-05 16:13 UTC", "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, under its provider's leaf"],
+  assert.deepEqual(receiptListRows([v, { ...v, status: "held", postQuantum: false }, { ...v, model: null, status: "without", tokensOut: 0, postQuantum: false }]), [
+    ["2026-12-05 16:13 UTC", "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, under its provider's leaf, ML-DSA-65 and Ed25519"],
+    ["2026-12-05 16:13 UTC", "qwen3-4b from 12D3KooWPRHL...hefJ: 21 in, 26 out, waiting for its hour's leaf, Ed25519 only"],
     ["2026-12-05 16:13 UTC", "0xaa from 12D3KooWPRHL...hefJ: 21 in, 0 out, no signed receipt"],
   ]);
   for (const s of ["held", "included", "missing", "conflict", "refused", "expired", "without", "unchecked"]) {

@@ -416,6 +416,10 @@ pub struct ReceiptView {
     /// provider sent none; `unchecked` when one didn't check.
     pub status: String,
     pub note: String,
+    /// Whether the typed receipt came with the serving key's ML-DSA-65
+    /// signature beside its Ed25519 one, and both checked. False for a
+    /// receipt signed with Ed25519 alone, as 0.1.0-rc.10 providers sign.
+    pub post_quantum: bool,
 }
 
 /// A receipt's `finish` in words.
@@ -435,6 +439,8 @@ pub fn finish_name(n: u8) -> &'static str {
 #[derive(Default)]
 pub(crate) struct Counts {
     pub signed: AtomicU64,
+    /// Typed receipts also signed with the serving key's ML-DSA key.
+    pub pq_signed: AtomicU64,
     pub acks: AtomicU64,
     pub vouchers: AtomicU64,
     pub vouchers_refused: AtomicU64,
@@ -679,6 +685,7 @@ impl Receipts {
             digest: s.digest.map(|d| hex32(&d)),
             status: if s.kind == Kind::Without { "without" } else { "unchecked" }.into(),
             note: s.note.clone(),
+            post_quantum: false,
         }));
         out.sort_by_key(|v| std::cmp::Reverse(v.at));
         out.truncate(limit);
@@ -745,6 +752,7 @@ fn held_view(
         digest: Some(hex32(&h.digest)),
         status: h.status.as_str().into(),
         note: h.note.clone(),
+        post_quantum: h.pq.is_some(),
     }
 }
 
@@ -760,15 +768,21 @@ pub struct Part<'a> {
 }
 
 impl Inner {
-    /// Keeps a typed receipt that checked.
+    /// Keeps a typed receipt that checked, with its ML-DSA signature when
+    /// it came with one that checked.
     ///
     /// # Errors
     ///
     /// The receipts file can't be written: then the receipt isn't kept.
-    pub(crate) fn keep_receipt(&self, p: &Part<'_>, r: SignedReceipt) -> Result<(), String> {
+    pub(crate) fn keep_receipt(
+        &self,
+        p: &Part<'_>,
+        r: SignedReceipt,
+        pq: Option<ai_receipts::held::HeldPq>,
+    ) -> Result<(), String> {
         let now = now_ms();
         let digest = r.receipt.digest(self.net.id());
-        self.receipts.held.take(r, p.key, &p.peer.to_string(), now)?;
+        self.receipts.held.take_pq(r, p.key, &p.peer.to_string(), now, pq)?;
         self.receipts.remember(Served {
             at: now,
             peer: p.peer,

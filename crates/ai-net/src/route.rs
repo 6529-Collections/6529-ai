@@ -50,14 +50,16 @@ use crate::call::{
 };
 use crate::frames::{
     input_commit, Frame, Open, Receipt, RefuseCode, RequesterProof, Usage, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME,
-    MAX_REQUEST_BYTES, VERSION, VERSION_2,
+    MAX_REQUEST_BYTES, VERSION, VERSION_2, VERSION_3,
 };
 use crate::host::{lock, now_ms, Counters, Inner, ProviderStats};
-use crate::network::{INFER2_PROTOCOL, INFER_PROTOCOL};
+use crate::network::{INFER2_PROTOCOL, INFER3_PROTOCOL, INFER_PROTOCOL};
 use crate::receipts::{check, check_no_money, money_of, Expect, Part, RECEIPT_WAIT, TEMPLATE_TOKENS};
 use crate::signed::{hex32, parse32, random32, Signed};
 use crate::tabs::TabUse;
 use crate::wire::{read_frame, write_frame, WireError};
+use ai_receipts::held::HeldPq;
+use ai_receipts::pq::{Binding, PqWire};
 use ai_receipts::typed::SignedReceipt;
 
 /// The most time a transcription's upload to one provider may take.
@@ -566,7 +568,16 @@ async fn attempt(
     // A provider whose identify lists /6529/ai/2/infer gets vouchers and
     // signs a typed receipt; any other gets the stream 0.1.0-rc.9.1 takes.
     let v2 = inner.speaks_v2(&cand.peer);
-    let protocol = if v2 { INFER2_PROTOCOL } else { INFER_PROTOCOL };
+    // One whose identify lists /6529/ai/3/infer also signs each typed
+    // receipt with its serving key's ML-DSA key.
+    let v3 = inner.speaks_v3(&cand.peer) && !inner.v2_only.load(std::sync::atomic::Ordering::Relaxed);
+    let protocol = if v3 {
+        INFER3_PROTOCOL
+    } else if v2 {
+        INFER2_PROTOCOL
+    } else {
+        INFER_PROTOCOL
+    };
     let stream = match tokio::time::timeout(t.connect, inner.control().open_stream(cand.peer, protocol)).await {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => return Outcome::Failed(format!("no stream: {e}")),
@@ -603,7 +614,13 @@ async fn attempt(
         tab = None;
     }
     let open = Open {
-        version: if v2 { VERSION_2 } else { VERSION },
+        version: if v3 {
+            VERSION_3
+        } else if v2 {
+            VERSION_2
+        } else {
+            VERSION
+        },
         request_id: hex32(&request_id),
         model_id: hex32(model_id),
         route,
@@ -612,6 +629,7 @@ async fn attempt(
         salt_out: hex32(&salt_out),
         requester,
         voucher,
+        pq_key: v3.then(|| inner.receipts.held.binding(&cand.key).map(|b| hex32(&b.id()))).flatten(),
     };
     if let Err(e) = write_frame(&mut wr, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await {
         return Outcome::Failed(format!("sending the request: {e}"));
@@ -750,6 +768,7 @@ async fn attempt(
                     request: &request,
                     n_in_bound,
                     opened_ms,
+                    v3,
                 };
                 let got = Got { output_hash, n_out: usage.completion_tokens, usage, finish: &finish };
                 let typed = typed_receipt(inner, cand, v2, &mut rd, &mut wr, &asked, tab, &got).await;
@@ -787,6 +806,7 @@ async fn attempt(
                     request: &request,
                     n_in_bound,
                     opened_ms,
+                    v3,
                 };
                 let bytes =
                     typed_reply_bytes(&reply.text[mine.0..], &reply.reasoning[mine.1..], &reply.tools[mine.2..]);
@@ -824,6 +844,8 @@ struct Asked<'a> {
     request: &'a Value,
     n_in_bound: u64,
     opened_ms: u64,
+    /// Whether the stream is `/6529/ai/3/infer`.
+    v3: bool,
 }
 
 /// What this computer got from one provider.
@@ -892,8 +914,8 @@ async fn take_typed(
     tab: Option<TabUse<'_>>,
     got: &Got<'_>,
 ) -> Result<SignedReceipt, (String, Option<B32>)> {
-    let wire = match read_with(rd, RECEIPT_WAIT).await {
-        Ok(Frame::Typed { receipt }) => receipt,
+    let (wire, pq) = match read_with(rd, RECEIPT_WAIT).await {
+        Ok(Frame::Typed { receipt, pq }) => (receipt, pq),
         Ok(_) => return Err(("a frame other than the typed receipt after final".into(), None)),
         Err(e) => return Err((format!("no typed receipt after final: {e}"), None)),
     };
@@ -920,9 +942,22 @@ async fn take_typed(
         now_ms: now_ms(),
     };
     check(&r, &expect).map_err(|w| (w, Some(digest)))?;
+    // Beside the Ed25519 signature that checked: the ML-DSA one. On
+    // /6529/ai/3/infer, or from a serving key whose ML-DSA key this
+    // computer holds, a receipt must carry it: an Ed25519 forger would
+    // leave it out. Otherwise a receipt without it is kept as classical.
+    let pq = match pq {
+        Some(w) => Some(check_pq(inner, cand, &r, &w).map_err(|why| (why, Some(digest)))?),
+        None if asked.v3 => return Err(("no ML-DSA signature on /6529/ai/3/infer".into(), Some(digest))),
+        None if inner.post_quantum && inner.receipts.held.binding(&cand.key).is_some() => {
+            let why = "no ML-DSA signature, from a serving key whose ML-DSA key this computer holds";
+            return Err((why.into(), Some(digest)));
+        }
+        None => None,
+    };
     let keep = |r: &SignedReceipt| {
         inner
-            .keep_receipt(&part_of(cand, asked, got.usage, ""), r.clone())
+            .keep_receipt(&part_of(cand, asked, got.usage, ""), r.clone(), pq.clone())
             .map_err(|e| (format!("it checked and couldn't be kept: {e}"), Some(digest)))
     };
     match tab {
@@ -945,6 +980,34 @@ async fn take_typed(
         }
     }
     Ok(r)
+}
+
+/// Checks the ML-DSA-65 signature a typed receipt came with, by the key of
+/// the binding the frame carries, which this computer then keeps, or of
+/// the binding it kept for the serving key before. A binding of another
+/// ML-DSA key to a serving key this computer holds one for doesn't check.
+fn check_pq(inner: &Inner, cand: &Candidate, r: &SignedReceipt, w: &PqWire) -> Result<HeldPq, String> {
+    let held = &inner.receipts.held;
+    let sig = w.sig().map_err(|e| format!("its ML-DSA signature doesn't parse: {e}"))?;
+    let now = now_ms();
+    let b = match &w.binding {
+        // A new binding is kept only once the receipt's signature checks
+        // with its key.
+        Some(b) => {
+            let b = Binding::from_wire(b).map_err(|e| format!("its ML-DSA key's binding doesn't parse: {e}"))?;
+            b.check(&cand.key).map_err(|e| format!("its ML-DSA key: {e}"))?;
+            b
+        }
+        None => held.use_binding(&cand.key, now).ok_or("an ML-DSA signature without its key's binding")?,
+    };
+    if !ai_receipts::pq::verify_receipt(&b.key, &r.receipt, inner.net.id(), &sig) {
+        return Err("its ML-DSA signature doesn't check".into());
+    }
+    if w.binding.is_some() {
+        held.bind(cand.key, &b, now).map_err(|e| format!("its ML-DSA key: {e}"))?;
+        held.use_binding(&cand.key, now);
+    }
+    Ok(HeldPq { key_id: b.id(), sig })
 }
 
 /// How long a requester waits after its `ack` for the provider's close.

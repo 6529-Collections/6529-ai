@@ -77,6 +77,21 @@ impl ServingKey {
         SigningKey::from(*self.secret).sign(msg).into()
     }
 
+    /// A 32-byte secret derived from this key's secret for one use, named by
+    /// `tag`: `keccak256(TAG(tag) || secret)`. Another key on this machine
+    /// is made from it, such as the serving key's ML-DSA key in
+    /// `ai-receipts`, so that key changes when this one does.
+    ///
+    /// The secret is the Ed25519 seed, which the public key doesn't reveal:
+    /// someone who could solve the discrete logarithm of the public key
+    /// learns the signing scalar, a hash of the seed, and not the seed.
+    pub fn derive(&self, tag: &str) -> Zeroizing<[u8; 32]> {
+        let mut buf = Zeroizing::new([0u8; 64]);
+        buf[..32].copy_from_slice(&crate::abi::tag(tag));
+        buf[32..].copy_from_slice(self.secret.as_slice());
+        Zeroizing::new(crate::keccak256(buf.as_slice()))
+    }
+
     /// The key's proof, for a join code, that this machine holds it for
     /// `account` on the network `network_id`: its signature over
     /// [`digests::pop_digest`].
@@ -203,6 +218,16 @@ mod tests {
         );
         assert!(verify(&k.public(), b"", &sig));
         assert!(!verify(&k.public(), b"x", &sig));
+    }
+
+    #[test]
+    fn a_derived_secret_depends_on_the_key_and_the_tag() {
+        let k = ServingKey::from_secret([0x11; 32]);
+        let mut buf = crate::abi::tag("6529.AI.Test.v1").to_vec();
+        buf.extend_from_slice(&[0x11; 32]);
+        assert_eq!(*k.derive("6529.AI.Test.v1"), crate::keccak256(&buf));
+        assert_ne!(*k.derive("6529.AI.Test.v1"), *k.derive("6529.AI.Test.v2"), "another tag");
+        assert_ne!(*k.derive("6529.AI.Test.v1"), *ServingKey::from_secret([0x12; 32]).derive("6529.AI.Test.v1"));
     }
 
     #[test]

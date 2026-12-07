@@ -10,6 +10,14 @@
 //! Nothing here reads the chain. [`tab::ChannelView`] is what the provider
 //! reads from a Channel record; until the chain carries channels, the
 //! caller fills it in.
+//!
+//! The chain reads a voucher's and a close's bytes as [`messages`] makes
+//! them, and checks the one signature each carries. Receipts carry an
+//! ML-DSA-65 signature beside their Ed25519 one (`ai_receipts::pq`);
+//! vouchers and closes don't. The chain pays on the classical signature
+//! alone, so an ML-DSA signature sent beside it, off the chain, would stop
+//! no forger. A post-quantum voucher needs a pay key type for it in the
+//! chain's own format first.
 
 pub mod messages;
 pub mod tab;

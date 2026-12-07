@@ -293,6 +293,22 @@ pub struct HeldReceiptReply {
     /// The hourly leaf the provider answered with, its CE and signature,
     /// when it gave one.
     pub leaf: Option<LeafView>,
+    /// The serving key's ML-DSA-65 signature over the receipt, when it came
+    /// with one: `null` for a receipt signed with Ed25519 alone.
+    pub pq: Option<PqSigView>,
+}
+
+/// A held receipt's ML-DSA-65 signature.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PqSigView {
+    /// `ml-dsa-65`.
+    pub alg: String,
+    /// The ML-DSA key's ID, `keccak256` of its public key, `0x` hex.
+    pub key: String,
+    /// Standard base64.
+    pub sig: String,
 }
 
 /// An hourly leaf a serving key signed.
@@ -320,6 +336,11 @@ impl HeldReceiptReply {
             leaf: h.leaf.as_ref().map(|l| {
                 let w = l.wire();
                 LeafView { ce: w.ce, sig: w.sig }
+            }),
+            pq: h.pq.as_ref().map(|p| PqSigView {
+                alg: ai_receipts::pq::ALGORITHM.into(),
+                key: ai_net::signed::hex32(&p.key_id),
+                sig: ai_receipts::pq::b64(&p.sig),
             }),
         }
     }

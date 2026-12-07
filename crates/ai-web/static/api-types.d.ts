@@ -401,6 +401,33 @@ charges_egress: boolean, };
 export type CloudProvider = "aws" | "gcp" | "azure" | "other";
 
 /**
+ * One connection to a peer, and what secures it.
+ */
+export type ConnectionView = { 
+/**
+ * Whether the peer dialed this computer.
+ */
+inbound: boolean, 
+/**
+ * Unix milliseconds when it came up.
+ */
+since: number, 
+/**
+ * `hybrid`: X25519 and ML-KEM-768. `classical`: X25519 alone, with a
+ * peer that offered no hybrid handshake. `quic`: QUIC's TLS, classical.
+ * Null when the handshake wasn't recorded.
+ */
+security: Security | null, 
+/**
+ * Whether the session keys depend on a post-quantum secret.
+ */
+postQuantum: boolean, 
+/**
+ * The key exchange in words, such as `X25519 and ML-KEM-768 (Noise)`.
+ */
+keyExchange: string | null, };
+
+/**
  * Counts since the service started.
  */
 export type CountsView = { 
@@ -412,7 +439,13 @@ served: number, refused: number, failed: number,
  * Requests this computer sent to the network, how many times one moved
  * to another provider, and how many no provider served.
  */
-sent: number, failovers: number, sendFailed: number, };
+sent: number, failovers: number, sendFailed: number, 
+/**
+ * Connections closed because they settled on X25519 alone with a peer
+ * whose identify lists the hybrid handshake: someone between may have
+ * taken the offer out.
+ */
+downgraded: number, };
 
 export type Cpu = { model: string, physical_cores: number, logical_cores: number, 
 /**
@@ -1100,7 +1133,12 @@ checked: number,
  * The hourly leaf the provider answered with, its CE and signature,
  * when it gave one.
  */
-leaf: LeafView | null, };
+leaf: LeafView | null, 
+/**
+ * The serving key's ML-DSA-65 signature over the receipt, when it came
+ * with one: `null` for a receipt signed with Ed25519 alone.
+ */
+pq: PqSigView | null, };
 
 /**
  * `POST /ai/v1/network/hold`.
@@ -1997,7 +2035,11 @@ since: number,
  * The last round trip to it that libp2p's ping measured, in
  * milliseconds: a peer reached through Tor takes the circuit's.
  */
-rttMs: number | null, };
+rttMs: number | null, 
+/**
+ * Each connection up with it, oldest first.
+ */
+connections: Array<ConnectionView>, };
 
 /**
  * `POST /ai/v1/tools/folders`.
@@ -2050,6 +2092,23 @@ sinceUnix: number, };
  * `GET /ai/v1/ipfs/pins`.
  */
 export type PinsReply = { object: "list", data: Array<PinRecord>, storedBytes: number, limitBytes: number, freeBytes: number, };
+
+/**
+ * A held receipt's ML-DSA-65 signature.
+ */
+export type PqSigView = { 
+/**
+ * `ml-dsa-65`.
+ */
+alg: string, 
+/**
+ * The ML-DSA key's ID, `keccak256` of its public key, `0x` hex.
+ */
+key: string, 
+/**
+ * Standard base64.
+ */
+sig: string, };
 
 /**
  * The session's main process.
@@ -2193,7 +2252,13 @@ digest: string | null,
  * for a receipt kept ([`ai_receipts::held`]); `without` when the
  * provider sent none; `unchecked` when one didn't check.
  */
-status: string, note: string, };
+status: string, note: string, 
+/**
+ * Whether the typed receipt came with the serving key's ML-DSA-65
+ * signature beside its Ed25519 one, and both checked. False for a
+ * receipt signed with Ed25519 alone, as 0.1.0-rc.10 providers sign.
+ */
+postQuantum: boolean, };
 
 /**
  * Typed receipts and vouchers ([`crate::receipts`], [`crate::tabs`]).
@@ -2210,6 +2275,12 @@ payKey: string,
  */
 held: number, included: number, missing: number, conflict: number, refused: number, expired: number, 
 /**
+ * As requester: of the typed receipts kept, those that came with the
+ * serving key's ML-DSA-65 signature beside the Ed25519 one. The rest
+ * are signed with Ed25519 alone.
+ */
+postQuantum: number, 
+/**
  * As requester, since the service started: requests a provider served
  * with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
  * didn't check.
@@ -2223,7 +2294,12 @@ pathsAsked: number,
  * As provider, since the service started: typed receipts signed,
  * vouchers taken and refused, acks taken, and paths answered.
  */
-signed: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
+signed: number, 
+/**
+ * As provider, since the service started: typed receipts also signed
+ * with the serving key's ML-DSA-65 key, on `/6529/ai/3/infer`.
+ */
+pqSigned: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
 /**
  * As provider: the tabs it keeps now.
  */
@@ -2615,6 +2691,11 @@ text: string, };
  * The search provider and its key, never the key itself.
  */
 export type SearchView = { provider: SearchProvider | null, keyed: boolean, };
+
+/**
+ * What secures a connection.
+ */
+export type Security = "hybrid" | "classical" | "quic";
 
 /**
  * `POST /ai/v1/registry/{name}/serve`.

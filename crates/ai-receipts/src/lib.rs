@@ -11,6 +11,7 @@
 //! | Module | What |
 //! | --- | --- |
 //! | [`typed`] | The two types' fields, CE, EIP-712 digests and signatures, and the commitments a receipt holds |
+//! | [`pq`] | The serving key's ML-DSA-65 key, its binding to the serving key, and its signature on a receipt |
 //! | [`tree`] | The chain's list tree: roots, paths and their check |
 //! | [`hours`] | A provider's hour book: indexes on disk before signing, a leaf per hour, paths |
 //! | [`held`] | A requester's held receipts and what checking each one found |
@@ -21,5 +22,6 @@
 
 pub mod held;
 pub mod hours;
+pub mod pq;
 pub mod tree;
 pub mod typed;

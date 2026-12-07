@@ -296,19 +296,24 @@ dependencies = [
  "ai-receipts",
  "ai-storage",
  "arti-client",
+ "asynchronous-codec",
+ "aws-lc-rs",
  "base64 0.22.1",
+ "bytes",
  "cid",
  "futures",
  "getrandom 0.4.3",
  "libp2p",
  "libp2p-stream",
  "log",
+ "multistream-select",
  "rustls",
  "safelog",
  "saturating-time",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "snow",
  "tokio",
  "tor-cell",
  "tor-config",
@@ -319,6 +324,8 @@ dependencies = [
  "tor-rtcompat",
  "tracing-subscriber",
  "ts-rs",
+ "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -344,6 +351,8 @@ name = "ai-receipts"
 version = "0.1.0-rc.11"
 dependencies = [
  "ai-keys",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "log",
  "serde",
  "serde_json",

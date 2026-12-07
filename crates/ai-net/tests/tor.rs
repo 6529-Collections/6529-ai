@@ -103,6 +103,7 @@ async fn start(transport: Transport, onion_service: bool, providers: Vec<Multiad
         onion_service,
         // Loopback on direct; on Tor, onion addresses pass the filter as they are.
         dial_private_addrs: transport == Transport::Direct,
+        post_quantum: true,
     })
     .await
     .unwrap()

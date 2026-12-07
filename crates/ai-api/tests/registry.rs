@@ -1102,6 +1102,7 @@ async fn network_computer(providers: Vec<ai_net::Multiaddr>) -> Arc<Net> {
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     };
     Arc::new(Net::start(cfg).await.unwrap())
 }

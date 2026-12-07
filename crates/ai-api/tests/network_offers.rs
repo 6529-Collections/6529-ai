@@ -180,6 +180,7 @@ fn net_config(providers: Vec<ai_net::Multiaddr>, data_dir: Option<PathBuf>) -> N
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     }
 }
 

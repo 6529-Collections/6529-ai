@@ -58,6 +58,10 @@ pub struct ReceiptsView {
     pub conflict: u64,
     pub refused: u64,
     pub expired: u64,
+    /// As requester: of the typed receipts kept, those that came with the
+    /// serving key's ML-DSA-65 signature beside the Ed25519 one. The rest
+    /// are signed with Ed25519 alone.
+    pub post_quantum: u64,
     /// As requester, since the service started: requests a provider served
     /// with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
     /// didn't check.
@@ -68,6 +72,9 @@ pub struct ReceiptsView {
     /// As provider, since the service started: typed receipts signed,
     /// vouchers taken and refused, acks taken, and paths answered.
     pub signed: u64,
+    /// As provider, since the service started: typed receipts also signed
+    /// with the serving key's ML-DSA-65 key, on `/6529/ai/3/infer`.
+    pub pq_signed: u64,
     pub vouchers_taken: u64,
     pub vouchers_refused: u64,
     pub acks: u64,
@@ -134,6 +141,27 @@ pub struct PeerView {
     /// The last round trip to it that libp2p's ping measured, in
     /// milliseconds: a peer reached through Tor takes the circuit's.
     pub rtt_ms: Option<u64>,
+    /// Each connection up with it, oldest first.
+    pub connections: Vec<ConnectionView>,
+}
+
+/// One connection to a peer, and what secures it.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    /// Whether the peer dialed this computer.
+    pub inbound: bool,
+    /// Unix milliseconds when it came up.
+    pub since: u64,
+    /// `hybrid`: X25519 and ML-KEM-768. `classical`: X25519 alone, with a
+    /// peer that offered no hybrid handshake. `quic`: QUIC's TLS, classical.
+    /// Null when the handshake wasn't recorded.
+    pub security: Option<crate::pq_noise::Security>,
+    /// Whether the session keys depend on a post-quantum secret.
+    pub post_quantum: bool,
+    /// The key exchange in words, such as `X25519 and ML-KEM-768 (Noise)`.
+    pub key_exchange: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -331,6 +359,10 @@ pub struct CountsView {
     pub sent: u64,
     pub failovers: u64,
     pub send_failed: u64,
+    /// Connections closed because they settled on X25519 alone with a peer
+    /// whose identify lists the hybrid handshake: someone between may have
+    /// taken the offer out.
+    pub downgraded: u64,
 }
 
 pub(crate) fn status(inner: &Inner) -> NetStatus {
@@ -350,6 +382,21 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
             agent: p.agent.clone(),
             since: p.since_ms,
             rtt_ms: p.rtt.map(|d| d.as_millis() as u64),
+            connections: {
+                let mut v: Vec<ConnectionView> = p
+                    .links
+                    .values()
+                    .map(|l| ConnectionView {
+                        inbound: l.inbound,
+                        since: l.since_ms,
+                        security: l.security,
+                        post_quantum: l.security.is_some_and(crate::pq_noise::Security::post_quantum),
+                        key_exchange: l.security.map(|s| s.words().to_string()),
+                    })
+                    .collect();
+                v.sort_by_key(|c| c.since);
+                v
+            },
         })
         .collect();
     let (docs, models) = {
@@ -454,6 +501,7 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
             failed: n(&c.failed),
             sent: n(&c.sent),
             failovers: n(&c.failovers),
+            downgraded: n(&c.downgraded),
             send_failed: n(&c.send_failed),
         },
         services: services(inner),
@@ -479,10 +527,12 @@ fn receipts(inner: &Inner) -> ReceiptsView {
         conflict: h(Status::Conflict),
         refused: h(Status::Refused),
         expired: h(Status::Expired),
+        post_quantum: r.held.post_quantum() as u64,
         without: n(&r.counts.without),
         unchecked: n(&r.counts.unchecked),
         paths_asked: n(&r.counts.paths_asked),
         signed: n(&r.counts.signed),
+        pq_signed: n(&r.counts.pq_signed),
         vouchers_taken: n(&r.counts.vouchers),
         vouchers_refused: n(&r.counts.vouchers_refused),
         acks: n(&r.counts.acks),

@@ -364,6 +364,12 @@ ACCEPTED: list[tuple] = [
         {"12.9" + ".1.4"},
     ),
     (
+        "crates/*/tests/ml-*-acvp.json",
+        {"hex-secret"},
+        "NIST's published ACVP known-answer vectors for ML-DSA and ML-KEM: the seeds and shared secrets of test"
+        " keys anyone can download, no one's secret; JSON holds no marker",
+    ),
+    (
         "pins/ipfs.tsv",
         {"aws-account-id"},
         "12 digits of a SHA-256 that follow the letters ecr in a CID on the same row; the table's five columns"

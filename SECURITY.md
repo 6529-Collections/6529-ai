@@ -151,6 +151,8 @@ stops. Known limits, below, gives each limit in full.
 | A wrong model file runs | A download is kept only when its size and SHA-256 match its pin | The pin is as good as its source: a catalog entry or registry manifest with a wrong hash gets a wrong file accepted |
 | A model in Chat, or an app over MCP, changes files or runs code unseen | Every write, delete and run waits for your yes and shows the change or the code first. A path out of the chosen folder is refused | A web page a model reads can still steer it, and you can let an app's key skip the question (MCP) |
 | An update installs something 6529 didn't publish | The updater installs only a release in 6529's signed release list, after it checks the list's signature, from 0.1.0-rc.12 its post-quantum co-signature, its sequence and the file's size and SHA-256 | The key in the code is as trustworthy as this repository, and on Linux the SHA-256 is the only check (Automatic updates) |
+| A forger of Ed25519 signatures, such as a large quantum computer, forges a provider's receipts | On `/6529/ai/3/infer` the serving key's ML-DSA-65 key signs each typed receipt too, and the requester checks both signatures and keeps both | A provider on `/6529/ai/2/infer`, as 0.1.0-rc.10 is, signs with Ed25519 alone. The account's authorization and the provider document stay classical, and the chain reads Ed25519 alone (The 6529 AI network) |
+| Someone records network traffic now, to read it once a quantum computer breaks X25519 | Connections between computers that both offer it run the hybrid handshake, whose keys mix an ML-KEM-768 secret in beside X25519. A `/noise` connection to a peer that offers it is closed | Connections with 0.1.0-rc.11 and earlier, and every QUIC connection, use X25519 alone. Tor's own circuits and who a peer is stay classical (The 6529 AI network) |
 | A provider on the network claims an account it doesn't hold | Each provider document carries an authorization the account's wallet signed for that one network | A provider can answer from any model, and peers see each other's addresses unless the network runs over Tor |
 | The chain API shows a false provider record or model entry | With `[chain]` on, a provider document counts only when a key the record lists signed it, and every API answer must name one network | The service checks no record's proof, so it trusts the API for which providers and models exist (The 6529 chain) |
 
@@ -838,6 +840,39 @@ MCP is off until the person turns it on in Settings
   those ranges.
   On `tor` without `allow_direct`, this computer dials only onion
   addresses, and its Kubo dials none from documents.
+- **Where both sides offer it, the hybrid handshake guards traffic
+  recorded now against a later quantum computer.** On TCP and inside Tor
+  streams, two computers that both offer `/6529/noise-mlkem768/1` run
+  Noise's XX handshake. An ML-KEM-768 shared secret is its pre-shared
+  key. Reading recorded traffic then takes breaking X25519 and
+  ML-KEM-768 both. Its limits:
+  - a peer on 0.1.0-rc.11 or earlier offers `/noise` alone, and the
+    connection uses X25519 alone. The Peers card and the log say which
+    one each connection uses;
+  - QUIC connections stay classical: libp2p's QUIC runs TLS 1.3 with a
+    key exchange this computer can't choose. A computer that offers the
+    hybrid handshake dials a provider's TCP or onion addresses when its
+    contact gives any, and doesn't fall back to QUIC when they fail, so
+    blocking TCP can't force QUIC. A peer that dials it on QUIC gets QUIC;
+  - the responder's identity travels under X25519 alone. Someone who
+    records a connection and later breaks X25519 learns which peer was
+    reached. The initiator's identity comes after the ML-KEM secret, and
+    its X25519 key is fresh for each connection;
+  - who a peer is rests on its Ed25519 peer key's signature and on
+    X25519, as before. Someone who can break those while a connection is
+    made can stand in the middle of it;
+  - Tor's own circuits stay classical. Over Tor the hybrid handshake
+    runs inside the Tor stream, and covers the bytes between the two
+    computers. What Tor protects, which relays a circuit uses and where a
+    computer is, rests on Tor's own X25519 and Ed25519 keys;
+  - multistream-select's choice isn't authenticated. Someone between two
+    computers that both offer the handshake can make them settle on
+    `/noise`. Each side closes such a connection once the other's
+    identify, sent inside it, lists the hybrid protocol, so the bytes
+    sent before identify arrives travel under X25519 alone;
+  - ML-KEM-768 comes from AWS-LC through aws-lc-rs. Its decapsulation and
+    its check of an encapsulation key pass NIST's ACVP vectors in the
+    tests.
 - **Tor hides where a computer is, never who it is.** An onion
   provider's document names its account, its serving key and its stable
   peer ID. It also names its models, the hosts of its upstreams and its
@@ -906,6 +941,34 @@ MCP is off until the person turns it on in Settings
     model name as the provider states them;
   - the times, which come from the provider's clock;
   - that the provider applied the sampler settings it commits to.
+- **An ML-DSA-65 signature stands beside the Ed25519 one where both
+  computers offer it.** On `/6529/ai/3/infer` the serving key's ML-DSA-65
+  key (FIPS 204) signs each typed receipt's digest too. That key is made
+  from the serving key's secret, and the two keys sign each other's public
+  key. The requester checks both signatures and the binding, keeps the
+  binding beside its receipts, and refuses a second ML-DSA key for a
+  serving key it holds one for. It keeps bindings for up to 4,096 serving
+  keys after their receipts go. Past that, it drops the binding a receipt
+  used longest ago, and a serving key's binding with receipts still held
+  here goes last. On `/6529/ai/3/infer`, and from a serving
+  key whose binding it holds, a receipt without the ML-DSA signature is
+  recorded as `unchecked`. A forger of Ed25519 signatures, such as a
+  large enough quantum computer, still can't make a receipt that passes
+  both checks without breaking ML-DSA-65 too. What it leaves out:
+  - providers on `/6529/ai/2/infer`, as 0.1.0-rc.10 is. Their receipts
+    carry Ed25519 alone, and the page lists them as `Ed25519 only`;
+  - the trust above the serving key. The account's authorization is a
+    secp256k1 signature, and the provider document an Ed25519 one. A
+    forger of those can bind an ML-DSA key of its own to a serving key
+    that a requester hasn't seen before. Once such a forger exists, a
+    requester's kept bindings are what tie a key to a provider;
+  - hourly leaves and path answers, which the serving key signs with
+    Ed25519 alone;
+  - the chain: part B reads the Ed25519 signature alone, and vouchers
+    and channel closes carry no ML-DSA signature (The 6529 chain);
+  - the signature's bytes: ML-DSA-65 comes from AWS-LC through aws-lc-rs,
+    whose key generation and checks pass NIST's ACVP vectors in the
+    tests, and which signs with fresh randomness.
 - **An hourly leaf is the provider's own word until the chain anchors
   it.** After each hour the provider's key signs a leaf over its
   receipts. From 10 minutes after the hour's end to 48 hours, the
@@ -1113,6 +1176,16 @@ page has no chain section yet.
   the provider. Losing it loses the unclaimed vouchers. The requester's
   vouchers are signed with `keys/pay.key`, which can sign for every
   channel this computer opened, up to what each holds.
+- **Vouchers and channel closes stay classical.** The chain reads the
+  bytes of an `AiVoucher` and an `AiChannelClose` as they are. It checks
+  one signature on each: the channel's pay key on a voucher, secp256k1
+  or Ed25519, and the provider's wallet on a close, secp256k1. That
+  signature alone decides what the chain pays. An ML-DSA signature sent
+  beside a voucher, off the chain, would change nothing the chain does.
+  Someone who can forge the pay key's signature claims the forged
+  voucher with that signature alone. So 6529 AI sends none. Post-quantum
+  vouchers need a chain format with a post-quantum pay key type, which
+  doesn't exist yet.
 - **A provider record is public for good.** PROVIDER_REGISTER puts the
   account, its offers, and its contact addresses in chain state, and no
   rule of the chain deletes them. The service drafts the onion address
