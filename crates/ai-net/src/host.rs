@@ -19,13 +19,13 @@ use ai_keys::serving::ServingKey;
 use ai_keys::B32;
 use futures::StreamExt;
 use libp2p::connection_limits::{self, ConnectionLimits};
-use libp2p::core::upgrade::Version;
+use libp2p::core::transport::timeout::TransportTimeout;
 use libp2p::core::Transport as _;
 use libp2p::identity::Keypair;
 use libp2p::multiaddr::Protocol;
 use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
-use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{identify, noise, ping, tcp, yamux, Multiaddr, PeerId, Swarm};
+use libp2p::swarm::{ConnectionId, NetworkBehaviour, SwarmEvent};
+use libp2p::{identify, ping, tcp, Multiaddr, PeerId, Swarm};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
@@ -37,6 +37,7 @@ use crate::network::{
     NetworkId, DOCS_PROTOCOL, INFER2_PROTOCOL, INFER3_PROTOCOL, INFER_PROTOCOL, QUOTE_PROTOCOL, RECEIPT_PROTOCOL,
 };
 use crate::policy::{Limiter, Policy};
+use crate::pq_noise::{Security, SecurityTable};
 use crate::tor::{OnionListen, OnionService, Tor, TorTransport, INBOUND_UPGRADE_TIMEOUT, TOR_UPGRADE_TIMEOUT};
 use crate::transport::Dialing;
 use crate::Engine;
@@ -174,7 +175,9 @@ pub struct NetConfig {
     /// addresses are dialed as listed either way, and a document's own
     /// addresses never.
     pub dial_private_addrs: bool,
-    /// Whether to offer and open `/6529/ai/3/infer`, whose typed receipts
+    /// Whether to offer the post-quantum parts: the hybrid handshake,
+    /// X25519 and ML-KEM-768, on TCP and Tor connections
+    /// ([`crate::pq_noise`]), and `/6529/ai/3/infer`, whose typed receipts
     /// carry the serving key's ML-DSA-65 signature. The service turns it
     /// on. Off, a computer speaks as 0.1.0-rc.10 does: tests of mixed
     /// versions use that.
@@ -252,6 +255,17 @@ pub(crate) struct PeerState {
     /// Whether its identify lists `/6529/ai/3/infer`: a requester opens
     /// that to it, and its typed receipts carry an ML-DSA signature.
     pub infer3: bool,
+    /// Each connection up, and what secures it: None for one the transport
+    /// recorded nothing for.
+    pub links: BTreeMap<ConnectionId, Link>,
+}
+
+/// One connection to a peer.
+#[derive(Clone, Debug)]
+pub(crate) struct Link {
+    pub security: Option<Security>,
+    pub inbound: bool,
+    pub since_ms: u64,
 }
 
 /// A provider's record, as this computer measures it when it requests.
@@ -272,6 +286,9 @@ pub(crate) struct Counters {
     pub sent: AtomicU64,
     pub failovers: AtomicU64,
     pub send_failed: AtomicU64,
+    /// Connections closed because they settled on `/noise` with a peer
+    /// that offers the hybrid handshake.
+    pub downgraded: AtomicU64,
 }
 
 impl Counters {
@@ -367,6 +384,12 @@ pub(crate) struct Inner {
     pub v1_only: std::sync::atomic::AtomicBool,
     /// [`NetConfig::post_quantum`].
     pub post_quantum: bool,
+    /// What the transport's handshakes chose, until the swarm reports
+    /// each connection.
+    pub security: Arc<SecurityTable>,
+    /// Whether new TCP and Tor connections offer the hybrid handshake:
+    /// [`NetConfig::post_quantum`], which only tests change.
+    pub offer_hybrid: Arc<std::sync::atomic::AtomicBool>,
     /// Set only by tests: sign typed receipts' ML-DSA signatures wrong.
     pub wrong_pq: std::sync::atomic::AtomicBool,
     /// Set only by tests: send typed receipts without the ML-DSA signature.
@@ -526,16 +549,32 @@ fn idle_timeout(dialing: &Dialing) -> Duration {
     Duration::from_secs(if dialing.transport.uses_tor() { 600 } else { 300 })
 }
 
-/// The swarm, and the onion service it listens on when it runs one.
+/// The swarm, the onion service it listens on when it runs one, and
+/// whether its TCP and Tor connections offer the hybrid handshake.
 pub(crate) struct Built {
     pub swarm: Swarm<Behaviour>,
     pub onion: Option<OnionService>,
+    pub offer: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// QUIC's TLS stays classical, so a computer that offers the hybrid
+/// handshake dials a provider's TCP or onion addresses when its contact
+/// gives any, and QUIC only when it gives nothing else.
+pub(crate) fn prefer_noise(addrs: Vec<Multiaddr>) -> Vec<Multiaddr> {
+    if addrs.iter().any(|a| !crate::pq_noise::is_quic(a)) {
+        addrs.into_iter().filter(|a| !crate::pq_noise::is_quic(a)).collect()
+    } else {
+        addrs
+    }
 }
 
 /// Builds the swarm and listens: on `cfg.listen` when the transport has
 /// direct connections, and on an onion service when `cfg.onion_service`
-/// asks for one and `tor` is given.
-pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>) -> Result<Built, String> {
+/// asks for one and `tor` is given. TCP and Tor connections offer the
+/// hybrid handshake when `cfg.post_quantum` is on, and `/noise` alone
+/// otherwise ([`crate::pq_noise`]); each records its security in
+/// `security`.
+pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>, security: &Arc<SecurityTable>) -> Result<Built, String> {
     let identify_version = cfg.network.identify_version();
     let agent = cfg.software.clone();
     let identify_every = cfg.timing.identify;
@@ -545,6 +584,9 @@ pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>) -> Result<Built, S
     let behaviours = |e: libp2p::BehaviourBuilderError| format!("libp2p behaviours: {e}");
     let mut onion = None;
     let mut onion_addr = None;
+    let offer = Arc::new(std::sync::atomic::AtomicBool::new(cfg.post_quantum));
+    let secure = crate::pq_noise::Config::new(&cfg.peer_key, offer.clone(), security.clone())
+        .map_err(|e| format!("the network's handshake: {e}"))?;
     let tor_transport = match tor {
         Some(tor) => {
             let mut t = TorTransport::new(tor);
@@ -555,17 +597,20 @@ pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>) -> Result<Built, S
                 onion_addr = Some(addr);
                 onion = Some(service);
             }
-            let noise = noise::Config::new(&cfg.peer_key).map_err(|e| format!("Noise over Tor: {e}"))?;
-            Some(
-                t.upgrade(Version::V1Lazy)
-                    .authenticate(noise)
-                    .multiplex(yamux::Config::default())
-                    .outbound_timeout(TOR_UPGRADE_TIMEOUT)
-                    .inbound_timeout(INBOUND_UPGRADE_TIMEOUT),
-            )
+            let s = secure.clone();
+            let t = t.and_then(move |conn, endpoint| crate::pq_noise::upgrade(conn, endpoint, s.clone()));
+            Some(TransportTimeout::with_ingoing_timeout(
+                TransportTimeout::with_outgoing_timeout(t, TOR_UPGRADE_TIMEOUT),
+                INBOUND_UPGRADE_TIMEOUT,
+            ))
         }
         None => None,
     };
+    let tcp = TransportTimeout::new(
+        tcp::tokio::Transport::new(tcp::Config::default().nodelay(true))
+            .and_then(move |conn, endpoint| crate::pq_noise::upgrade(conn, endpoint, secure.clone())),
+        DIRECT_UPGRADE_TIMEOUT,
+    );
     let direct = cfg.dialing.direct_transports();
     // libp2p's builder ends every connection's setup after 10 s, the dial
     // included. An onion dial takes longer, so with Tor the swarm's limit
@@ -573,33 +618,25 @@ pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>) -> Result<Built, S
     // QUIC's handshake timeout, and Tor's 120 s out and 15 s in.
     let mut swarm = match tor_transport {
         None => builder
-            .with_tcp(tcp::Config::default().nodelay(true), noise::Config::new, yamux::Config::default)
-            .map_err(|e| format!("TCP transport: {e}"))?
             .with_quic()
+            .with_other_transport(|_| tcp)
+            .map_err(|e| format!("TCP transport: {e}"))?
             .with_behaviour(make)
             .map_err(behaviours)?
             .with_swarm_config(swarm_config)
             .with_connection_timeout(connection_timeout(&cfg.dialing))
             .build(),
-        Some(t) if direct => {
-            let noise = noise::Config::new(&cfg.peer_key).map_err(|e| format!("Noise over TCP: {e}"))?;
-            let tcp = tcp::tokio::Transport::new(tcp::Config::default().nodelay(true))
-                .upgrade(Version::V1Lazy)
-                .authenticate(noise)
-                .multiplex(yamux::Config::default())
-                .timeout(DIRECT_UPGRADE_TIMEOUT);
-            builder
-                .with_quic()
-                .with_other_transport(|_| tcp)
-                .map_err(|e| format!("TCP transport: {e}"))?
-                .with_other_transport(|_| t)
-                .map_err(|e| format!("Tor transport: {e}"))?
-                .with_behaviour(make)
-                .map_err(behaviours)?
-                .with_swarm_config(swarm_config)
-                .with_connection_timeout(connection_timeout(&cfg.dialing))
-                .build()
-        }
+        Some(t) if direct => builder
+            .with_quic()
+            .with_other_transport(|_| tcp)
+            .map_err(|e| format!("TCP transport: {e}"))?
+            .with_other_transport(|_| t)
+            .map_err(|e| format!("Tor transport: {e}"))?
+            .with_behaviour(make)
+            .map_err(behaviours)?
+            .with_swarm_config(swarm_config)
+            .with_connection_timeout(connection_timeout(&cfg.dialing))
+            .build(),
         // Tor only: no TCP or QUIC transport, so nothing leaves this
         // computer outside Tor.
         Some(t) => builder
@@ -619,7 +656,7 @@ pub(crate) fn build_swarm(cfg: &NetConfig, tor: Option<&Tor>) -> Result<Built, S
     if let Some(addr) = onion_addr {
         swarm.listen_on(addr).map_err(|e| format!("cannot listen on the onion service: {e}"))?;
     }
-    Ok(Built { swarm, onion })
+    Ok(Built { swarm, onion, offer })
 }
 
 /// Connects Tor, trying again every 30 s until it does, then watches the
@@ -673,6 +710,21 @@ pub(crate) async fn run_tor(inner: Arc<Inner>, mut stop: watch::Receiver<bool>) 
     }
 }
 
+/// Logs what secures a new connection.
+fn log_security(peer: &PeerId, endpoint: &libp2p::core::ConnectedPoint, security: Option<Security>) {
+    let way = if endpoint.is_dialer() { "to" } else { "from" };
+    match security {
+        Some(Security::Hybrid) => {
+            log::info!("network: connection {way} {peer}: post-quantum, {}", Security::Hybrid.words());
+        }
+        Some(s @ Security::Classical) => {
+            log::info!("network: connection {way} {peer}: classical, {}: it offered no hybrid handshake", s.words());
+        }
+        Some(s @ Security::Quic) => log::info!("network: connection {way} {peer}: classical, {}", s.words()),
+        None => log::info!("network: connection {way} {peer}: its handshake wasn't recorded"),
+    }
+}
+
 /// The peer ID at the end of a multiaddr, if it has one.
 pub fn peer_of(addr: &Multiaddr) -> Option<PeerId> {
     addr.iter().find_map(|p| match p {
@@ -712,6 +764,7 @@ impl SwarmTask {
         // On Tor, a direct address is dropped unless allow_direct lets it
         // through for a provider whose contact gives no onion address.
         let addrs = self.inner.dialing.dial_addrs(&entry.contact);
+        let addrs = if self.inner.post_quantum { prefer_noise(addrs) } else { addrs };
         if addrs.is_empty() {
             let why = format!(
                 "its contact gives no address this computer dials on {}{}",
@@ -757,6 +810,17 @@ impl SwarmTask {
         self.inner.changed.notify_waiters();
     }
 
+    /// Closes a connection that runs on `/noise` with a peer whose
+    /// identify, sent inside it, lists the hybrid handshake.
+    fn close_stripped(&mut self, peer: &PeerId, id: ConnectionId) {
+        Counters::add(&self.inner.counters.downgraded);
+        log::warn!(
+            "network: {peer} offers the hybrid handshake (X25519 and ML-KEM-768), and a connection to it settled on \
+             X25519 alone; someone between may have taken the offer out; closing it"
+        );
+        self.swarm.close_connection(id);
+    }
+
     fn event(&mut self, event: SwarmEvent<BehaviourEvent>) {
         match event {
             SwarmEvent::NewListenAddr { address, .. } => {
@@ -773,12 +837,15 @@ impl SwarmTask {
             }
             SwarmEvent::ConnectionEstablished { peer_id, endpoint, connection_id, .. } => {
                 self.inner.listed.connected(connection_id, peer_id);
+                let security = self.inner.security.take(&peer_id, &endpoint);
+                log_security(&peer_id, &endpoint, security);
                 let mut peers = lock(&self.inner.peers);
                 let p = peers.entry(peer_id).or_default();
                 if p.connections == 0 {
                     p.since_ms = now_ms();
                 }
                 p.connections += 1;
+                p.links.insert(connection_id, Link { security, inbound: endpoint.is_listener(), since_ms: now_ms() });
                 // An onion client has no address: the Tor transport gives
                 // the service's own in its place.
                 let remote = endpoint.get_remote_address();
@@ -786,12 +853,13 @@ impl SwarmTask {
                 drop(peers);
                 self.changed();
             }
-            SwarmEvent::ConnectionClosed { peer_id, num_established, .. } => {
+            SwarmEvent::ConnectionClosed { peer_id, connection_id, num_established, .. } => {
                 let mut peers = lock(&self.inner.peers);
                 if num_established == 0 {
                     peers.remove(&peer_id);
                 } else if let Some(p) = peers.get_mut(&peer_id) {
                     p.connections = num_established;
+                    p.links.remove(&connection_id);
                 }
                 drop(peers);
                 self.changed();
@@ -802,7 +870,12 @@ impl SwarmTask {
                 self.inner.listed.dial_failed(connection_id, format!("dialing it failed: {error}"), me);
                 self.changed();
             }
-            SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. })) => {
+            SwarmEvent::Behaviour(BehaviourEvent::Identify(identify::Event::Received {
+                peer_id,
+                connection_id,
+                info,
+                ..
+            })) => {
                 let ours = info.protocol_version == self.inner.net.identify_version();
                 {
                     let mut peers = lock(&self.inner.peers);
@@ -811,6 +884,17 @@ impl SwarmTask {
                     p.agent = info.agent_version.chars().take(64).collect();
                     p.infer2 = info.protocols.contains(&INFER2_PROTOCOL);
                     p.infer3 = info.protocols.contains(&INFER3_PROTOCOL);
+                }
+                // The identify of this connection, sent inside it, lists the
+                // hybrid handshake, and the connection isn't hybrid: someone
+                // between may have taken the offer out. A connection whose
+                // handshake wasn't recorded counts as such, but QUIC's
+                // can't be hybrid.
+                let hybrid = info.protocols.contains(&crate::network::PQ_NOISE_PROTOCOL);
+                let security =
+                    lock(&self.inner.peers).get(&peer_id).and_then(|p| p.links.get(&connection_id)).map(|l| l.security);
+                if self.inner.post_quantum && hybrid && matches!(security, Some(Some(Security::Classical) | None)) {
+                    self.close_stripped(&peer_id, connection_id);
                 }
                 self.changed();
                 if !ours {
@@ -947,6 +1031,12 @@ pub(crate) fn accept_streams(inner: &Arc<Inner>) -> Result<Vec<JoinHandle<()>>, 
     let mut protocols = vec![QUOTE_PROTOCOL, INFER_PROTOCOL, INFER2_PROTOCOL, DOCS_PROTOCOL, RECEIPT_PROTOCOL];
     if inner.post_quantum {
         protocols.push(INFER3_PROTOCOL);
+        // Accepted only so that identify lists it: a stream on it closes at
+        // once.
+        let mut marker = control
+            .accept(crate::network::PQ_NOISE_PROTOCOL)
+            .map_err(|e| format!("{}: {e}", crate::network::PQ_NOISE_PROTOCOL))?;
+        out.push(tokio::spawn(async move { while marker.next().await.is_some() {} }));
     }
     for protocol in protocols {
         let mut incoming = control.accept(protocol.clone()).map_err(|e| format!("{protocol}: {e}"))?;

@@ -32,6 +32,10 @@ pub const INFER2_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/2/infe
 /// A requester opens it only to a provider whose identify lists it, and
 /// `/6529/ai/2/infer` or `/6529/ai/1/infer` to any other.
 pub const INFER3_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/3/infer");
+/// The hybrid handshake's name ([`crate::pq_noise::PROTOCOL`]), which
+/// identify lists so that a peer can tell a connection on `/noise` alone
+/// from one an attacker downgraded. A stream opened on it closes at once.
+pub const PQ_NOISE_PROTOCOL: StreamProtocol = StreamProtocol::new(crate::pq_noise::PROTOCOL);
 /// `/6529/ai/1/receipt`: a typed receipt's path to its hourly leaf
 /// ([`crate::receipts`]).
 pub const RECEIPT_PROTOCOL: StreamProtocol = StreamProtocol::new("/6529/ai/1/receipt");

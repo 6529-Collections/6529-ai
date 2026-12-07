@@ -1,5 +1,6 @@
-# Code in ai-net copied from the 6529 validator (Apache License 2.0, the
-# validator's LICENSE): from its p2p crate, and its patched copy of
+# Code in ai-net copied from other projects. From the 6529 validator
+# (Apache License 2.0, the validator's LICENSE): its p2p crate, and its
+# patched copy of
 # saturating-time 0.5.0 (MIT OR Apache-2.0, The Tor Project), whose
 # src/internal.rs differs from crates.io's 0.5.0 by the fix marked
 # "6529validator patch". The workspace's Cargo.toml takes saturating-time
@@ -17,6 +18,10 @@
 # history, which no reader here can open. To change a copy, change it
 # here and say so in its row with its new SHA-256.
 #
+# From libp2p-noise 0.47.0 (MIT, the text heads each file): the hybrid
+# handshake's framing, output and keys in src/pq_noise/, at the commit
+# the crate was published from.
+#
 # file	repository	commit	source	source_sha256	sha256	change
 crates/ai-net/src/onion.rs	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/p2p/src/onion.rs	cbf6952e23112a3bbabecf8f551ee3dba5ac1fee29263c2c63e11770ab21d632	cbf6952e23112a3bbabecf8f551ee3dba5ac1fee29263c2c63e11770ab21d632	unchanged
 crates/ai-net/src/tor/mod.rs	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	crates/p2p/src/tor/mod.rs	979d155acff6b571dbb136b38ea0a5dc6b0ce8701a237dc78d6375e0a613b5d1	3ddc7f022d745241abe9cce8003cbb7994df39980e9d96a959c35f5d861202e4	modified: one Arti client, with connect() for the release check's HTTPS, with no restart, replacement, sibling, isolated handle, dormant mode, spare caches, bridges, pluggable transports, outbound proxy or bridge ladder; TorSettings keeps the state and cache folders, full vanguards, where the permission check starts, and trusting every permission; TorError without the folder refusal; a bootstrap that sets no unreadable state aside; OnionListen without restricted discovery; blocked() in words in place of blockage(); its own test in place of the replacement tests
@@ -29,3 +34,6 @@ crates/ai-net/vendor/saturating-time/Cargo.toml	github.com/6529-Collections/6529
 crates/ai-net/vendor/saturating-time/README.md	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	vendor/saturating-time/README.md	1ab9989cc5356f4c9c5664d4633c7e7b35f2e349661ac69d5da10a10681a0db5	1ab9989cc5356f4c9c5664d4633c7e7b35f2e349661ac69d5da10a10681a0db5	unchanged
 crates/ai-net/vendor/saturating-time/src/lib.rs	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	vendor/saturating-time/src/lib.rs	315a0dca2dc81288963b3fd332ff10cbea327929c5a23ee0c2b666395223cea8	315a0dca2dc81288963b3fd332ff10cbea327929c5a23ee0c2b666395223cea8	unchanged
 crates/ai-net/vendor/saturating-time/src/internal.rs	github.com/6529-Collections/6529validator	0c7930290c0e595263e2a6f442697116ed9fa00a	vendor/saturating-time/src/internal.rs	436c9458dbe785c559c59f5ca2fd8f7f41259022c7d5b82058c518af54686654	436c9458dbe785c559c59f5ca2fd8f7f41259022c7d5b82058c518af54686654	unchanged
+crates/ai-net/src/pq_noise/io.rs	github.com/libp2p/rust-libp2p	7171dce2f90c05ba7892d4ba926abb1881db27c7	transports/noise/src/io.rs	9cb7fb5ffa4c3bc2ad413e462041cf326f6e69cd426b5641e8c08f15c56f01d9	548da57bc360675ba0a216eb4ae5c04f70a1c1fa676a796ccaea6acdea65c292	modified: the submodules as siblings, and no tracing
+crates/ai-net/src/pq_noise/framed.rs	github.com/libp2p/rust-libp2p	7171dce2f90c05ba7892d4ba926abb1881db27c7	transports/noise/src/io/framed.rs	98dcd88d7e8b9e62619fb4f0d8f91677ce0d3899c22efd1a1e8b34ccfcf59ad8	3772dccf750b73ee6ab6e6d0cc5ec725f2ab5ad9466ab7b58c20f739eb26b9c9	modified: handshake messages as bytes in place of the protobuf, so one codec over a Session trait serves both states; a const assert in place of static_assertions; no tracing
+crates/ai-net/src/pq_noise/keys.rs	github.com/libp2p/rust-libp2p	7171dce2f90c05ba7892d4ba926abb1881db27c7	transports/noise/src/protocol.rs	51d4ab7a669428c8361f80f330fa85d7f2739ec2b43de4c7352e7c8df222be3c	515074590a7e258ec5df97b32d3824430c8a7fc5eab92e3e6d04fce09c60069a	modified: the static key's signature domain 6529-ai-noise-mlkem768-static-key:; Noise_XXpsk3_25519_ChaChaPoly_SHA256; no remote key in the builder; getrandom for randomness and key generation; errors as strings; no wasm branches; the prologue tests left out

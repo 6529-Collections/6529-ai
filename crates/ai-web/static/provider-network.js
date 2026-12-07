@@ -11,7 +11,7 @@
 
 import { callJson, errorText, isAbort } from "./api.js";
 import {
-  RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, andList, count, formatUtc, latencyWords, listedText, networkOffers,
+  RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, andList, connectionWords, count, formatUtc, latencyWords, listedText, networkOffers,
   newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, removeWords, servingText, shortHash, sourceWords, toggleOffer,
   transportText, transportWarning, whomWords, widenWarning, widens,
 } from "./format.js";
@@ -506,17 +506,28 @@ function providers(s, c, ctx) {
     from);
 }
 
+/** The Peers card's How?. */
+const PEERS_HOW =
+  "A post-quantum connection mixes an ML-KEM-768 secret into its keys beside X25519: reading recorded traffic later takes breaking both. QUIC and Tor's own circuits stay classical.";
+
 /** @param {NetStatus} s */
 function peers(s) {
+  const n = s.counts.downgraded;
+  const downgraded = n > 0
+    ? el("p", { className: "cap mt8", textContent: `Closed since the service started: ${n} ${n === 1 ? "connection" : "connections"} on X25519 alone with a peer that offers ML-KEM-768.` })
+    : null;
   if (!s.peers.length) {
-    return card("Peers", el("p", { className: "cap", textContent: "No peer is connected." }));
+    return card("Peers", el("p", { className: "cap", textContent: "No peer is connected." }), downgraded);
   }
   // A peer that reached this computer's onion service has no address.
   const none = s.transport.onion ? "through Tor, with no address" : "address unknown";
-  return card("Peers", facts(s.peers.map((p) => [
-    shortHash(p.peerId),
-    `${p.address || none}${p.network === "other" ? ", on another network" : ""}${p.agent ? `, ${p.agent}` : ""}${p.rttMs === null ? "" : `, round trip ${p.rttMs} ms`}`,
-  ])));
+  return card("Peers", facts(s.peers.map((p) => {
+    const sec = connectionWords(p.connections);
+    return [
+      shortHash(p.peerId),
+      `${p.address || none}${p.network === "other" ? ", on another network" : ""}${p.agent ? `, ${p.agent}` : ""}${p.rttMs === null ? "" : `, round trip ${p.rttMs} ms`}${sec ? `; ${sec}` : ""}`,
+    ];
+  })), downgraded, howBox(PEERS_HOW, "What post-quantum means here"));
 }
 
 /** @type {import("./provider.js").Section} */

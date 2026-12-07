@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import {
   RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, count, holdBody, holdText, latencyWords, listedText, networkOffers,
-  newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, receiptStatusWords, receiptWords, removeWords, servingText,
+  connectionWords, newlyOffered, offerWords, providerBody, receiptListRows, receiptRows, receiptStatusWords, receiptWords, removeWords, servingText,
   sourceWords, toggleOffer, transportText, transportWarning, whomWords, widenWarning, widens,
 } from "../static/format.js";
 import { NETWORK_NOTE, modelLabel, onNetwork } from "../static/models.js";
@@ -271,6 +271,20 @@ test("the Receipts card counts what it keeps, and leaves out counts of 0", () =>
   assert.match(VOUCHERS_LINE, /no money moves/);
   assert.match(RECEIPT_HOW, /doesn't prove the reply came from that model/);
   assert.ok(RECEIPT_HOW.split(/\s+/).length <= 35, "a How? holds 35 words at most");
+});
+
+test("the Peers card says what secures each connection", () => {
+  /** @type {import("../static/api-types").ConnectionView} */
+  const hybrid = { inbound: false, since: 1, security: "hybrid", postQuantum: true, keyExchange: "X25519 and ML-KEM-768 (Noise)" };
+  const noise = { ...hybrid, security: /** @type {const} */ ("classical"), postQuantum: false, keyExchange: "X25519 (Noise)" };
+  const quic = { ...noise, security: /** @type {const} */ ("quic"), keyExchange: "TLS 1.3 (QUIC)" };
+  assert.equal(connectionWords([]), "");
+  assert.equal(connectionWords([hybrid]), "post-quantum, X25519 and ML-KEM-768 (Noise)");
+  assert.equal(connectionWords([noise]), "classical, X25519 (Noise)");
+  assert.equal(
+    connectionWords([hybrid, quic, { ...noise, security: null, keyExchange: null }]),
+    "3 connections: post-quantum, X25519 and ML-KEM-768 (Noise); classical, TLS 1.3 (QUIC); key exchange unknown",
+  );
 });
 
 test("each receipt in the list says what checking it found", () => {
