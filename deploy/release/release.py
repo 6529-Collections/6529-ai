@@ -620,8 +620,9 @@ def build_fault(info, a):
     """Why one build record can't go into a release, or None."""
     if not isinstance(info, dict) or info.get("target") not in TARGETS:
         return "it names no target release.py knows"
-    if info.get("test_feed") and not a.allow_test_feed:
-        return "its programs trust the end to end tests' key (a test-feed build): never a release"
+    if info.get("test_feed") is not False and not a.allow_test_feed:
+        return ("its programs trust the end to end tests' key (a test-feed build), or its record doesn't say: "
+                "never a release; make the record again with release.py info")
     if info.get("dirty") is not False and not a.allow_dirty:
         return "it was built from a tree with changes not committed; build again from a clean checkout"
     return None
@@ -645,7 +646,10 @@ def cmd_manifest(a):
             die(f"{f.name} has no build-info.json beside it: make it with a package script")
         infos = []
         for r in records:
-            i = json.loads(r.read_text(encoding="utf-8"))
+            try:
+                i = json.loads(r.read_text(encoding="utf-8"))
+            except ValueError:
+                die(f"{r.name} is not JSON: make it again with release.py info")
             why = build_fault(i, a)
             if why:
                 die(f"{r.name}: {why}")
@@ -2010,7 +2014,10 @@ def release_entry(dist, notes_path, channel, severity, reason, date):
     man_path, sums_path = dist / "manifest.json", dist / "SHA256SUMS"
     if not man_path.is_file() or not sums_path.is_file():
         die(f"no manifest.json or SHA256SUMS in {dist}: run release.py manifest first")
-    man = json.loads(man_path.read_text(encoding="utf-8"))
+    try:
+        man = json.loads(man_path.read_text(encoding="utf-8"))
+    except ValueError:
+        die(f"{man_path} is not JSON: write it again with release.py manifest")
     # A test-feed build trusts the end to end tests' keys: it goes only on
     # their channel, which sign-feed never signs with 6529's key. A
     # manifest that doesn't say is taken as one.
@@ -2171,11 +2178,12 @@ def kms_sign_digest(d):
     return r, (_SN - s if s > _SN // 2 else s)
 
 
-def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None):
+def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None, release_key=False):
     """Signs FEED/releases.json.next into releases.json and its .sig. With
     `cosigner`, (signer, public key, key id), the list gets its
     post-quantum co-signature first, and the ECDSA signature covers the
-    list with it."""
+    list with it. With `release_key`, 6529's key, a list holding a release
+    on the end to end tests' channel is refused before anything signs."""
     d = Path(feed_dir)
     nxt = d / "releases.json.next"
     if not nxt.is_file():
@@ -2183,7 +2191,17 @@ def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None):
     data = nxt.read_bytes()
     if expect and hashlib.sha256(data).hexdigest() != expect:
         die("releases.json.next changed since its SHA-256 was read: nothing signed")
-    why = check_list(json.loads(data))
+    try:
+        listed = json.loads(data)
+    except ValueError:
+        die("releases.json.next is not JSON: nothing signed")
+    if release_key and isinstance(listed, dict):
+        e2e = [r.get("version") for r in listed.get("releases") or [] if isinstance(r, dict)
+               and r.get("channel") == E2E_CHANNEL]
+        if e2e:
+            die(f"the list holds {', '.join(map(str, e2e))} on the channel {E2E_CHANNEL}, the end to end "
+                "tests' (test-feed builds): 6529's key never signs it; nothing signed")
+    why = check_list(listed)
     if why:
         die(f"the list breaks a rule: {why}")
     if cosigner:
@@ -2225,19 +2243,13 @@ def cmd_sign_feed(a):
     else:
         if not a.expect_sha256:
             die("signing with the release key needs --expect-sha256, the SHA-256 feed printed")
-        nxt = Path(a.feed) / "releases.json.next"
-        if nxt.is_file():
-            e2e = [r.get("version") for r in json.loads(nxt.read_bytes()).get("releases", [])
-                   if r.get("channel") == E2E_CHANNEL]
-            if e2e:
-                die(f"the list holds {', '.join(map(str, e2e))} on the channel {E2E_CHANNEL}, the end to end "
-                    "tests' (test-feed builds): 6529's key never signs it; nothing signed")
         signer = kms_sign_digest
         # Checked first: a co-signature KMS made must be checked before
         # it goes in.
         openssl()
         cosigner = (kms_pq_sign, *pq_pinned())
-    sign_list(a.feed, signer, pub, address, a.expect_sha256, cosigner)
+    sign_list(a.feed, signer, pub, address, a.expect_sha256, cosigner,
+              release_key=not (a.test_key or a.secret_file))
 
 
 def cmd_verify_feed(a):
@@ -2755,10 +2767,21 @@ def self_test_list():
         case("a test-feed build on the end to end tests' channel: listed",
              isinstance(on_e2e, dict) and on_e2e["releases"][0]["channel"] == E2E_CHANNEL)
         sums = (tmp / "f4" / "releases.json.next").read_bytes() if isinstance(on_e2e, dict) else b""
-        case("6529's key asked to sign a list with a release on that channel: refused before KMS, nothing signed",
-             refused(lambda: cmd_sign_feed(ns(feed=str(tmp / "f4"), test_key=False,
-                                              expect_sha256=hashlib.sha256(sums).hexdigest())), E2E_CHANNEL)
-             and not (tmp / "f4" / "releases.json").exists())
+        asked = []
+        case("6529's key asked to sign a list with a release on that channel: refused before it signs, "
+             "nothing written",
+             refused(lambda: sign_list(tmp / "f4", lambda d: asked.append(d) or (1, 1), public_of(TEST_SECRET),
+                                       address_of(public_of(TEST_SECRET)), hashlib.sha256(sums).hexdigest(),
+                                       release_key=True), E2E_CHANNEL)
+             and not asked and not (tmp / "f4" / "releases.json").exists())
+        case("the same list signed with the test key: signed",
+             not refused(lambda: cmd_sign_feed(ns(feed=str(tmp / "f4"))), E2E_CHANNEL)
+             and (tmp / "f4" / "releases.json").exists())
+        notjson = tmp / "f6"
+        notjson.mkdir()
+        (notjson / "releases.json.next").write_bytes(b"{")
+        case("a releases.json.next that is not JSON: refused with words",
+             refused(lambda: cmd_sign_feed(ns(feed=str(notjson))), "is not JSON"))
         image = tmp / "image.dmg"
         stapled = made_up_disk_image(b"x" * 100)
         looks = []
@@ -2950,6 +2973,20 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
     _, member = pq_split((e2e / "releases.json").read_bytes())
     test("an end to end test list co-signed with the test key: signed, its member by the test key",
          member is not None and [e["key"] for e in pq_entries(member)] == [TEST_PQ_KEY_ID])
+    # sign-feed with 6529's key: a list holding a release on the end to end
+    # tests' channel is refused before KMS is asked.
+    chan = tmp / "pq-e2e-channel"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=str(dist), notes=str(notes), channel=E2E_CHANNEL, out=str(chan)))
+    except SystemExit as e:
+        test(f"a list on the end to end tests' channel: {e.code}", False)
+        return failed
+    nxt = (chan / "releases.json.next").read_bytes()
+    test("sign-feed with 6529's key, a list with a release on the end to end tests' channel: refused before KMS",
+         refused(lambda: cmd_sign_feed(ns(feed=str(chan), test_key=False,
+                                          expect_sha256=hashlib.sha256(nxt).hexdigest())), E2E_CHANNEL)
+         and not (chan / "releases.json").exists())
     return failed
 
 
@@ -3096,9 +3133,12 @@ def self_test_manifest():
         failed += not ok
         print(f"{'ok' if ok else 'FAILED'}  manifest, {what}")
 
+    drop = object()
+
     def run(changes):
         """Whether manifest refuses a .deb and a .tar.gz of one target,
-        whose records differ by changes, and why."""
+        whose records differ by changes (a key changed to `drop` is left
+        out), and why."""
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp)
             info = {"name": "6529 AI", "version": "0.1.0-rc.9", "target": "linux-x86_64-cpu", "commit": "0" * 40,
@@ -3106,7 +3146,8 @@ def self_test_manifest():
                     "tools": {}, "requires": {}, "files": [], "test_feed": False}
             for name, more in (("6529-ai-0.1.0-rc.9-linux-x86_64-cpu.tar.gz", changes), ("6529-ai_0.1.0-rc.9_amd64.deb", {})):
                 write(dist / name, f"made-up package {name}\n")
-                write(dist / f"{name}.build-info.json", json.dumps({**info, **more}) + "\n")
+                record = {k: v for k, v in {**info, **more}.items() if v is not drop}
+                write(dist / f"{name}.build-info.json", json.dumps(record) + "\n")
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     cmd_manifest(argparse.Namespace(dist=str(dist), allow_dirty=False, allow_mixed=False,
@@ -3118,6 +3159,8 @@ def self_test_manifest():
     case("a .deb and a .tar.gz with one record: accepted", run({}) is None)
     # The .tar.gz sorts first, so its record came before the .deb's.
     case("the .tar.gz a test-feed build, the .deb not: refused", "test-feed" in (run({"test_feed": True}) or ""))
+    case("a record that doesn't say whether it is a test-feed build: refused",
+         "doesn't say" in (run({"test_feed": drop}) or ""))
     case("the .tar.gz from a tree with changes: refused", "not committed" in (run({"dirty": True}) or ""))
     case("a record with no dirty flag: refused", "not committed" in (run({"dirty": None}) or ""))
     case("the .tar.gz from another build of the target: refused",
