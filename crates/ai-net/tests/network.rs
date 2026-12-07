@@ -114,7 +114,13 @@ async fn start_classical(providers: Vec<Multiaddr>) -> Net {
     start_as(Policy::default(), providers.into_iter().map(ProviderEntry::at).collect(), false, timing(), false).await
 }
 
-async fn start_as(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing, post_quantum: bool) -> Net {
+async fn start_as(
+    policy: Policy,
+    providers: Vec<ProviderEntry>,
+    quic: bool,
+    timing: Timing,
+    post_quantum: bool,
+) -> Net {
     let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
     Net::start(NetConfig {
         network: net(),
