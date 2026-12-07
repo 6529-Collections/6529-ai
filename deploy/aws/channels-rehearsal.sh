@@ -53,6 +53,8 @@
 #   STAY                (provider) minutes to keep serving: 600
 #   DATA                the service's data folder: /opt/6529-ai-rehearsal
 set -uo pipefail
+# A root shell from a remote runner, such as SSM's, may set no HOME.
+export HOME="${HOME:-/root}"
 ROLE="${ROLE:?ROLE=provider or ROLE=buyer}"
 NETWORK_ID="${NETWORK_ID:?NETWORK_ID=0x..., the NETWORK_ID of the chain}"
 DATA="${DATA:-/opt/6529-ai-rehearsal}"
