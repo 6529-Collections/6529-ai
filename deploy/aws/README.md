@@ -716,6 +716,23 @@ lists every setting.
   the sealed wallet, so whoever reads the folder or a copy of it can
   spend what the wallet holds. Keep the folder to the rehearsal, and
   delete it and its copies afterwards.
+- Both sides can run on one machine, each with its own data folder and
+  API port, the provider on loopback:
+
+  ```bash
+  sudo ROLE=provider DATA=/opt/rehearsal-provider CHAIN_API=URL NETWORK_ID=0x... \
+    REGISTRY_GATEWAYS=URL TRANSPORT=direct \
+    LISTEN=/ip4/127.0.0.1/tcp/4529 ANNOUNCE=/ip4/127.0.0.1/tcp/4529 deploy/aws/channels-rehearsal.sh
+  sudo ROLE=buyer DATA=/opt/rehearsal-buyer API_PORT=8001 PROVIDER=0x... CHAIN_API=URL \
+    NETWORK_ID=0x... TRANSPORT=direct deploy/aws/channels-rehearsal.sh
+  ```
+
+  Start the buyer once the provider prints `PASS build`, so the two
+  don't install the same packages at once. With `CHAIN_FORWARD`, give it
+  to the provider only, and the buyer `CHAIN_API=http://127.0.0.1:57800`.
+  6529 AI lists only the oldest of the active providers that give one
+  contact address, so on a chain where another rehearsal provider is
+  registered, give this one another port in `LISTEN` and `ANNOUNCE`.
 - A serving key counts from the second hour boundary after its grant,
   so the buyer waits up to 3 hours to find the provider.
 - Channel B settles a grace after its end date. The stage 1 draft's
