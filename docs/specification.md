@@ -4609,15 +4609,15 @@ The frames:
 | --- | --- |
 | `open` | `version`, `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, `requester` when it proves an account. From version 2, `voucher`, the opening voucher, when it opens a tab. On version 3, `pqKey` (below) |
 | `accepted` | `queue`, the requests the provider runs now, and `key`, the serving key that serves |
-| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check on `/6529/ai/2/infer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
+| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check, from version 2; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
 | `tokens` | `from`, `count`, `text`, `reasoning`, and `tools`, the tool-call deltas as the engine streamed them in `delta.tool_calls`. The engines' OpenAI streams carry text, not token IDs |
 | `reply` | `status`, `contentType` and `bytes`: a whole reply's HTTP status, content type and size, at most 64 MiB, whose bytes follow in `data` frames |
 | `data` | `from`, the offset of its first byte, and `data`, at most 128 KiB in base64 |
 | `final` | `usage`, `finish` and `receipt` |
 | `cancel` | `reason` |
-| `voucher` | On `/6529/ai/2/infer`, from the requester: `voucher` |
+| `voucher` | From version 2, from the requester: `voucher` |
 | `receipt` | On `/6529/ai/2/infer` and `/6529/ai/3/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex. On `/6529/ai/3/infer` also `pq`, `{"alg", "sig", "binding"}` (below) |
-| `ack` | On `/6529/ai/2/infer`, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
+| `ack` | From version 2, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
 
 `route` is the OpenAI path under `/v1/`: `chat/completions`,
 `completions`, `embeddings`, `images/generations` or

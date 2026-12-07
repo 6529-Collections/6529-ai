@@ -22,7 +22,8 @@
 //! serving key's ML-DSA key the first time it checks one. A later binding
 //! of another ML-DSA key to the same serving key is refused: one serving
 //! key has one ML-DSA key. Bindings stay when their receipts go, up to
-//! [`MAX_BINDINGS`]: the one used longest ago goes first.
+//! [`MAX_BINDINGS`]: the one a receipt used longest ago goes first, and
+//! one whose serving key has receipts held here goes last.
 //!
 //! The file is `held.jsonl`: one line per receipt taken, one per check and
 //! one per binding, replayed when the store opens. Receipts older than the store's keep are
@@ -53,7 +54,8 @@ pub const GIVE_UP_MS: u64 = 48 * HOUR_MS;
 /// The most receipts held; the oldest go first.
 pub const MAX_HELD: usize = 100_000;
 /// The most serving keys whose ML-DSA key's binding the store keeps; the
-/// one used longest ago goes first.
+/// one a receipt used longest ago goes first, those of serving keys with
+/// receipts held here last.
 pub const MAX_BINDINGS: usize = 4_096;
 
 /// What checking a receipt found.
