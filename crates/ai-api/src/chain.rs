@@ -343,7 +343,13 @@ impl ChainDesk {
         match s.pace_from {
             Some((t0, _)) if t < t0 => s.pace_from = Some((t, real)),
             None => s.pace_from = Some((t, real)),
-            Some((t0, r0)) if real.saturating_sub(r0) >= PACE_RENEW_MS && s.newest_ms > t0 => {
+            // Only to a read old enough to measure from at once, so the pace
+            // never drops back to 1 while a new span builds up.
+            Some((t0, r0))
+                if real.saturating_sub(r0) >= PACE_RENEW_MS
+                    && real.saturating_sub(s.newest_seen_ms) >= PACE_SPAN_MS
+                    && s.newest_ms > t0 =>
+            {
                 s.pace_from = Some((s.newest_ms, s.newest_seen_ms));
             }
             Some(_) => {}
@@ -399,6 +405,12 @@ impl ChainDesk {
             return now_ms();
         }
         t.saturating_add(self.chain_span(now_ms().saturating_sub(seen)))
+    }
+
+    /// The margin a channel's end date gets for its opening to reach a
+    /// block: 10 minutes, or a real minute at a fast chain clock's pace.
+    pub(crate) fn open_margin(&self) -> u64 {
+        OPEN_MARGIN_MS.max(self.chain_span(OPEN_MARGIN_REAL_MS))
     }
 
     /// The limits a drafted transaction's validity window is checked
@@ -1107,7 +1119,7 @@ pub(crate) async fn prepare_action(
                 address(a.to.as_deref().ok_or_else(|| bad_request("a channel names `to`, the provider's account"))?)?;
             let text = a.amount.as_deref().ok_or_else(|| bad_request("a channel names `amount`, such as \"1\""))?;
             let amount = ai_chain::wallet::parse_amount(text).map_err(|e| bad_request(format!("amount {e}")))?;
-            let margin = OPEN_MARGIN_MS.max(d.chain_span(OPEN_MARGIN_REAL_MS));
+            let margin = d.open_margin();
             let lifetime = channel_lifetime(a.days, a.hours, margin).map_err(bad_request)?;
             // On a chain clock that runs fast, this computer stops paying on
             // a channel a margin before its end, so a short one would never pay.
@@ -1474,6 +1486,13 @@ mod tests {
         assert!((e.chain_pace() - 100.0).abs() < 1e-9);
         e.saw_at(t0 + 100 * 11 * 60_000 + 300 * 60_000, r0 + 12 * 60_000);
         assert!((e.chain_pace() - 300.0).abs() < 1e-9, "{}", e.chain_pace());
+        // A read just after another, as a draft makes, doesn't renew the
+        // measure from it: the pace holds.
+        let f = desk_on(Vec::new(), 0, ChainClock::Chain);
+        f.saw_at(t0, r0);
+        f.saw_at(t0 + 100 * 11 * 60_000, r0 + 11 * 60_000);
+        f.saw_at(t0 + 100 * (11 * 60_000 + 5_000), r0 + 11 * 60_000 + 5_000);
+        assert!((f.chain_pace() - 100.0).abs() < 1e-9, "{}", f.chain_pace());
         let computer = desk_with(Vec::new(), 0);
         computer.saw_at(1_000_000 * HOUR, real);
         assert!(computer.chain_now() < 1_000_000 * HOUR, "this computer's clock unless the config says otherwise");
