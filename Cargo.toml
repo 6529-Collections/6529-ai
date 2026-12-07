@@ -15,7 +15,7 @@ exclude = ["crates/ai-net/vendor"]
 saturating-time = { path = "crates/ai-net/vendor/saturating-time" }
 
 [workspace.package]
-version = "0.1.0-rc.11"
+version = "0.1.0-rc.12"
 edition = "2021"
 # The toolchain rust-toolchain.toml pins, and the only one CI tests.
 rust-version = "1.96"
