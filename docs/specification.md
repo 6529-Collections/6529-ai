@@ -4596,23 +4596,28 @@ loses the document held from it.
 **Frames.** Each frame on every protocol here is a 4-byte big-endian
 length, then JSON. The inference stream's frames are 4.3's, named by a
 `frame` field, and two more, `reply` and `data`, which 4.3 lacks. The
-stream runs on `/6529/ai/1/infer`, as 0.1.0-rc.9.1 and earlier speak it,
-or on `/6529/ai/2/infer`, where `open` carries `version` 2 and the
-frames for typed receipts and vouchers run too (below):
+stream runs on one of three protocols:
+- `/6529/ai/1/infer`, as 0.1.0-rc.9.1 and earlier speak it;
+- `/6529/ai/2/infer`, where `open` carries `version` 2 and the frames
+  for typed receipts and vouchers run too (below);
+- `/6529/ai/3/infer`, where `open` carries `version` 3 and the typed
+  receipt also carries the serving key's ML-DSA-65 signature (below).
+
+The frames:
 
 | Frame | Fields |
 | --- | --- |
-| `open` | `version` (1, or 2 on `/6529/ai/2/infer`), `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, `requester` when it proves an account, and on `/6529/ai/2/infer` `voucher`, the opening voucher, when it opens a tab |
+| `open` | `version`, `requestId`, `modelId`, `route`, `request` (the OpenAI request, at most 1 MiB as JSON), `saltIn`, `saltOut`, `requester` when it proves an account. From version 2, `voucher`, the opening voucher, when it opens a tab. On version 3, `pqKey` (below) |
 | `accepted` | `queue`, the requests the provider runs now, and `key`, the serving key that serves |
-| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check on `/6529/ai/2/infer`; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
+| `refused` | `code`: `policy`, `capacity`, `context`, `model`, `offer`, or `payment` for an opening voucher that doesn't check, from version 2; and `reason`. `context` also refuses `n` or `best_of` above 1 on a route that streams |
 | `tokens` | `from`, `count`, `text`, `reasoning`, and `tools`, the tool-call deltas as the engine streamed them in `delta.tool_calls`. The engines' OpenAI streams carry text, not token IDs |
 | `reply` | `status`, `contentType` and `bytes`: a whole reply's HTTP status, content type and size, at most 64 MiB, whose bytes follow in `data` frames |
 | `data` | `from`, the offset of its first byte, and `data`, at most 128 KiB in base64 |
 | `final` | `usage`, `finish` and `receipt` |
 | `cancel` | `reason` |
-| `voucher` | On `/6529/ai/2/infer`, from the requester: `voucher` |
-| `receipt` | On `/6529/ai/2/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex |
-| `ack` | On `/6529/ai/2/infer`, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
+| `voucher` | From version 2, from the requester: `voucher` |
+| `receipt` | On `/6529/ai/2/infer` and `/6529/ai/3/infer`, right after `final`: `receipt`, the typed receipt's CE and signature, `{"ce", "sig"}` in `0x` hex. On `/6529/ai/3/infer` also `pq`, `{"alg", "sig", "binding"}` (below) |
+| `ack` | From version 2, from a requester whose `open` carried a voucher: `voucher`, whose `lastReceipt` is the typed receipt's digest |
 
 `route` is the OpenAI path under `/v1/`: `chat/completions`,
 `completions`, `embeddings`, `images/generations` or
@@ -4709,6 +4714,35 @@ request a provider on `/6529/ai/1/infer` served is recorded as `without`
 a typed receipt, with the provider's identify agent, such as
 `6529-ai/0.1.0-rc.9.1`. The requester waits 10 s for `receipt`, and a
 provider whose stream has a tab 10 s for `ack`.
+
+**ML-DSA-65 beside Ed25519.** Each serving key has an ML-DSA-65 key
+(FIPS 204). Its 32-byte seed is `keccak256` of
+`TAG("6529.AI.ServingKey.MlDsa65Seed.v1")` and the serving key's 32-byte
+secret, so the same serving key always gives the same ML-DSA key.
+The two keys bind each other: each signs
+`H("6529.AI.PqKeyBinding.v1", servingKey, keccak256(pqPublicKey))`. A
+key's ID is `keccak256` of its 1,952-byte public key. A requester opens
+`/6529/ai/3/infer` to a provider whose identify lists it, `/6529/ai/2/infer`
+to one that lists only that, and `/6529/ai/1/infer` to any other. On
+`/6529/ai/3/infer` the ML-DSA key signs the typed receipt's 32-byte
+`receiptDigest`, the digest the Ed25519 signature covers, with pure
+ML-DSA and an empty context string. `receipt` carries it as `pq`:
+`alg` is `ml-dsa-65`, `sig` the 3,309-byte signature in standard base64,
+and `binding` is `{"alg", "key", "edSig", "pqSig"}`: the public key and
+the ML-DSA signature in base64, the Ed25519 signature in `0x` hex. A
+requester that holds a binding for the provider's serving key names its
+key's ID in `open` as `pqKey`, and the provider then leaves `binding`
+out. The
+requester checks the binding and keeps it in `receipts/held.jsonl`,
+after its receipts go too, for up to 4,096 serving keys: past that, the
+one a receipt used longest ago goes. From then on it refuses another
+ML-DSA key for that serving key. It checks the ML-DSA
+signature after the Ed25519 one. A receipt is recorded as `unchecked`
+when its `pq` doesn't check, or when it has none on `/6529/ai/3/infer`
+or from a serving key whose binding the requester holds. Any other
+receipt without `pq`, from a provider on `/6529/ai/2/infer`, is kept
+with Ed25519 alone, and the page lists it as such. The AiReceipt's fields, CE and digest are the same on
+every version, and the chain's part B reads the Ed25519 signature alone.
 
 **Hourly leaves and paths.** Each serving key keeps an hour book in
 `receipts/hours/` in the data folder, which holds its signed receipts and

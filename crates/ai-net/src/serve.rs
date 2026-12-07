@@ -23,6 +23,7 @@ use crate::doc::{DocModel, Offer, ProviderDoc, INFERENCE, LIFETIME_MS};
 use crate::frames::{
     input_commit, DocsAnswer, DocsRequest, Frame, QuoteAnswer, QuoteRequest, Receipt, RefuseCode, Usage,
     MAX_DOCS_ANSWER, MAX_OPEN_BYTES, MAX_PROVIDER_FRAME, MAX_QUOTE_BYTES, MAX_REQUEST_BYTES, VERSION, VERSION_2,
+    VERSION_3,
 };
 use crate::grant::GrantProof;
 use crate::host::{lock, now_ms, Counters, Inner, ProviderSetup, Serving, Waiting};
@@ -57,9 +58,11 @@ async fn send(stream: &mut (impl futures::io::AsyncWrite + Unpin), f: &Frame) ->
 }
 
 /// Serves one inference stream from `peer`, which holds `waiting` until
-/// the provider admits it. `v2` is true on `/6529/ai/2/infer`: the stream
-/// takes vouchers, and a typed receipt follows `final`.
-pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiting: Waiting, v2: bool) {
+/// the provider admits it. `protocol` is the stream's version: from 2 the
+/// stream takes vouchers and a typed receipt follows `final`, and on 3 the
+/// typed receipt carries the serving key's ML-DSA signature.
+pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiting: Waiting, protocol: u32) {
+    let v2 = protocol >= 2;
     let (mut rd, mut wr) = stream.split();
     let open =
         match tokio::time::timeout(Duration::from_secs(10), read_frame::<_, Frame>(&mut rd, MAX_OPEN_BYTES)).await {
@@ -104,7 +107,11 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         send(&mut wr, &refuse(RefuseCode::Model, why)).await;
         return;
     }
-    let version = if v2 { VERSION_2 } else { VERSION };
+    let version = match protocol {
+        3 => VERSION_3,
+        2 => VERSION_2,
+        _ => VERSION,
+    };
     if open.version != version {
         send(
             &mut wr,
@@ -116,6 +123,9 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         .await;
         return;
     }
+    // On /6529/ai/3/infer: the ML-DSA key the requester holds for this
+    // provider's serving key, if it named one.
+    let pq = (protocol == 3).then(|| PqAsk { holds: open.pq_key.as_deref().and_then(|k| parse32(k).ok()) });
     if !v2 && open.voucher.is_some() {
         let why = "vouchers travel on /6529/ai/2/infer";
         send(&mut wr, &refuse(RefuseCode::Policy, why.into())).await;
@@ -461,7 +471,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                             };
                             let receipt = receipt_of(&work);
                             if let Some(digest) =
-                                send_typed(&inner, &peer, setup.key.clone(), receipt, tab.clone(), &mut wr).await
+                                send_typed(&inner, &peer, &setup.key, receipt, tab.clone(), &mut wr, pq.as_ref()).await
                             {
                                 // The request's place is free once its receipt is out.
                                 drop(permit.take());
@@ -492,17 +502,20 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     drop(permit);
 }
 
-/// Signs the typed receipt of a request served on `/6529/ai/2/infer`, and
-/// sends it right after `final`. Its digest once it went out.
+/// Signs the typed receipt of a request served on `/6529/ai/2/infer` or
+/// later, and sends it right after `final`. Its digest once it went out.
+/// With `pq`, on `/6529/ai/3/infer`, the serving key's ML-DSA key signs it
+/// too, and the binding goes with it unless the requester holds that key.
 async fn send_typed(
     inner: &Arc<Inner>,
     peer: &PeerId,
-    key: Arc<ai_keys::serving::ServingKey>,
+    key: &Arc<ai_keys::serving::ServingKey>,
     receipt: ai_receipts::typed::AiReceipt,
     tab: Option<Arc<std::sync::Mutex<crate::tabs::ProviderTab>>>,
     wr: &mut (impl futures::io::AsyncWrite + Unpin),
+    pq: Option<&PqAsk>,
 ) -> Option<B32> {
-    let signed = match inner.sign_typed(key, receipt, tab).await {
+    let signed = match inner.sign_typed(key.clone(), receipt, tab).await {
         Ok(s) => s,
         Err(e) => {
             log::error!("network: no typed receipt for {peer}: {e}");
@@ -510,7 +523,48 @@ async fn send_typed(
         }
     };
     let digest = signed.receipt.digest(inner.net.id());
-    send(wr, &Frame::Typed { receipt: signed.wire() }).await.then_some(digest)
+    let omit = inner.omit_pq.load(std::sync::atomic::Ordering::Relaxed);
+    let pq = pq.filter(|_| !omit).and_then(|ask| match pq_wire(inner, key, &signed.receipt, ask) {
+        Ok(w) => Some(w),
+        // The Ed25519 receipt still goes, and the requester records it as
+        // unchecked: one on /6529/ai/3/infer requires the ML-DSA signature.
+        Err(e) => {
+            log::error!("network: no ML-DSA signature on {peer}'s receipt: {e}");
+            None
+        }
+    });
+    let signed_pq = pq.is_some();
+    let sent = send(wr, &Frame::Typed { receipt: signed.wire(), pq }).await;
+    if sent && signed_pq {
+        Counters::add(&inner.receipts.counts.pq_signed);
+    }
+    sent.then_some(digest)
+}
+
+/// What a requester's `open` on `/6529/ai/3/infer` said of the ML-DSA key:
+/// the ID of the one it holds for this serving key, if any.
+pub(crate) struct PqAsk {
+    pub holds: Option<B32>,
+}
+
+/// The ML-DSA signature over a typed receipt, and the binding when the
+/// requester doesn't hold the key.
+fn pq_wire(
+    inner: &Inner,
+    key: &ai_keys::serving::ServingKey,
+    receipt: &ai_receipts::typed::AiReceipt,
+    ask: &PqAsk,
+) -> Result<ai_receipts::pq::PqWire, String> {
+    let (pq, binding) = inner.pq_key_of(key)?;
+    let mut sig = pq.sign_receipt(receipt, inner.net.id())?;
+    if inner.wrong_pq.load(std::sync::atomic::Ordering::Relaxed) {
+        sig[0] ^= 1;
+    }
+    Ok(ai_receipts::pq::PqWire {
+        alg: ai_receipts::pq::ALGORITHM.into(),
+        sig: ai_receipts::pq::b64(&sig),
+        binding: (ask.holds != Some(pq.id())).then(|| binding.wire()),
+    })
 }
 
 /// Waits up to [`RECEIPT_WAIT`] for the requester's `ack` of the typed

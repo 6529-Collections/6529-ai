@@ -342,6 +342,8 @@ name = "ai-receipts"
 version = "0.1.0-rc.11"
 dependencies = [
  "ai-keys",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "log",
  "serde",
  "serde_json",

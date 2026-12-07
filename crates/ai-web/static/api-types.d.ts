@@ -1100,7 +1100,12 @@ checked: number,
  * The hourly leaf the provider answered with, its CE and signature,
  * when it gave one.
  */
-leaf: LeafView | null, };
+leaf: LeafView | null, 
+/**
+ * The serving key's ML-DSA-65 signature over the receipt, when it came
+ * with one: `null` for a receipt signed with Ed25519 alone.
+ */
+pq: PqSigView | null, };
 
 /**
  * `POST /ai/v1/network/hold`.
@@ -2052,6 +2057,23 @@ sinceUnix: number, };
 export type PinsReply = { object: "list", data: Array<PinRecord>, storedBytes: number, limitBytes: number, freeBytes: number, };
 
 /**
+ * A held receipt's ML-DSA-65 signature.
+ */
+export type PqSigView = { 
+/**
+ * `ml-dsa-65`.
+ */
+alg: string, 
+/**
+ * The ML-DSA key's ID, `keccak256` of its public key, `0x` hex.
+ */
+key: string, 
+/**
+ * Standard base64.
+ */
+sig: string, };
+
+/**
  * The session's main process.
  */
 export type ProcessSpec = { argv: Array<string>, env: { [key in string]: string }, cwd: string, uid: number, gid: number, };
@@ -2193,7 +2215,13 @@ digest: string | null,
  * for a receipt kept ([`ai_receipts::held`]); `without` when the
  * provider sent none; `unchecked` when one didn't check.
  */
-status: string, note: string, };
+status: string, note: string, 
+/**
+ * Whether the typed receipt came with the serving key's ML-DSA-65
+ * signature beside its Ed25519 one, and both checked. False for a
+ * receipt signed with Ed25519 alone, as 0.1.0-rc.10 providers sign.
+ */
+postQuantum: boolean, };
 
 /**
  * Typed receipts and vouchers ([`crate::receipts`], [`crate::tabs`]).
@@ -2210,6 +2238,12 @@ payKey: string,
  */
 held: number, included: number, missing: number, conflict: number, refused: number, expired: number, 
 /**
+ * As requester: of the typed receipts kept, those that came with the
+ * serving key's ML-DSA-65 signature beside the Ed25519 one. The rest
+ * are signed with Ed25519 alone.
+ */
+postQuantum: number, 
+/**
  * As requester, since the service started: requests a provider served
  * with no typed receipt, as 0.1.0-rc.9.1 does, and with one that
  * didn't check.
@@ -2223,7 +2257,12 @@ pathsAsked: number,
  * As provider, since the service started: typed receipts signed,
  * vouchers taken and refused, acks taken, and paths answered.
  */
-signed: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
+signed: number, 
+/**
+ * As provider, since the service started: typed receipts also signed
+ * with the serving key's ML-DSA-65 key, on `/6529/ai/3/infer`.
+ */
+pqSigned: number, vouchersTaken: number, vouchersRefused: number, acks: number, pathsAnswered: number, 
 /**
  * As provider: the tabs it keeps now.
  */

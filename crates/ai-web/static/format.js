@@ -1156,7 +1156,10 @@ export function receiptRows(r) {
   ];
   /** @type {[string, string][]} */
   const rows = [["Kept here", String(kept)], ...counts.filter(([, n]) => n > 0).map(([label, n]) => /** @type {[string, string]} */ ([label, String(n)]))];
-  if (r.signed > 0) rows.push(["Signed for others", `${r.signed}, ${r.acks} acknowledged`]);
+  if (kept > 0) rows.splice(1, 0, ["Signed with ML-DSA-65 too", `${r.postQuantum} of ${kept}`]);
+  if (r.signed > 0) {
+    rows.push(["Signed for others", `${r.signed}, ${r.acks} acknowledged${r.pqSigned > 0 ? `, ${r.pqSigned} with ML-DSA-65 too` : ""}`]);
+  }
   if (r.vouchersTaken > 0 || r.vouchersRefused > 0) {
     rows.push(["Vouchers taken", `${r.vouchersTaken}, each for 0${r.vouchersRefused ? `; ${r.vouchersRefused} refused` : ""}`]);
   }
@@ -1166,15 +1169,20 @@ export function receiptRows(r) {
 
 /**
  * The newest receipts as rows of data: when each came, then the model, the
- * provider, the tokens and what checking found.
+ * provider, the tokens, what checking found and, for a receipt kept, its
+ * signatures: Ed25519 alone, or ML-DSA-65 beside it.
  * @param {import("./api-types").ReceiptView[]} list
  * @returns {[string, string][]}
  */
 export function receiptListRows(list) {
-  return list.map((v) => [
-    formatUtc(v.at),
-    `${v.model || shortHash(v.modelId)} from ${shortHash(v.peer)}: ${v.tokensIn} in, ${v.tokensOut} out, ${receiptStatusWords(v.status)}`,
-  ]);
+  return list.map((v) => {
+    const kept = v.status !== "without" && v.status !== "unchecked";
+    const sigs = kept ? (v.postQuantum ? ", ML-DSA-65 and Ed25519" : ", Ed25519 only") : "";
+    return [
+      formatUtc(v.at),
+      `${v.model || shortHash(v.modelId)} from ${shortHash(v.peer)}: ${v.tokensIn} in, ${v.tokensOut} out, ${receiptStatusWords(v.status)}${sigs}`,
+    ];
+  });
 }
 
 /**

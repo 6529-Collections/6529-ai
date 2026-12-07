@@ -106,6 +106,21 @@ async fn start(policy: Policy, providers: Vec<Multiaddr>, quic: bool) -> Net {
 }
 
 async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing) -> Net {
+    start_as(policy, providers, quic, timing, true).await
+}
+
+/// A computer that speaks as 0.1.0-rc.10 does: no `/6529/ai/3/infer`.
+async fn start_classical(providers: Vec<Multiaddr>) -> Net {
+    start_as(Policy::default(), providers.into_iter().map(ProviderEntry::at).collect(), false, timing(), false).await
+}
+
+async fn start_as(
+    policy: Policy,
+    providers: Vec<ProviderEntry>,
+    quic: bool,
+    timing: Timing,
+    post_quantum: bool,
+) -> Net {
     let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
     Net::start(NetConfig {
         network: net(),
@@ -121,6 +136,7 @@ async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, t
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum,
     })
     .await
     .unwrap()
@@ -657,6 +673,7 @@ async fn computers_on_another_network_are_dropped() {
         dialing: ai_net::Dialing::DIRECT,
         onion_service: false,
         dial_private_addrs: true,
+        post_quantum: true,
     })
     .await
     .unwrap();
@@ -875,6 +892,7 @@ async fn a_provider_stops_when_a_requester_that_stopped_reading_cancels() {
         salt_out: hex32(&[3; 32]),
         requester: None,
         voucher: None,
+        pq_key: None,
     };
     ai_net::wire::write_frame(&mut s, &Frame::Open(Box::new(open)), MAX_OPEN_BYTES).await.unwrap();
     let accepted: Frame = ai_net::wire::read_frame(&mut s, MAX_PROVIDER_FRAME).await.unwrap();
@@ -999,6 +1017,140 @@ async fn a_requester_on_the_first_protocol_is_served_and_records_no_typed_receip
     assert_eq!(r.receipts(5)[0].status, "without");
     let seen = p.status().receipts;
     assert_eq!((seen.signed, seen.vouchers_taken), (0, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// Two requests between computers that both offer `/6529/ai/3/infer`: each
+/// typed receipt carries the serving key's ML-DSA-65 signature, which the
+/// requester checks and keeps beside the Ed25519 one, with the key's
+/// binding. The page lists both receipts as post-quantum.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn typed_receipts_carry_an_ml_dsa_signature_between_computers_that_offer_it() {
+    let p = start(Policy::default(), vec![], false).await;
+    let pa = account(0x31, 71);
+    serve(&p, &pa, &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    for n in 1..=2u64 {
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, text) = collect(rx).await;
+        assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+        let typed = typed_of(&events);
+        let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+        let seen = wait_receipts(&p, |x| x.acks == n).await;
+        assert_eq!((seen.signed, seen.pq_signed), (n, n), "{seen:#?}");
+    }
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.post_quantum, held.unchecked), (2, 2, 0), "{held:#?}");
+    let list = r.receipts(5);
+    assert!(list.iter().all(|v| v.post_quantum), "{list:#?}");
+    let pq = ai_receipts::pq::PqKey::of(&pa.key).unwrap();
+    for v in &list {
+        let d = ai_net::signed::parse32(v.digest.as_deref().unwrap()).unwrap();
+        let h = r.receipt(&d).unwrap();
+        let sig = h.pq.expect("an ML-DSA signature");
+        assert_eq!(sig.key_id, pq.id(), "the provider's serving key's own ML-DSA key");
+        assert!(ai_receipts::pq::verify_receipt(pq.public(), &h.receipt.receipt, net().id(), &sig.sig));
+    }
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// Mixed versions, both ways. A provider that speaks as 0.1.0-rc.10 does
+/// serves a requester that offers `/6529/ai/3/infer` on `/6529/ai/2/infer`,
+/// and the requester keeps its Ed25519-only receipt as classical. A
+/// requester that speaks as 0.1.0-rc.10 does is served on `/6529/ai/2/infer`
+/// by a provider that offers more, and gets no ML-DSA signature.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn computers_of_mixed_versions_keep_classical_receipts_both_ways() {
+    let old = start_classical(vec![]).await;
+    serve(&old, &account(0x32, 72), &Fake::new("a"));
+    let new = start(Policy::default(), vec![addr_of(&old)], false).await;
+    wait_for_providers(&new, 1).await;
+    let (_, rx) = new.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+    let held = new.status().receipts;
+    assert_eq!((held.held, held.post_quantum), (1, 0), "{held:#?}");
+    assert!(!new.receipts(1)[0].post_quantum);
+    let seen = wait_receipts(&old, |x| x.acks == 1).await;
+    assert_eq!((seen.signed, seen.pq_signed), (1, 0), "{seen:#?}");
+    for n in [new, old] {
+        n.stop().await;
+    }
+
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x33, 73), &Fake::new("b"));
+    let r = start_classical(vec![addr_of(&p)]).await;
+    wait_for_providers(&r, 1).await;
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "b0 b1 b2 b3 b4 b5 ");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{events:?}") };
+    assert_eq!(r.status().receipts.post_quantum, 0);
+    let seen = wait_receipts(&p, |x| x.acks == 1).await;
+    assert_eq!((seen.signed, seen.pq_signed), (1, 0), "{seen:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// An ML-DSA signature that doesn't check: the reply still reaches the
+/// caller, and the requester records the receipt as unchecked, as it does
+/// one whose Ed25519 signature fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_receipt_whose_ml_dsa_signature_doesnt_check_is_recorded_unchecked() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x34, 74), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    p.sign_wrong_pq_receipts(true);
+    let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+    let (events, text) = collect(rx).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("ML-DSA signature doesn't check"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.unchecked), (0, 1), "{held:#?}");
+    for n in [r, p] {
+        n.stop().await;
+    }
+}
+
+/// A receipt without its ML-DSA signature doesn't check on
+/// `/6529/ai/3/infer`, nor on `/6529/ai/2/infer` from a serving key whose
+/// ML-DSA key the requester holds: an Ed25519 forger would leave it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_receipt_without_its_ml_dsa_signature_is_unchecked_where_one_is_due() {
+    let p = start(Policy::default(), vec![], false).await;
+    serve(&p, &account(0x38, 78), &Fake::new("a"));
+    let r = start(Policy::default(), vec![addr_of(&p)], false).await;
+    wait_for_providers(&r, 1).await;
+    let ask = |r: &Net| r.chat("m", request(), ChatOptions::default()).unwrap().1;
+    // The first receipt binds the provider's ML-DSA key.
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Kept(_)] = typed.as_slice() else { panic!("{typed:?}") };
+    p.omit_pq_signatures(true);
+    let (events, text) = collect(ask(&r)).await;
+    assert_eq!(text, "a0 a1 a2 a3 a4 a5 ", "the reply still comes");
+    let typed = typed_of(&events);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{events:?}") };
+    assert!(why.contains("no ML-DSA signature on /6529/ai/3/infer"), "{why}");
+    // On /6529/ai/2/infer, where no ML-DSA signature comes: the binding held
+    // still asks for one.
+    r.speak_v2_at_most(true);
+    let typed = typed_of(&collect(ask(&r)).await.0);
+    let [ai_net::Typed::Unchecked(why)] = typed.as_slice() else { panic!("{typed:?}") };
+    assert!(why.contains("whose ML-DSA key this computer holds"), "{why}");
+    let held = r.status().receipts;
+    assert_eq!((held.held, held.post_quantum, held.unchecked), (1, 1, 2), "{held:#?}");
     for n in [r, p] {
         n.stop().await;
     }

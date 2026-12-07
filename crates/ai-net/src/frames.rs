@@ -26,6 +26,12 @@
 //! | `receipt` | Provider | Right after `final`: the chain's typed receipt, `AiReceipt`, signed by the serving key |
 //! | `ack` | Requester | A voucher whose `lastReceipt` names the typed receipt it took |
 //!
+//! On `/6529/ai/3/infer` the same frames run as on `/6529/ai/2/infer`,
+//! `open` carries version 3 and may name the ML-DSA key the requester holds
+//! for the provider's serving key, and `receipt` carries the serving key's
+//! ML-DSA-65 signature beside the Ed25519 one ([`ai_receipts::pq`]), with
+//! the key's binding unless `open` named that key.
+//!
 //! [`crate::tabs`] says what a voucher holds. Offers carry no price, so
 //! every voucher authorizes 0 and every receipt charges 0: no money moves,
 //! and nothing redeems a voucher.
@@ -47,6 +53,8 @@ use crate::signed::{canonical, hex32, parse32, Signed, SignedKind};
 pub const VERSION: u32 = 1;
 /// The version an `open` on `/6529/ai/2/infer` carries.
 pub const VERSION_2: u32 = 2;
+/// The version an `open` on `/6529/ai/3/infer` carries.
+pub const VERSION_3: u32 = 3;
 
 /// The largest `open` frame: a 1 MiB request and room for the rest.
 pub const MAX_OPEN_BYTES: usize = (1 << 20) + (32 << 10);
@@ -204,6 +212,12 @@ pub struct Open {
     /// one 0.1.0-rc.9.1 takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voucher: Option<VoucherWire>,
+    /// On `/6529/ai/3/infer`: the ID, `0x` hex, of the ML-DSA key this
+    /// requester holds for the provider's serving key
+    /// ([`ai_receipts::pq::key_id`]). When it is the provider's, the
+    /// `receipt` frame leaves the key's binding out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_key: Option<String>,
 }
 
 /// A voucher as the inference stream carries it: part A's `AiVoucher`
@@ -288,10 +302,13 @@ pub enum Frame {
         voucher: VoucherWire,
     },
     /// On `/6529/ai/2/infer`, right after `final`: the typed receipt, its
-    /// CE and the serving key's signature.
+    /// CE and the serving key's signature. On `/6529/ai/3/infer` also the
+    /// serving key's ML-DSA signature, left out of the JSON on the others.
     #[serde(rename = "receipt")]
     Typed {
         receipt: ai_receipts::typed::Wire,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq: Option<ai_receipts::pq::PqWire>,
     },
     /// On `/6529/ai/2/infer`: the voucher that names the typed receipt.
     Ack {

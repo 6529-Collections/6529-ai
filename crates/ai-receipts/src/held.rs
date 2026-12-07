@@ -17,8 +17,16 @@
 //! - `expired`: no answer by [`GIVE_UP_MS`] after the hour's end;
 //! - `held`: not checked yet.
 //!
-//! The file is `held.jsonl`: one line per receipt taken and one per check,
-//! replayed when the store opens. Receipts older than the store's keep are
+//! A receipt that came with the serving key's ML-DSA-65 signature
+//! ([`crate::pq`]) keeps it, and the store keeps the binding of each
+//! serving key's ML-DSA key the first time it checks one. A later binding
+//! of another ML-DSA key to the same serving key is refused: one serving
+//! key has one ML-DSA key. Bindings stay when their receipts go, up to
+//! [`MAX_BINDINGS`]: the one a receipt used longest ago goes first, and
+//! one whose serving key has receipts held here goes last.
+//!
+//! The file is `held.jsonl`: one line per receipt taken, one per check and
+//! one per binding, replayed when the store opens. Receipts older than the store's keep are
 //! dropped then, and at most [`MAX_HELD`] are kept.
 
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +39,7 @@ use ai_keys::B32;
 use serde::{Deserialize, Serialize};
 
 use crate::hours::Inclusion;
+use crate::pq::{Binding, BindingWire};
 use crate::typed::{SignedLeaf, SignedReceipt, Wire, HOUR_MS};
 
 /// A receipt's path is asked for this long after its hour ends: the
@@ -44,6 +53,10 @@ pub const RETRY_MS: u64 = 15 * 60_000;
 pub const GIVE_UP_MS: u64 = 48 * HOUR_MS;
 /// The most receipts held; the oldest go first.
 pub const MAX_HELD: usize = 100_000;
+/// The most serving keys whose ML-DSA key's binding the store keeps; the
+/// one a receipt used longest ago goes first, those of serving keys with
+/// receipts held here last.
+pub const MAX_BINDINGS: usize = 4_096;
 
 /// What checking a receipt found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -89,6 +102,38 @@ pub struct HeldReceipt {
     /// `conflict`, the second leaf, beside the first in another receipt's
     /// record.
     pub leaf: Option<SignedLeaf>,
+    /// The serving key's ML-DSA-65 signature over the receipt, when it came
+    /// with one; None for a receipt signed with Ed25519 alone.
+    pub pq: Option<HeldPq>,
+}
+
+/// A receipt's ML-DSA-65 signature, and the ID of the key that made it,
+/// whose binding the store keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldPq {
+    pub key_id: B32,
+    pub sig: Vec<u8>,
+}
+
+/// A held receipt's ML-DSA signature in the file.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqLine {
+    key: String,
+    sig: String,
+}
+
+impl PqLine {
+    fn of(p: &HeldPq) -> PqLine {
+        PqLine { key: hex(&p.key_id), sig: crate::pq::b64(&p.sig) }
+    }
+
+    fn read(&self) -> Option<HeldPq> {
+        Some(HeldPq {
+            key_id: ai_keys::hex::decode_fixed::<32>(&self.key).ok()?,
+            sig: crate::pq::unb64(&self.sig, crate::pq::SIGNATURE_BYTES).ok()?,
+        })
+    }
 }
 
 /// What asking the provider for a receipt's path gave.
@@ -110,7 +155,15 @@ pub enum Answer {
 enum Line {
     /// A receipt taken.
     #[serde(rename = "r")]
-    Taken { digest: String, key: String, peer: String, at: u64, receipt: Wire },
+    Taken {
+        digest: String,
+        key: String,
+        peer: String,
+        at: u64,
+        receipt: Wire,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pq: Option<PqLine>,
+    },
     /// A check's result.
     #[serde(rename = "s")]
     Checked {
@@ -122,6 +175,15 @@ enum Line {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         leaf: Option<Wire>,
     },
+    /// A serving key's ML-DSA key, its binding checked, and when a receipt
+    /// last used it.
+    #[serde(rename = "k")]
+    Bound {
+        key: String,
+        binding: BindingWire,
+        #[serde(default)]
+        at: u64,
+    },
 }
 
 #[derive(Default)]
@@ -132,6 +194,9 @@ struct State {
     /// authorization holds two positions, as the chain's equivocation rule
     /// counts them.
     leaves: HashMap<([u8; 32], u16, u32), SignedLeaf>,
+    /// The binding of each serving key's ML-DSA key, and when a receipt
+    /// last used it: in memory, and in the file as of its last rewrite.
+    bindings: HashMap<[u8; 32], (Binding, u64)>,
 }
 
 /// The store.
@@ -191,12 +256,16 @@ impl Held {
             let cutoff = now_ms.saturating_sub(keep_ms);
             st.by_digest.retain(|_, r| r.received_ms >= cutoff);
             trim(&mut st);
+            trim_bindings(&mut st);
         }
         // Rewrite when the replay dropped or folded lines, so the file
         // doesn't grow without end.
-        let kept = lock(&held.st).by_digest.len();
+        let (kept, bound) = {
+            let st = lock(&held.st);
+            (st.by_digest.len(), st.bindings.len())
+        };
         held.lines.store(lines, std::sync::atomic::Ordering::Relaxed);
-        if lines > kept * 2 + 16 {
+        if grown(lines, kept, bound) {
             held.rewrite()?;
         }
         Ok(held)
@@ -204,7 +273,8 @@ impl Held {
 
     fn replay(&self, st: &mut State, line: Line) {
         match line {
-            Line::Taken { digest, key, peer, at, receipt } => {
+            Line::Taken { digest, key, peer, at, receipt, pq } => {
+                let pq = pq.and_then(|p| p.read());
                 let (Ok(digest), Ok(key), Ok(receipt)) = (
                     ai_keys::hex::decode_fixed::<32>(&digest),
                     ai_keys::hex::decode_fixed::<32>(&key),
@@ -224,8 +294,19 @@ impl Held {
                         note: String::new(),
                         checked_ms: 0,
                         leaf: None,
+                        pq,
                     },
                 );
+            }
+            Line::Bound { key, binding, at } => {
+                let (Ok(key), Ok(b)) = (ai_keys::hex::decode_fixed::<32>(&key), Binding::from_wire(&binding)) else {
+                    return;
+                };
+                // Checked before it was written; checked again, since a file
+                // can be edited.
+                if b.check(&key).is_ok() {
+                    st.bindings.entry(key).or_insert((b, at));
+                }
             }
             Line::Checked { digest, status, at, note, leaf } => {
                 let Ok(digest) = ai_keys::hex::decode_fixed::<32>(&digest) else { return };
@@ -244,7 +325,8 @@ impl Held {
         }
     }
 
-    /// Writes the file again with two lines at most for each receipt held.
+    /// Writes the file again with two lines at most for each receipt held,
+    /// and one for each binding.
     /// The store does it when it opens a file that has grown past that.
     ///
     /// # Errors
@@ -258,6 +340,14 @@ impl Held {
         let Some(path) = &self.file else { return Ok(()) };
         let st = lock(&self.st);
         let mut out = String::new();
+        // Every binding first, whether or not its receipts stay: a binding
+        // is what refuses another ML-DSA key for its serving key later.
+        let mut bindings: Vec<(&[u8; 32], &(Binding, u64))> = st.bindings.iter().collect();
+        bindings.sort_by_key(|(k, (_, at))| (*at, **k));
+        for (k, (b, at)) in bindings {
+            out.extend(serde_json::to_string(&Line::Bound { key: hex(k), binding: b.wire(), at: *at }).ok());
+            out.push('\n');
+        }
         for r in st.by_digest.values() {
             for l in lines_of(r) {
                 out.push_str(&l);
@@ -281,13 +371,13 @@ impl Held {
     /// When the file can't be written.
     pub fn prune(&self, now_ms: u64, keep_ms: u64) -> Result<usize, String> {
         let cutoff = now_ms.saturating_sub(keep_ms);
-        let (dropped, kept) = {
+        let (dropped, kept, bound) = {
             let mut st = lock(&self.st);
             let before = st.by_digest.len();
             st.by_digest.retain(|_, r| r.received_ms >= cutoff);
-            (before - st.by_digest.len(), st.by_digest.len())
+            (before - st.by_digest.len(), st.by_digest.len(), st.bindings.len())
         };
-        if dropped > 0 || self.lines.load(std::sync::atomic::Ordering::Relaxed) > kept * 2 + 16 {
+        if dropped > 0 || grown(self.lines.load(std::sync::atomic::Ordering::Relaxed), kept, bound) {
             self.rewrite()?;
         }
         Ok(dropped)
@@ -316,6 +406,24 @@ impl Held {
     /// When the store has a file and the receipt can't be written to it:
     /// then the receipt isn't kept.
     pub fn take(&self, receipt: SignedReceipt, key: [u8; 32], peer: &str, now_ms: u64) -> Result<(), String> {
+        self.take_pq(receipt, key, peer, now_ms, None)
+    }
+
+    /// [`Held::take`], with the ML-DSA signature the receipt came with. The
+    /// caller checked it with the key whose binding [`Held::bind`] keeps
+    /// for `key`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Held::take`].
+    pub fn take_pq(
+        &self,
+        receipt: SignedReceipt,
+        key: [u8; 32],
+        peer: &str,
+        now_ms: u64,
+        pq: Option<HeldPq>,
+    ) -> Result<(), String> {
         let digest = receipt.receipt.digest(&self.network_id);
         let line = Line::Taken {
             digest: hex(&digest),
@@ -323,6 +431,7 @@ impl Held {
             peer: peer.to_string(),
             at: now_ms,
             receipt: receipt.wire(),
+            pq: pq.as_ref().map(PqLine::of),
         };
         if lock(&self.st).by_digest.contains_key(&digest) {
             return Ok(());
@@ -343,10 +452,54 @@ impl Held {
                     note: String::new(),
                     checked_ms: 0,
                     leaf: None,
+                    pq,
                 },
             );
             trim(&mut st);
         }
+        Ok(())
+    }
+
+    /// The binding kept for the serving key `key`.
+    pub fn binding(&self, key: &[u8; 32]) -> Option<Binding> {
+        lock(&self.st).bindings.get(key).map(|(b, _)| b.clone())
+    }
+
+    /// [`Held::binding`], for a receipt that uses it at `now_ms`: the
+    /// binding counts as used then, which keeps it from going first.
+    pub fn use_binding(&self, key: &[u8; 32], now_ms: u64) -> Option<Binding> {
+        let mut st = lock(&self.st);
+        let (b, at) = st.bindings.get_mut(key)?;
+        *at = (*at).max(now_ms);
+        Some(b.clone())
+    }
+
+    /// Keeps the binding of `key`'s ML-DSA key, once it checks, as first
+    /// seen at `now_ms`. The same binding again is kept once.
+    ///
+    /// # Errors
+    ///
+    /// When it doesn't check, when the store holds another ML-DSA key for
+    /// `key`, or when the file can't take it: then it isn't kept.
+    pub fn bind(&self, key: [u8; 32], binding: &Binding, now_ms: u64) -> Result<(), String> {
+        binding.check(&key)?;
+        // One lock from the check to the insert, so that two bindings for
+        // one key can't both pass the check.
+        let mut st = lock(&self.st);
+        if let Some((had, _)) = st.bindings.get(&key) {
+            if had.key == binding.key {
+                return Ok(());
+            }
+            return Err(format!(
+                "this computer holds the ML-DSA key {} for the serving key {}, which now offers {}",
+                hex(&had.id()),
+                hex(&key),
+                hex(&binding.id())
+            ));
+        }
+        self.append(&Line::Bound { key: hex(&key), binding: binding.wire(), at: now_ms })?;
+        st.bindings.insert(key, (binding.clone(), now_ms));
+        trim_bindings(&mut st);
         Ok(())
     }
 
@@ -489,10 +642,39 @@ impl Held {
         out
     }
 
+    /// How many receipts held came with an ML-DSA signature.
+    pub fn post_quantum(&self) -> usize {
+        lock(&self.st).by_digest.values().filter(|r| r.pq.is_some()).count()
+    }
+
     /// The receipt whose digest is `digest`.
     pub fn get(&self, digest: &B32) -> Option<HeldReceipt> {
         lock(&self.st).by_digest.get(digest).cloned()
     }
+}
+
+/// Drops the bindings used longest ago past [`MAX_BINDINGS`], those of
+/// serving keys with a receipt held here last. A binding dropped here
+/// leaves the file at its next rewrite.
+fn trim_bindings(st: &mut State) {
+    if st.bindings.len() <= MAX_BINDINGS {
+        return;
+    }
+    let held: std::collections::HashSet<[u8; 32]> =
+        st.by_digest.values().filter(|r| r.pq.is_some()).map(|r| r.key).collect();
+    let mut v: Vec<(bool, u64, [u8; 32])> =
+        st.bindings.iter().map(|(k, (_, at))| (held.contains(k), *at, *k)).collect();
+    v.sort_unstable();
+    let extra = st.bindings.len() - MAX_BINDINGS;
+    for (_, _, k) in v.into_iter().take(extra) {
+        st.bindings.remove(&k);
+    }
+}
+
+/// Whether the file has grown past two lines for each receipt and one for
+/// each binding, with room for 16 more: then it is written again.
+fn grown(lines: usize, receipts: usize, bindings: usize) -> bool {
+    lines > receipts * 2 + bindings + 16
 }
 
 /// Drops the oldest receipts past [`MAX_HELD`].
@@ -517,6 +699,7 @@ fn lines_of(r: &HeldReceipt) -> Vec<String> {
         peer: r.peer.clone(),
         at: r.received_ms,
         receipt: r.receipt.wire(),
+        pq: r.pq.as_ref().map(PqLine::of),
     };
     out.extend(serde_json::to_string(&taken).ok());
     if r.status != Status::Held || r.checked_ms != 0 {
@@ -700,6 +883,137 @@ mod tests {
         };
         third.leaf = second.leaf.clone();
         assert_eq!(h.answered(&digests[2], Answer::Path(third), 23 * HOUR_MS), Status::Conflict);
+    }
+
+    #[test]
+    fn a_receipt_keeps_its_ml_dsa_signature_and_the_binding_across_a_compaction_and_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let pq = crate::pq::PqKey::of(&key).unwrap();
+        let b = pq.binding(&key).unwrap();
+        let sig = pq.sign_receipt(&rs[0].receipt, &NET).unwrap();
+        {
+            let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+            assert!(h.binding(&key.public()).is_none());
+            h.bind(key.public(), &b, 0).unwrap();
+            h.bind(key.public(), &b, 0).unwrap();
+            let other = ServingKey::from_secret([4; 32]);
+            let theirs = crate::pq::PqKey::of(&other).unwrap().binding(&other).unwrap();
+            assert!(
+                h.bind(key.public(), &theirs, 0).unwrap_err().contains("serving key's signature"),
+                "not this key's"
+            );
+            // A second ML-DSA key the serving key signed for, with a valid
+            // binding: refused, since the store holds one.
+            let second = crate::pq::PqKey::from_seed(&[9; 32]).unwrap();
+            let d2 = crate::pq::binding_digest(&key.public(), second.public());
+            let rebind =
+                Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
+            rebind.check(&key.public()).unwrap();
+            assert!(h.bind(key.public(), &rebind, 0).unwrap_err().contains("now offers"));
+            h.take_pq(rs[0].clone(), key.public(), "peer", 0, Some(HeldPq { key_id: b.id(), sig: sig.clone() }))
+                .unwrap();
+            h.take(rs[1].clone(), key.public(), "peer", 0).unwrap();
+            h.compact().unwrap();
+        }
+        let text = std::fs::read_to_string(d.path().join("held.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 3, "one binding and two receipts");
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        assert_eq!(h.binding(&key.public()), Some(b.clone()));
+        let got = h.get(&rs[0].receipt.digest(&NET)).unwrap().pq.unwrap();
+        assert_eq!(got, HeldPq { key_id: b.id(), sig: sig.clone() });
+        assert!(crate::pq::verify_receipt(&h.binding(&key.public()).unwrap().key, &rs[0].receipt, &NET, &got.sig));
+        assert!(h.get(&rs[1].receipt.digest(&NET)).unwrap().pq.is_none(), "an Ed25519-only receipt stays so");
+    }
+
+    /// A binding outlives its receipts: once they are pruned and the file is
+    /// written again, the store still refuses another ML-DSA key for the
+    /// serving key, after a restart too.
+    #[test]
+    fn a_binding_outlives_its_receipts() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let pq = crate::pq::PqKey::of(&key).unwrap();
+        let b = pq.binding(&key).unwrap();
+        {
+            let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+            h.bind(key.public(), &b, 1_000).unwrap();
+            let sig = pq.sign_receipt(&rs[0].receipt, &NET).unwrap();
+            h.take_pq(rs[0].clone(), key.public(), "peer", 1_000, Some(HeldPq { key_id: b.id(), sig })).unwrap();
+            assert_eq!(h.prune(100_000, 10_000).unwrap(), 1, "the receipt goes");
+            assert!(h.list(10).is_empty());
+        }
+        let text = std::fs::read_to_string(d.path().join("held.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 1, "the binding alone: {}", &text[..60]);
+        let h = Held::open(Some(d.path()), NET, 100_000, 10_000).unwrap();
+        assert_eq!(h.binding(&key.public()), Some(b));
+        let second = crate::pq::PqKey::from_seed(&[9; 32]).unwrap();
+        let d2 = crate::pq::binding_digest(&key.public(), second.public());
+        let rebind =
+            Binding { key: second.public().to_vec(), ed_sig: key.sign(&d2), pq_sig: second.sign(&d2).unwrap() };
+        assert!(h.bind(key.public(), &rebind, 100_000).unwrap_err().contains("now offers"));
+    }
+
+    /// The file is written again only once it has grown past what the
+    /// receipts and bindings it holds need, so a store of bindings alone
+    /// isn't written again at each open.
+    #[test]
+    fn the_file_is_written_again_only_once_it_has_grown() {
+        assert!(!grown(1 + 16, 0, 1), "one binding and no receipt");
+        assert!(!grown(2 * 10 + 5 + 16, 10, 5));
+        assert!(grown(2 * 10 + 5 + 17, 10, 5));
+        assert!(!grown(4_096 + 16, 0, 4_096), "the full set of bindings alone");
+    }
+
+    /// Past [`MAX_BINDINGS`], the binding used longest ago goes, and a
+    /// binding a receipt uses counts as used then.
+    #[test]
+    fn the_binding_used_longest_ago_goes_first() {
+        let mut st = State::default();
+        let b = |s: u8| {
+            let k = ServingKey::from_secret([s; 32]);
+            crate::pq::PqKey::of(&k).unwrap().binding(&k).unwrap()
+        };
+        let (b1, b2) = (b(1), b(2));
+        for i in 0..MAX_BINDINGS as u64 {
+            let mut k = [0u8; 32];
+            k[..8].copy_from_slice(&i.to_be_bytes());
+            st.bindings.insert(k, (b1.clone(), 100 + i));
+        }
+        st.bindings.insert([0xff; 32], (b2.clone(), 50));
+        let mut first = [0u8; 32];
+        first[..8].copy_from_slice(&0u64.to_be_bytes());
+        trim_bindings(&mut st);
+        assert_eq!(st.bindings.len(), MAX_BINDINGS);
+        assert!(!st.bindings.contains_key(&[0xff; 32]), "the one used longest ago");
+        assert!(st.bindings.contains_key(&first));
+        let h = Held::open(None, NET, 0, u64::MAX).unwrap();
+        let k = ServingKey::from_secret([1; 32]);
+        h.bind(k.public(), &b1, 10).unwrap();
+        assert_eq!(h.use_binding(&k.public(), 20), Some(b1));
+        assert_eq!(lock(&h.st).bindings[&k.public()].1, 20);
+        assert_eq!(h.use_binding(&[9; 32], 30), None);
+    }
+
+    /// A line 0.1.0-rc.10 wrote reads as before, with no ML-DSA signature.
+    #[test]
+    fn a_file_from_before_reads() {
+        let d = tempfile::tempdir().unwrap();
+        let (key, _, rs) = setup(d.path());
+        let digest = rs[0].receipt.digest(&NET);
+        let w = rs[0].wire();
+        let line = format!(
+            "{{\"t\":\"r\",\"digest\":\"{}\",\"key\":\"{}\",\"peer\":\"peer\",\"at\":5,\"receipt\":{{\"ce\":\"{}\",\"sig\":\"{}\"}}}}\n",
+            hex(&digest),
+            hex(&key.public()),
+            w.ce,
+            w.sig
+        );
+        std::fs::write(d.path().join("held.jsonl"), line).unwrap();
+        let h = Held::open(Some(d.path()), NET, 0, u64::MAX).unwrap();
+        let r = h.get(&digest).unwrap();
+        assert_eq!(r.receipt, rs[0]);
+        assert!(r.pq.is_none());
     }
 
     #[test]
