@@ -7,7 +7,8 @@ the service downloads the newer release by itself, and a separate
 program, the updater, installs it while 6529 AI is idle: answering no
 request and loading no model. When a new release doesn't answer within
 its watch, the updater goes back to the one before. Only a release in a
-list signed with 6529's key installs.
+list signed with 6529's key installs, and from `0.1.0-rc.12` on the list
+must also carry 6529's post-quantum co-signature (section 3.5).
 
 The list, its signature and the rules are the 6529 validator's (its
 `docs/releases-feed.md`, sections 2 to 4 and 10), in 6529 AI's own domain
@@ -293,7 +294,9 @@ service also accepts the high form.
    list is refused ("signed by a key this release does not know").
 4. The ECDSA signature verifies over the digest of section 3.2 with that
    key.
-5. Only then is `releases.json` parsed and checked against section 2.
+5. From `0.1.0-rc.12` on, the list's post-quantum co-signature verifies
+   with a key built into this release (section 3.5).
+6. Only then is `releases.json` parsed and checked against section 2.
 
 `6529-ai-cli update check --feed releases.json` checks a list and its
 `.sig` beside it with the keys built into the program, offline, and lists
@@ -348,28 +351,86 @@ member, as section 3.2 says.
 **Older releases.** Every release from `0.1.0-rc.3` to `0.1.0-rc.10`
 reads the list as before, because a list's fields it doesn't know are
 ignored. The service and the updater keep and check its bytes unchanged.
+`0.1.0-rc.11` checks the co-signature, logs what it found, and takes the
+list either way.
 `releases.json.sig`, the bundle of section 1, the envelope of section 4.3
 and the sizes of section 3.4 don't change.
 
-**What this release does with it.** After the ECDSA check passes, the
-service checks the co-signature. It logs what it found once for each new
-list it holds: verified, none, or a key it doesn't know. A co-signature
-that doesn't verify or can't be read is logged as a warning. The updater
-logs the same line once for each newer list it reads. **Nothing depends
-on the result yet**: the service and the updater take, keep and act on a
-list exactly as before,
-whatever the check finds. A later release refuses a list without a valid
-co-signature.
+**From `0.1.0-rc.12` on, a release requires it.** `ai_releases::verify`
+checks the co-signature right after the ECDSA signature, with the
+post-quantum keys built into the release (`ai_releases::TRUSTED_PQ_KEYS`:
+6529's key above). It takes the list only when an entry by such a key
+verifies and no entry by such a key fails; entries by other keys or
+algorithms are skipped. Every list goes through that one check: the
+service's fetch, the list the service kept before a restart, the
+updater's lists, and `6529-ai-cli update check --feed`. Any other list is
+refused as a whole, like a list whose signature isn't 6529's (section
+4.3), and the reason says what the check found:
 
-`6529-ai-cli update check --feed` prints the line too, and exits 1 when
-the list has a co-signature that doesn't verify with this release's key.
-A list with none still passes. The release procedure runs it on every list
+| The list | The reason |
+| --- | --- |
+| Has no co-signature | "it carries no post-quantum co-signature, which this release requires" |
+| Has an entry by a known key that doesn't verify | "its post-quantum co-signature by key 0x... does not verify" |
+| Has no entry by a key the release knows | "its post-quantum co-signature is by a key this release does not know" |
+| Has a member that can't be read | "its post-quantum co-signature cannot be read (why)" |
+
+**What you see when it is missing.** A refused list changes nothing on
+the computer: the service keeps the list it held, and nothing downloads
+or installs from the refused one. The Update screen shows U3 in the quiet
+look, for example "Couldn't check for updates. The release list at
+https://6529.io/ai/releases.json: it carries no post-quantum co-signature,
+which this release requires. 6529 AI keeps working." With a list held,
+the screen goes on showing what that list says, with this line under it.
+The service fetches again as after any failed check (section 4.1):
+within 5 to 15 minutes, up to three times, then hourly. The updater acts on the list it kept, or, with none,
+installs nothing and logs "waiting: no release list that verifies:" with
+the reason. The service logs the list it holds once for each new list,
+with the key that co-signed it.
+
+**A list kept from before.** A list the service kept from before the
+co-signature has the ECDSA signature alone. At start the service doesn't
+hold it, and says so in an info line of its log. A kept list whose
+co-signature fails or can't be read gets a warning line instead: the
+file changed after it was kept. The Update screen says
+"Not checked yet." until the first check, 15 to 75 seconds after the
+start, brings a co-signed list. Until then the service has no floor of
+its own. The updater keeps its own floor in its folder (section 8.1), so
+an older list still installs nothing while that file reads.
+
+**Co-signed lists come first.** A release that requires the
+co-signature goes out only in a co-signed list, once co-signed lists are
+already served. `sign-feed` with 6529's key always co-signs, and a real
+`release.py publish` refuses a list without a co-signature that
+verifies with 6529's key. The automatic way back depends on it. From
+`0.1.0-rc.12` on, an updater that holds no list it can take installs
+nothing, and an install or a restart it began waits. In a new release's
+watch (section 8.5) it can't go back to the release before, because it
+goes back by the list. Releases before `0.1.0-rc.12` take a list
+without a co-signature. Such a list offering `0.1.0-rc.12` would install
+it and leave each computer with no automatic way back.
+
+**The command line.** `6529-ai-cli update check --feed` runs the same
+check. It exits 0 only for a list the release takes, and prints "post-quantum
+co-signature verified (key 0x...)" under the releases. Any other list
+exits 1 with the reason, a list without a co-signature too. The release
+procedure runs the new release's own command line on the signed list
 before it goes out (deploy/release/README.md, Release checklist).
+
+**Test-feed builds** trust 6529's post-quantum key and the end-to-end
+tests' key: ML-DSA-87 from the public key-generation seed `[0x65; 32]`
+(`ai_releases::pq::TEST_PQ_KEY`, key id
+`0x1424d792f069405597873acf4f2970d2e8812501`), the key of the test
+vectors. Anyone can sign with that key, so only a test-feed build, whose
+ECDSA key is a test key too, trusts it. `release.py sign-feed
+--secret-file` refuses to sign an end-to-end test list unless
+`--pq-secret-file` co-signs it with that key.
 
 The check is `ai_releases::pq::check`, with ML-DSA from aws-lc-rs.
 `crates/ai-releases/vectors/pq-cosign.json` holds its test vectors: every
-verdict, made with a test key and OpenSSL by `make_pq_vectors.py` beside
-it.
+verdict, made with the test key and OpenSSL by `make_pq_vectors.py` beside
+it. A unit test runs each vector, signed with a test ECDSA key, through
+`ai_releases::verify`: every verdict but verified refuses the list for its
+co-signature, and the real list that verifies is taken.
 
 ## 4. The check
 
@@ -426,6 +487,8 @@ the floor:
 - a list with a lower sequence is refused, so a stale or replayed copy
   can't hide a newer release;
 - a list whose signature isn't 6529's is refused;
+- a list without a valid post-quantum co-signature is refused (section
+  3.5);
 - an unreachable list changes nothing.
 
 Each failure leaves the held list as it was and shows U3 in the quiet
@@ -742,7 +805,8 @@ wrote but as a pointer.
 1. Automatic updates and the check are on: the config's `[update]`, then
    `update.json` in the data folder.
 2. The list the service holds (`update/releases.envelope`) carries 6529's
-   signature, checked with the keys built into the updater. Its sequence
+   signature and post-quantum co-signature, checked with the keys built
+   into the updater. Its sequence
    is no lower than the highest the updater checked before, which it
    keeps in its own folder with that list. So the service can't hand it an
    older list; the updater then acts on the one it kept.
@@ -1016,6 +1080,11 @@ computer?", and [install/privacy.md](install/privacy.md) lists it.
 - **The floor stops a rollback only once a list is held.** A fresh install
   holds no list, and takes any list the key signed, an older one too. The
   updater acts on no list published more than 30 days ago.
+- **Releases before `0.1.0-rc.12` take a list on the ECDSA key alone.**
+  `0.1.0-rc.11` checks the post-quantum co-signature and logs what it
+  found; older releases don't check it. Whoever can forge the ECDSA key
+  can sign a list those releases take. From `0.1.0-rc.12` on, a forger
+  needs both keys.
 - **Tor hides this computer's address from 6529.io; the fetch shows.** The
   site sees the list fetched, at the hour's random second, and the file
   names. A Tor exit sees a TLS connection to 6529.io.
@@ -1091,20 +1160,27 @@ validator" becoming "6529 AI", it isn't listed.
   signature vectors made with the test secret `[0x65; 32]`, a list signed
   with another key or naming the wrong key, the envelope and the words.
   The co-signature's vectors, made with OpenSSL, give each verdict of
-  section 3.5.
-  Two lists come from outside the crate. One `release.py` wrote and
-  signed, which the service reads and writes again byte for byte. The
-  other is the validator's own published list, which 6529 AI refuses
-  under its domain and key.
+  section 3.5, and only a verified one is taken. A list without a
+  co-signature, with one that fails, by another key or that can't be read
+  is refused by `verify`, `Held::verify` and `Held::from_envelope`. The
+  test key is checked to come from its seed and to have the vectors' id.
+  Two lists come from outside the crate. One `release.py` wrote,
+  co-signed and signed, which the service reads and writes again byte for
+  byte. The other is the validator's own published list, which 6529 AI
+  refuses under its domain and key.
 - `cargo test -p ai-service update`: the check's timing, the floor, quiet
   refusals, the pair header, the download's resume and check, the safe
-  gap and the view's states.
+  gap and the view's states. A list without a valid co-signature is
+  refused and a later co-signed one taken, and a kept list without one
+  isn't held at start.
 - `cargo test -p ai-cli`: the updater with a stand-in system. Each
-  refusal: a list by another key, a bad signature, a wrong SHA-256, a
-  file the system's check refuses, a lower sequence, a list over 30 days
-  old. Then the gap rules and the vote window, the watch, probation by
-  silence and by a model, going back with the config put back, `BY_HAND`
-  and `REINSTALLED`, and the reading of Inno Setup's and dpkg's results.
+  refusal: a list by another key, a bad signature, a list without a
+  valid co-signature, a wrong SHA-256, a file the system's check refuses,
+  a lower sequence, a list over 30 days old. A later co-signed list is
+  taken and installs. Then the gap rules and the vote window, the watch,
+  and probation by silence and by a model. Going back with the config put
+  back, `BY_HAND` and `REINSTALLED`, and the reading of Inno Setup's and
+  dpkg's results. `update check --feed` passes only a co-signed list.
 - `node --test crates/ai-web/js-tests/update.test.js`: the indicator, the
   banner, the strip, the buttons and the switches.
 - `python3 -I deploy/release/release.py self-test`: the list's steps and

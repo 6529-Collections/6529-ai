@@ -4,11 +4,11 @@
 //! goes back to the release before when it doesn't run properly.
 //!
 //! It never downloads, and trusts nothing the service wrote but as a
-//! pointer: the list's signature is checked with the keys built into this
-//! program, its sequence against the updater's own floor, and the file's
-//! size, SHA-256 and code signature on the updater's own copy. [`run`] is
-//! the same on every system; [`Sys`] is what differs, and the tests drive
-//! [`run`] with a stand-in.
+//! pointer: the list's signature and its post-quantum co-signature are
+//! checked with the keys built into this program, its sequence against the
+//! updater's own floor, and the file's size, SHA-256 and code signature on
+//! the updater's own copy. [`run`] is the same on every system; [`Sys`] is
+//! what differs, and the tests drive [`run`] with a stand-in.
 
 pub mod ask;
 pub mod deps;
@@ -60,9 +60,10 @@ pub enum RunEnd {
 
 /// What differs from one system to another.
 pub trait Sys {
-    /// The keys a list may be signed with: `ai_releases::TRUSTED_KEYS`.
-    fn keys(&self) -> &'static [[u8; 65]] {
-        ai_releases::TRUSTED_KEYS
+    /// The keys a list is checked with, its signature's and its
+    /// co-signature's: `ai_releases::TRUSTED`.
+    fn keys(&self) -> ai_releases::Trust<'static> {
+        ai_releases::TRUSTED
     }
     /// This install's kind, and the `.deb`'s package.
     fn install(&self) -> (Install, Option<DebPackage>);
@@ -433,13 +434,13 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
             return Ok(Ran::Waiting(e));
         }
     };
-    // Said only, once a list: whatever the post-quantum co-signature check
-    // finds, the list counts as before (docs/updates.md, section 3.5).
+    // Said once a list: which key co-signed it. A list counts only once
+    // its co-signature verifies (docs/updates.md, section 3.5).
     if held.feed.sequence > floor_before {
         sys.log(&format!(
             "release list {}: {}",
             held.feed.sequence,
-            ai_releases::pq::check(&held.json, ai_releases::PQ_KEYS).words()
+            ai_releases::pq::check(&held.json, sys.keys().pq).words()
         ));
     }
 
@@ -1124,4 +1125,4 @@ pub fn log_safe(line: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

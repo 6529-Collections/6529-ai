@@ -14,7 +14,7 @@ workspace = true
 name = "6529-ai"
 path = "src/main.rs"
 
-# `test-feed` trusts the end to end tests' release-list key (ai-releases).
+# `test-feed` trusts the end to end tests' release-list keys (ai-releases).
 # `test-exit-at-start` makes the service exit as it starts, for the end to
 # end test of going back. Neither is in a release.
 [features]
@@ -76,5 +76,10 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 deelevate = "=0.2.0"
 
 [dev-dependencies]
+# The update tests co-sign their release lists with the test ML-DSA-87 key
+# (docs/updates.md, section 3.5), with the versions and features
+# ai-releases uses; neither adds a crate to the workspace.
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
 # A stand-in IPFS gateway reads and writes its socket by hand.
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }

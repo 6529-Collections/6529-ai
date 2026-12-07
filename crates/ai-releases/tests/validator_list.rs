@@ -46,10 +46,8 @@ fn the_validators_list_is_genuine_in_its_own_domain() {
 #[test]
 fn six_five_two_nine_ai_refuses_it() {
     // With the validator's key trusted, the domain differs.
-    assert_eq!(ai_releases::verify(LIST, SIG, &[validator_key()]), Err(ai_releases::Error::BadSignature));
+    let validator = ai_releases::Trust { ecdsa: &[validator_key()], pq: ai_releases::PQ_KEYS };
+    assert_eq!(ai_releases::verify(LIST, SIG, validator), Err(ai_releases::Error::BadSignature));
     // With 6529 AI's keys, the key is unknown.
-    assert!(matches!(
-        ai_releases::verify(LIST, SIG, ai_releases::TRUSTED_KEYS),
-        Err(ai_releases::Error::UnknownKey(_))
-    ));
+    assert!(matches!(ai_releases::verify(LIST, SIG, ai_releases::TRUSTED), Err(ai_releases::Error::UnknownKey(_))));
 }
