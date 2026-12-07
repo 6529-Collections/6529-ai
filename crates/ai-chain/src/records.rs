@@ -194,7 +194,7 @@ pub fn model_id(body: &ModelRegister) -> B32 {
 }
 
 /// Reads the header and refuses another family or schema version.
-fn open<'a>(value: &'a [u8], family: u16, what: &str) -> Result<Reader<'a>, DecodeError> {
+pub(crate) fn open<'a>(value: &'a [u8], family: u16, what: &str) -> Result<Reader<'a>, DecodeError> {
     let mut r = Reader::new(value);
     let f = r.u16(what)?;
     let v = r.u16(what)?;

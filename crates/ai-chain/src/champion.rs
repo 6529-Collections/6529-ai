@@ -138,13 +138,19 @@ pub fn address_binding_key(wallet: &ai_keys::Address) -> Vec<u8> {
 }
 
 /// The identity an AddressBinding record's value binds its wallet to: the
-/// value's first 32 bytes.
+/// first field after the record header. The record's other fields follow
+/// and aren't read.
 ///
 /// # Errors
 ///
-/// A value shorter than a principal's ID.
+/// A header of another family, or a value too short for the identity.
 pub fn bound_identity(value: &[u8]) -> Result<B32, DecodeError> {
     let mut r = Reader::new(value);
+    let family = r.u16("AddressBinding")?;
+    if family != ADDRESS_BINDING {
+        return Err(DecodeError(format!("AddressBinding: header names family {family:#06x}")));
+    }
+    let _schema = r.u16("AddressBinding")?;
     r.b32("principalId")
 }
 
@@ -170,6 +176,8 @@ impl ChampionRecord {
     /// The record's CE bytes.
     pub fn encode(&self) -> Vec<u8> {
         Writer::new()
+            .u16(ids::CHAMPION)
+            .u16(1)
             .fixed(&self.founder)
             .fixed(&self.charter_hash)
             .u128(self.daily_out_cap)
@@ -187,7 +195,7 @@ impl ChampionRecord {
     ///
     /// Bytes that aren't one Champion record.
     pub fn decode(value: &[u8]) -> Result<ChampionRecord, DecodeError> {
-        let mut r = Reader::new(value);
+        let mut r = crate::records::open(value, ids::CHAMPION, "Champion")?;
         let c = ChampionRecord {
             founder: r.b32("founder")?,
             charter_hash: r.b32("charterHash")?,
@@ -232,6 +240,8 @@ impl ChampionStore {
     /// The record's CE bytes.
     pub fn encode(&self) -> Vec<u8> {
         Writer::new()
+            .u16(ids::CHAMPION_STORE)
+            .u16(1)
             .u8(self.flags)
             .u32(self.version)
             .bytes(&self.cid)
@@ -246,7 +256,7 @@ impl ChampionStore {
     ///
     /// Bytes that aren't one ChampionStore record.
     pub fn decode(value: &[u8]) -> Result<ChampionStore, DecodeError> {
-        let mut r = Reader::new(value);
+        let mut r = crate::records::open(value, ids::CHAMPION_STORE, "ChampionStore")?;
         let s = ChampionStore {
             flags: r.u8("flags")?,
             version: r.u32("version")?,
@@ -307,6 +317,16 @@ mod tests {
         let mut longer = s.encode();
         longer.push(0);
         assert!(ChampionStore::decode(&longer).is_err());
+        // A value starts with its record header: family, then schema version.
+        assert_eq!(&c.encode()[..4], &[0x14, 0x01, 0, 1]);
+        assert!(ChampionRecord::decode(&s.encode()).is_err(), "another family");
+        assert!(ChampionStore::decode(&s.encode()[4..]).is_err(), "no header");
+        let mut binding = vec![0x01, 0x02, 0, 1];
+        binding.extend_from_slice(&[7; 32]);
+        binding.extend_from_slice(&[0; 9]);
+        assert_eq!(bound_identity(&binding).unwrap(), [7; 32]);
+        binding[1] = 0x03;
+        assert!(bound_identity(&binding).is_err(), "another family");
     }
 
     #[test]
