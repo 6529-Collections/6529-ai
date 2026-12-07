@@ -136,6 +136,50 @@ pub struct Offer {
     pub issued: u64,
     /// Unix milliseconds after which it no longer counts.
     pub valid_until: u64,
+    /// What a million input tokens cost, in base units of the chain's
+    /// currency, as a decimal. Left out when the model is free, so a free
+    /// offer reads and hashes as before prices came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_in_per_m: Option<String>,
+    /// What a million output tokens cost, as `price_in_per_m`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_out_per_m: Option<String>,
+}
+
+/// A price as an offer gives it: a decimal of base units, at most 39
+/// digits, with no sign or leading zero.
+fn price_of(text: &Option<String>, what: &str) -> Result<u128, String> {
+    match text {
+        None => Ok(0),
+        Some(t)
+            if t.is_empty()
+                || t.len() > 39
+                || !t.bytes().all(|b| b.is_ascii_digit())
+                || (t.len() > 1 && t.starts_with('0')) =>
+        {
+            Err(format!("{what} {t:?}: a decimal of base units"))
+        }
+        Some(t) => t.parse().map_err(|_| format!("{what} {t:?}: over 128 bits")),
+    }
+}
+
+/// A price as an offer writes it: none for 0.
+pub fn price_text(base: u128) -> Option<String> {
+    (base != 0).then(|| base.to_string())
+}
+
+impl Offer {
+    /// The offer's prices; free when it gives none.
+    ///
+    /// # Errors
+    ///
+    /// A price that isn't a decimal of base units.
+    pub fn prices(&self) -> Result<ai_pay::tab::Prices, String> {
+        Ok(ai_pay::tab::Prices {
+            in_per_m: price_of(&self.price_in_per_m, "priceInPerM")?,
+            out_per_m: price_of(&self.price_out_per_m, "priceOutPerM")?,
+        })
+    }
 }
 
 impl SignedKind for Offer {
@@ -433,6 +477,7 @@ pub fn check_offer(offer: &Signed<Offer>, net: &NetworkId, now: u64) -> Result<C
         return Err(format!("modality {:?}: the modalities are {:?}", o.modality, crate::call::MODALITIES));
     }
     times(o.issued, o.valid_until, now)?;
+    o.prices()?;
     Ok(CheckedOffer { key, account, peer, model_id })
 }
 

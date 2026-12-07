@@ -220,6 +220,8 @@ impl Net {
             republish: Notify::new(),
             docs_answer: Mutex::default(),
             accept_delay: Mutex::default(),
+            prices: Mutex::default(),
+            channels: Default::default(),
             stats: Mutex::default(),
             used: Mutex::default(),
             limiter: policy::Limiter::default(),
@@ -305,6 +307,31 @@ impl Net {
         if !same {
             self.inner.republish.notify_one();
         }
+    }
+
+    /// Sets what this computer charges for each model it offers, in base
+    /// units of the chain's currency per million tokens. Its offers name
+    /// the prices from their next signing.
+    pub fn set_prices(&self, prices: ai_pay::tab::Prices) {
+        *lock(&self.inner.prices) = prices;
+    }
+
+    /// What this computer charges.
+    pub fn prices(&self) -> ai_pay::tab::Prices {
+        *lock(&self.inner.prices)
+    }
+
+    /// The pay key that signs this computer's vouchers: the voucher key of
+    /// the channels it opens.
+    pub fn pay_key(&self) -> ai_pay::messages::PayKey {
+        self.inner.receipts.payer.pay_key()
+    }
+
+    /// Sets where the chain's channels come from, for both sides: the
+    /// channels this computer pays on and those that pay it.
+    pub fn set_channels(&self, channels: Option<Arc<dyn tabs::Channels>>) {
+        self.inner.receipts.payer.set_channels(channels.clone());
+        *self.inner.channels.write().unwrap_or_else(|p| p.into_inner()) = channels;
     }
 
     /// Sets what this computer serves on the network beside inference. A

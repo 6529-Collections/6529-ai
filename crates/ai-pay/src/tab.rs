@@ -37,6 +37,11 @@ pub struct Prices {
 }
 
 impl Prices {
+    /// No price: every request is free.
+    pub fn is_free(&self) -> bool {
+        self.in_per_m == 0 && self.out_per_m == 0
+    }
+
     /// A request's charge: `floor((nIn x priceIn + nOut x priceOut) /
     /// 1,000,000)`, as part B's vectors compute it.
     pub fn charge(&self, n_in: u64, n_out: u64) -> u128 {
@@ -87,6 +92,20 @@ pub struct ReceiptMoney {
     pub cumulative: u128,
 }
 
+/// How far one side got on a channel, which it keeps across restarts so
+/// that its vouchers' totals only rise and its receipts go on chaining.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The newest voucher's `cumulative`.
+    pub authorized: u128,
+    /// The newest receipt's `cumulative`.
+    pub charged: u128,
+    /// The newest voucher's `seq`.
+    pub seq: u64,
+    /// The newest receipt's digest.
+    pub last_receipt: B32,
+}
+
 /// The payer's side of one channel.
 pub struct PayerTab {
     pub channel_id: B32,
@@ -132,6 +151,30 @@ impl PayerTab {
             stream_in: 0,
             voucher_at: 0,
         }
+    }
+
+    /// A tab on a channel this payer used before, from where it got.
+    pub fn resume(
+        channel_id: B32,
+        provider: B32,
+        deposited: u128,
+        terms: Terms,
+        network_id: B32,
+        signer: PaySigner,
+        at: &Progress,
+    ) -> PayerTab {
+        PayerTab {
+            authorized: at.authorized,
+            charged: at.charged,
+            seq: at.seq,
+            last_receipt: at.last_receipt,
+            ..PayerTab::new(channel_id, provider, deposited, terms, network_id, signer)
+        }
+    }
+
+    /// How far the tab got.
+    pub fn progress(&self) -> Progress {
+        Progress { authorized: self.authorized, charged: self.charged, seq: self.seq, last_receipt: self.last_receipt }
     }
 
     pub fn authorized(&self) -> u128 {
@@ -314,6 +357,31 @@ impl ProviderMeter {
         self.charged
     }
 
+    /// How far the meter got: the newest voucher taken and receipt signed.
+    pub fn progress(&self) -> Progress {
+        Progress { authorized: self.authorized, charged: self.charged, seq: self.seq, last_receipt: self.last_receipt }
+    }
+
+    /// The meter of a channel this provider served before, from where it
+    /// got, with the best voucher it held.
+    pub fn resume(
+        channel: ChannelView,
+        terms: Terms,
+        network_id: B32,
+        at: &Progress,
+        best: Option<SignedVoucher>,
+    ) -> ProviderMeter {
+        let mut m = ProviderMeter::new(channel, terms, network_id, at.charged, at.last_receipt);
+        // The receipts' total is the provider's own, as the payer's tab
+        // holds it. A claim pays out a voucher's total, a credit window
+        // ahead of it, which counts as authorized and not as charged.
+        m.authorized = m.authorized.max(at.authorized);
+        m.charged = at.charged;
+        m.seq = at.seq;
+        m.best = best;
+        m
+    }
+
     /// The voucher to claim: the highest taken.
     pub fn best(&self) -> Option<&SignedVoucher> {
         self.best.as_ref()
@@ -349,7 +417,11 @@ impl ProviderMeter {
                 x.cumulative, self.authorized
             ));
         }
-        if x.increase != x.cumulative - self.authorized {
+        // `increase` is what the voucher adds to the payer's own last one,
+        // which may be a voucher that never reached the provider. The chain
+        // checks only that it is no more than the total; so does the meter,
+        // and against what it adds here.
+        if x.increase > x.cumulative - self.authorized {
             return Err(format!(
                 "the voucher says it adds {}, and it adds {}",
                 x.increase,
@@ -398,5 +470,66 @@ impl ProviderMeter {
     pub fn signed(&mut self, money: &ReceiptMoney, digest: B32) {
         self.charged = money.cumulative;
         self.last_receipt = digest;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An opening voucher that follows one the provider never got adds
+    /// more than its own `increase` says; the meter takes it, as the chain
+    /// would, and still refuses an `increase` over what it adds.
+    #[test]
+    fn a_voucher_may_follow_one_the_provider_never_got() {
+        let key = PaySigner::from_secret([3; 32]);
+        let channel = ChannelView {
+            channel_id: [1; 32],
+            provider: [2; 32],
+            deposited: 1_000,
+            paid: 0,
+            keys: vec![KeySlot { key: key.pay_key(), remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let mut payer = PayerTab::new([1; 32], [2; 32], 1_000, Terms::new(Prices::default()), [9; 32], key.clone());
+        let lost = payer.voucher(256, 1);
+        let next = payer.voucher(300, 2);
+        assert_eq!((lost.voucher.seq, next.voucher.seq, next.voucher.increase), (1, 2, 44));
+        let mut m = ProviderMeter::new(channel, Terms::new(Prices::default()), [9; 32], 0, [0; 32]);
+        m.take(&next, 3).unwrap();
+        assert_eq!(m.authorized(), 300);
+        let mut over = payer.voucher(310, 4);
+        over.voucher.increase = 11;
+        over.sig = key.sign(&over.voucher.digest(&[9; 32]));
+        assert!(m.take(&over, 5).is_err(), "an increase over what it adds");
+    }
+
+    #[test]
+    fn a_resumed_meter_charges_from_its_own_receipts_after_a_claim() {
+        let key = PaySigner::from_secret([3; 32]);
+        let channel = ChannelView {
+            channel_id: [1; 32],
+            provider: [2; 32],
+            deposited: 1_000_000,
+            // A claim paid out the newest voucher: 900, a credit window
+            // over the 500 the receipts charged.
+            paid: 900,
+            keys: vec![KeySlot { key: key.pay_key(), remove_at: 0 }],
+            open: true,
+            expires_at: u64::MAX,
+            revoked: vec![],
+        };
+        let at = Progress { authorized: 900, charged: 500, seq: 4, last_receipt: [7; 32] };
+        let m = ProviderMeter::resume(
+            channel,
+            Terms::new(Prices { in_per_m: 0, out_per_m: 1_000_000 }),
+            [9; 32],
+            &at,
+            None,
+        );
+        assert_eq!((m.charged(), m.authorized()), (500, 900));
+        assert_eq!(m.progress(), at);
     }
 }

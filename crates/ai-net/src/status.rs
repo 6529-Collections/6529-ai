@@ -227,6 +227,11 @@ pub struct NetModelView {
     /// `chat`, `embeddings`, `image` or `speech-to-text`.
     pub modality: String,
     pub providers: u32,
+    /// The lowest prices a provider of it asks, per million input and
+    /// output tokens in base units of the chain's currency, as decimals;
+    /// null when one serves it free.
+    pub price_in_per_m: Option<String>,
+    pub price_out_per_m: Option<String>,
 }
 
 /// Whether this computer serves on the network.
@@ -406,6 +411,8 @@ pub(crate) fn status(inner: &Inner) -> NetStatus {
             class: g.class,
             modality: g.modality,
             providers: g.providers as u32,
+            price_in_per_m: crate::doc::price_text(g.prices.in_per_m),
+            price_out_per_m: crate::doc::price_text(g.prices.out_per_m),
         })
         .collect();
     let setup = lock(&inner.provider).clone();

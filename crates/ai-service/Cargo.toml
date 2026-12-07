@@ -23,6 +23,8 @@ test-exit-at-start = []
 
 [dependencies]
 ai-api = { path = "../ai-api" }
+# The chain's amounts in [chain].
+ai-chain = { path = "../ai-chain" }
 ai-egress = { path = "../ai-egress" }
 ai-engines = { path = "../ai-engines" }
 ai-guard = { path = "../ai-guard" }
@@ -30,6 +32,8 @@ ai-host = { path = "../ai-host" }
 ai-keys = { path = "../ai-keys" }
 ai-models = { path = "../ai-models" }
 ai-net = { path = "../ai-net" }
+# The network's prices.
+ai-pay = { path = "../ai-pay" }
 ai-probe = { path = "../ai-probe" }
 # The release list, its check and the update words (docs/updates.md).
 ai-releases = { path = "../ai-releases" }

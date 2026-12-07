@@ -297,6 +297,27 @@ pub enum Frame {
     Ack {
         voucher: VoucherWire,
     },
+    /// On `/6529/ai/2/infer`, after the `ack` of a request paid on a chain
+    /// channel: the provider's wallet's signature over a close, which the
+    /// requester's wallet can send to close the channel.
+    Close {
+        close: CloseWire,
+    },
+}
+
+/// An `AiChannelClose` the provider's wallet signed, as the stream carries
+/// it. `provider` is the channel's, and the network the verifier's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CloseWire {
+    /// `0x` hex.
+    pub channel_id: String,
+    /// A decimal string.
+    pub final_paid: String,
+    /// Unix milliseconds.
+    pub valid_until: u64,
+    /// 65 bytes, `0x` hex.
+    pub sig: String,
 }
 
 /// What the provider signs at the end of a request.

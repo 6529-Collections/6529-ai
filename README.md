@@ -31,7 +31,10 @@ entries from a validator's chain API, and lists the model entries at
 `GET /ai/v1/chain/models`. Its own model list still comes from the
 registry on IPFS. The CLI and the management API draft a provider's
 `PROVIDER_REGISTER`, `PROVIDER_UPDATE` and `SERVING_GRANT`, and a
-model's `MODEL_REGISTER`, for the account's wallet to sign.
+model's `MODEL_REGISTER`, for the account's wallet to sign. The service
+can also keep that wallet itself, its key sealed under a passphrase in
+the data folder: the page's Network section then puts this computer on
+the chain in one step, and shows the wallet's $fake6529.
 `0.1.0-rc.10`'s release test read provider records on the 6529 chain,
 which runs on $fake6529, a test currency of no value, and has no
 separate test network.

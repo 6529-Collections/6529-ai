@@ -3,6 +3,10 @@
 //!
 //! - `chain`, `chain providers` and `chain models` print what the service
 //!   read last.
+//! - `chain wallet` shows the wallet this computer keeps; `chain wallet
+//!   create`, `unlock` and `import FILE` read its passphrase from standard
+//!   input; `chain wallet provider` puts this computer on the chain with it,
+//!   and `chain wallet send` signs and sends one transaction.
 //! - `chain draft provider|grant|model --account A [--model NAME]` prints
 //!   a transaction's EIP-712 typed data for the account's wallet to sign,
 //!   such as with Foundry's `cast wallet sign --data --from-file`, and
@@ -21,6 +25,9 @@ use crate::{s, Api};
 /// long.
 const POLL: Duration = Duration::from_secs(5);
 const WAIT: Duration = Duration::from_secs(600);
+/// How long `chain wallet provider --wait` follows the setup: two
+/// transactions, each about 15 minutes from sent to final.
+const SETUP_WAIT: Duration = Duration::from_secs(100 * 60);
 
 pub(crate) fn status_text(v: &Value) -> String {
     let mut out = format!("chain API {}\n", s(&v["api"]));
@@ -226,6 +233,198 @@ pub(crate) async fn register(api: &Api, path: &std::path::Path, models: &[String
     Ok(out)
 }
 
+/// `chain wallet`: the wallet, its balance and held credits, this
+/// computer's provider record, and where the provider setup stands.
+pub(crate) fn wallet_text(v: &Value) -> String {
+    if v["exists"] != Value::Bool(true) {
+        return "this computer has no chain wallet: chain wallet create, or chain wallet import FILE\n".into();
+    }
+    let mut out = format!(
+        "wallet {} ({})\n",
+        s(&v["address"]),
+        if v["unlocked"] == true { "unlocked" } else { "locked: chain wallet unlock" }
+    );
+    if !v["balanceText"].is_null() {
+        out.push_str(&format!(
+            "balance {} $fake6529 at finalized block {}\n",
+            s(&v["balanceText"]),
+            s(&v["readAt"]["height"])
+        ));
+    }
+    for c in v["held"].as_array().into_iter().flatten() {
+        out.push_str(&format!("held for it: {} $fake6529, {}\n", s(&c["amountText"]), s(&c["pendingId"])));
+    }
+    if v["held"].as_array().is_some_and(|h| !h.is_empty()) {
+        out.push_str("chain wallet send claim takes them\n");
+    }
+    match v["provider"].as_object() {
+        Some(p) => out.push_str(&format!(
+            "provider {}, {}, contact {}\n",
+            s(&p["number"]),
+            s(&p["status"]),
+            p["contact"].as_array().map(|c| c.iter().map(s).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+        )),
+        None => out.push_str("no provider record\n"),
+    }
+    if v["keyListed"] == true {
+        let from = v["keyActiveFrom"].as_u64().unwrap_or(0);
+        let when = if v["keyActiveNow"] == true {
+            "active".to_string()
+        } else {
+            format!("active from {}", ai_store::utc_text(i64::try_from(from / 1000).unwrap_or(0)))
+        };
+        out.push_str(&format!("this computer's serving key: listed, {when}\n"));
+    } else {
+        out.push_str("this computer's serving key: not listed\n");
+    }
+    out.push_str(&format!(
+        "the account's authorization of it: {}\n",
+        if v["authorized"] == true { "signed" } else { "not signed" }
+    ));
+    out.push_str(&setup_text(&v["setup"]));
+    if let Some(p) = v["chainProblem"].as_str() {
+        out.push_str(&format!("reading the chain failed: {p}\n"));
+    }
+    out
+}
+
+/// `chain channels`: one line for each channel.
+pub(crate) fn channels_text(v: &Value) -> String {
+    let mut out = String::new();
+    for p in v["paying"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "paying {}  to {}  {}  spent {} of {} $fake6529, claimed {}{}\n",
+            s(&p["channelId"]),
+            s(&p["provider"]),
+            s(&p["state"]),
+            s(&p["spentText"]),
+            s(&p["depositedText"]),
+            s(&p["paidText"]),
+            if p["closeHeld"] == true { ", a close held" } else { "" }
+        ));
+    }
+    for c in v["served"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "paid by {}  {}  charged {}, collected {} of {} $fake6529{}\n",
+            s(&c["payer"]),
+            s(&c["channelId"]),
+            s(&c["chargedText"]),
+            s(&c["paidText"]),
+            s(&c["depositedText"]),
+            if c["ended"] == true { ", ended" } else { "" }
+        ));
+    }
+    if out.is_empty() {
+        out.push_str("no payment channel\n");
+    }
+    out
+}
+
+/// The provider setup's steps, one line each.
+pub(crate) fn setup_text(v: &Value) -> String {
+    let steps = v["steps"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if steps.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("provider setup{}:\n", if v["running"] == true { ", running" } else { "" });
+    for st in steps {
+        out.push_str(&format!("  {:<14} {:<9}", s(&st["step"]), s(&st["state"])));
+        if let Some(op) = st["op"].as_str() {
+            out.push_str(&format!(" {op}"));
+        }
+        if let Some(id) = st["txId"].as_str() {
+            out.push_str(&format!(" {id}"));
+        }
+        if let Some(h) = st["height"].as_u64() {
+            out.push_str(&format!(" block {h}"));
+        }
+        out.push('\n');
+    }
+    if let Some(p) = v["problem"].as_str() {
+        out.push_str(&format!("  stopped: {p}\n"));
+    }
+    out
+}
+
+/// The passphrase, one line from standard input.
+fn read_passphrase() -> Result<String, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if std::io::stdin().is_terminal() {
+        eprint!("passphrase (shown as you type): ");
+        let _ = std::io::stderr().flush();
+    }
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).map_err(|e| format!("reading the passphrase: {e}"))?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// `chain wallet create|unlock|import FILE`.
+pub(crate) async fn wallet_open(api: &Api, how: &str, secret_file: Option<&std::path::Path>) -> Result<String, String> {
+    let mut body = json!({ "passphrase": read_passphrase()? });
+    if let Some(path) = secret_file {
+        // The service checks the secret's form.
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        body["secret"] = json!(text.trim());
+    }
+    let r = api.call(reqwest::Method::POST, &format!("/ai/v1/chain/wallet/{how}"), Some(body)).await?;
+    Ok(format!("wallet {} is unlocked\n", s(&r["address"])))
+}
+
+/// `chain wallet provider [--wait]`: starts the setup, and with `wait`
+/// follows it until it ends.
+pub(crate) async fn wallet_provider(api: &Api, wait: bool) -> Result<String, String> {
+    let mut v = api.call(reqwest::Method::POST, "/ai/v1/chain/wallet/provider", Some(json!({}))).await?;
+    // The setup this command started or joined, by when it started.
+    let ours = v["startedMs"].clone();
+    let start = std::time::Instant::now();
+    let late = |v: &Value| {
+        format!("the setup is still running after {} minutes\n{}", SETUP_WAIT.as_secs() / 60, setup_text(v))
+    };
+    while wait && v["running"] == true {
+        if start.elapsed() > SETUP_WAIT {
+            return Err(late(&v));
+        }
+        tokio::time::sleep(POLL).await;
+        // Each ask is bound by the time left, so a service that stops
+        // answering doesn't hold the command past its budget.
+        let left = SETUP_WAIT.saturating_sub(start.elapsed());
+        let next = match tokio::time::timeout(left, api.call(reqwest::Method::GET, "/ai/v1/chain/wallet", None)).await {
+            Ok(r) => r?["setup"].clone(),
+            Err(_) => return Err(late(&v)),
+        };
+        if next["startedMs"] != ours {
+            return Err(format!("another setup replaced this one; chain wallet shows it\n{}", setup_text(&v)));
+        }
+        v = next;
+    }
+    match v["problem"].as_str() {
+        Some(p) if !v["running"].as_bool().unwrap_or(false) && wait => {
+            Err(format!("{}the setup stopped: {p}", setup_text(&v)))
+        }
+        _ => Ok(setup_text(&v)),
+    }
+}
+
+/// What `chain wallet send` sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SendArgs {
+    pub action: String,
+    pub model: Option<String>,
+    pub to: Option<String>,
+    pub amount: Option<String>,
+    pub channel: Option<String>,
+    pub days: Option<u64>,
+}
+
+/// `chain wallet send ACTION [OPTIONS]`.
+pub(crate) async fn wallet_send(api: &Api, a: &SendArgs) -> Result<String, String> {
+    let body = json!({
+        "action": a.action, "model": a.model, "to": a.to, "amount": a.amount, "channel": a.channel, "days": a.days,
+    });
+    let r = api.call(reqwest::Method::POST, "/ai/v1/chain/wallet/send", Some(body)).await?;
+    Ok(format!("sent {} {}, at most {} $fake6529 in fees\n", s(&r["op"]), s(&r["txId"]), s(&r["maxFeeText"])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +468,24 @@ mod tests {
         assert!(t.contains("3  can't be read: no Provider record"), "{t}");
         assert!(!t.contains("no provider records"), "{t}");
         assert!(providers_text(&json!({ "runs": true, "providers": [] })).contains("no provider records"));
+    }
+
+    #[test]
+    fn the_wallet_says_what_it_holds_and_where_the_setup_stands() {
+        assert!(wallet_text(&json!({ "exists": false })).contains("no chain wallet"));
+        let v = json!({
+            "exists": true, "unlocked": false, "address": "0xab", "balanceText": "1.5", "readAt": { "height": 9 },
+            "held": [{ "amountText": "2", "pendingId": "0x44" }], "provider": null, "keyListed": false,
+            "authorized": false, "setup": { "running": true, "steps": [
+                { "step": "provider", "state": "sent", "op": "PROVIDER_REGISTER", "txId": "0x1", "height": null },
+            ], "problem": null },
+        });
+        let t = wallet_text(&v);
+        assert!(t.contains("wallet 0xab (locked: chain wallet unlock)"), "{t}");
+        assert!(t.contains("balance 1.5 $fake6529 at finalized block 9"), "{t}");
+        assert!(t.contains("held for it: 2 $fake6529, 0x44"), "{t}");
+        assert!(t.contains("no provider record"), "{t}");
+        assert!(t.contains("provider setup, running:"), "{t}");
+        assert!(t.contains("provider       sent      PROVIDER_REGISTER 0x1"), "{t}");
     }
 }

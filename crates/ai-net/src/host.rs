@@ -313,6 +313,10 @@ pub(crate) struct Inner {
     /// How long this computer holds back each `accepted` it sends, as a
     /// slow circuit would: for tests only.
     pub accept_delay: Mutex<Duration>,
+    /// What this computer charges for its models.
+    pub prices: Mutex<ai_pay::tab::Prices>,
+    /// The chain's channels, while the chain is read here.
+    pub channels: std::sync::RwLock<Option<Arc<dyn crate::tabs::Channels>>>,
     pub stats: Mutex<HashMap<PeerId, ProviderStats>>,
     /// Models requested recently, for the warm connections.
     pub used: Mutex<HashMap<B32, Instant>>,

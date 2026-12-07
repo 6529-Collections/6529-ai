@@ -24,6 +24,14 @@ pub const PROVIDER: u16 = 0x1202;
 pub const SERVING_KEY: u16 = 0x1203;
 /// ServingKeyOwner: the provider and index a public key belongs to.
 pub const SERVING_KEY_OWNER: u16 = 0x1211;
+/// Balance: a holder's amount of one asset.
+pub const BALANCE: u16 = 0x0901;
+/// Channel: a buyer's money locked for one provider (stage 1's draft).
+pub const CHANNEL: u16 = 0x1204;
+/// A Balance's holder kind 7: a channel, by its ID.
+pub const HOLDER_CHANNEL: u8 = 7;
+/// A Balance's holder kind 2: an address, as its address word.
+pub const HOLDER_ADDRESS: u8 = 2;
 
 /// Number kind 11: providers.
 pub const KIND_PROVIDER: u8 = 11;
@@ -80,6 +88,98 @@ pub fn model_entry_key(model_id: &B32) -> Vec<u8> {
     Writer::new().u16(MODEL_ENTRY).fixed(model_id).finish()
 }
 
+/// `Balance`'s key for an address holder: `0x0901 || 2 || addressWord ||
+/// assetId`.
+pub fn balance_key(holder: &ai_keys::Address, asset: &B32) -> Vec<u8> {
+    Writer::new().u16(BALANCE).u8(HOLDER_ADDRESS).fixed(&crate::tx::address_word(holder)).fixed(asset).finish()
+}
+
+/// `Channel`'s key: `0x1204 || channelId`.
+pub fn channel_key(channel_id: &B32) -> Vec<u8> {
+    Writer::new().u16(CHANNEL).fixed(channel_id).finish()
+}
+
+/// `ObjectId(txId, sub, kind) = H("6529.ObjectId.v1", txId, sub, kind)`:
+/// the ID of an object a transaction makes.
+pub fn object_id(tx_id: &B32, sub: u64, kind: u64) -> B32 {
+    ai_keys::abi::Abi::tagged("6529.ObjectId.v1").bytes32(tx_id).uint(sub).uint(kind).hash()
+}
+
+/// A channel's ID: `ObjectId(txId, 0, 0x1204)` of its CHANNEL_OPEN.
+pub fn channel_id(open_tx_id: &B32) -> B32 {
+    object_id(open_tx_id, 0, u64::from(CHANNEL))
+}
+
+/// A channel, family 0x1204.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Channel {
+    /// The buyer's address word.
+    pub payer: B32,
+    /// The provider's address word.
+    pub provider: B32,
+    /// The asset it was funded in.
+    pub asset_id: B32,
+    pub deposited: u128,
+    /// What the provider has taken so far.
+    pub paid: u128,
+    /// The voucher key's type, 1 or 2, and the key.
+    pub key_type: u8,
+    pub key: B32,
+    pub opened_at: u64,
+    /// The end date: the provider serves until then.
+    pub expires_at: u64,
+    /// Claims and closes count until then.
+    pub settle_at: u64,
+}
+
+impl Channel {
+    /// Reads a Channel record's value.
+    ///
+    /// # Errors
+    ///
+    /// Bytes of another family, version or layout.
+    pub fn decode(value: &[u8]) -> Result<Channel, DecodeError> {
+        let mut r = open(value, CHANNEL, "Channel")?;
+        let c = Channel {
+            payer: r.b32("payer")?,
+            provider: r.b32("provider")?,
+            asset_id: r.b32("assetId")?,
+            deposited: r.u128("deposited")?,
+            paid: r.u128("paid")?,
+            key_type: r.u8("keyType")?,
+            key: r.b32("key")?,
+            opened_at: r.u64("openedAt")?,
+            expires_at: r.u64("expiresAt")?,
+            settle_at: r.u64("settleAt")?,
+        };
+        r.end("Channel")?;
+        Ok(c)
+    }
+
+    /// The value's bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        Writer::new()
+            .u16(CHANNEL)
+            .u16(1)
+            .fixed(&self.payer)
+            .fixed(&self.provider)
+            .fixed(&self.asset_id)
+            .u128(self.deposited)
+            .u128(self.paid)
+            .u8(self.key_type)
+            .fixed(&self.key)
+            .u64(self.opened_at)
+            .u64(self.expires_at)
+            .u64(self.settle_at)
+            .finish()
+    }
+
+    /// What the channel still holds.
+    pub fn left(&self) -> u128 {
+        self.deposited.saturating_sub(self.paid)
+    }
+}
+
 /// `DerivedId(parent, index, kind) = H("6529.DerivedId.v1", parent, index,
 /// kind)`.
 pub fn derived_id(parent: &B32, index: u64, kind: u64) -> B32 {
@@ -121,6 +221,14 @@ pub fn decode_number_to_id(value: &[u8]) -> Result<(B32, u64), DecodeError> {
     let height = r.u64("assignedHeight")?;
     r.end("NumberToId")?;
     Ok((id, height))
+}
+
+/// `Balance`'s value: the amount, in base units.
+pub fn decode_balance(value: &[u8]) -> Result<u128, DecodeError> {
+    let mut r = open(value, BALANCE, "Balance")?;
+    let amount = r.u128("amount")?;
+    r.end("Balance")?;
+    Ok(amount)
 }
 
 /// `IdToNumber`'s value: the number and the height it was assigned at.
@@ -343,5 +451,17 @@ mod tests {
         let r = ServingKey { retired_at: 20, ..k };
         assert!(r.counts_at(19));
         assert!(!r.counts_at(20));
+    }
+
+    #[test]
+    fn a_balance_has_the_chains_key_and_value() {
+        let holder = ai_keys::Address([0xab; 20]);
+        let key = balance_key(&holder, &[0xcd; 32]);
+        let want = format!("0x090102{}{}{}", "00".repeat(12), "ab".repeat(20), "cd".repeat(32));
+        assert_eq!(ai_keys::hex::encode0x(&key), want);
+        // A value the chain API gave for 1.9904992 of the currency.
+        let v = ai_keys::hex::decode("0x0901000100000000000000001b9fac79edb30000").unwrap();
+        assert_eq!(decode_balance(&v).unwrap(), 1_990_499_200_000_000_000);
+        assert!(decode_balance(&v[..v.len() - 1]).is_err(), "cut short");
     }
 }

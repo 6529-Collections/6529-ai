@@ -23,6 +23,8 @@ ai-receipts = { path = "../ai-receipts" }
 ai-mcp = { path = "../ai-mcp" }
 ai-models = { path = "../ai-models" }
 ai-net = { path = "../ai-net" }
+# The chain channels' vouchers and closes.
+ai-pay = { path = "../ai-pay" }
 ai-probe = { path = "../ai-probe" }
 # The safe gap's record, which the updater reads (docs/updates.md).
 ai-releases = { path = "../ai-releases" }
@@ -54,6 +56,8 @@ serde_json.workspace = true
 sha2 = "=0.11.1"
 tar = { version = "=0.4.46", default-features = false }
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+# The chain wallet's passphrase and secret, wiped once used.
+zeroize = "=1.9.1"
 
 [target.'cfg(unix)'.dependencies]
 # The folder tool writes through a handle to the target's folder: openat,

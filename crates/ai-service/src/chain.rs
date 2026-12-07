@@ -67,19 +67,9 @@ impl Default for ChainConfig {
     }
 }
 
-/// An amount with up to 18 decimals, such as "0.1", in base units.
+/// `max_fee` in base units.
 fn base_units(text: &str) -> Result<u128, String> {
-    let bad = || format!("[chain] max_fee {text:?}: an amount such as \"0.1\", with at most 18 decimals");
-    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
-    if whole.is_empty() && frac.is_empty()
-        || frac.len() > 18
-        || !whole.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit())
-    {
-        return Err(bad());
-    }
-    let w: u128 = if whole.is_empty() { 0 } else { whole.parse().map_err(|_| bad())? };
-    let f: u128 = if frac.is_empty() { 0 } else { format!("{frac:0<18}").parse().map_err(|_| bad())? };
-    w.checked_mul(10u128.pow(18)).and_then(|x| x.checked_add(f)).ok_or_else(bad)
+    ai_chain::wallet::parse_amount(text).map_err(|e| format!("[chain] max_fee {e}"))
 }
 
 impl ChainConfig {
@@ -118,6 +108,7 @@ impl ChainConfig {
             refresh: Duration::from_secs(self.refresh_seconds),
             max_lag: Duration::from_secs(self.max_lag_minutes * 60),
             max_fee: base_units(&self.max_fee)?,
+            data_dir: None,
         }))
     }
 }
@@ -136,9 +127,10 @@ pub fn start(cfg: &ChainConfig, state: &Arc<ApiState>) -> Result<Option<tokio::t
         .build()
         .map_err(|e| format!("[chain]: no HTTP client: {e}"))?;
     log::info!("chain: reading the chain API at {} every {} s", settings.api, settings.refresh.as_secs());
+    let settings = ChainSettings { data_dir: state.data_dir.clone(), ..settings };
     let desk = ChainDesk::new(settings, http);
     state.set_chain(Some(desk.clone()));
-    Ok(Some(desk.spawn_reads()))
+    Ok(Some(desk.spawn_all(state)))
 }
 
 #[cfg(test)]

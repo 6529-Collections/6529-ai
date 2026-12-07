@@ -1,15 +1,17 @@
 //! Transactions and records rebuilt from their fields, checked byte for
 //! byte against the vectors of 6529 AI's proposals for module 0x10:
-//! `first-cut.json` (PROVIDER_REGISTER, PROVIDER_UPDATE, SERVING_GRANT) and
-//! `part-a-models.json` (MODEL_REGISTER, MODEL_WITHDRAW). Each file's
-//! `source` names the vectors file and commit it was copied from.
+//! `first-cut.json` (PROVIDER_REGISTER, PROVIDER_UPDATE, SERVING_GRANT),
+//! `part-a-models.json` (MODEL_REGISTER, MODEL_WITHDRAW) and
+//! `stage1-channels.json` (CHANNEL_OPEN, CHANNEL_CLAIM, CHANNEL_CLOSE_COOP,
+//! from the stage 1 draft). Each file's `source` names the vectors file and
+//! commit it was copied from.
 //!
 //! For each transaction: the header's and the body's CE, both EIP-712
 //! hashes, the type string, the txId and the signed bytes. Where the
 //! vector's signature recovers to its signer, signing the txId with the
 //! signer's test secret gives that signature again.
 
-use ai_chain::records::{self, ModelEntry, Provider, ServingKey};
+use ai_chain::records::{self, Channel, ModelEntry, Provider, ServingKey};
 use ai_chain::tx::{chain_domain, AuditRef, Body, ModelRegister, Tx, TxHeader};
 use ai_keys::eip712::{recover, sign};
 use ai_keys::{keccak256, Address, B32};
@@ -50,6 +52,8 @@ fn secret(f: &Value, signer: &str) -> [u8; 32] {
         let mut k = [0u8; 32];
         k[24..].copy_from_slice(&n.to_be_bytes());
         k
+    } else if let Some(h) = s["hex"].as_str() {
+        ai_keys::hex::decode_fixed::<32>(h).unwrap()
     } else {
         keccak256(s["keccak"].as_str().unwrap().as_bytes())
     }
@@ -134,8 +138,38 @@ fn body_of(v: &Value) -> Body {
                 .map(num)
                 .unwrap_or_else(|| ai_chain::tx::secs(num(&b["postBefore"]))),
         },
+        ("0x1010", _) => Body::ChannelOpen {
+            provider: b32(&b["provider"]),
+            amount: num128(&b["amount"]),
+            expires_at: num(&b["expiresAt"]),
+            key_type: num(&b["keyType"]) as u8,
+            key: b32(&b["key"]),
+        },
+        ("0x1012", _) => Body::ChannelClaim {
+            channel_id: b32(&b["channelId"]),
+            cumulative: num128(&b["cumulative"]),
+            increase: num128(&b["increase"]),
+            seq: num(&b["seq"]),
+            last_receipt: b32(&b["lastReceipt"]),
+            issued_at: num(&b["issuedAt"]),
+            signature: bytes(&b["signature"]),
+        },
+        ("0x1013", _) => Body::ChannelCloseCoop {
+            channel_id: b32(&b["channelId"]),
+            final_paid: num128(&b["finalPaid"]),
+            payer_sig: bytes(&b["payerSig"]),
+            provider_sig: bytes(&b["providerSig"]),
+            valid_until: num(&b["validUntil"]),
+        },
         other => panic!("no body for {other:?}"),
     }
+}
+
+/// A u128 given as a JSON number or a decimal string.
+fn num128(v: &Value) -> u128 {
+    v.as_u64()
+        .map(u128::from)
+        .unwrap_or_else(|| v.as_str().map_or_else(|| v.to_string(), String::from).parse().unwrap())
 }
 
 /// Rebuilds every transaction of a fixture. Each envelope signature that
@@ -161,8 +195,13 @@ fn check_transactions(f: &Value) -> (usize, Vec<String>) {
         assert_eq!(id, b32(&t["txId"]), "{name}: txId");
         let sig = bytes(&t["signature"]);
         let signed = tx.signed(&net, &sig);
-        assert_eq!(signed, bytes(&t["signedTx"]), "{name}: signed bytes");
-        assert_eq!(signed.len() as u64, num(&t["size"]), "{name}: size");
+        // A vector may name another keyType in the header than its one
+        // wallet entry carries, to show the refusal; the app signs as a
+        // wallet alone.
+        if tx.header.key_type == ai_chain::tx::KEY_TYPE_WALLET {
+            assert_eq!(signed, bytes(&t["signedTx"]), "{name}: signed bytes");
+            assert_eq!(signed.len() as u64, num(&t["size"]), "{name}: size");
+        }
         let signer = v["signer"].as_str().unwrap();
         let theirs = <[u8; 65]>::try_from(sig.as_slice())
             .ok()
@@ -174,7 +213,7 @@ fn check_transactions(f: &Value) -> (usize, Vec<String>) {
         // Admission and the result are apart: an admitted transaction can
         // still be refused when it runs.
         let code = v["code"].as_str().unwrap();
-        assert_eq!(code == "0x0000", name.contains(" accepted: "), "{name}: result {code}");
+        assert_eq!(code == "0x0000", name.contains(" accepted"), "{name}: result {code}");
         assert!(v["admitted"] == true || code != "0x0000", "{name}: accepted but not admitted");
     }
     (all.len(), not_theirs)
@@ -209,6 +248,45 @@ fn the_model_lists_transactions_match_byte_for_byte() {
     assert_eq!(not_theirs, Vec::<String>::new());
 }
 
+#[test]
+fn the_stage1_channels_transactions_match_byte_for_byte() {
+    let f = fixture(include_str!("stage1-channels.json"));
+    let (n, not_theirs) = check_transactions(&f);
+    assert!(n >= 60, "{n} transactions");
+    // Those whose envelope a wallet the vector names as another signs.
+    for name in &not_theirs {
+        assert!(name.contains("refused"), "{name}: an accepted transaction's signature recovers to its signer");
+    }
+    for op in ["0x1010", "0x1012", "0x1013"] {
+        assert!(
+            f["vectors"].as_array().unwrap().iter().any(|v| v["opType"] == op && v["code"] == "0x0000"),
+            "an accepted {op}"
+        );
+    }
+}
+
+/// Each accepted CHANNEL_OPEN's channel ID is `ObjectId(txId, 0, 0x1204)`,
+/// and its Channel record holds the body's fields.
+#[test]
+fn a_channels_id_and_record_follow_its_opening() {
+    let f = fixture(include_str!("stage1-channels.json"));
+    let opens: Vec<&Value> = f["records"].as_array().unwrap().iter().filter(|r| !r["openTxId"].is_null()).collect();
+    assert!(opens.len() >= 4, "{} openings", opens.len());
+    for r in opens {
+        let id = records::channel_id(&b32(&r["openTxId"]));
+        assert_eq!(id, b32(&r["key"]["channelId"]));
+        let v = f["vectors"].as_array().unwrap().iter().find(|v| v["tx"]["txId"] == r["openTxId"]).unwrap();
+        let Body::ChannelOpen { provider, amount, expires_at, key_type, key } = body_of(v) else { unreachable!() };
+        let c = Channel::decode(&bytes(&r["valueBytes"])).unwrap();
+        assert_eq!(
+            (c.provider, c.deposited, c.expires_at, c.key_type, c.key),
+            (provider, amount, expires_at, key_type, key)
+        );
+        assert_eq!((c.paid, c.opened_at), (0, num(&v["blockTimeMs"])));
+        assert_eq!(c.settle_at, c.expires_at + num(&f["parameters"]["CH_GRACE"]));
+    }
+}
+
 fn key_of(r: &Value) -> Vec<u8> {
     let k = &r["key"];
     match r["family"].as_str().unwrap() {
@@ -219,6 +297,7 @@ fn key_of(r: &Value) -> Vec<u8> {
         "NumberToId" => records::number_to_id_key(num(&k["kind"]) as u8, num(&k["number"])),
         "IdToNumber" => records::id_to_number_key(num(&k["kind"]) as u8, &b32(&k["id"])),
         "ModelEntry" => records::model_entry_key(&b32(&k["modelId"])),
+        "Channel" => records::channel_key(&b32(&k["channelId"])),
         other => panic!("{other}"),
     }
 }
@@ -272,6 +351,22 @@ fn check_records(f: &Value) -> usize {
                     (num(&x["number"]), num(&x["assignedHeight"]))
                 )
             }
+            "Channel" => {
+                let want = Channel {
+                    payer: b32(&x["payer"]),
+                    provider: b32(&x["provider"]),
+                    asset_id: b32(&x["assetId"]),
+                    deposited: num128(&x["deposited"]),
+                    paid: num128(&x["paid"]),
+                    key_type: num(&x["keyType"]) as u8,
+                    key: b32(&x["key"]),
+                    opened_at: num(&x["openedAt"]),
+                    expires_at: num(&x["expiresAt"]),
+                    settle_at: num(&x["settleAt"]),
+                };
+                assert_eq!(Channel::decode(&value).unwrap(), want);
+                assert_eq!(want.encode(), value);
+            }
             "ModelEntry" => {
                 let e = ModelEntry::decode(&value).unwrap();
                 assert_eq!(e.registrant, b32(&x["registrant"]));
@@ -290,6 +385,7 @@ fn check_records(f: &Value) -> usize {
 #[test]
 fn the_records_decode_and_their_keys_match() {
     assert!(check_records(&fixture(include_str!("first-cut.json"))) >= 10);
+    assert!(check_records(&fixture(include_str!("stage1-channels.json"))) >= 10);
     let a = fixture(include_str!("part-a-models.json"));
     assert!(check_records(&a) >= 30);
     // The accepted withdrawal's record is among them: its model, WITHDRAWN,
@@ -309,7 +405,9 @@ fn the_records_decode_and_their_keys_match() {
 
 #[test]
 fn unsigned_bytes_parse_back_into_the_transaction() {
-    for text in [include_str!("first-cut.json"), include_str!("part-a-models.json")] {
+    for text in
+        [include_str!("first-cut.json"), include_str!("part-a-models.json"), include_str!("stage1-channels.json")]
+    {
         let f = fixture(text);
         let net = b32(&f["networkId"]);
         for v in f["vectors"].as_array().unwrap() {

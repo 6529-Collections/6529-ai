@@ -1720,7 +1720,13 @@ id: string, name: string, class: string,
 /**
  * `chat`, `embeddings`, `image` or `speech-to-text`.
  */
-modality: string, providers: number, };
+modality: string, providers: number, 
+/**
+ * The lowest prices a provider of it asks, per million input and
+ * output tokens in base units of the chain's currency, as decimals;
+ * null when one serves it free.
+ */
+priceInPerM: string | null, priceOutPerM: string | null, };
 
 /**
  * The network as this computer sees it.

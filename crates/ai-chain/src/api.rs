@@ -188,6 +188,47 @@ pub struct Draft {
     pub typed_data: Value,
 }
 
+/// A credit held for an address that never signed on the chain, until a
+/// PENDING_CLAIM takes it or it returns to its sender at `expires_ms`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldCredit {
+    pub pending_id: B32,
+    pub amount: u128,
+    pub expires_ms: u64,
+}
+
+/// What `/v1/held/{address}` says of an address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub read: Read,
+    /// Whether the address has signed on the chain, so credits to it arrive
+    /// at once.
+    pub proven: bool,
+    /// The credits held for it.
+    pub waiting: Vec<HeldCredit>,
+    /// The most a claim takes at once.
+    pub claim_max: usize,
+}
+
+impl Held {
+    fn parse(read: Read, d: &Value) -> Result<Held, ApiError> {
+        let mut waiting = Vec::new();
+        for (i, c) in d["waitingForYou"].as_array().ok_or_else(|| shape("held.waitingForYou"))?.iter().enumerate() {
+            let id = c.get("pendingId").or_else(|| c.get("id")).unwrap_or(&Value::Null);
+            waiting.push(HeldCredit {
+                pending_id: word(id, &format!("held.waitingForYou[{i}].pendingId"))?,
+                amount: u128_of(&c["amount"], &format!("held.waitingForYou[{i}].amount"))?,
+                expires_ms: u64_of(
+                    c.get("expiresAt").or_else(|| c.get("expiresMs")).unwrap_or(&Value::Null),
+                    &format!("held.waitingForYou[{i}].expiresAt"),
+                )?,
+            });
+        }
+        let claim_max = d["claimMaxItems"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(16).clamp(1, 16);
+        Ok(Held { read, proven: d["usedChain"].as_bool().unwrap_or(false), waiting, claim_max })
+    }
+}
+
 /// A validator's chain API at `base`, such as `https://chain.example`.
 #[derive(Clone, Debug)]
 pub struct ChainApi {
@@ -343,6 +384,12 @@ impl ChainApi {
         self.state_path(&format!("state/{}", ai_keys::hex::encode0x(key))).await
     }
 
+    /// `GET /v1/state/{key}?at=head`: the record's value at the head block,
+    /// which a later block can still replace.
+    pub async fn state_head(&self, key: &[u8]) -> Result<(Read, Option<Vec<u8>>), ApiError> {
+        self.state_path(&format!("state/{}?at=head", ai_keys::hex::encode0x(key))).await
+    }
+
     /// A `/v1/state/...` path, a query such as `?height=` included.
     pub(crate) async fn state_path(&self, path: &str) -> Result<(Read, Option<Vec<u8>>), ApiError> {
         let (read, d) = self.get(path).await?;
@@ -365,6 +412,14 @@ impl ChainApi {
     /// `None` for a key no provider ever listed.
     pub async fn key_owner(&self, public_key: &B32) -> Result<Option<(Read, Value)>, ApiError> {
         self.get_opt(&format!("providers/keys/{}", ai_keys::hex32(public_key))).await
+    }
+
+    /// `GET /v1/held/{address}?at=head`: the credits held for an address at
+    /// the head block, where a claim's admission looks for them, so a credit
+    /// can be claimed once it is in a block.
+    pub async fn held(&self, address: &ai_keys::Address) -> Result<Held, ApiError> {
+        let (read, d) = self.get(&format!("held/{address}?at=head")).await?;
+        Held::parse(read, &d)
     }
 
     /// `POST /v1/draft`: the node's draft of an operation by an address
@@ -464,5 +519,23 @@ mod tests {
         odd["at"] = json!("later");
         assert!(Read::parse(&odd).is_err(), "at is finalized or head");
         assert_eq!(clean("a\u{1b}[31mb\nc", 3), "a[3");
+    }
+
+    #[test]
+    fn held_credits_parse_from_the_apis_answer() {
+        let r = read(1);
+        let d = json!({ "usedChain": false, "claimMaxItems": 16, "waitingForYou": [
+            { "pendingId": ai_keys::hex32(&[4; 32]), "amount": "1000000000000000000", "expiresAt": "99",
+              "sender": ai_keys::hex32(&[5; 32]), "sentAt": "98", "txId": ai_keys::hex32(&[6; 32]) },
+        ]});
+        let h = Held::parse(r.clone(), &d).unwrap();
+        assert!(!h.proven);
+        assert_eq!(
+            h.waiting,
+            vec![HeldCredit { pending_id: [4; 32], amount: 1_000_000_000_000_000_000, expires_ms: 99 }]
+        );
+        assert!(Held::parse(r.clone(), &json!({ "usedChain": true })).is_err(), "no list");
+        let none = Held::parse(r, &json!({ "usedChain": true, "waitingForYou": [] })).unwrap();
+        assert!(none.proven && none.waiting.is_empty() && none.claim_max == 16);
     }
 }

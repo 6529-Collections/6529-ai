@@ -76,6 +76,7 @@ dependencies = [
  "ai-mcp",
  "ai-models",
  "ai-net",
+ "ai-pay",
  "ai-probe",
  "ai-receipts",
  "ai-releases",
@@ -104,6 +105,7 @@ dependencies = [
  "tokio-rustls",
  "ts-rs",
  "winapi-util",
+ "zeroize",
 ]
 
 [[package]]
@@ -111,12 +113,17 @@ name = "ai-chain"
 version = "0.1.0-rc.10"
 dependencies = [
  "ai-keys",
+ "chacha20poly1305 0.10.1",
  "futures",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
  "log",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -358,6 +365,7 @@ name = "ai-service"
 version = "0.1.0-rc.10"
 dependencies = [
  "ai-api",
+ "ai-chain",
  "ai-egress",
  "ai-engines",
  "ai-guard",
@@ -365,6 +373,7 @@ dependencies = [
  "ai-keys",
  "ai-models",
  "ai-net",
+ "ai-pay",
  "ai-probe",
  "ai-releases",
  "ai-storage",

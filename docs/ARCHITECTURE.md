@@ -363,7 +363,7 @@ and no crate allows it.
 | `ai-keys` | This computer's Ed25519 serving key, and the account's authorization of serving keys: EIP-712 hashing, secp256k1 recovery of the signing wallet, drafts and signed authorizations in `account/`. Copied from the 6529 validator's code, with the changes `copied.tsv` lists |
 | `ai-pay` | Paying a provider inside a stream, as the chain's part A sets it out. It reads no chain. `ai-net` signs and checks its vouchers, each for 0 |
 | `ai-receipts` | Receipts in the form the chain's part B checks. `ai-net` signs them as a provider, and checks and keeps them as a requester |
-| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, and the drafts of this computer's provider record, serving key and model entries |
+| `ai-chain` | Module 0x10's transactions and records: their canonical encoding, txId and signed bytes, a client of a validator's chain API, the drafts of this computer's provider record, serving key and model entries, and the wallet that signs them, sealed under a passphrase |
 | `ai-api` | The HTTP server: the OpenAI-compatible `/v1` routes, the management API under `/ai/v1/`, the page's sign-in and the account routes, the chat page, the Host, key, Origin and CSRF checks, and the running state of each offer |
 | `ai-mcp` | The Model Context Protocol: JSON-RPC messages, a server's checks of each POST, a client over HTTP or as a command, and the stdio bridge of `6529-ai-cli mcp` |
 | `ai-web` | The chat page: HTML, CSS and JavaScript modules with no build step, compiled into the binary |
@@ -1843,6 +1843,7 @@ The examples are in [deploy/aws/](../deploy/aws/):
 | `[chain]` | `enabled`, off unless set. `api`, the chain API's base URL, HTTPS or plain HTTP to loopback. `network_id`, else the network the API's first answer names; drafts for a wallet need it set. `refresh_seconds`, `max_lag_minutes` and `max_fee`, 300, 60 and "0.1" unless set |
 | `[network]` | `enabled`, `show_in_page` (on unless set), `name` (`6529-ai-test-1` unless set), `listen`, `announce`, `providers`, `offer` (models from `[[serve]]`, registry models served from the page, or `"*"` for all), `offers` (any of `vm`, `hosting`, `ipfs` and `internet-access`), `prove_account`, `dial_private_addrs` (off unless set) |
 | `[network]`, a provider's lists and limits | `allow_accounts`, `deny_accounts`, `allow_peers`, `deny_peers`, `require_account`, and `max_concurrent`, `max_concurrent_each` and `requests_per_minute`, 8, 2 and 30 unless set. `session_uids`, `[1000]` unless set, and `checkpoint_mb_each`, 8,192 |
+| `[network]`, a provider's prices | `price_in_per_m` and `price_out_per_m`, in $fake6529 per million tokens, free unless set. A priced model is served only on a payment channel of the 6529 chain |
 
 `providers` in `[network]` lists the providers to use, each a contact
 address, or a table with `contact`, 1 to 3 addresses, and `account`.
