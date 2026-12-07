@@ -931,17 +931,17 @@ mod tests {
         }
     }
 
-    /// The R1 rehearsal's case on two desks, both on `clock = "chain"`: the
-    /// chain's clock runs at 150 times real time, 34 hours behind this
-    /// computer's, and the provider's last status found a block one 5-minute
-    /// slot older than the buyer's. The buyer's opening voucher carries its
-    /// newest block's time; the provider takes it, and claims it once its
-    /// own newest block reaches that date. The voucher dated at this
-    /// computer's clock, as before, is refused, as it was in R1.
+    /// Two desks, both on `clock = "chain"`, on a test chain whose clock
+    /// runs at 150 times real time, 34 hours behind this computer's. The
+    /// provider's last status found a block one 5-minute slot older than
+    /// the buyer's. The buyer's opening voucher carries its newest block's
+    /// time; the provider takes it, and claims it once its own newest block
+    /// reaches that date. A voucher dated at this computer's clock, as
+    /// buyers dated them before, is refused.
     #[test]
-    fn r1_a_chain_clock_behind_this_computer_s_pays_and_claims() {
+    fn a_chain_clock_behind_this_computer_s_pays_and_claims() {
         use ai_pay::tab::{Prices, Terms, DATED_AHEAD};
-        let base = std::env::temp_dir().join(format!("ai-api-channels-r1-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("ai-api-channels-behind-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let clock = crate::chain::ChainClock::Chain;
         let buyer = desk_in(Some(base.join("buyer")), clock);
@@ -997,8 +997,8 @@ mod tests {
         assert_eq!(served.issued_ahead_ms, 150 * ai_pay::tab::ISSUED_AHEAD_MS);
         let view = behind - slot;
         assert!(provider.chain_now() >= view);
-        // The voucher as R1's buyer dated it, by this computer's clock, is
-        // refused.
+        // A voucher dated by this computer's clock, as buyers dated them
+        // before, is refused.
         let mut old =
             ai_pay::tab::PayerTab::new(id, word(&pa), 1_000_000_000_000_000_000, Terms::new(prices), NET, signer);
         let dated_now = ai_net::tabs::to_wire(&old.open(100, real).unwrap(), &old.pay_key());

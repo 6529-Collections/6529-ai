@@ -829,8 +829,8 @@ mod tests {
 
     /// A requester dates its vouchers on a chain channel at the newest
     /// block time it read, not at this computer's clock, and the provider
-    /// takes them, for a chain clock behind this computer's (the R1
-    /// rehearsal), a live chain's few seconds of lag, a fast chain clock
+    /// takes them, for a test chain's clock 34 hours behind this
+    /// computer's, a live chain's few seconds of lag, a fast chain clock
     /// ahead, and a provider whose node is a block behind.
     #[test]
     fn a_chain_voucher_carries_the_chain_s_time_and_the_provider_takes_it() {
@@ -849,7 +849,8 @@ mod tests {
         };
         let prices = Prices { in_per_m: 1_000_000_000, out_per_m: 1_000_000_000 };
         let (real, h) = (1_796_774_400_000u64, 3_600_000);
-        // At 150 times real time, as the R1 devnet ran.
+        // 60 real seconds on a test chain whose clock runs at 150 times
+        // real time.
         let fast = 150 * ISSUED_AHEAD_MS;
         for (case, head, view, ahead) in [
             ("a chain clock 34 hours behind this computer's", real - 34 * h, real - 34 * h + 300_000, fast),
@@ -878,9 +879,9 @@ mod tests {
             assert_eq!(more.issued_at, head, "{case}");
             super::take(&tab, &more, view).unwrap();
         }
-        // The R1 failure: dated at this computer's clock, 34 hours past the
-        // chain's, the voucher is refused, as the chain would refuse its
-        // claim.
+        // Dated at this computer's clock, 34 hours past the chain's, as
+        // buyers dated vouchers before, the voucher is refused, as the
+        // chain would refuse its claim.
         let mut old =
             PayerTab::new(channel.channel_id, PROVIDER, channel.deposited, Terms::new(prices), NET, signer.clone());
         let dated_now = to_wire(&old.open(100, real).unwrap(), &signer.pay_key());

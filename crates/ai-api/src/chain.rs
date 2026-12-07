@@ -1565,16 +1565,16 @@ mod tests {
         // A node whose block time is ahead of this computer's clock.
         live.saw_at(real + HOUR, real);
         assert!(live.voucher_date() <= now_ms(), "no later than the clock the config names");
-        // The R1 rehearsal: `clock = "chain"`, the chain's clock at 150
-        // times real time and 34 hours behind this computer's.
-        let r1 = desk_on(Vec::new(), 0, ChainClock::Chain);
+        // A test chain on `clock = "chain"`, its clock at 150 times real
+        // time and 34 hours behind this computer's.
+        let lagging = desk_on(Vec::new(), 0, ChainClock::Chain);
         let behind = real - 34 * HOUR;
-        r1.saw_at(behind - 150 * 60_000, real - 60_000);
-        r1.saw_at(behind, real);
-        assert!((r1.chain_pace() - 150.0).abs() < 1e-9);
-        assert!(r1.chain_now() >= behind);
-        assert_eq!(r1.voucher_date(), behind);
-        assert_eq!(r1.issued_ahead(), 150 * ISSUED_AHEAD_MS, "60 real seconds at the chain's pace");
+        lagging.saw_at(behind - 150 * 60_000, real - 60_000);
+        lagging.saw_at(behind, real);
+        assert!((lagging.chain_pace() - 150.0).abs() < 1e-9);
+        assert!(lagging.chain_now() >= behind);
+        assert_eq!(lagging.voucher_date(), behind);
+        assert_eq!(lagging.issued_ahead(), 150 * ISSUED_AHEAD_MS, "60 real seconds at the chain's pace");
         // A fast chain clock 10 days ahead of this computer's.
         let fast = desk_on(Vec::new(), 0, ChainClock::Chain);
         let ahead = real + 240 * HOUR;

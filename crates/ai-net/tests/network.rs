@@ -1481,12 +1481,12 @@ async fn chain_pair(wallet: u8, key: u8, id: u8) -> (Net, Net, ai_net::tabs::Cha
     (p, r, channel)
 }
 
-/// The R1 rehearsal's case: the chain's clock runs at 150 times real time
-/// and 34 hours behind this computer's, and the provider's view of it is a
-/// 5-minute slot behind the newest block the requester read. The requester
-/// dates its vouchers at that block, and the provider takes the first one,
-/// within 60 real seconds at the chain's pace. Dated at this computer's
-/// clock, as in R1, the provider refused it.
+/// A test chain whose clock runs at 150 times real time, 34 hours behind
+/// this computer's, with the provider's view of it a 5-minute slot behind
+/// the newest block the requester read. The requester dates its vouchers
+/// at that block, and the provider takes the first one, within 60 real
+/// seconds at the chain's pace. Dated at this computer's clock, as
+/// requesters dated them before, the provider refused it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chain_clock_behind_this_computer_s_takes_the_first_voucher() {
     let (p, r, mut channel) = chain_pair(0x39, 79, 7).await;
