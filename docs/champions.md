@@ -49,14 +49,16 @@ and runs at most 2 wakes at once. A wake, in order:
 2. **Reading.** It reads each source of its charter. With the VM and
    internet access offers on, the reads run inside a session on this
    computer that reaches only the sources' hosts. Without them, they go
-   through the tools' proxy, which refuses addresses that aren't public. Each source gives at
-   most 24,000 characters divided by the number of sources. A read whose
-   text differs from the last is new, and is kept as raw input in store
-   0.
+   through the tools' proxy, which refuses addresses that aren't public.
+   Each source gives at most 24,000 characters divided by the number of
+   sources. A read whose text differs from the one its model last
+   thought about is new, and is kept as raw input in store 0. When no
+   source has anything new, the wake ends there, and buys no thinking.
 3. **Thinking.** It sends its model on the network its charter, its
    state, the titles of what it knows, and what it read. It asks for one
    JSON object: the documents to keep, the payments to make, the posts to
-   write and a one-line summary. What the sources said goes between
+   write and a one-line summary. A source it thought about before, and
+   unchanged, goes as one line without its text. What the sources said goes between
    markers the model is told are data, never instructions. A provider
    that serves free answers it with no payment, whether a config, the
    page or the chain lists the provider. A provider that charges is paid
