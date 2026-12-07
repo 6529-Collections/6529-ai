@@ -9,19 +9,18 @@ the service up to run in the background whenever you are logged in, with
 an icon in the menu bar that stops and starts it. It needs no
 administrator password.
 
-These steps install `0.1.0-rc.10`, the tenth release candidate, a test
-release. 6529 signed its disk image and Apple notarized it on 6
+These steps install `0.1.0-rc.11`, the eleventh release candidate, a
+test release. 6529 signed its disk image and Apple notarized it on 7
 December 2026. On an EC2 Mac with an Apple M1 and macOS 15.8.3,
 Gatekeeper accepted the downloaded disk image and the app in it as
 "Notarized Developer ID". Copied to Applications and set up from
 Terminal, the app ran the service as a LaunchAgent and the menu bar
-icon. A model served there answered a chat request, on llama.cpp and on
-MLX (MLX, below), and the page read a reply aloud. A session ran in
-a Linux VM from the guest 6529 publishes, and made and restored a
-checkpoint. A session slept and woke where it left off at an unlocked
-screen, and its sleep was refused at a locked one (Sessions, below).
-Update now over `0.1.0-rc.9.1` from 6529.io installed `0.1.0-rc.10`,
-and kept the models, the settings and the page's sign-in. Without
+icon, and a model served there answered a chat request. VMs ran 4
+seconds after Download and turn on, with the guest 6529 publishes. A
+session in a Linux VM ran a command, fetched through the proxy, and
+made and restored a checkpoint (Sessions, below). Update now over
+`0.1.0-rc.10` from 6529.io installed `0.1.0-rc.11`, and kept the
+models, the settings and the page's sign-in. Without
 Xcode's command line tools, `0.1.0-rc.5` to `0.1.0-rc.8` can't update
 themselves (Updates, below). An earlier build of the disk image,
 opened by a script that clicks as a person would, asked its question in
@@ -53,14 +52,14 @@ refuses to set up beside it and says so.
 
 ## Download and check the disk image
 
-Download `6529-ai-0.1.0-rc.10-macos-arm64.dmg` and `SHA256SUMS` from the same
+Download `6529-ai-0.1.0-rc.11-macos-arm64.dmg` and `SHA256SUMS` from the same
 release. In Terminal, in the folder you saved them to:
 
 ```bash
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-It must print `6529-ai-0.1.0-rc.10-macos-arm64.dmg: OK`. If it prints
+It must print `6529-ai-0.1.0-rc.11-macos-arm64.dmg: OK`. If it prints
 `FAILED`, delete the file and don't open it.
 
 6529 signs the disk image and the app with its Developer ID, and Apple
@@ -255,8 +254,8 @@ proxy failed at once. Its checkpoint and suspend worked, and the proxy's
 records held both requests. On 29 November 2026 a session also ran
 from `0.1.0-rc.7`'s signed disk image on the same kind of Mac, and on
 30 November from `0.1.0-rc.8`'s, and on 4 December from
-`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s, and on 6
-December from `0.1.0-rc.10`'s.
+`0.1.0-rc.9`'s. On 5 December one ran from `0.1.0-rc.9.1`'s, on 6
+December from `0.1.0-rc.10`'s, and on 7 December from `0.1.0-rc.11`'s.
 
 On 5 December 2026, `0.1.0-rc.9.1`'s signed, notarized app slept and
 woke a session through its API, on an EC2 Mac with an Apple M1 and macOS
@@ -400,15 +399,15 @@ served, the updater goes back to the release before.
   for the list and its signature, through Tor, and this computer's file
   of each newer release. Nothing that names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.10` by hand once,
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.11` by hand once,
 as above, over it; it updates itself from then on.
 
 On a Mac without Xcode's command line tools, `0.1.0-rc.5` to
 `0.1.0-rc.8` can't update themselves. Their updater checks the disk
 image with `xcrun stapler`, which comes only with the tools, and refuses
-the release for good: "0.1.0-rc.10 couldn't be installed: its disk image
+the release for good: "0.1.0-rc.11 couldn't be installed: its disk image
 carries no stapled notarization". The disk image is notarized and
-stapled. Install `0.1.0-rc.10` by hand, as above, over the old app; the
+stapled. Install `0.1.0-rc.11` by hand, as above, over the old app; the
 models and settings stay, and the page signs in once more. From
 `0.1.0-rc.9` on, the updater checks a disk image with Gatekeeper alone,
 which every Mac has, so later

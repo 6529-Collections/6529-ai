@@ -5,9 +5,9 @@ newest first. Versions follow Semantic Versioning from the first release.
 
 ## Unreleased: 0.1.0
 
-There is no release yet. The first one is 0.1.0. Eleven of its release
+There is no release yet. The first one is 0.1.0. Twelve of its release
 candidates are published as test releases: `0.1.0-rc.1` to
-`0.1.0-rc.10`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
+`0.1.0-rc.11`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
 The repository, for its public start:
@@ -1830,3 +1830,111 @@ Today the code does this:
   | `6529-ai_0.1.0-rc.10_arm64.deb` | 91,577,060 | `5800c1ec266dd97d1c1570da1d8654fb7b004355d521e52cefac595d8423a6fc` |
   | `6529-ai-0.1.0-rc.10-linux-arm64-cuda.tar.gz` | 1,229,556,638 | `f67e6ebf9349ae210d68e2a4e9aa722f154ada127b7c68a4f3b48afda65d799b` |
   | `6529-ai-cuda_0.1.0-rc.10_arm64.deb` | 1,034,081,224 | `1d5dbcd77dde9d7e40776ea4b8623c3e45245874bfc149371ee414f2b37200fa` |
+- **`0.1.0-rc.11`** puts a $fake6529 wallet in the app, and builds paid
+  requests over the 6529 chain's payment channels, which the chain
+  doesn't run yet. With `[chain]` on, the service keeps a chain wallet:
+  one secp256k1 key, sealed under its owner's passphrase in
+  `keys/chain-wallet.json` with PBKDF2-HMAC-SHA256 over 600,000 rounds
+  and XChaCha20-Poly1305. The page's chain cards and `6529-ai-cli chain
+  wallet` make or import it, show its balance and the credits the chain
+  holds for it, claim them (`PENDING_CLAIM`) and send $fake6529
+  (`BALANCE_TRANSFER`). Put this computer on the chain signs the
+  account's authorization of this computer's serving key with the
+  wallet, and waits up to 4 minutes for this computer to serve on the
+  network. It then sends `PROVIDER_REGISTER`, or `PROVIDER_UPDATE` for a
+  record already there, and `SERVING_GRANT` once that one is final. A
+  provider prices every model it offers with `price_in_per_m` and
+  `price_out_per_m` in `[network]`, in $fake6529 for a million tokens.
+  Offers carry the prices only when they are set, so a free offer reads
+  and hashes as before. A requester opens a channel to the provider's
+  account (`CHANNEL_OPEN`) for 1 hour to 90 days, under its pay key. It
+  pays each request to a priced model with vouchers signed for the
+  chain's NETWORK_ID, and the provider sends no token past what they
+  cover. After each paid request the provider signs a close at what it
+  charged, and the requester's Close sends the newest one
+  (`CHANNEL_CLOSE_COOP`). While its wallet is unlocked, the provider
+  claims its best voucher (`CHANNEL_CLAIM`) by itself once a channel's
+  streams pause. `GET /ai/v1/chain/channels`, the page's Payment
+  channels card and `6529-ai-cli chain channels` list both sides. The
+  service reads the operations the chain runs from `/v1/ops`, and
+  refuses to open a channel while they lack `CHANNEL_OPEN`. On 7
+  December 2026 the chain ran rule version 12, with none of the three
+  channel operations. A priced model refuses a request that comes with
+  no channel, and the requester then tries its next provider.
+  `deploy/aws/channels-rehearsal.sh` runs the provider's or the buyer's
+  side of a paid exchange from a throwaway wallet on a fresh Ubuntu
+  machine, or both sides on one machine. 6529's release list carries a
+  second signature, by an ML-DSA-87 key in AWS KMS, as its last member
+  (#42). `release.py sign-feed` adds it before the ECDSA signature, and
+  a publish with the release key refuses a list without it. The service
+  and the updater check it after the ECDSA signature and log what they
+  find, and refuse no list on it. `6529-ai-cli update check
+  --feed` prints the same line, and exits 1 when the list's
+  co-signature doesn't verify with this release's key. `0.1.0-rc.3` to
+  `0.1.0-rc.10` read a co-signed list as the list without that member.
+  The workspace version is `0.1.0-rc.11`, and dpkg orders its `.deb`'s
+  `0.1.0~rc.11` after `0.1.0~rc.10` and before `0.1.0`. Over
+  `0.1.0-rc.3` and later it installs by itself, in the cases of
+  `0.1.0-rc.9`'s notes. Its packages pin a new Linux guest, built from
+  `25e61bd`, the commit that set the version.
+- **`0.1.0-rc.11` is published** in the releases bucket on 7 December
+  2026. 6529.io serves `feed/releases.bundle.json` at sequence
+  1796635164, signed with the release key and co-signed with the
+  ML-DSA-87 key at 09:19:24 UTC, and published at 15:52:39 UTC. It is
+  the first list 6529 published with the co-signature. It lists
+  `0.1.0-rc.11` first on the channel `test`, with its 13 files, and the
+  eleven release candidates before it unchanged. 6529.io served the list
+  and its signature byte for byte with the pair
+  `7955c99c5096677588a7237693c79a24`, and the signature checked.
+  `0.1.0-rc.11`'s `6529-ai-cli` verified the co-signature of the served
+  list. 6529.io/ai names `0.1.0-rc.11` and links its files, and six of
+  them downloaded from there matched: the installer, the disk image, the
+  amd64 `.deb`, `SHA256SUMS`, `manifest.json` and `NOTES.md`. A fresh
+  install of the published `.deb` of `0.1.0-rc.10`, with its config as
+  shipped, read 6529.io's list at that sequence and offered
+  `0.1.0-rc.11`. Its ten packages were built on 7 December from commit
+  `c591e75ec0311a1f7c050dcd537092a078329fa1`, which adds the pins to
+  `2c93dbe`, the head of #42. #48's head, `76aecfa`, merges main into it
+  with the same tree, `2c65743`, and main's squash merge of #48,
+  `c0b9def`, has that tree too. No change was left uncommitted and no
+  test feed was used. `release.py manifest` wrote `manifest.json` and
+  `SHA256SUMS` with neither `--allow-dirty` nor `--allow-mixed`. They pin
+  the Linux guest built from `25e61bd`, whose folder 6529 publishes as
+  `bafybeidzwrkmortwprlfhezfpgschib2o3e7k5c5rvgbp6wbrcah54574a`. 6529's
+  signing workflow signed the Windows installer and the programs it
+  installs. It signed 43 Mach-O files in the macOS app, then the app,
+  and notarized and stapled the app and the disk image. Each package
+  went onto a computer with no 6529 AI on it and served `qwen3-0.6b`
+  from the registry, which answered a chat. On Linux, the Mac and
+  Windows, `0.1.0-rc.10` from 6529.io installed `0.1.0-rc.11` with Update
+  now from a co-signed copy of the list, in 275, 424 and 252 seconds.
+  Each kept the config, the served models, the keys, the app key and the
+  page's sign-in, and the page showed the network screens with the
+  network off. A computer on `0.1.0-rc.10` with its network on took the
+  same update in 180 seconds and kept the network on. Two computers on
+  this release and one on `0.1.0-rc.10` served each other over the
+  network, each reply with a signed receipt.
+  deploy/release/README.md, under The packages' tests, says what each
+  test showed. Where each change ran in its release test:
+
+  | Change | Systems | Where it ran |
+  | --- | --- | --- |
+  | The chain wallet and the provider setup in one step | Every system | The amd64 `.deb` with `[chain]` on made a throwaway wallet with no $fake6529. No claim, transfer or provider setup ran from a package. Before the release, a build of #40 claimed a held credit and registered provider 2 |
+  | Paid requests on payment channels | Every system | The amd64 `.deb`: an open to provider 2 refused with HTTP 409, as rule version 12 runs no channel operation. On the network, a provider with prices set refused a request with no channel, and the next provider served it |
+  | The release list's co-signature | Every system | The published list: `0.1.0-rc.11`'s `6529-ai-cli` verified it, and a fresh `0.1.0-rc.10` read it and offered `0.1.0-rc.11`. The update tests' co-signed list installed on Linux, the Mac and Windows |
+  | A new Linux guest | macOS, Windows, Firecracker on Linux | The disk image and the installer in a Linux VM; `deploy/aws/sleep-test.sh` with Firecracker on a `c8i.2xlarge` with nested virtualization |
+
+  The SHA-256s:
+
+  | Package | Bytes | SHA-256 |
+  | --- | --- | --- |
+  | `6529-ai-0.1.0-rc.11-macos-arm64.dmg` | 264,780,632 | `a4c6839edde78e40625bf8066ad6d61cc0e0519ce32a65f820e3257bb1057f5f` |
+  | `6529-ai-0.1.0-rc.11-windows-x64-setup.exe` | 101,033,848 | `fc599f73e7f18a07e0116b0f90a7a395c602731f93bf8773941ef2e7002fcb27` |
+  | `6529-ai-0.1.0-rc.11-linux-x86_64-cpu.tar.gz` | 146,047,380 | `1e95ae03d48fb6491f7243024e114def73c356cc231d16641eefd26018903602` |
+  | `6529-ai_0.1.0-rc.11_amd64.deb` | 112,425,996 | `f1e93ff6e1570bbd0e25afd55d158c54358aae99c62eb87b53503c04e87d9ac6` |
+  | `6529-ai-0.1.0-rc.11-linux-x86_64-cuda.tar.gz` | 1,259,369,622 | `0cc56f810ba7b08ad3b4f342001aa9b548693a33dbf85bd43ffc4a929431ab5c` |
+  | `6529-ai-cuda_0.1.0-rc.11_amd64.deb` | 1,052,586,612 | `439fb27cf287d6ccfcac71e7da40815af57a858de8a3ab83a0182e2e90c3753c` |
+  | `6529-ai-0.1.0-rc.11-linux-arm64-cpu.tar.gz` | 124,157,163 | `a78ed5f1cc24b8bdec8e1b565e7f4b016fc42192182d59ab1a92fe88e7936a48` |
+  | `6529-ai_0.1.0-rc.11_arm64.deb` | 92,193,700 | `3f26b1ca3c1a9022b2c777eb6478d7b7dc70e4985b1edeb0179cf18790b9c1ac` |
+  | `6529-ai-0.1.0-rc.11-linux-arm64-cuda.tar.gz` | 1,230,670,425 | `3a83b179b05bdc3f6669d72a2445edda8156d68dfc568f90136a98c7a4de7d22` |
+  | `6529-ai-cuda_0.1.0-rc.11_arm64.deb` | 1,034,431,500 | `08f9dd8a3c7d7abc5ebb55e72b8845034560226042cad56261cefaf50d385d38` |

@@ -91,9 +91,9 @@ version in `Cargo.toml`:
 
 ```text
 $ target/release/6529-ai --version
-6529-ai 0.1.0-rc.10
+6529-ai 0.1.0-rc.11
 $ target/release/6529-ai-cli --version
-6529-ai-cli 0.1.0-rc.10
+6529-ai-cli 0.1.0-rc.11
 ```
 
 `6529-ai --help` and `6529-ai-cli --help` list every flag and command.

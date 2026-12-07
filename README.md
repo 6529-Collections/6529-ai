@@ -4,8 +4,10 @@
 sandboxes to work in. It lets computers in the 6529 network serve models
 and compute to each other, with no central server between them. In the
 design, the 6529 chain holds the registry of providers, their payments
-and the receipts of their work. Payments, receipts on the chain,
-challenges and bonds are designed and not built.
+and the receipts of their work. The app's side of payments through the
+chain's payment channels is built, and the chain doesn't run those
+channels yet. Receipts on the chain, challenges and bonds are designed
+and not built.
 
 ## The network
 
@@ -33,11 +35,18 @@ registry on IPFS. The CLI and the management API draft a provider's
 `PROVIDER_REGISTER`, `PROVIDER_UPDATE` and `SERVING_GRANT`, and a
 model's `MODEL_REGISTER`, for the account's wallet to sign. The service
 can also keep that wallet itself, its key sealed under a passphrase in
-the data folder: the page's Network section then puts this computer on
-the chain in one step, and shows the wallet's $fake6529.
-`0.1.0-rc.10`'s release test read provider records on the 6529 chain,
-which runs on $fake6529, a test currency of no value, and has no
-separate test network.
+the data folder. The page's Network section then puts this computer on
+the chain in one step, and shows the wallet's $fake6529. A provider can
+set prices in the config's `[network]` section. Both sides of paying
+them through a payment channel on the chain are built: the requester
+signs vouchers with its pay key, and the provider claims the best one
+and signs a close. The chain doesn't run the channel operations yet: on
+7 December 2026 it ran rule version 12, which has none of them. Until
+it does, the service refuses to open a channel, and a priced model
+refuses every request. `0.1.0-rc.11`'s release test read the 6529
+chain, which runs on $fake6529, a test currency of no value, and has
+no separate test network. It made a wallet with no $fake6529 in it,
+and the service refused to open a channel from it.
 
 ## What works today
 
@@ -135,12 +144,12 @@ on from the second provider when the first was killed mid-stream.
 
 The network has these limits today:
 
-- Requests are free: payment isn't built. The providers list comes from
-  the config and the page, and with `[chain]` on, from the 6529 chain's
-  provider records too. `0.1.0-rc.10`'s release test read those records
-  and sent no request to a provider listed there. On 5 December 2026, a
-  build with `[chain]` on listed provider 1 from the chain, reached it
-  over Tor and got an embedding.
+- Requests are free. Until the 6529 chain runs payment channels, a
+  model whose provider sets a price refuses every request, and the
+  requester tries its next provider. The providers list comes from the config and
+  the page, and with `[chain]` on, from the 6529 chain's provider
+  records too. On 5 December 2026, a build with `[chain]` on listed
+  provider 1 from the chain, reached it over Tor and got an embedding.
 - A provider reads every prompt it serves, and nothing checks that its
   reply came from the model it names. In the design, receipts and
   audits on the 6529 chain check this, and neither is built.
@@ -170,9 +179,13 @@ On Windows and the Mac it also checks the code signature. When a new
 release doesn't answer within 10 minutes of its install, the updater goes
 back to the one before, where the list allows it.
 
-The signing key is in AWS KMS, and one role can sign with it. The builds
-are not reproducible: a good signature shows who published a release,
-never how it was built.
+The signing key is in AWS KMS, and one role can sign with it. The list
+also carries a co-signature by an ML-DSA-87 key in AWS KMS.
+`0.1.0-rc.11`'s service and updater check it and log what they find,
+and refuse no list on it. The code on main, for `0.1.0-rc.12`, takes a
+list only when its co-signature verifies. The builds are not
+reproducible: a good signature shows who published a release, never how
+it was built.
 
 ## Screenshot
 
@@ -187,8 +200,8 @@ linked.
 
 ## Status
 
-`0.1.0-rc.10`, the tenth release candidate, is a test release,
-published on 6 December 2026. It has had no security audit. The VM and
+`0.1.0-rc.11`, the eleventh release candidate, is a test release,
+published on 7 December 2026. It has had no security audit. The VM and
 hosting offers run other people's code on your machine, so read
 [SECURITY.md](SECURITY.md#known-limits) before you offer a machine to
 anyone.
@@ -198,21 +211,24 @@ anyone.
 [6529.io/ai](https://6529.io/ai) has the packages and their notes, from
 6529's signed release list, which carries each file's size and SHA-256.
 
-| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.10` ran |
+| System | Package | Models run on | Sessions run in | Where `0.1.0-rc.11` ran |
 | --- | --- | --- | --- | --- |
-| macOS 13.3 or later, Apple silicon | `.dmg`, 264 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
+| macOS 13.3 or later, Apple silicon | `.dmg`, 265 MB, signed and notarized | The GPU, through Metal | A Linux VM, through Apple's Virtualization framework | EC2 `mac2.metal`, an M1 with 16 GB, macOS 15.8.3 |
 | Windows 10 1809, Windows Server 2019 or later, x64 | Setup `.exe`, 101 MB, signed | The CPU, or the GPU through Vulkan, which no test has run | A Linux VM, through OpenVMM | EC2 `c8i.xlarge`, Windows Server 2025 with nested virtualization, no GPU |
-| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 92 to 145 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, and an NVIDIA L4 on `g6.xlarge` and a T4G on `g5g.xlarge` |
+| Linux on x86_64 or 64-bit ARM, glibc 2.34 or later, systemd | `.deb` and `.tar.gz`, 92 to 146 MB; with CUDA 1.03 to 1.26 GB | The CPU, or an NVIDIA GPU through CUDA 12.9 | gVisor, through the sandbox helper; Firecracker on x86_64 with KVM | EC2 with Ubuntu 24.04 and 22.04: `c8i` and `c7g`, and an NVIDIA L4 on `g6.xlarge` and a T4G on `g5g.xlarge` |
 
-On 6 December 2026 a fresh install of `0.1.0-rc.10` on each of these
-served a model from the registry, which answered a chat. A session ran
-on each system, the Mac's from the signed disk image, and the update
-from `0.1.0-rc.9.1` installed on Linux, the Mac and Windows. Read aloud
-played a reply's audio in a browser on each system. On the Mac,
-`qwen3-4b-mlx-4bit` answered on MLX, and a session slept and woke at an
-unlocked screen. Two Linux computers on this release served each other
-over the network, set up through the page's routes, and each reply
-carried a signed receipt. No package has run on Windows 10 or 11, on a
+On 7 December 2026 a fresh install of `0.1.0-rc.11` on each of these
+served `qwen3-0.6b` from the registry, which answered a chat. A session
+ran on each system: in gVisor on the arm64 `.deb`, in Firecracker with
+the x86_64 `.tar.gz`'s programs, and in a Linux VM from the Mac's signed
+disk image and from the Windows installer. The update from
+`0.1.0-rc.10` installed on Linux, the Mac and Windows. With `[chain]`
+on, the amd64 `.deb` made a chain wallet and refused to open a payment
+channel, since the chain's rule version runs none. Two Linux computers
+on this release and one on `0.1.0-rc.10` served each other over the
+network, each reply with a signed receipt. A provider among them that
+set a price refused a request with no channel, and the next provider
+served it. No package has run on Windows 10 or 11, on a
 GPU on Windows, on a Mac older than macOS 15.8, or on a Linux other
 than Ubuntu.
 [deploy/release/README.md](deploy/release/README.md#the-packages-tests)
@@ -220,7 +236,7 @@ has every test of every package. The guides for each system are in
 [docs/install/](docs/install/getting-started.md).
 
 [CHANGELOG.md](CHANGELOG.md) lists what each release changed, and where
-each change of `0.1.0-rc.10` ran in its release test.
+each change of `0.1.0-rc.11` ran in its release test.
 
 ## Limits
 
