@@ -1112,8 +1112,10 @@ A manifest's license can exclude territories, as ISO 3166-1 country
 codes and `EU`, from pinning, serving or both:
 `license.conditions.territories` lists them, and conditions bit 8 says
 there are some. `territory` in the config names the countries this
-computer runs in, and `ai_models::territory` compares the two, with `EU`
-covering its 27 member states. When the license excludes one of them
+computer runs in, and `ai_models::territory` compares the two. There
+`EU` covers its 27 member states and the Union's parts with codes of
+their own (`EU_PARTS`). `US` covers the United States' territories with
+codes of their own (`US_PARTS`). When the license excludes one of them
 from pinning, the model's files stay out of Kubo:
 
 - they come from the gateways, never through Kubo, since Kubo hands any

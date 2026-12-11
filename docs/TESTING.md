@@ -781,7 +781,8 @@ secret file is 0600, and a loosened one goes back to 0600; a file that
 holds no secret is replaced. A daemon that answers a call without the
 secret is stopped, and `start` fails with the reason.
 `crates/ai-models/src/territory.rs` checks the country codes, `EU`
-against its members, and a manifest's territories.
+against its members and its parts with codes of their own, `US` against
+its territories, and a manifest's territories.
 
 `crates/ai-models/src/gguf.rs` writes small GGUF files and checks them
 against the type sizes of the pinned llama.cpp. A file laid out by those

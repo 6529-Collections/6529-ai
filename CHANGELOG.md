@@ -590,7 +590,10 @@ Today the code does this:
   on AWS yet.
 - A license's territories are checked. The new `territory` in the
   config names the countries the computer runs in, as ISO 3166-1 alpha-2
-  codes. Where a registry model's license excludes one of them from
+  codes. An excluded `EU` covers the member states and the Union's parts
+  with codes of their own, such as `RE` and `AX`. An excluded `US`
+  covers its territories with codes of their own, such as `PR` and `GU`.
+  Where a registry model's license excludes one of them from
   pinning, its files stay out of Kubo: they come from the gateways, and
   pins earlier runs took for it are dropped. Where it excludes one from
   serving, the network doesn't offer it. The log says why, and the Models

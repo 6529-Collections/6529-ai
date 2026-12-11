@@ -2778,7 +2778,10 @@ runs in with `territory` in the config: ISO 3166-1 alpha-2 codes, such
 as `["DE"]`. The service refuses a config with any other code, and names
 the right one for `UK` (`GB`) and `EL` (`GR`). In a manifest's
 `territories.excluded`, `EU` covers the 27 member states of the
-European Union. Before it pins a model's files, and before it offers the
+European Union and the Union's parts with codes of their own: `AX`,
+`GF`, `GP`, `MF`, `MQ`, `RE` and `YT`. `US` covers the United States'
+territories with codes of their own: `AS`, `GU`, `MP`, `PR`, `UM` and
+`VI`. Before it pins a model's files, and before it offers the
 model on the network, the service compares the two:
 - Where the license excludes one of the provider's countries from
   pinning, the files never go through Kubo, since Kubo hands any block it

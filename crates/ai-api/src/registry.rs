@@ -567,12 +567,12 @@ impl Registry {
     }
 
     /// The countries of `territory` that `t` excludes, in words: "DE (in
-    /// the EU) and GB". None when it excludes none of them.
+    /// the EU), PR (in the US) and GB". None when it excludes none of them.
     fn territory_hits(&self, t: &Territories) -> Option<String> {
         let hits: Vec<String> = t
             .excluded_here(&self.territory())
             .into_iter()
-            .map(|(here, by)| if here == by { here } else { format!("{here} (in the EU)") })
+            .map(|(here, by)| if here == by { here } else { format!("{here} (in the {by})") })
             .collect();
         (!hits.is_empty()).then(|| and_list(&hits))
     }
