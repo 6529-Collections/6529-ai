@@ -394,10 +394,10 @@ gateways = ["<an IPFS gateway's URL>"]
 model = "qwen3-0.6b"
 ```
 
-On 16 November 2026 the origin's own gateway served the index back by
-its CID, on its loopback and over HTTPS, and over HTTPS every manifest,
+On 16 November 2026 the origin's own gateway served that day's index
+back by its CID, on its loopback and over HTTPS, and over HTTPS every manifest,
 each with the bytes the build made. The same day a p5en.48xlarge read
-this index by its CID through that gateway, then fetched and served
+that index by its CID through that gateway, then fetched and served
 `deepseek-v4.1-flash-q6k-engram`, which answered every test question
 right. [deploy/aws/README.md](../deploy/aws/README.md) has the run. An
 earlier index, of 227 entries, was read by its CID from a stand-in
@@ -422,7 +422,7 @@ files are on the origin all the same, under the CIDs their manifests
 give.
 
 28 entries are under licenses with conditions beyond keeping the
-license with every copy, class `conditional` in the index. Each
+license and the model's notices with every copy, class `conditional` in the index. Each
 manifest's `license.conditions` gives them in numbers and in plain
 words: revenue and user limits, territories where the license doesn't
 apply, a name to show, and use restrictions. The conditions bind each

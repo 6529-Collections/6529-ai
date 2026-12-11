@@ -517,7 +517,7 @@ The two `registry-vllm-*.toml` configs name `vllm` under `[engines]`, so
 bootstrap.sh installs vLLM from [pins/vllm.tsv](../../pins/vllm.tsv) with
 `deploy/release/linux/vllm-install.sh`, and starts
 [registry-standin.py](registry-standin.py) on 127.0.0.1:47811 for the
-registry's index and manifests, which 6529's origin didn't hold yet. The
+registry's index and manifests, which 6529's origin didn't hold at the time. The
 G-class spot quota of the test account is 0, so these ran on demand.
 
 On 29 November 2026 `registry-vllm-one-gpu.toml` ran on a g6e.4xlarge,

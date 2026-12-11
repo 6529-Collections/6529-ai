@@ -327,7 +327,8 @@ and the index changed. Before the origin held them, the test instances
 of the two `registry-vllm-*.toml` configs read them from a stand-in
 gateway that served this folder. The models' files came from Hugging
 Face at the manifests' revisions, each kept only when its SHA-256
-matched. The origin now holds that index and both manifests, pinned.
+matched. Since 30 November the origin has held that index and both manifests,
+pinned.
 
 `registry/` now holds
 `bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa`, which the
