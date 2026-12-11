@@ -41,7 +41,7 @@ arti-client = { version = "=0.47.0", default-features = false, features = ["toki
 # Arti's TLS needs a process-level crypto provider, and can't pick one once
 # libp2p's QUIC turns on rustls' ring: src/tor/mod.rs installs aws-lc-rs,
 # Arti's recommendation, when none is set.
-rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["aws-lc-rs", "ring", "std"] }
 safelog = "=0.10.2"
 # The hybrid handshake (src/pq_noise/): Noise from snow with ring's
 # ciphers and hashes and x25519-dalek's X25519, as libp2p's Noise builds
