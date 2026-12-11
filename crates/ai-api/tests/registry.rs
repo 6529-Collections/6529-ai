@@ -1262,7 +1262,7 @@ async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
 #[tokio::test]
 async fn a_fetch_through_kubo_when_the_territory_changes_leaves_no_pin() {
     // The license excludes the EU from pinning, and no territory is
-    // stated. Kubo holds the blocks, so the fetch comes through it.
+    // stated. There is no gateway: everything comes through Kubo.
     let f = Fixture::restricted(&["EU"], &["pin"]);
     let gate = Arc::new(Semaphore::new(0));
     let k = Arc::new(Mutex::new(KuboState {
@@ -1271,9 +1271,10 @@ async fn a_fetch_through_kubo_when_the_territory_changes_leaves_no_pin() {
         ..KuboState::default()
     }));
     let addr = kubo(k.clone()).await;
-    let gw = gateway(gateway_with(&f)).await;
-    let env = setup_in("territory-mid-fetch", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
-    env.offers.set_ipfs(Some(ipfs_offer_with(addr, 10_000_000, true)));
+    let env = setup("territory-mid-fetch", IndexRef::Cid(f.index_cid.clone()), vec![]).await;
+    env.offers.set_ipfs(Some(ipfs_offer(addr, 10_000_000)));
+    let (code, _) = env.get("/ai/v1/registry").await;
+    assert_eq!(code, 200);
 
     // Kubo holds the fetch's first pin while the page sets DE.
     let (code, v) = env.post("/ai/v1/registry/chat/fetch", json!({})).await;
@@ -1287,6 +1288,8 @@ async fn a_fetch_through_kubo_when_the_territory_changes_leaves_no_pin() {
     assert_eq!(k.lock().unwrap().held, 1);
     let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["DE"]})).await;
     assert_eq!(code, 200, "{v}");
+    // The held pin goes through, and so do the ones after it.
+    k.lock().unwrap().gate = None;
     gate.add_permits(1);
 
     // Every pin the fetch took for the model goes, the manifest's too, and
