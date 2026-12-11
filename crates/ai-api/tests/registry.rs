@@ -292,6 +292,11 @@ struct KuboState {
     add_cids: HashMap<String, String>,
     /// Each `add`, in order.
     adds: Vec<Add>,
+    /// While set, each call of this command waits for a permit before
+    /// Kubo answers it.
+    gate: Option<(&'static str, Arc<Semaphore>)>,
+    /// How many calls reached the gate.
+    held: usize,
 }
 
 /// One `add`: its query, the CID it answered, and the path its
@@ -345,6 +350,12 @@ async fn kubo(state: Arc<Mutex<KuboState>>) -> SocketAddr {
                         let path = req.uri().path().trim_start_matches("/api/v0/").to_string();
                         let raw = req.uri().query().unwrap_or("").to_string();
                         let body = req.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
+                        // A held call waits here until the test lets it through.
+                        let gate = st.lock().unwrap().gate.clone().filter(|(cmd, _)| *cmd == path).map(|(_, g)| g);
+                        if let Some(gate) = gate {
+                            st.lock().unwrap().held += 1;
+                            drop(gate.acquire().await.unwrap());
+                        }
                         Ok::<_, Infallible>(kubo_answer(&st, &path, &raw, &body))
                     }
                 });
@@ -1080,6 +1091,266 @@ async fn a_territory_the_license_leaves_alone_changes_nothing() {
     assert!(note.contains("excludes US from pinning, and this computer's territory includes US"), "{note}");
     assert!(note.ends_with("Its files stay out of Kubo."), "{note}");
     assert_eq!(env.registry.network_license(&entry_of(&env, "chat").await, None).await.unwrap(), LicenseHere::Clear);
+}
+
+/// Pins `file` for `requester`, after putting its block back in Kubo,
+/// whose garbage collection drops a block once nothing pins it.
+async fn pin_again(k: &Mutex<KuboState>, f: &Fixture, ipfs: &IpfsOffer, file: &str, requester: &str) {
+    let cid = f.cid_of(file);
+    k.lock().unwrap().blocks.insert(cid.clone(), f.files[file].clone());
+    ipfs.pinner.pin(cid.parse().unwrap(), requester).await.unwrap();
+}
+
+#[tokio::test]
+async fn pins_a_license_now_excludes_go_when_kubo_starts_and_when_the_territory_changes() {
+    // The license excludes the EU from pinning. An earlier run, with no
+    // territory stated, pinned the model's license file; it isn't on disk.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let k = Arc::new(Mutex::new(KuboState { blocks: f.blocks.clone(), ..KuboState::default() }));
+    let addr = kubo(k.clone()).await;
+    let gw = gateway(gateway_with(&f)).await;
+    let env = setup_in("territory-withdraw", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
+    let ipfs = ipfs_offer(addr, 10_000_000);
+    env.offers.set_ipfs(Some(ipfs.clone()));
+    let license = f.cid_of("LICENSE");
+    pin_again(&k, &f, &ipfs, "LICENSE", "model chat").await;
+    let gcs = || k.lock().unwrap().seen.iter().filter(|q| q.starts_with("repo/gc?")).count();
+    let note = || env.registry.sharing_notes().get("chat").cloned().unwrap_or_default();
+
+    // Kubo starts with this computer in RE, a part of the Union: the pin
+    // goes, Kubo collects garbage, and the page says why.
+    env.registry.set_territory(vec!["RE".into()]);
+    env.registry.share_on_disk(ipfs.clone()).await;
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    assert!(!k.lock().unwrap().pins.contains(&license));
+    assert_eq!(gcs(), 1);
+    assert!(note().contains("includes RE (in the EU), so its files stay out of Kubo"), "{}", note());
+
+    // The same pass, run alone, names the model whose pins went.
+    pin_again(&k, &f, &ipfs, "LICENSE", "model chat").await;
+    assert_eq!(env.registry.withdraw_excluded(&ipfs).await, ["chat"]);
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    assert_eq!(gcs(), 2);
+
+    // The page sets CA, which the license leaves alone. The POST's own
+    // pass keeps the pin taken before it, and drops the note.
+    pin_again(&k, &f, &ipfs, "LICENSE", "model chat").await;
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["CA"]})).await;
+    assert_eq!(code, 200, "{v}");
+    for _ in 0..500 {
+        if note().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(note(), "");
+    assert_eq!(env.pins(), [(license.clone(), "model chat".to_string())]);
+    assert!(env.registry.withdraw_excluded(&ipfs).await.is_empty());
+    env.registry.share_on_disk(ipfs.clone()).await;
+    assert_eq!(env.pins(), [(license.clone(), "model chat".to_string())]);
+    assert_eq!(gcs(), 2);
+
+    // Then GP, another part of the Union: the POST's pass drops the pin
+    // after the reply.
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["GP"]})).await;
+    assert_eq!(code, 200, "{v}");
+    for _ in 0..500 {
+        if env.pins().is_empty() && gcs() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    assert!(!k.lock().unwrap().pins.contains(&license));
+    assert_eq!(gcs(), 3);
+    assert!(note().contains("includes GP (in the EU)"), "{}", note());
+}
+
+#[tokio::test]
+async fn pins_whose_license_cant_be_checked_go_and_a_license_with_no_territories_is_not_read() {
+    // Chat's license excludes the EU from pinning, and picture's names no
+    // territories. Pins are taken for both, and for a model the index
+    // doesn't name.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let k = Arc::new(Mutex::new(KuboState { blocks: f.blocks.clone(), ..KuboState::default() }));
+    let addr = kubo(k.clone()).await;
+    let g = gateway_with(&f);
+    let gw = gateway(g.clone()).await;
+    let env = setup_in("territory-unchecked", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
+    let ipfs = ipfs_offer(addr, 10_000_000);
+    env.offers.set_ipfs(Some(ipfs.clone()));
+    let gone = data(9, 100);
+    let gone_cid = raw_cid(&gone);
+    k.lock().unwrap().blocks.insert(gone_cid.clone(), gone);
+    let (license, weights) = (f.cid_of("LICENSE"), f.cid_of("chat.gguf"));
+    for (cid, requester) in [(&license, "model chat"), (&weights, "model picture"), (&gone_cid, "model gone")] {
+        ipfs.pinner.pin(cid.parse().unwrap(), requester).await.unwrap();
+    }
+    let index = Index::parse(&f.index_bytes, None).unwrap();
+    let manifest_of = |name: &str| index.get(name).unwrap().manifest_cid.clone();
+    let asked = |cid: &str| {
+        k.lock().unwrap().seen.iter().any(|q| q.contains(cid)) || g.lock().unwrap().seen.iter().any(|p| p.contains(cid))
+    };
+
+    // With no territory stated nothing is excluded, and nothing is read.
+    assert!(env.registry.withdraw_excluded(&ipfs).await.is_empty());
+    assert_eq!(env.pins().len(), 3);
+    assert!(!asked(f.index_cid.as_str()));
+
+    // In DE, chat's manifest can't be read, and the index no longer names
+    // gone: both lose their pins. Picture's license names no territories,
+    // so its manifest isn't read, and its pin stays.
+    k.lock().unwrap().blocks.remove(&manifest_of("chat"));
+    g.lock().unwrap().blocks.remove(&manifest_of("chat"));
+    env.registry.set_territory(vec!["DE".into()]);
+    assert_eq!(env.registry.withdraw_excluded(&ipfs).await, ["chat", "gone"]);
+    assert_eq!(env.pins(), [(weights.clone(), "model picture".to_string())]);
+    assert!(!asked(manifest_of("picture").as_str()));
+    let notes = env.registry.sharing_notes();
+    assert!(notes["chat"].contains("can't be checked against this computer's territory"), "{notes:?}");
+    assert!(notes["gone"].contains("index no longer names it"), "{notes:?}");
+    assert!(!notes.contains_key("picture"), "{notes:?}");
+    assert_eq!(k.lock().unwrap().seen.iter().filter(|q| q.starts_with("repo/gc?")).count(), 1);
+}
+
+#[tokio::test]
+async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
+    // The license excludes the EU from pinning. The model came while IPFS
+    // was off, with no territory stated, so Kubo's start adds it.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let gate = Arc::new(Semaphore::new(0));
+    let k = Arc::new(Mutex::new(KuboState { gate: Some(("add", gate.clone())), ..KuboState::default() }));
+    let addr = kubo(k.clone()).await;
+    let gw = gateway(gateway_with(&f)).await;
+    let env = setup_in("territory-mid-add", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
+    env.fetch("chat").await;
+    let ipfs = ipfs_offer_with(addr, 10_000_000, true);
+    env.offers.set_ipfs(Some(ipfs.clone()));
+    let start = tokio::spawn({
+        let (registry, ipfs) = (env.registry.clone(), ipfs.clone());
+        async move { registry.share_on_disk(ipfs).await }
+    });
+
+    // Kubo holds the add's first call, the hash of its first file, while
+    // the page sets DE.
+    for _ in 0..500 {
+        if k.lock().unwrap().held > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(k.lock().unwrap().held, 1);
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["DE"]})).await;
+    assert_eq!(code, 200, "{v}");
+    gate.add_permits(1);
+    start.await.unwrap();
+
+    // The add pins its first file, then stops: that pin goes, and Kubo
+    // collects garbage after it.
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    {
+        let s = k.lock().unwrap();
+        assert!(!s.pins.contains(&f.cid_of("chat.gguf")) && !s.pins.contains(&f.cid_of("LICENSE")), "{:?}", s.pins);
+        let last_pin = s.seen.iter().rposition(|q| q.starts_with("pin/add?")).expect("the add pinned a file");
+        assert!(s.seen[last_pin..].iter().any(|q| q.starts_with("repo/gc?")), "{:?}", s.seen);
+    }
+    let (_, v) = env.get("/ai/v1/ipfs").await;
+    let note = ipfs_model(&v, "chat")["note"].as_str().unwrap_or_default().to_string();
+    assert!(note.contains("includes DE (in the EU), so its files stay out of Kubo"), "{v}");
+}
+
+#[tokio::test]
+async fn a_fetch_through_kubo_when_the_territory_changes_leaves_no_pin() {
+    // The license excludes the EU from pinning, and no territory is
+    // stated. There is no gateway: everything comes through Kubo.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let gate = Arc::new(Semaphore::new(0));
+    let k = Arc::new(Mutex::new(KuboState {
+        blocks: f.blocks.clone(),
+        gate: Some(("pin/add", gate.clone())),
+        ..KuboState::default()
+    }));
+    let addr = kubo(k.clone()).await;
+    let env = setup("territory-mid-fetch", IndexRef::Cid(f.index_cid.clone()), vec![]).await;
+    env.offers.set_ipfs(Some(ipfs_offer(addr, 10_000_000)));
+    let (code, _) = env.get("/ai/v1/registry").await;
+    assert_eq!(code, 200);
+
+    // Kubo holds the fetch's first pin while the page sets DE.
+    let (code, v) = env.post("/ai/v1/registry/chat/fetch", json!({})).await;
+    assert_eq!(code, 202, "{v}");
+    for _ in 0..500 {
+        if k.lock().unwrap().held > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(k.lock().unwrap().held, 1);
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["DE"]})).await;
+    assert_eq!(code, 200, "{v}");
+    // The held pin goes through, and so do the ones after it.
+    k.lock().unwrap().gate = None;
+    gate.add_permits(1);
+
+    // Every pin the fetch took for the model goes, the manifest's too, and
+    // Kubo collects garbage after them. The index's pin stays.
+    let gc_after_last_pin = || {
+        let s = k.lock().unwrap();
+        let last = s.seen.iter().rposition(|q| q.starts_with("pin/add?"));
+        last.is_some_and(|last| s.seen[last..].iter().any(|q| q.starts_with("repo/gc?")))
+    };
+    for _ in 0..500 {
+        if gc_after_last_pin() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gc_after_last_pin(), "{:?}", k.lock().unwrap().seen);
+    assert_eq!(env.pins(), [(f.index_cid.clone(), "registry index".to_string())]);
+    let (_, v) = env.get("/ai/v1/registry/chat").await;
+    let fetch = &v["fetch"];
+    assert_eq!(
+        (fetch["state"].as_str(), fetch["via"].as_str(), fetch["pinned"].as_bool()),
+        (Some("fetched"), Some("kubo"), Some(false)),
+        "{v}"
+    );
+    let detail = fetch["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("includes DE (in the EU), so its files stay out of Kubo"), "{v}");
+}
+
+#[tokio::test]
+async fn the_ipfs_offers_stop_aborts_the_tasks_kept_for_it() {
+    let offers = Offers::new();
+    let ipfs = ipfs_offer("127.0.0.1:9".parse().unwrap(), 1_000);
+    offers.set_ipfs(Some(ipfs.clone()));
+    // A task kept while the offer runs goes when it stops.
+    let task = tokio::spawn(std::future::pending::<()>());
+    offers.add_ipfs_task(&ipfs, task.abort_handle());
+    offers.abort_ipfs_tasks();
+    assert!(task.await.unwrap_err().is_cancelled());
+    // One kept for an offer that no longer runs goes at once.
+    offers.set_ipfs(None);
+    let late = tokio::spawn(std::future::pending::<()>());
+    offers.add_ipfs_task(&ipfs, late.abort_handle());
+    assert!(late.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn an_excluded_group_covers_its_parts() {
+    // An excluded US covers its territories with codes of their own, an
+    // excluded EU the parts of the Union with codes of their own, and an
+    // excluded GB Gibraltar and the Crown Dependencies. CA stays clear.
+    let f = Fixture::restricted(&["EU", "GB", "US"], &["serve"]);
+    let gw = gateway(gateway_with(&f)).await;
+    let env =
+        setup_in("territory-parts", IndexRef::Cid(f.index_cid.clone()), vec![gw], &["PR", "CA", "RE", "JE"]).await;
+    match env.registry.network_license(&entry_of_after_list(&env, "chat").await, None).await.unwrap() {
+        LicenseHere::Excluded(why) => assert!(
+            why.contains("this computer's territory includes PR (in the US), RE (in the EU) and JE (counted with GB)"),
+            "{why}"
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// A computer on a test network, on a loopback port.

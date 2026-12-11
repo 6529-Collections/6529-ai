@@ -102,6 +102,117 @@ async fn pin_docs(ipfs: &IpfsOffer, docs: &[(Cid, String)]) {
     }
 }
 
+/// What `manifest`'s license's territories say about `what` in
+/// `territory`. The words say why, without the model's name.
+fn license_in(manifest: &Manifest, territory: &[String], what: Use) -> LicenseHere {
+    let Some(t) = &manifest.license.conditions.territories else { return LicenseHere::Clear };
+    if !t.covers_use(what) {
+        return LicenseHere::Clear;
+    }
+    let doing = match what {
+        Use::Pin => "pinning",
+        Use::Serve => "serving",
+    };
+    let excluded = and_list(&t.excluded);
+    if territory.is_empty() {
+        return LicenseHere::Unstated(format!(
+            "its license excludes {excluded} from {doing}, and the config states no territory"
+        ));
+    }
+    match territory_hits(t, territory) {
+        None => LicenseHere::Clear,
+        Some(hits) => LicenseHere::Excluded(format!(
+            "its license excludes {excluded} from {doing}, and this computer's territory includes {hits}"
+        )),
+    }
+}
+
+/// The countries of `territory` that `t` excludes, in words: "DE (in the
+/// EU), PR (in the US), JE (counted with GB) and GB". None when it excludes
+/// none of them. Gibraltar and the Crown Dependencies aren't in the United
+/// Kingdom, so their words don't say "in".
+fn territory_hits(t: &Territories, territory: &[String]) -> Option<String> {
+    let hits: Vec<String> = t
+        .excluded_here(territory)
+        .into_iter()
+        .map(|(here, by)| match by.as_str() {
+            _ if here == by => here,
+            "GB" => format!("{here} (counted with GB)"),
+            _ => format!("{here} (in the {by})"),
+        })
+        .collect();
+    (!hits.is_empty()).then(|| and_list(&hits))
+}
+
+/// How many of a model's pins an unpin dropped, of how many it had.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Withdrawn {
+    /// The pins that went.
+    pub dropped: usize,
+    /// The pins the model had.
+    pub of: usize,
+}
+
+impl Withdrawn {
+    /// Whether none is left.
+    pub fn all(&self) -> bool {
+        self.dropped == self.of
+    }
+}
+
+/// Unpins every file pinned for `name`. Kubo keeps the blocks until its
+/// garbage collection. A pin that stays is tried again at the next fetch,
+/// Kubo start or territory change.
+async fn unpin_model(name: &str, ipfs: &IpfsOffer) -> Withdrawn {
+    let requester = format!("model {name}");
+    let pinned: Vec<Cid> =
+        ipfs.pinner.list().records().iter().filter(|p| p.requested_by == requester).map(|p| p.cid).collect();
+    let of = pinned.len();
+    if of == 0 {
+        return Withdrawn::default();
+    }
+    if !kubo_answers(&ipfs.client, KUBO_START_WAIT).await {
+        log::warn!(
+            "{name}: {of} of its files stay pinned: Kubo's API did not answer within {} s; the next fetch, Kubo start or territory change unpins them",
+            KUBO_START_WAIT.as_secs()
+        );
+        return Withdrawn { dropped: 0, of };
+    }
+    let mut failed = Vec::new();
+    for cid in &pinned {
+        if let Err(e) = ipfs.pinner.unpin(cid, &requester).await {
+            failed.push((*cid, e));
+        }
+    }
+    // An unpin of the same pin under way elsewhere answers Busy, and that
+    // pin goes all the same: the list says which stay.
+    let list = ipfs.pinner.list();
+    for (cid, e) in &failed {
+        if list.get(cid, &requester).is_some() {
+            log::warn!("{name}: {cid} stays pinned: {e}");
+        }
+    }
+    let dropped = of - pinned.iter().filter(|cid| list.get(cid, &requester).is_some()).count();
+    log::info!(
+        "{name}: unpinned {dropped} of the {of} files pinned for it; Kubo frees their blocks at its next garbage collection"
+    );
+    Withdrawn { dropped, of }
+}
+
+/// Logs what an unpin did after a change of territory reached files on
+/// their way into Kubo.
+fn log_withdrawn(name: &str, why: &str, gone: Withdrawn) {
+    if gone.all() {
+        log::warn!("{name}: {why}; the territory changed while its files went in, so its {} pins went", gone.dropped);
+    } else {
+        log::warn!(
+            "{name}: {why}; the territory changed while its files went in, and {} of its {} pins stay until the next fetch, Kubo start or territory change",
+            gone.of - gone.dropped,
+            gone.of
+        );
+    }
+}
+
 /// Where the index comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndexRef {
@@ -314,14 +425,18 @@ pub struct Registry {
     /// addresses.
     network: RwLock<Option<Weak<Net>>>,
     /// The countries this computer runs in: the config's `territory` at
-    /// start, or what the page set since.
-    territory: RwLock<Vec<String>>,
+    /// start, or what the page set since. Shared with the tasks that add
+    /// files, which check it again as the files go in.
+    territory: Arc<RwLock<Vec<String>>>,
     /// The models the person took out of IPFS: their files stay out of
     /// Kubo until the person shares them again.
     unshared: RwLock<BTreeSet<String>>,
     /// Why a model on disk is not in IPFS: the last reason an add of its
     /// files gave, until one succeeds. Shared with the tasks that add files.
     notes: Arc<Mutex<HashMap<String, String>>>,
+    /// The notes [`Registry::withdraw_excluded`] wrote, by model: a
+    /// territory that no longer excludes the model ends them.
+    held_out: Mutex<HashMap<String, String>>,
 }
 
 impl Registry {
@@ -349,7 +464,7 @@ impl Registry {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Registry {
-            territory: RwLock::new(settings.territory.clone()),
+            territory: Arc::new(RwLock::new(settings.territory.clone())),
             settings,
             fetcher,
             downloads,
@@ -365,6 +480,7 @@ impl Registry {
             network: RwLock::new(None),
             unshared: RwLock::new(BTreeSet::new()),
             notes: Arc::new(Mutex::new(HashMap::new())),
+            held_out: Mutex::new(HashMap::new()),
         })
     }
 
@@ -541,40 +657,10 @@ impl Registry {
     }
 
     /// What `manifest`'s license's territories say about `what` here,
-    /// against `territory` in the config. The words say why, without the
+    /// against this computer's territory. The words say why, without the
     /// model's name.
     pub fn license_here(&self, manifest: &Manifest, what: Use) -> LicenseHere {
-        let Some(t) = &manifest.license.conditions.territories else { return LicenseHere::Clear };
-        if !t.covers_use(what) {
-            return LicenseHere::Clear;
-        }
-        let doing = match what {
-            Use::Pin => "pinning",
-            Use::Serve => "serving",
-        };
-        let excluded = and_list(&t.excluded);
-        if self.territory().is_empty() {
-            return LicenseHere::Unstated(format!(
-                "its license excludes {excluded} from {doing}, and the config states no territory"
-            ));
-        }
-        match self.territory_hits(t) {
-            None => LicenseHere::Clear,
-            Some(hits) => LicenseHere::Excluded(format!(
-                "its license excludes {excluded} from {doing}, and this computer's territory includes {hits}"
-            )),
-        }
-    }
-
-    /// The countries of `territory` that `t` excludes, in words: "DE (in
-    /// the EU) and GB". None when it excludes none of them.
-    fn territory_hits(&self, t: &Territories) -> Option<String> {
-        let hits: Vec<String> = t
-            .excluded_here(&self.territory())
-            .into_iter()
-            .map(|(here, by)| if here == by { here } else { format!("{here} (in the EU)") })
-            .collect();
-        (!hits.is_empty()).then(|| and_list(&hits))
+        license_in(manifest, &self.territory(), what)
     }
 
     /// What `manifest`'s license's territories mean here, for the page:
@@ -600,7 +686,7 @@ impl Registry {
                 ),
             });
         }
-        let hits = self.territory_hits(t)?;
+        let hits = territory_hits(t, &self.territory())?;
         let done = match (pin, serve) {
             (true, true) => "Its files stay out of Kubo, and it isn't offered on the network",
             (true, false) => "Its files stay out of Kubo",
@@ -631,32 +717,116 @@ impl Registry {
     /// before the config stated a territory its license excludes from
     /// pinning, or before the person took the model out of IPFS. Kubo
     /// keeps the blocks until its garbage collection.
-    pub async fn withdraw_pins(&self, name: &str, ipfs: &IpfsOffer) {
-        let requester = format!("model {name}");
-        let pinned: Vec<Cid> =
-            ipfs.pinner.list().records().iter().filter(|p| p.requested_by == requester).map(|p| p.cid).collect();
-        if pinned.is_empty() {
-            return;
-        }
-        if !kubo_answers(&ipfs.client, KUBO_START_WAIT).await {
-            log::warn!(
-                "{name}: {} of its files stay pinned: Kubo's API did not answer within {} s; the next fetch unpins them",
-                pinned.len(),
-                KUBO_START_WAIT.as_secs()
-            );
-            return;
-        }
-        let mut dropped = 0;
-        for cid in &pinned {
-            match ipfs.pinner.unpin(cid, &requester).await {
-                Ok(_) => dropped += 1,
-                Err(e) => log::warn!("{name}: {cid} stays pinned: {e}"),
+    pub async fn withdraw_pins(&self, name: &str, ipfs: &IpfsOffer) -> Withdrawn {
+        unpin_model(name, ipfs).await
+    }
+
+    /// Unpins every model whose license excludes this computer's territory
+    /// from pinning, then has Kubo collect garbage, so it no longer hands
+    /// out their blocks. A fetch does this for its own model. This runs
+    /// for every model with pins, on disk or not, when Kubo starts and
+    /// when `POST /ai/v1/territory` sets the territory. Returns the models
+    /// whose pins all went.
+    pub async fn withdraw_excluded(&self, ipfs: &IpfsOffer) -> Vec<String> {
+        let (withdrawn, dropped) = self.withdraw_excluded_pins(ipfs).await;
+        if dropped > 0 {
+            if let Err(e) = self.collect_garbage(ipfs).await {
+                log::warn!("{e}");
             }
         }
-        log::info!(
-            "{name}: unpinned {dropped} of the {} files an earlier run pinned for it; Kubo frees their blocks at its next garbage collection",
-            pinned.len()
-        );
+        withdrawn
+    }
+
+    /// [`Registry::withdraw_excluded`] without the garbage collection; it
+    /// also gives how many pins went.
+    ///
+    /// It fails closed. With no territory stated nothing is excluded, and
+    /// nothing is read. Otherwise the manifest is read only for a model
+    /// whose index entry sets the territories bit. The pins go when that
+    /// manifest can't be read, or when the index no longer names the
+    /// model, since its license can't be checked. They stay only while
+    /// the index itself can't be read. A note this wrote goes when the
+    /// territory no longer excludes the model.
+    async fn withdraw_excluded_pins(&self, ipfs: &IpfsOffer) -> (Vec<String>, usize) {
+        let mut names: BTreeSet<String> = ipfs
+            .pinner
+            .list()
+            .records()
+            .iter()
+            .filter_map(|p| p.requested_by.strip_prefix("model ").map(str::to_string))
+            .collect();
+        names.extend(lock(&self.held_out).keys().cloned());
+        if names.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let territory = self.territory();
+        if territory.is_empty() {
+            for name in &names {
+                self.release(name);
+            }
+            return (Vec::new(), 0);
+        }
+        let index = match self.index(Some(ipfs)).await {
+            Ok(index) => index,
+            Err(e) => {
+                log::warn!(
+                    "the pins of {} models stay, unchecked against this computer's territory: the registry's index can't be read: {e}",
+                    names.len()
+                );
+                return (Vec::new(), 0);
+            }
+        };
+        let (mut withdrawn, mut dropped) = (Vec::new(), 0);
+        for name in names {
+            let why = match index.get(&name) {
+                None => Some(
+                    "the registry's index no longer names it, so its license can't be checked against this computer's territory"
+                        .to_string(),
+                ),
+                Some(entry) if entry.conditions & TERRITORIES_BIT == 0 => None,
+                Some(_) => match self.manifest(&name, Some(ipfs)).await {
+                    Ok((_, manifest)) => match license_in(&manifest, &territory, Use::Pin) {
+                        LicenseHere::Excluded(why) => Some(why),
+                        _ => None,
+                    },
+                    Err(e) => Some(format!("its license can't be checked against this computer's territory: {e}")),
+                },
+            };
+            let Some(why) = why else {
+                self.release(&name);
+                continue;
+            };
+            let why = format!("{why}, so its files stay out of Kubo");
+            let gone = unpin_model(&name, ipfs).await;
+            dropped += gone.dropped;
+            if !gone.all() {
+                log::warn!(
+                    "{name}: {why}, but {} of its {} pins stay until the next fetch, Kubo start or territory change",
+                    gone.of - gone.dropped,
+                    gone.of
+                );
+                continue;
+            }
+            if gone.dropped > 0 {
+                log::warn!("{name}: {why}; its {} pins went", gone.dropped);
+                withdrawn.push(name.clone());
+            }
+            lock(&self.notes).insert(name.clone(), why.clone());
+            lock(&self.held_out).insert(name, why);
+        }
+        (withdrawn, dropped)
+    }
+
+    /// Drops the note [`Registry::withdraw_excluded`] wrote for `name`, if
+    /// nothing has written another since.
+    fn release(&self, name: &str) {
+        let held = lock(&self.held_out).remove(name);
+        if let Some(why) = held {
+            let mut notes = lock(&self.notes);
+            if notes.get(name) == Some(&why) {
+                notes.remove(name);
+            }
+        }
     }
 
     /// Fetches every file of `name` that is missing, through Kubo when
@@ -827,7 +997,7 @@ impl Registry {
                 self.set_status(name, |s| s.via = Some(FetchVia::Kubo));
                 match self.fetcher.ensure_from(&entry.model, &source, &report).await {
                     Ok(dir) => {
-                        let pinned = self.pin(name, ipfs, &source, &missing).await;
+                        let pinned = self.pin(name, ipfs, &manifest, &source, &missing).await;
                         self.set_status(name, |s| {
                             s.pinned = pinned.is_ok();
                             s.detail = pinned.err();
@@ -876,11 +1046,14 @@ impl Registry {
     }
 
     /// Pins each file that came through Kubo, as `model <name>`. Every file
-    /// is tried; the error names the first that failed.
+    /// is tried; the error names the first that failed. When the license
+    /// excludes the territory by then, the territory having changed during
+    /// the fetch, the pins go again, and the error says why.
     async fn pin(
         &self,
         name: &str,
         ipfs: &IpfsOffer,
+        manifest: &Manifest,
         source: &KuboSource,
         fetched: &[ModelFile],
     ) -> Result<(), String> {
@@ -898,7 +1071,27 @@ impl Registry {
                 pin_docs(ipfs, &self.docs(&entry)).await;
             }
         }
+        // A change of territory starts a pass of its own, which sees only
+        // the pins taken by then. When the page set the territory during
+        // the fetch, these came later, the manifest's too.
+        self.recheck(name, ipfs, manifest).await?;
         first.map_or(Ok(()), Err)
+    }
+
+    /// Reads `manifest`'s license again, against the territory as it is
+    /// now, once `name`'s pins are taken. When it now excludes the
+    /// territory, every pin of the model goes, and Kubo collects garbage
+    /// once nothing it takes in keeps it waiting. The error, and the note,
+    /// say why.
+    async fn recheck(&self, name: &str, ipfs: &IpfsOffer, manifest: &Manifest) -> Result<(), String> {
+        let LicenseHere::Excluded(why) = self.license_here(manifest, Use::Pin) else { return Ok(()) };
+        let why = format!("{why}, so its files stay out of Kubo");
+        log_withdrawn(name, &why, unpin_model(name, ipfs).await);
+        if let Err(e) = self.collect_garbage(ipfs).await {
+            log::warn!("{e}");
+        }
+        lock(&self.notes).insert(name.to_string(), why.clone());
+        Err(why)
     }
 
     /// The documents a computer that shares `entry`'s model pins beside its
@@ -969,6 +1162,8 @@ impl Registry {
             collector: self.collector.clone(),
             notes: self.notes.clone(),
             docs: self.docs(&entry),
+            manifest,
+            territory: self.territory.clone(),
         }))
     }
 
@@ -977,9 +1172,11 @@ impl Registry {
     /// fetched while IPFS was off, and any whose pins went. One model at a
     /// time, in the index's order. A model the person took out of IPFS, or
     /// whose license excludes this computer's territory from pinning, stays
-    /// out, and so does one that doesn't fit under the storage limit; the
-    /// page shows why. Kubo hashes each file before it goes in, so a large
-    /// model takes as long as reading it from disk.
+    /// out, and pins an earlier run took for it go. One that doesn't fit
+    /// under the storage limit stays out too. The page shows why. Kubo
+    /// hashes each file before it goes in, so a large model takes as long
+    /// as reading it from disk. This runs when Kubo starts, and when
+    /// `POST /ai/v1/territory` sets the territory.
     pub async fn share_on_disk(&self, ipfs: Arc<IpfsOffer>) {
         // A model taken out of IPFS while Kubo was off still has its pins.
         let pinned = ipfs.pinner.list();
@@ -988,10 +1185,15 @@ impl Registry {
             .into_iter()
             .filter(|name| pinned.records().iter().any(|p| p.requested_by == format!("model {name}")))
             .collect();
-        if !left.is_empty() {
-            for name in &left {
-                self.withdraw_pins(name, &ipfs).await;
-            }
+        let mut dropped = 0;
+        for name in &left {
+            dropped += self.withdraw_pins(name, &ipfs).await.dropped;
+        }
+        // So do pins of a model whose license now excludes this computer's
+        // territory: the territory, or the rule, changed since they were
+        // taken. One garbage collection serves both.
+        dropped += self.withdraw_excluded_pins(&ipfs).await.1;
+        if dropped > 0 {
             if let Err(e) = self.collect_garbage(&ipfs).await {
                 log::warn!("{e}");
             }
@@ -1035,6 +1237,9 @@ impl Registry {
                     if let Ok((entry, _)) = self.manifest(&name, Some(&ipfs)).await {
                         pin_docs(&ipfs, &self.docs(&entry)).await;
                     }
+                    // The territory can have changed since plan_adding read
+                    // the license; the note says why when the pins go.
+                    let _ = self.recheck(&name, &ipfs, &manifest).await;
                 }
                 None => {}
             }
@@ -1430,6 +1635,11 @@ struct AddJob {
     collector: Arc<Collector>,
     /// The index and the manifest, pinned once every file is in.
     docs: Vec<(Cid, String)>,
+    /// Its license is read again, against `territory`, before each file
+    /// and once every file is in: the page can set the territory during
+    /// an add.
+    manifest: Arc<Manifest>,
+    territory: Arc<RwLock<Vec<String>>>,
 }
 
 impl AddJob {
@@ -1473,6 +1683,9 @@ impl AddJob {
         let requester = format!("model {name}");
         let (mut added, mut first) = (0, None);
         for f in &self.files {
+            if let Some(why) = self.excluded() {
+                return self.withdraw(why).await;
+            }
             match self.add_one(f, &requester).await {
                 Ok(()) => added += 1,
                 Err(e) => {
@@ -1491,7 +1704,32 @@ impl AddJob {
         if first.is_none() {
             pin_docs(&self.ipfs, &self.docs).await;
         }
+        // A change of territory starts a pass of its own, which sees only
+        // the pins taken by then: these, the manifest's too, can have come
+        // later.
+        if let Some(why) = self.excluded() {
+            return self.withdraw(why).await;
+        }
         first.map_or(Ok(()), Err)
+    }
+
+    /// Why the license keeps the files out of Kubo now, if it does.
+    fn excluded(&self) -> Option<String> {
+        let territory = self.territory.read().unwrap_or_else(|e| e.into_inner()).clone();
+        match license_in(&self.manifest, &territory, Use::Pin) {
+            LicenseHere::Excluded(why) => Some(format!("{why}, so its files stay out of Kubo")),
+            _ => None,
+        }
+    }
+
+    /// Unpins what this add pinned, and has Kubo collect garbage once the
+    /// add ends. The error is `why`, which [`AddJob::run`] keeps as the note.
+    async fn withdraw(&self, why: String) -> Result<(), String> {
+        log_withdrawn(&self.name, &why, unpin_model(&self.name, &self.ipfs).await);
+        if let Err(e) = self.collector.collect(&self.ipfs.client, &self.adding, &self.status).await {
+            log::warn!("{e}");
+        }
+        Err(why)
     }
 
     /// Has Kubo hash the file, which stores nothing, and adds it only when

@@ -2778,14 +2778,25 @@ runs in with `territory` in the config: ISO 3166-1 alpha-2 codes, such
 as `["DE"]`. The service refuses a config with any other code, and names
 the right one for `UK` (`GB`) and `EL` (`GR`). In a manifest's
 `territories.excluded`, `EU` covers the 27 member states of the
-European Union. Before it pins a model's files, and before it offers the
-model on the network, the service compares the two:
+European Union and the Union's parts with codes of their own: `AX`,
+`GF`, `GP`, `MF`, `MQ`, `RE` and `YT`. `US` covers the United States'
+territories with codes of their own: `AS`, `GU`, `MP`, `PR`, `UM` and
+`VI`. `GB` covers Gibraltar and the Crown Dependencies: `GI`, `GG`, `IM`
+and `JE`. They aren't part of the United Kingdom, but a license that
+names it is read to cover them. Before it pins a model's files, and
+before it offers the model on the network, the service compares the
+two:
 - Where the license excludes one of the provider's countries from
   pinning, the files never go through Kubo, since Kubo hands any block it
   holds, pinned or not, to an IPFS peer that asks. They come from the
   gateways, or the fetch fails without one. Nothing is added to Kubo, and
-  pins an earlier run took for the model are dropped. The log and the
-  fetch's status say why.
+  pins an earlier run took for the model are dropped: at the fetch, when
+  Kubo starts, and when the page sets the territory. A fetch or an add
+  under way then reads the license again after it pins, and drops its
+  pins if the license now excludes the territory. Once a territory is
+  stated, a model loses its pins too when its manifest can't be read, or
+  when the index no longer names it. They stay only while the index
+  itself can't be read. The log and the fetch's status say why.
 - Where it excludes one of them from serving, the provider document
   doesn't offer the model, and the log says why.
 - A provider that states no territory pins and offers such a model, and

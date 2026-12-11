@@ -590,11 +590,20 @@ Today the code does this:
   on AWS yet.
 - A license's territories are checked. The new `territory` in the
   config names the countries the computer runs in, as ISO 3166-1 alpha-2
-  codes. Where a registry model's license excludes one of them from
+  codes. An excluded `EU` covers the member states and the Union's parts
+  with codes of their own, such as `RE` and `AX`. An excluded `US`
+  covers its territories with codes of their own, such as `PR` and `GU`.
+  An excluded `GB` covers Gibraltar and the Crown Dependencies.
+  Where a registry model's license excludes one of them from
   pinning, its files stay out of Kubo: they come from the gateways, and
-  pins earlier runs took for it are dropped. Where it excludes one from
-  serving, the network doesn't offer it. The log says why, and the Models
-  section shows it, from the new `territory` field of
+  pins earlier runs took for it are dropped. They are also dropped when
+  Kubo starts, and when the page sets the territory, including pins a
+  fetch or an add under way takes then. With a territory stated, a
+  model whose license can't be read loses its pins too. A pin Kubo fails
+  to drop stays on the pin list, so the next pass tries it again. Where
+  it excludes one from serving, the network doesn't offer it. The log
+  says why, and the Models section shows it, from the new `territory`
+  field of
   `GET /ai/v1/registry`. With no `territory`, both go ahead with a
   warning. A manifest must now list `territories` exactly when its
   conditions set bit 8, with real country codes.

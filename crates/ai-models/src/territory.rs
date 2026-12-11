@@ -3,7 +3,10 @@
 //!
 //! A manifest's `license.conditions.territories` lists ISO 3166-1 alpha-2
 //! codes where the license doesn't apply, with `EU` for the European
-//! Union, and says whether that covers serving, pinning or both. A
+//! Union, and says whether that covers serving, pinning or both. `EU`
+//! covers the member states and the parts of the Union with a code of
+//! their own; `US` covers the United States' territories with a code of
+//! their own; `GB` covers Gibraltar and the Crown Dependencies. A
 //! provider states its own territory as country codes, `territory` in the
 //! service's config. The check here only compares codes: it can't tell
 //! where a computer is.
@@ -37,6 +40,24 @@ pub const EU_MEMBERS: [&str; 27] = [
     "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV",
     "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
 ];
+
+/// The parts of the European Union with an ISO 3166-1 alpha-2 code of
+/// their own: Åland (Finland), and France's French Guiana, Guadeloupe,
+/// Saint Martin, Martinique, Réunion and Mayotte. An excluded `EU`
+/// covers them with the member states.
+pub const EU_PARTS: [&str; 7] = ["AX", "GF", "GP", "MF", "MQ", "RE", "YT"];
+
+/// The United States' territories with an ISO 3166-1 alpha-2 code of
+/// their own: American Samoa, Guam, the Northern Mariana Islands, Puerto
+/// Rico, the Minor Outlying Islands and the US Virgin Islands. An excluded
+/// `US` covers them.
+pub const US_PARTS: [&str; 6] = ["AS", "GU", "MP", "PR", "UM", "VI"];
+
+/// Gibraltar and the Crown Dependencies, Guernsey, the Isle of Man and
+/// Jersey. They aren't part of the United Kingdom, but an excluded `GB`
+/// covers them, so that a license that names the United Kingdom is never
+/// read too narrowly. The other British overseas territories stay outside.
+pub const GB_PARTS: [&str; 4] = ["GG", "GI", "IM", "JE"];
 
 /// The 249 officially assigned ISO 3166-1 alpha-2 codes, and `XK` for
 /// Kosovo, a user-assigned code that the European Commission uses.
@@ -78,9 +99,13 @@ pub fn check_country(code: &str) -> Result<String, String> {
 }
 
 /// Whether the excluded code `by` covers the country `here`: the same
-/// code, or `EU` and a member state.
+/// code, `EU` and a member state or one of `EU_PARTS`, `US` and one of
+/// `US_PARTS`, or `GB` and one of `GB_PARTS`.
 pub fn covers(by: &str, here: &str) -> bool {
-    by.eq_ignore_ascii_case(here) || (by.eq_ignore_ascii_case("EU") && EU_MEMBERS.contains(&here))
+    by.eq_ignore_ascii_case(here)
+        || (by.eq_ignore_ascii_case("EU") && (EU_MEMBERS.contains(&here) || EU_PARTS.contains(&here)))
+        || (by.eq_ignore_ascii_case("US") && US_PARTS.contains(&here))
+        || (by.eq_ignore_ascii_case("GB") && GB_PARTS.contains(&here))
 }
 
 impl Territories {
@@ -178,6 +203,37 @@ mod tests {
         assert!(t.covers_use(Use::Serve) && t.covers_use(Use::Pin));
         let pin_only = territories(&["US"], &["pin"]);
         assert!(pin_only.covers_use(Use::Pin) && !pin_only.covers_use(Use::Serve));
+    }
+
+    #[test]
+    fn eu_us_and_gb_cover_their_parts_with_codes_of_their_own() {
+        assert!(EU_PARTS.iter().chain(US_PARTS.iter()).chain(GB_PARTS.iter()).all(|p| is_country(p)));
+        assert!(EU_PARTS.iter().all(|p| !EU_MEMBERS.contains(p)));
+        let eu = territories(&["EU"], &["serve", "pin"]);
+        for part in ["RE", "GP", "MQ", "GF", "YT", "MF", "AX"] {
+            assert_eq!(eu.excluded_here(&here(&[part])), [(part.to_string(), "EU".to_string())], "{part}");
+        }
+        let all_four = territories(&["EU", "GB", "KR", "US"], &["serve", "pin"]);
+        for part in ["PR", "GU", "VI", "AS", "MP", "UM"] {
+            assert_eq!(all_four.excluded_here(&here(&[part])), [(part.to_string(), "US".to_string())], "{part}");
+        }
+        assert_eq!(all_four.excluded_here(&here(&["PR", "RE"])).len(), 2);
+        // An excluded GB covers Gibraltar and the Crown Dependencies; an
+        // exclusion of the EU or the US alone doesn't.
+        let gb_only = territories(&["GB"], &["serve"]);
+        let eu_and_us = territories(&["EU", "US"], &["serve", "pin"]);
+        for part in ["GI", "JE", "GG", "IM"] {
+            assert_eq!(gb_only.excluded_here(&here(&[part])), [(part.to_string(), "GB".to_string())], "{part}");
+            assert_eq!(all_four.excluded_here(&here(&[part])), [(part.to_string(), "GB".to_string())], "{part}");
+            assert!(eu_and_us.excluded_here(&here(&[part])).is_empty(), "{part}");
+        }
+        assert!(gb_only.excluded_here(&here(&["PR", "RE", "DE"])).is_empty());
+        // Outside them all: Saint Barthélemy left the Union in 2012,
+        // Greenland and the Faroes are Danish but outside it, and the other
+        // British overseas territories stay outside GB.
+        for outside in ["BL", "GL", "FO", "PM", "NC", "PF", "BM", "KY", "FK", "VG", "CA"] {
+            assert!(all_four.excluded_here(&here(&[outside])).is_empty(), "{outside}");
+        }
     }
 
     #[test]
