@@ -36,6 +36,6 @@ toml = "=1.2.3"
 [dev-dependencies]
 # tls.rs's tests: an HTTPS server whose certificate no system trusts, made
 # at test time, so no private key sits in the repository.
-rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
