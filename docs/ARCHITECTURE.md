@@ -1125,7 +1125,10 @@ from pinning, the model's files stay out of Kubo:
 - no file is added to Kubo after the fetch, and the fetch's status says
   why;
 - pins an earlier run took as `model <name>` are dropped. Kubo keeps the
-  blocks until its garbage collection.
+  blocks until its garbage collection. `Registry::withdraw_excluded` also
+  drops them, and has Kubo collect garbage, for a model already on disk:
+  when Kubo starts and when `POST /ai/v1/territory` changes the
+  territory.
 
 When it excludes one of them from serving, the network doesn't offer the
 model (serving on the network, above). With no `territory` in the

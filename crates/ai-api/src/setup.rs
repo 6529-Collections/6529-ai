@@ -303,7 +303,9 @@ async fn body<T: DeserializeOwned>(
 
 /// `POST /ai/v1/territory`: checks the codes, keeps them in territory.json
 /// and gives them to the registry, whose next pin and the network's next
-/// check read them.
+/// check read them. While the IPFS offer runs, the pins of every model
+/// whose license now excludes the territory from pinning go, in a task of
+/// their own.
 pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let b: TerritoryBody = body(req, "territory").await?;
     if b.territory.len() > 64 {
@@ -323,6 +325,13 @@ pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
         "the territory is {} from now on, as the owner set it; kept in {TERRITORY_FILE}",
         if codes.is_empty() { "unstated".to_string() } else { codes.join(", ") }
     );
+    // In a task of its own: an unpin waits for Kubo's API, up to two
+    // minutes when it doesn't answer, and the page shouldn't.
+    if let (Some(r), Some(ipfs)) = (registry.clone(), ctx.state.offers.ipfs()) {
+        tokio::spawn(async move {
+            r.withdraw_excluded(&ipfs).await;
+        });
+    }
     Ok(json(StatusCode::OK, &TerritoryReply { territory: codes, registry: registry.is_some() }))
 }
 

@@ -2790,8 +2790,9 @@ two:
   pinning, the files never go through Kubo, since Kubo hands any block it
   holds, pinned or not, to an IPFS peer that asks. They come from the
   gateways, or the fetch fails without one. Nothing is added to Kubo, and
-  pins an earlier run took for the model are dropped. The log and the
-  fetch's status say why.
+  pins an earlier run took for the model are dropped: at the fetch, when
+  Kubo starts, and when the territory changes. The log and the fetch's
+  status say why.
 - Where it excludes one of them from serving, the provider document
   doesn't offer the model, and the log says why.
 - A provider that states no territory pins and offers such a model, and

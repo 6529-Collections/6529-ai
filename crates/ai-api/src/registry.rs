@@ -665,6 +665,46 @@ impl Registry {
         );
     }
 
+    /// Unpins every model whose license excludes this computer's territory
+    /// from pinning, then has Kubo collect garbage, so it no longer hands
+    /// out their blocks. A fetch does this for its own model, but a model
+    /// already on disk gets no fetch: this runs when Kubo starts and when
+    /// the territory changes. Returns the models it unpinned.
+    pub async fn withdraw_excluded(&self, ipfs: &IpfsOffer) -> Vec<String> {
+        let mut names: Vec<String> = ipfs
+            .pinner
+            .list()
+            .records()
+            .iter()
+            .filter_map(|p| p.requested_by.strip_prefix("model ").map(str::to_string))
+            .collect();
+        names.sort();
+        names.dedup();
+        let mut withdrawn = Vec::new();
+        for name in names {
+            let manifest = match self.manifest(&name, Some(ipfs)).await {
+                Ok((_, m)) => m,
+                Err(e) => {
+                    log::warn!("{name}: its license can't be checked against the territory, so its pins stay: {e}");
+                    continue;
+                }
+            };
+            if let LicenseHere::Excluded(why) = self.license_here(&manifest, Use::Pin) {
+                let why = format!("{why}, so its files stay out of Kubo");
+                log::warn!("{name}: {why}; its pins go");
+                self.withdraw_pins(&name, ipfs).await;
+                lock(&self.notes).insert(name.clone(), why);
+                withdrawn.push(name);
+            }
+        }
+        if !withdrawn.is_empty() {
+            if let Err(e) = self.collect_garbage(ipfs).await {
+                log::warn!("{e}");
+            }
+        }
+        withdrawn
+    }
+
     /// Fetches every file of `name` that is missing, through Kubo when
     /// `ipfs` runs and else through the gateways, and keeps each one only
     /// when its size and SHA-256 match the manifest. Returns the catalog
@@ -983,9 +1023,10 @@ impl Registry {
     /// fetched while IPFS was off, and any whose pins went. One model at a
     /// time, in the index's order. A model the person took out of IPFS, or
     /// whose license excludes this computer's territory from pinning, stays
-    /// out, and so does one that doesn't fit under the storage limit; the
-    /// page shows why. Kubo hashes each file before it goes in, so a large
-    /// model takes as long as reading it from disk.
+    /// out, and pins an earlier run took for it go; so does one that
+    /// doesn't fit under the storage limit. The page shows why. Kubo hashes
+    /// each file before it goes in, so a large model takes as long as
+    /// reading it from disk.
     pub async fn share_on_disk(&self, ipfs: Arc<IpfsOffer>) {
         // A model taken out of IPFS while Kubo was off still has its pins.
         let pinned = ipfs.pinner.list();
@@ -1002,6 +1043,10 @@ impl Registry {
                 log::warn!("{e}");
             }
         }
+        // So do pins of a model whose license now excludes this computer's
+        // territory: the territory, or the rule, changed since they were
+        // taken.
+        self.withdraw_excluded(&ipfs).await;
         let index = match self.index(Some(&ipfs)).await {
             Ok(index) => index,
             Err(e) => {

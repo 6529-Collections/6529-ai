@@ -405,7 +405,10 @@ tested".
   territory stated it is pinned and offered, with a warning in the model
   view. In the US it is pinned and offered with no note, and a license
   that excludes the US from pinning alone keeps it out of Kubo and on
-  the network. The IPFS section's routes follow. Models fetched while IPFS
+  the network. A pin of a model whose license excludes the EU goes when
+  Kubo starts in RE, and when the page sets GP, but not CA, after the
+  reply; Kubo collects garbage each time one goes. The IPFS section's
+  routes follow. Models fetched while IPFS
   was off go into Kubo by reference when it starts. One taken out of
   IPFS stays out, and so does one too big for the limit, whose reason the
   view gives. The

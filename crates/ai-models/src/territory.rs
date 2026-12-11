@@ -213,18 +213,18 @@ mod tests {
         for part in ["RE", "GP", "MQ", "GF", "YT", "MF", "AX"] {
             assert_eq!(eu.excluded_here(&here(&[part])), [(part.to_string(), "EU".to_string())], "{part}");
         }
-        let us = territories(&["EU", "GB", "KR", "US"], &["serve", "pin"]);
+        let all_four = territories(&["EU", "GB", "KR", "US"], &["serve", "pin"]);
         for part in ["PR", "GU", "VI", "AS", "MP", "UM"] {
-            assert_eq!(us.excluded_here(&here(&[part])), [(part.to_string(), "US".to_string())], "{part}");
+            assert_eq!(all_four.excluded_here(&here(&[part])), [(part.to_string(), "US".to_string())], "{part}");
         }
-        assert_eq!(us.excluded_here(&here(&["PR", "RE"])).len(), 2);
+        assert_eq!(all_four.excluded_here(&here(&["PR", "RE"])).len(), 2);
         // An excluded GB covers Gibraltar and the Crown Dependencies; an
         // exclusion of the EU or the US alone doesn't.
         let gb_only = territories(&["GB"], &["serve"]);
         let eu_and_us = territories(&["EU", "US"], &["serve", "pin"]);
         for part in ["GI", "JE", "GG", "IM"] {
             assert_eq!(gb_only.excluded_here(&here(&[part])), [(part.to_string(), "GB".to_string())], "{part}");
-            assert_eq!(us.excluded_here(&here(&[part])), [(part.to_string(), "GB".to_string())], "{part}");
+            assert_eq!(all_four.excluded_here(&here(&[part])), [(part.to_string(), "GB".to_string())], "{part}");
             assert!(eu_and_us.excluded_here(&here(&[part])).is_empty(), "{part}");
         }
         assert!(gb_only.excluded_here(&here(&["PR", "RE", "DE"])).is_empty());
@@ -232,7 +232,7 @@ mod tests {
         // Greenland and the Faroes are Danish but outside it, and the other
         // British overseas territories stay outside GB.
         for outside in ["BL", "GL", "FO", "PM", "NC", "PF", "BM", "KY", "FK", "VG", "CA"] {
-            assert!(us.excluded_here(&here(&[outside])).is_empty(), "{outside}");
+            assert!(all_four.excluded_here(&here(&[outside])).is_empty(), "{outside}");
         }
     }
 

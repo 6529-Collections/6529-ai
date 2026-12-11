@@ -1083,6 +1083,52 @@ async fn a_territory_the_license_leaves_alone_changes_nothing() {
 }
 
 #[tokio::test]
+async fn pins_a_license_now_excludes_go_when_kubo_starts_and_when_the_territory_changes() {
+    // The license excludes the EU from pinning. An earlier run, with no
+    // territory stated, pinned the model's license file; it isn't on disk.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let k = Arc::new(Mutex::new(KuboState { blocks: f.blocks.clone(), ..KuboState::default() }));
+    let addr = kubo(k.clone()).await;
+    let gw = gateway(gateway_with(&f)).await;
+    let env = setup_in("territory-withdraw", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
+    let ipfs = ipfs_offer(addr, 10_000_000);
+    env.offers.set_ipfs(Some(ipfs.clone()));
+    let license = f.cid_of("LICENSE");
+    ipfs.pinner.pin(license.parse().unwrap(), "model chat").await.unwrap();
+    let gcs = || k.lock().unwrap().seen.iter().filter(|q| q.starts_with("repo/gc?")).count();
+
+    // Kubo starts with this computer in RE, a part of the Union: the pin
+    // goes, and Kubo collects garbage.
+    env.registry.set_territory(vec!["RE".into()]);
+    env.registry.share_on_disk(ipfs.clone()).await;
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    assert!(!k.lock().unwrap().pins.contains(&license));
+    assert_eq!(gcs(), 1);
+
+    // The page sets CA, which the license leaves alone: a pin stays.
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["CA"]})).await;
+    assert_eq!(code, 200, "{v}");
+    ipfs.pinner.pin(license.parse().unwrap(), "model chat").await.unwrap();
+    env.registry.share_on_disk(ipfs.clone()).await;
+    assert_eq!(env.pins(), [(license.clone(), "model chat".to_string())]);
+    assert_eq!(gcs(), 1);
+
+    // Then GP, another part of the Union: the pin goes, in a task of its
+    // own after the reply.
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["GP"]})).await;
+    assert_eq!(code, 200, "{v}");
+    for _ in 0..200 {
+        if env.pins().is_empty() && gcs() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(env.pins().is_empty(), "{:?}", env.pins());
+    assert!(!k.lock().unwrap().pins.contains(&license));
+    assert_eq!(gcs(), 2);
+}
+
+#[tokio::test]
 async fn an_excluded_group_covers_its_parts() {
     // An excluded US covers its territories with codes of their own, an
     // excluded EU the parts of the Union with codes of their own, and an

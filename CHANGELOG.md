@@ -596,7 +596,8 @@ Today the code does this:
   An excluded `GB` covers Gibraltar and the Crown Dependencies.
   Where a registry model's license excludes one of them from
   pinning, its files stay out of Kubo: they come from the gateways, and
-  pins earlier runs took for it are dropped. Where it excludes one from
+  pins earlier runs took for it are dropped. They are also dropped when
+  Kubo starts and when the territory changes. Where it excludes one from
   serving, the network doesn't offer it. The log says why, and the Models
   section shows it, from the new `territory` field of
   `GET /ai/v1/registry`. With no `territory`, both go ahead with a
