@@ -365,26 +365,29 @@ origin holds the index and every manifest, pinned. This is the index's
 CID:
 
 ```text
-bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi
+bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa
 ```
 
-The origin has held it since 30 November 2026, and still holds the
-index before it,
+The origin has held it since 11 December 2026. It differs from the
+index before it, `bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi`,
+which `0.1.0-rc.8` to `0.1.0-rc.12` name, only in the plain words of
+conditions bit 0, in the 269 manifests that use them. The origin still
+holds that index, which it has held since 30 November 2026, and the one
+before it,
 `bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy`, which
-`0.1.0-rc.7` names. They differ in two entries,
+`0.1.0-rc.7` names. Those two differ in two entries,
 `foundation-sec-8b-reasoning-safetensors` and
-`qwen3.8-27b-uncensored-cyber-safetensors`: in this one they run on
-vLLM, and in the one before on PyTorch, which the registry doesn't
-serve.
+`qwen3.8-27b-uncensored-cyber-safetensors`: in the newer they run on
+vLLM, and in the older on PyTorch, which the registry doesn't serve.
 
-A config whose `[registry]` names that CID, with a gateway or a Kubo
+A config whose `[registry]` names the index's CID, with a gateway or a Kubo
 that reaches the origin, serves any entry with no catalog entry. Name it
 in `[[serve]]`, or fetch and serve it from the Provider screen or with
 `6529-ai-cli registry fetch NAME` and `registry serve NAME`:
 
 ```toml
 [registry]
-index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+index = "bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa"
 gateways = ["<an IPFS gateway's URL>"]
 
 [[serve]]

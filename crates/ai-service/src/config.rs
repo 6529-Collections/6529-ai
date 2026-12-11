@@ -173,7 +173,7 @@ fn yes() -> bool {
 /// see the models added after it.
 /// `a_new_registry_index_is_listed_as_shipped` fails until a new
 /// index.json's CID is added here.
-pub const SHIPPED_INDEXES: [&str; 5] = [
+pub const SHIPPED_INDEXES: [&str; 6] = [
     // On main from 14 November 2026.
     "bafkreidj344xboja6w2dkcolnxq3e73x4oijelfg4rsfunv5kbb7k6iqnq",
     "bafkreig6qcrimlc6go2gkqdlbjlldcckr4j7f3uuzd3z7w2zwhrcywbaoi",
@@ -181,8 +181,10 @@ pub const SHIPPED_INDEXES: [&str; 5] = [
     "bafkreidpoffntpwoqwwiy4ekckbon5aziqmn6avhjotuch4oqdfsqtuzpa",
     // From 16 November: 0.1.0-rc.2 to 0.1.0-rc.7.
     "bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy",
-    // From 29 November, with the vLLM entries: 0.1.0-rc.8 and 0.1.0-rc.9.
+    // From 29 November, with the vLLM entries: 0.1.0-rc.8 to 0.1.0-rc.12.
     "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi",
+    // From 11 December, with condition bit 0's new sentence.
+    "bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa",
 ];
 
 /// The `[network]` sections, with the comment above them, that

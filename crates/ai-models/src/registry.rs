@@ -113,7 +113,7 @@ pub const FILE_ROLES: &[&str] = &[
 /// Each `conditions` bit in plain words, in bit order, as section 3.2's
 /// table gives them.
 pub const CONDITIONS: &[&str] = &[
-    "Every copy carries the license or a notice file",
+    "Every copy carries the license and the model's notices",
     "Use restrictions travel with the model as binding terms on its users",
     "A name or \"Built with ...\" is shown in the product, always or above a limit",
     "A Model-as-a-Service business needs the publisher's license first, at any size",
@@ -1688,7 +1688,7 @@ mod tests {
         let names = vec!["text".to_string(), "image".to_string()];
         assert_eq!(mask(&names, INPUTS), 0b11);
         assert_eq!(mask(&["speech".to_string()], OUTPUTS), 1 << 4);
-        assert_eq!(conditions_summary(1), "Every copy carries the license or a notice file.");
+        assert_eq!(conditions_summary(1), "Every copy carries the license and the model's notices.");
         assert_eq!(conditions_summary(0), "The license sets no conditions.");
         assert!(conditions_summary(1 | 1 << 13).ends_with("A list of prohibited uses."));
     }
