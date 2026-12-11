@@ -165,7 +165,7 @@ aiLicenseClass	1	PERMISSIVE	3.2	proposed
 aiLicenseClass	2	CONDITIONAL	3.2	proposed
 aiLicenseClass	3	NON_COMMERCIAL	3.2	proposed
 aiLicenseClass	4	CLOSED	3.2	proposed
-aiLicenseConditionBit	0	every copy carries the license or a notice file	3.2	proposed
+aiLicenseConditionBit	0	every copy carries the license and the model's notices	3.2	proposed
 aiLicenseConditionBit	1	use restrictions travel with the model as binding terms	3.2	proposed
 aiLicenseConditionBit	2	a name or Built with shown in the product	3.2	proposed
 aiLicenseConditionBit	3	Model-as-a-Service needs the publisher's license first	3.2	proposed

@@ -191,22 +191,21 @@ For the registry of every model on 6529's IPFS origin, built from
 [pins/registry/](../../pins/registry/), use this `REGISTRY_INDEX`:
 
 ```text
-bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi
+bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa
 ```
 
 [docs/models.md](../../docs/models.md) says which of its 297 entries the
 service can fetch and serve. `REGISTRY_SERVE` takes their names, such as
 `qwen3-0.6b` or `gemma-4-31b-heretic-q4_k_m`. The `registry-*.toml`
 configs, `mac-test.toml` and `firecracker-test.toml` name this index
-already, and serve no catalog model. The origin holds the index before
-it, `bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy`, in which
+already, and serve no catalog model. The origin holds this index and
+every manifest, pinned, and the two indexes before it. The first,
+`bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi`, differs only
+in the plain words of conditions bit 0. In the second,
+`bafkreihfslqulryjjhbk6krjfmfglsumssnyao3gw6bz5n6m6pkdpfumwy`,
 `foundation-sec-8b-reasoning-safetensors` and
 `qwen3.8-27b-uncensored-cyber-safetensors` run on PyTorch, which the
-service doesn't run. The origin holds neither this index nor those
-entries' new manifests yet. Until it
-does, list a stand-in gateway after the origin's, as the
-`registry-vllm-*.toml` configs do ("vLLM", below), or launch with the
-older `REGISTRY_INDEX`, which serves every other model the same.
+service doesn't run.
 
 `REGISTRY_GATEWAYS` is how the instance reaches the files: the HTTPS
 gateway of 6529's IPFS origin, whose name stays out of this repository.
@@ -518,7 +517,7 @@ The two `registry-vllm-*.toml` configs name `vllm` under `[engines]`, so
 bootstrap.sh installs vLLM from [pins/vllm.tsv](../../pins/vllm.tsv) with
 `deploy/release/linux/vllm-install.sh`, and starts
 [registry-standin.py](registry-standin.py) on 127.0.0.1:47811 for the
-registry's index and manifests, which 6529's origin doesn't hold yet. The
+registry's index and manifests, which 6529's origin didn't hold at the time. The
 G-class spot quota of the test account is 0, so these ran on demand.
 
 On 29 November 2026 `registry-vllm-one-gpu.toml` ran on a g6e.4xlarge,

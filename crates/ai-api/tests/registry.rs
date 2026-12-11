@@ -110,7 +110,7 @@ fn manifest(name: &str, engine: &str, outputs: &[&str], files: Vec<ManifestFile>
                 notify: None,
                 use_restrictions_sha256: None,
                 applies_to: APPLIES_TO.into(),
-                summary: "Every copy carries the license or a notice file.".into(),
+                summary: "Every copy carries the license and the model's notices.".into(),
             },
         },
         runtime: Runtime {

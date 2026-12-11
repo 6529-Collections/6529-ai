@@ -318,17 +318,26 @@ HTTPS gateway served the index and all 297 manifests with the same
 bytes. The index before it, which lacked
 `deepseek-v4.1-flash-q6k-engram`, stays pinned there too.
 
-`registry/` now holds a newer index,
-`bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi`, which the
-configs under [deploy/aws/](../deploy/aws/) name. In it two entries
-run on vLLM: `foundation-sec-8b-reasoning-safetensors` and
+A newer index, `bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi`,
+followed on 29 November. In it two entries run on vLLM:
+`foundation-sec-8b-reasoning-safetensors` and
 `qwen3.8-27b-uncensored-cyber-safetensors`. In the origin's index above
 they run on PyTorch, which the service doesn't run. Only their manifests
-and the index changed, and the origin holds none of the three yet. On
-the test instances of the two `registry-vllm-*.toml` configs a stand-in
-gateway served them from this folder. The models' files came from
-Hugging Face at the manifests' revisions, each kept only when its
-SHA-256 matched.
+and the index changed. Before the origin held them, the test instances
+of the two `registry-vllm-*.toml` configs read them from a stand-in
+gateway that served this folder. The models' files came from Hugging
+Face at the manifests' revisions, each kept only when its SHA-256
+matched. Since 30 November the origin has held that index and both manifests,
+pinned.
+
+`registry/` now holds
+`bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa`, which the
+configs under [deploy/aws/](../deploy/aws/) name. It differs from the
+index before it only in the plain words of conditions bit 0, in the 269
+manifests that use them: every copy carries the license and the model's
+notices. On 11 December 2026 Kubo on the origin added the index and
+those manifests, each pinned under the CID the build printed, and its
+gateway on loopback served the index back with the same SHA-256.
 
 ## The cache
 

@@ -26,7 +26,7 @@ llama_server = "/opt/6529-ai/src/llama.cpp/build/bin/llama-server"
 vllm = "/opt/6529-ai/vllm/bin/vllm"
 
 [registry]
-index = "bafkreig2yufqgy3wepjto76f4ayoicncma5suncuen55fsezrc6ejkkohi"
+index = "bafkreid73rkfjtrh7bwhxhc6zg4ls3gvglqkjqexvgm2clv4r4kkh6r6wa"
 gateways = ["http://127.0.0.1:47811"]
 
 # vLLM takes 90% of the GPU, the weights and its KV cache, and serves up

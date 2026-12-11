@@ -2505,7 +2505,7 @@ plain-words text for each bit that is set.
 
 | Bit | Condition | Licenses that have it |
 | --- | --- | --- |
-| 0 | Every copy carries the license or a notice file | Apache-2.0, MIT, NVIDIA's licenses, Gemma |
+| 0 | Every copy carries the license and the model's notices | Apache-2.0, MIT, NVIDIA's licenses, Gemma |
 | 1 | Use restrictions travel with the model as binding terms on its users | OpenRAIL, Gemma, Tencent |
 | 2 | A name or "Built with ..." shown in the product, always or above a limit | Kimi K3, MiniMax M3, MiniMax H3, Qwen Community |
 | 3 | A Model-as-a-Service business needs the publisher's license first, at any size | Mistral Large 4, Qwen Community |
