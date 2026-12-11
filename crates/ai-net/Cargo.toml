@@ -54,7 +54,7 @@ bytes = "=1.12.1"
 multistream-select = "=0.14.0"
 snow = { version = "=0.10.2", default-features = false, features = ["ring-resolver"] }
 x25519-dalek = "=3.0.0"
-zeroize = "=1.9.1"
+zeroize = "=1.9.2"
 # What arti-client doesn't re-export: the cells an onion service answers a
 # stream with, its incoming stream requests, its introduction rate limit and
 # status, the runtime, and the full vanguard mode.
