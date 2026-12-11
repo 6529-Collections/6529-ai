@@ -1126,9 +1126,16 @@ from pinning, the model's files stay out of Kubo:
   why;
 - pins an earlier run took as `model <name>` are dropped. Kubo keeps the
   blocks until its garbage collection. `Registry::withdraw_excluded` also
-  drops them, and has Kubo collect garbage, for a model already on disk:
-  when Kubo starts and when `POST /ai/v1/territory` changes the
-  territory.
+  drops them, and has Kubo collect garbage, for every model with pins,
+  on disk or not. It runs when Kubo starts, and when
+  `POST /ai/v1/territory` sets the territory. It reads a manifest only
+  when the index entry sets the territories bit. It fails closed: a
+  model whose manifest it can't read, or that the index no longer names,
+  loses its pins;
+- a fetch through Kubo and an `AddJob` read the license again after they
+  pin, against the territory as it is then, which the page can set while
+  they run. If it now excludes the territory, they drop their pins and
+  stop.
 
 When it excludes one of them from serving, the network doesn't offer the
 model (serving on the network, above). With no `territory` in the
@@ -1518,7 +1525,8 @@ says which of these ran on a real host.
 6. It has Kubo pin the CID, which fetches it from the IPFS network, then
    measures the real size. When that is more than the space left, it
    unpins the CID and refuses with HTTP 507. Otherwise it adds the pin to
-   `db/pins.json`.
+   `db/pins.json`. An unpin takes the pin off that list, and puts it back
+   when Kubo refuses, so the next unpin tries again.
 7. `POST /ai/v1/ipfs/prove` takes a challenge: the `root` CID, a 32-byte
    `seed` in hex, the number of `blocks` (at most 64), and
    `answerWithinMs`. Both sides list the blocks under the root in one

@@ -2791,8 +2791,12 @@ two:
   holds, pinned or not, to an IPFS peer that asks. They come from the
   gateways, or the fetch fails without one. Nothing is added to Kubo, and
   pins an earlier run took for the model are dropped: at the fetch, when
-  Kubo starts, and when the territory changes. The log and the fetch's
-  status say why.
+  Kubo starts, and when the page sets the territory. A fetch or an add
+  under way then reads the license again after it pins, and drops its
+  pins if the license now excludes the territory. Once a territory is
+  stated, a model loses its pins too when its manifest can't be read, or
+  when the index no longer names it. They stay only while the index
+  itself can't be read. The log and the fetch's status say why.
 - Where it excludes one of them from serving, the provider document
   doesn't offer the model, and the log says why.
 - A provider that states no territory pins and offers such a model, and

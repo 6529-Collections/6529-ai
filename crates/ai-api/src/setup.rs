@@ -303,9 +303,10 @@ async fn body<T: DeserializeOwned>(
 
 /// `POST /ai/v1/territory`: checks the codes, keeps them in territory.json
 /// and gives them to the registry, whose next pin and the network's next
-/// check read them. While the IPFS offer runs, the pins of every model
-/// whose license now excludes the territory from pinning go, in a task of
-/// their own.
+/// check read them. While the IPFS offer runs, a task of its own then does
+/// what a Kubo start does: the pins of every model whose license now
+/// excludes the territory from pinning go, and a model on disk that it no
+/// longer excludes goes back into Kubo.
 pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let b: TerritoryBody = body(req, "territory").await?;
     if b.territory.len() > 64 {
@@ -326,11 +327,12 @@ pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
         if codes.is_empty() { "unstated".to_string() } else { codes.join(", ") }
     );
     // In a task of its own: an unpin waits for Kubo's API, up to two
-    // minutes when it doesn't answer, and the page shouldn't.
+    // minutes when it doesn't answer, and the page shouldn't. The task
+    // keeps the offer it started with, as an add does. If the IPFS offer
+    // restarts meanwhile, the new Kubo's start runs the same pass, with
+    // its own pins and this territory.
     if let (Some(r), Some(ipfs)) = (registry.clone(), ctx.state.offers.ipfs()) {
-        tokio::spawn(async move {
-            r.withdraw_excluded(&ipfs).await;
-        });
+        tokio::spawn(async move { r.share_on_disk(ipfs).await });
     }
     Ok(json(StatusCode::OK, &TerritoryReply { territory: codes, registry: registry.is_some() }))
 }

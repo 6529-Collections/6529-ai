@@ -406,13 +406,17 @@ tested".
   view. In the US it is pinned and offered with no note, and a license
   that excludes the US from pinning alone keeps it out of Kubo and on
   the network. A pin of a model whose license excludes the EU goes when
-  Kubo starts in RE, and when the page sets GP, but not CA, after the
-  reply; Kubo collects garbage each time one goes. The IPFS section's
-  routes follow. Models fetched while IPFS
-  was off go into Kubo by reference when it starts. One taken out of
-  IPFS stays out, and so does one too big for the limit, whose reason the
-  view gives. The
-  page's limit holds at once and never below the pins, announcing is kept
+  Kubo starts in RE and, after the reply, when the page sets GP. It
+  stays when the page sets CA, and the note goes. Kubo collects garbage
+  each time a pin goes. With a territory stated, a pin goes when its
+  model's manifest can't be read or the index no longer names it. A
+  model whose license names no territories keeps its pin, and its
+  manifest isn't read. An add that Kubo holds while the page sets DE
+  drops the pin it took. The IPFS section's routes follow. Models
+  fetched while IPFS was off go into Kubo by reference when it starts.
+  One taken out of IPFS stays out, and so does one too big for the
+  limit, whose reason the view gives. The page's limit holds at once and
+  never below the pins, announcing is kept
   for the next start, and `ipfs.json` keeps both. A model taken out loses
   its pins and its blocks, comes from the gateway on its next fetch, and
   goes back in when shared again. A model's pin can't be dropped alone,

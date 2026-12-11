@@ -369,7 +369,9 @@ impl Pinner {
 
     /// Drops `requested_by`'s pin of `cid`. Kubo unpins the CID when nobody
     /// else wants it; garbage collection then frees the space. Returns the
-    /// record removed, or `None` if there was none.
+    /// record removed, or `None` if there was none. When Kubo's unpin
+    /// fails, the record goes back on the list, since Kubo can still pin
+    /// the CID, and the next unpin tries again.
     pub async fn unpin(&self, cid: &Cid, requested_by: &str) -> Result<Option<PinRecord>, PinError> {
         let (removed, _claim) = {
             let mut s = self.lock();
@@ -390,7 +392,14 @@ impl Pinner {
         match self.client.pin_rm(cid).await {
             Ok(()) => Ok(Some(removed)),
             Err(e) if e.is_not_pinned() => Ok(Some(removed)),
-            Err(e) => Err(e.into()),
+            Err(e) => {
+                let mut s = self.lock();
+                s.list.pins.push(removed);
+                // The list in memory names it either way, and the next
+                // save writes it; Kubo's error says more than a failed save.
+                let _ = self.save(&s.list);
+                Err(e.into())
+            }
         }
     }
 
@@ -497,6 +506,26 @@ mod tests {
         assert!(pinner.unpin(&cid, "agent-2").await.unwrap().is_some());
         assert!(!fake.is_pinned(&cid));
         assert_eq!(pinner.free_bytes(), 10_000);
+    }
+
+    #[tokio::test]
+    async fn an_unpin_kubo_fails_stays_on_the_list_for_the_next_one() {
+        let fake = FakeKubo::start().await;
+        let (cid, _) = file(&fake, &[b"aaaa"], 4);
+        let pinner = Pinner::open(fake.client().with_timeout(Duration::from_secs(1)), 10_000, None).unwrap();
+        pinner.pin(cid, "model a").await.unwrap();
+
+        // Kubo doesn't answer: its pin stays, and so does the record.
+        fake.set_hang(true);
+        assert!(pinner.unpin(&cid, "model a").await.is_err());
+        assert!(fake.is_pinned(&cid));
+        assert_eq!(pinner.list().records().len(), 1);
+
+        // Once Kubo answers, the next unpin drops both.
+        fake.set_hang(false);
+        assert!(pinner.unpin(&cid, "model a").await.unwrap().is_some());
+        assert!(!fake.is_pinned(&cid));
+        assert!(pinner.list().records().is_empty());
     }
 
     #[tokio::test]

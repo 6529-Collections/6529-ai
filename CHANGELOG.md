@@ -597,7 +597,10 @@ Today the code does this:
   Where a registry model's license excludes one of them from
   pinning, its files stay out of Kubo: they come from the gateways, and
   pins earlier runs took for it are dropped. They are also dropped when
-  Kubo starts and when the territory changes. Where it excludes one from
+  Kubo starts, and when the page sets the territory, even by a fetch or
+  an add under way. With a territory stated, a model whose license can't
+  be read loses its pins too. A pin Kubo fails to drop stays on the pin
+  list, so the next pass tries it again. Where it excludes one from
   serving, the network doesn't offer it. The log says why, and the Models
   section shows it, from the new `territory` field of
   `GET /ai/v1/registry`. With no `territory`, both go ahead with a
