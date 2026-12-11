@@ -1080,10 +1080,13 @@ async fn a_territory_the_license_leaves_alone_changes_nothing() {
     assert!(note.contains("excludes US from pinning, and this computer's territory includes US"), "{note}");
     assert!(note.ends_with("Its files stay out of Kubo."), "{note}");
     assert_eq!(env.registry.network_license(&entry_of(&env, "chat").await, None).await.unwrap(), LicenseHere::Clear);
+}
 
+#[tokio::test]
+async fn an_excluded_group_covers_its_parts() {
     // An excluded US covers its territories with codes of their own, an
     // excluded EU the parts of the Union with codes of their own, and an
-    // excluded GB Gibraltar and the Crown Dependencies.
+    // excluded GB Gibraltar and the Crown Dependencies. CA stays clear.
     let f = Fixture::restricted(&["EU", "GB", "US"], &["serve"]);
     let gw = gateway(gateway_with(&f)).await;
     let env =
