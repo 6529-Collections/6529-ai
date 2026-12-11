@@ -593,6 +593,7 @@ Today the code does this:
   codes. An excluded `EU` covers the member states and the Union's parts
   with codes of their own, such as `RE` and `AX`. An excluded `US`
   covers its territories with codes of their own, such as `PR` and `GU`.
+  An excluded `GB` covers Gibraltar and the Crown Dependencies.
   Where a registry model's license excludes one of them from
   pinning, its files stay out of Kubo: they come from the gateways, and
   pins earlier runs took for it are dropped. Where it excludes one from

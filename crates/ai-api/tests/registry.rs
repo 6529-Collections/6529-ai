@@ -1081,15 +1081,18 @@ async fn a_territory_the_license_leaves_alone_changes_nothing() {
     assert!(note.ends_with("Its files stay out of Kubo."), "{note}");
     assert_eq!(env.registry.network_license(&entry_of(&env, "chat").await, None).await.unwrap(), LicenseHere::Clear);
 
-    // An excluded US covers its territories with codes of their own, and an
-    // excluded EU the parts of the Union with codes of their own.
-    let f = Fixture::restricted(&["EU", "US"], &["serve"]);
+    // An excluded US covers its territories with codes of their own, an
+    // excluded EU the parts of the Union with codes of their own, and an
+    // excluded GB Gibraltar and the Crown Dependencies.
+    let f = Fixture::restricted(&["EU", "GB", "US"], &["serve"]);
     let gw = gateway(gateway_with(&f)).await;
-    let env = setup_in("territory-parts", IndexRef::Cid(f.index_cid.clone()), vec![gw], &["PR", "CA", "RE"]).await;
+    let env =
+        setup_in("territory-parts", IndexRef::Cid(f.index_cid.clone()), vec![gw], &["PR", "CA", "RE", "JE"]).await;
     match env.registry.network_license(&entry_of_after_list(&env, "chat").await, None).await.unwrap() {
-        LicenseHere::Excluded(why) => {
-            assert!(why.contains("this computer's territory includes PR (in the US) and RE (in the EU)"), "{why}")
-        }
+        LicenseHere::Excluded(why) => assert!(
+            why.contains("this computer's territory includes PR (in the US), RE (in the EU) and JE (counted with GB)"),
+            "{why}"
+        ),
         other => panic!("{other:?}"),
     }
 }

@@ -1115,7 +1115,8 @@ there are some. `territory` in the config names the countries this
 computer runs in, and `ai_models::territory` compares the two. There
 `EU` covers its 27 member states and the Union's parts with codes of
 their own (`EU_PARTS`). `US` covers the United States' territories with
-codes of their own (`US_PARTS`). When the license excludes one of them
+codes of their own (`US_PARTS`). `GB` covers Gibraltar and the Crown
+Dependencies (`GB_PARTS`). When the license excludes one of them
 from pinning, the model's files stay out of Kubo:
 
 - they come from the gateways, never through Kubo, since Kubo hands any

@@ -2781,8 +2781,11 @@ the right one for `UK` (`GB`) and `EL` (`GR`). In a manifest's
 European Union and the Union's parts with codes of their own: `AX`,
 `GF`, `GP`, `MF`, `MQ`, `RE` and `YT`. `US` covers the United States'
 territories with codes of their own: `AS`, `GU`, `MP`, `PR`, `UM` and
-`VI`. Before it pins a model's files, and before it offers the
-model on the network, the service compares the two:
+`VI`. `GB` covers Gibraltar and the Crown Dependencies: `GI`, `GG`, `IM`
+and `JE`. They aren't part of the United Kingdom, but a license that
+names it is read to cover them. Before it pins a model's files, and
+before it offers the model on the network, the service compares the
+two:
 - Where the license excludes one of the provider's countries from
   pinning, the files never go through Kubo, since Kubo hands any block it
   holds, pinned or not, to an IPFS peer that asks. They come from the
