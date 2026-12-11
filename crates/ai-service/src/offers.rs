@@ -398,6 +398,7 @@ impl Inner {
             }
         }
         self.offers.set_ipfs(None);
+        self.offers.abort_ipfs_tasks();
     }
 
     // The VM and hosting offers.
@@ -911,6 +912,7 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
             if let Some(task) = sharing.take() {
                 task.abort();
             }
+            offers.abort_ipfs_tasks();
         }
         offers.set_state(Offer::Ipfs, state);
         // A stop wakes the loop too, so the adding task ends before Kubo.
@@ -933,6 +935,8 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
         Err(e) => log::warn!("Kubo's supervisor ended: {e}"),
     }
     offers.set_ipfs(None);
+    // A task kept while the offer stopped goes too.
+    offers.abort_ipfs_tasks();
 }
 
 // The sessions' sandboxes.

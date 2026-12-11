@@ -1133,9 +1133,11 @@ from pinning, the model's files stay out of Kubo:
   model whose manifest it can't read, or that the index no longer names,
   loses its pins;
 - a fetch through Kubo and an `AddJob` read the license again after they
-  pin, against the territory as it is then, which the page can set while
-  they run. If it now excludes the territory, they drop their pins and
-  stop.
+  pin, the manifest last, against the territory as it is then, which the
+  page can set while they run. If it now excludes the territory, they
+  drop their pins and stop. The IPFS offer's stop aborts the territory's
+  pass, as it does the pass of Kubo's start, through
+  `Offers::add_ipfs_task`.
 
 When it excludes one of them from serving, the network doesn't offer the
 model (serving on the network, above). With no `territory` in the

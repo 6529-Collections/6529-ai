@@ -327,12 +327,15 @@ pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
         if codes.is_empty() { "unstated".to_string() } else { codes.join(", ") }
     );
     // In a task of its own: an unpin waits for Kubo's API, up to two
-    // minutes when it doesn't answer, and the page shouldn't. The task
-    // keeps the offer it started with, as an add does. If the IPFS offer
-    // restarts meanwhile, the new Kubo's start runs the same pass, with
-    // its own pins and this territory.
+    // minutes when it doesn't answer, and the page shouldn't. The IPFS
+    // offer's stop aborts it, as it does the pass of its own start, so it
+    // never pins through a Kubo that came after it.
     if let (Some(r), Some(ipfs)) = (registry.clone(), ctx.state.offers.ipfs()) {
-        tokio::spawn(async move { r.share_on_disk(ipfs).await });
+        let task = tokio::spawn({
+            let ipfs = ipfs.clone();
+            async move { r.share_on_disk(ipfs).await }
+        });
+        ctx.state.offers.add_ipfs_task(&ipfs, task.abort_handle());
     }
     Ok(json(StatusCode::OK, &TerritoryReply { territory: codes, registry: registry.is_some() }))
 }

@@ -292,10 +292,11 @@ struct KuboState {
     add_cids: HashMap<String, String>,
     /// Each `add`, in order.
     adds: Vec<Add>,
-    /// While set, each `add` waits for a permit before Kubo answers it.
-    add_gate: Option<Arc<Semaphore>>,
-    /// How many `add` calls reached the gate.
-    held_adds: usize,
+    /// While set, each call of this command waits for a permit before
+    /// Kubo answers it.
+    gate: Option<(&'static str, Arc<Semaphore>)>,
+    /// How many calls reached the gate.
+    held: usize,
 }
 
 /// One `add`: its query, the CID it answered, and the path its
@@ -349,10 +350,10 @@ async fn kubo(state: Arc<Mutex<KuboState>>) -> SocketAddr {
                         let path = req.uri().path().trim_start_matches("/api/v0/").to_string();
                         let raw = req.uri().query().unwrap_or("").to_string();
                         let body = req.into_body().collect().await.map(|b| b.to_bytes()).unwrap_or_default();
-                        // A held `add` waits here until the test lets it through.
-                        let gate = if path == "add" { st.lock().unwrap().add_gate.clone() } else { None };
+                        // A held call waits here until the test lets it through.
+                        let gate = st.lock().unwrap().gate.clone().filter(|(cmd, _)| *cmd == path).map(|(_, g)| g);
                         if let Some(gate) = gate {
-                            st.lock().unwrap().held_adds += 1;
+                            st.lock().unwrap().held += 1;
                             drop(gate.acquire().await.unwrap());
                         }
                         Ok::<_, Infallible>(kubo_answer(&st, &path, &raw, &body))
@@ -1218,7 +1219,7 @@ async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
     // was off, with no territory stated, so Kubo's start adds it.
     let f = Fixture::restricted(&["EU"], &["pin"]);
     let gate = Arc::new(Semaphore::new(0));
-    let k = Arc::new(Mutex::new(KuboState { add_gate: Some(gate.clone()), ..KuboState::default() }));
+    let k = Arc::new(Mutex::new(KuboState { gate: Some(("add", gate.clone())), ..KuboState::default() }));
     let addr = kubo(k.clone()).await;
     let gw = gateway(gateway_with(&f)).await;
     let env = setup_in("territory-mid-add", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
@@ -1233,12 +1234,12 @@ async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
     // Kubo holds the add's first call, the hash of its first file, while
     // the page sets DE.
     for _ in 0..500 {
-        if k.lock().unwrap().held_adds > 0 {
+        if k.lock().unwrap().held > 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(k.lock().unwrap().held_adds, 1);
+    assert_eq!(k.lock().unwrap().held, 1);
     let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["DE"]})).await;
     assert_eq!(code, 200, "{v}");
     gate.add_permits(1);
@@ -1256,6 +1257,79 @@ async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
     let (_, v) = env.get("/ai/v1/ipfs").await;
     let note = ipfs_model(&v, "chat")["note"].as_str().unwrap_or_default().to_string();
     assert!(note.contains("includes DE (in the EU), so its files stay out of Kubo"), "{v}");
+}
+
+#[tokio::test]
+async fn a_fetch_through_kubo_when_the_territory_changes_leaves_no_pin() {
+    // The license excludes the EU from pinning, and no territory is
+    // stated. Kubo holds the blocks, so the fetch comes through it.
+    let f = Fixture::restricted(&["EU"], &["pin"]);
+    let gate = Arc::new(Semaphore::new(0));
+    let k = Arc::new(Mutex::new(KuboState {
+        blocks: f.blocks.clone(),
+        gate: Some(("pin/add", gate.clone())),
+        ..KuboState::default()
+    }));
+    let addr = kubo(k.clone()).await;
+    let gw = gateway(gateway_with(&f)).await;
+    let env = setup_in("territory-mid-fetch", IndexRef::Cid(f.index_cid.clone()), vec![gw], &[]).await;
+    env.offers.set_ipfs(Some(ipfs_offer_with(addr, 10_000_000, true)));
+
+    // Kubo holds the fetch's first pin while the page sets DE.
+    let (code, v) = env.post("/ai/v1/registry/chat/fetch", json!({})).await;
+    assert_eq!(code, 202, "{v}");
+    for _ in 0..500 {
+        if k.lock().unwrap().held > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(k.lock().unwrap().held, 1);
+    let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["DE"]})).await;
+    assert_eq!(code, 200, "{v}");
+    gate.add_permits(1);
+
+    // Every pin the fetch took for the model goes, the manifest's too, and
+    // Kubo collects garbage after them. The index's pin stays.
+    let gc_after_last_pin = || {
+        let s = k.lock().unwrap();
+        let last = s.seen.iter().rposition(|q| q.starts_with("pin/add?"));
+        last.is_some_and(|last| s.seen[last..].iter().any(|q| q.starts_with("repo/gc?")))
+    };
+    for _ in 0..500 {
+        if gc_after_last_pin() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gc_after_last_pin(), "{:?}", k.lock().unwrap().seen);
+    assert_eq!(env.pins(), [(f.index_cid.clone(), "registry index".to_string())]);
+    let (_, v) = env.get("/ai/v1/registry/chat").await;
+    let fetch = &v["fetch"];
+    assert_eq!(
+        (fetch["state"].as_str(), fetch["via"].as_str(), fetch["pinned"].as_bool()),
+        (Some("fetched"), Some("kubo"), Some(false)),
+        "{v}"
+    );
+    let detail = fetch["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("includes DE (in the EU), so its files stay out of Kubo"), "{v}");
+}
+
+#[tokio::test]
+async fn the_ipfs_offers_stop_aborts_the_tasks_kept_for_it() {
+    let offers = Offers::new();
+    let ipfs = ipfs_offer("127.0.0.1:9".parse().unwrap(), 1_000);
+    offers.set_ipfs(Some(ipfs.clone()));
+    // A task kept while the offer runs goes when it stops.
+    let task = tokio::spawn(std::future::pending::<()>());
+    offers.add_ipfs_task(&ipfs, task.abort_handle());
+    offers.abort_ipfs_tasks();
+    assert!(task.await.unwrap_err().is_cancelled());
+    // One kept for an offer that no longer runs goes at once.
+    offers.set_ipfs(None);
+    let late = tokio::spawn(std::future::pending::<()>());
+    offers.add_ipfs_task(&ipfs, late.abort_handle());
+    assert!(late.await.unwrap_err().is_cancelled());
 }
 
 #[tokio::test]

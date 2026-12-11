@@ -99,6 +99,10 @@ pub struct Offers {
     /// The served models the inference offer didn't start because they
     /// don't fit this computer's memory, by name, with why.
     not_started: Mutex<BTreeMap<String, String>>,
+    /// Tasks that pin through the IPFS offer apart from its own start, such
+    /// as the territory's pass. The offer's stop aborts them, as it does
+    /// its own.
+    ipfs_tasks: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl Offers {
@@ -137,6 +141,25 @@ impl Offers {
 
     pub fn ipfs(&self) -> Option<Arc<IpfsOffer>> {
         read(&self.ipfs)
+    }
+
+    /// Keeps `task`, which works through `ipfs`, for the offer's stop to
+    /// abort. When `ipfs` no longer runs, the task is aborted now.
+    pub fn add_ipfs_task(&self, ipfs: &Arc<IpfsOffer>, task: tokio::task::AbortHandle) {
+        let mut tasks = lock(&self.ipfs_tasks);
+        if !self.ipfs().is_some_and(|now| Arc::ptr_eq(&now, ipfs)) {
+            task.abort();
+            return;
+        }
+        tasks.retain(|t| !t.is_finished());
+        tasks.push(task);
+    }
+
+    /// Aborts every task [`Offers::add_ipfs_task`] kept.
+    pub fn abort_ipfs_tasks(&self) {
+        for task in lock(&self.ipfs_tasks).drain(..) {
+            task.abort();
+        }
     }
 
     pub fn set_egress(&self, egress: Option<Arc<EgressOffer>>) {

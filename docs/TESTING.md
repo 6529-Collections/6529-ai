@@ -412,12 +412,14 @@ tested".
   model's manifest can't be read or the index no longer names it. A
   model whose license names no territories keeps its pin, and its
   manifest isn't read. An add that Kubo holds while the page sets DE
-  drops the pin it took. The IPFS section's routes follow. Models
-  fetched while IPFS was off go into Kubo by reference when it starts.
-  One taken out of IPFS stays out, and so does one too big for the
-  limit, whose reason the view gives. The page's limit holds at once and
-  never below the pins, announcing is kept
-  for the next start, and `ipfs.json` keeps both. A model taken out loses
+  drops the pin it took. So does a fetch through Kubo whose pin Kubo
+  holds then, the manifest's pin included, and its status says why. The
+  IPFS offer's stop aborts the tasks kept for it. The IPFS section's
+  routes follow. Models fetched while IPFS was off go into Kubo by
+  reference when it starts. One taken out of IPFS stays out, and so does
+  one too big for the limit, whose reason the view gives. The page's
+  limit holds at once and never below the pins, announcing is kept for
+  the next start, and `ipfs.json` keeps both. A model taken out loses
   its pins and its blocks, comes from the gateway on its next fetch, and
   goes back in when shared again. A model's pin can't be dropped alone,
   and a CID pinned by hand can. Garbage collection waits for a fetch

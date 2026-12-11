@@ -178,17 +178,39 @@ async fn unpin_model(name: &str, ipfs: &IpfsOffer) -> Withdrawn {
         );
         return Withdrawn { dropped: 0, of };
     }
-    let mut dropped = 0;
+    let mut failed = Vec::new();
     for cid in &pinned {
-        match ipfs.pinner.unpin(cid, &requester).await {
-            Ok(_) => dropped += 1,
-            Err(e) => log::warn!("{name}: {cid} stays pinned: {e}"),
+        if let Err(e) = ipfs.pinner.unpin(cid, &requester).await {
+            failed.push((*cid, e));
         }
     }
+    // An unpin of the same pin under way elsewhere answers Busy, and that
+    // pin goes all the same: the list says which stay.
+    let list = ipfs.pinner.list();
+    for (cid, e) in &failed {
+        if list.get(cid, &requester).is_some() {
+            log::warn!("{name}: {cid} stays pinned: {e}");
+        }
+    }
+    let dropped = of - pinned.iter().filter(|cid| list.get(cid, &requester).is_some()).count();
     log::info!(
         "{name}: unpinned {dropped} of the {of} files pinned for it; Kubo frees their blocks at its next garbage collection"
     );
     Withdrawn { dropped, of }
+}
+
+/// Logs what an unpin did after a change of territory reached files on
+/// their way into Kubo.
+fn log_withdrawn(name: &str, why: &str, gone: Withdrawn) {
+    if gone.all() {
+        log::warn!("{name}: {why}; the territory changed while its files went in, so its {} pins went", gone.dropped);
+    } else {
+        log::warn!(
+            "{name}: {why}; the territory changed while its files went in, and {} of its {} pins stay until the next fetch, Kubo start or territory change",
+            gone.of - gone.dropped,
+            gone.of
+        );
+    }
 }
 
 /// Where the index comes from.
@@ -1044,27 +1066,32 @@ impl Registry {
                 first.get_or_insert_with(|| format!("{} is not pinned: {e}", f.name));
             }
         }
-        // A change of territory starts a pass of its own, which sees only
-        // the pins taken by then. When the page set the territory during
-        // the fetch, these came later: the license is read again after
-        // them, against the territory as it is now.
-        if let LicenseHere::Excluded(why) = self.license_here(manifest, Use::Pin) {
-            let why = format!("{why}, so its files stay out of Kubo");
-            log::warn!("{name}: {why}; the territory changed during the fetch, so its pins go");
-            unpin_model(name, ipfs).await;
-            // It waits for this fetch to end, which then runs it.
-            if let Err(e) = self.collect_garbage(ipfs).await {
-                log::warn!("{e}");
-            }
-            lock(&self.notes).insert(name.to_string(), why.clone());
-            return Err(why);
-        }
         if first.is_none() {
             if let Ok((entry, _)) = self.manifest(name, Some(ipfs)).await {
                 pin_docs(ipfs, &self.docs(&entry)).await;
             }
         }
+        // A change of territory starts a pass of its own, which sees only
+        // the pins taken by then. When the page set the territory during
+        // the fetch, these came later, the manifest's too.
+        self.recheck(name, ipfs, manifest).await?;
         first.map_or(Ok(()), Err)
+    }
+
+    /// Reads `manifest`'s license again, against the territory as it is
+    /// now, once `name`'s pins are taken. When it now excludes the
+    /// territory, every pin of the model goes, and Kubo collects garbage
+    /// once nothing it takes in keeps it waiting. The error, and the note,
+    /// say why.
+    async fn recheck(&self, name: &str, ipfs: &IpfsOffer, manifest: &Manifest) -> Result<(), String> {
+        let LicenseHere::Excluded(why) = self.license_here(manifest, Use::Pin) else { return Ok(()) };
+        let why = format!("{why}, so its files stay out of Kubo");
+        log_withdrawn(name, &why, unpin_model(name, ipfs).await);
+        if let Err(e) = self.collect_garbage(ipfs).await {
+            log::warn!("{e}");
+        }
+        lock(&self.notes).insert(name.to_string(), why.clone());
+        Err(why)
     }
 
     /// The documents a computer that shares `entry`'s model pins beside its
@@ -1210,6 +1237,9 @@ impl Registry {
                     if let Ok((entry, _)) = self.manifest(&name, Some(&ipfs)).await {
                         pin_docs(&ipfs, &self.docs(&entry)).await;
                     }
+                    // The territory can have changed since plan_adding read
+                    // the license; the note says why when the pins go.
+                    let _ = self.recheck(&name, &ipfs, &manifest).await;
                 }
                 None => {}
             }
@@ -1671,13 +1701,14 @@ impl AddJob {
                 self.files.len()
             );
         }
-        // A change of territory starts a pass of its own, which sees only
-        // the pins taken by then: these can have come later.
-        if let Some(why) = self.excluded() {
-            return self.withdraw(why).await;
-        }
         if first.is_none() {
             pin_docs(&self.ipfs, &self.docs).await;
+        }
+        // A change of territory starts a pass of its own, which sees only
+        // the pins taken by then: these, the manifest's too, can have come
+        // later.
+        if let Some(why) = self.excluded() {
+            return self.withdraw(why).await;
         }
         first.map_or(Ok(()), Err)
     }
@@ -1694,8 +1725,7 @@ impl AddJob {
     /// Unpins what this add pinned, and has Kubo collect garbage once the
     /// add ends. The error is `why`, which [`AddJob::run`] keeps as the note.
     async fn withdraw(&self, why: String) -> Result<(), String> {
-        log::warn!("{}: {why}; the territory changed during the add, so its pins go", self.name);
-        unpin_model(&self.name, &self.ipfs).await;
+        log_withdrawn(&self.name, &why, unpin_model(&self.name, &self.ipfs).await);
         if let Err(e) = self.collector.collect(&self.ipfs.client, &self.adding, &self.status).await {
             log::warn!("{e}");
         }
