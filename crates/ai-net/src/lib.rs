@@ -420,7 +420,7 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// A signed record fails verification or conflicts with a peer's record.
+    /// A signed record fails verification or names a different account.
     pub fn serving_grant(&self, dir: &std::path::Path, key: &[u8; 32]) -> Result<Option<grant::GrantProof>, String> {
         grant::effective_listing(dir, key, self.network(), |account| {
             let book = lock(&self.inner.book);

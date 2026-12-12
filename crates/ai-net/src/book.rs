@@ -25,7 +25,7 @@ use libp2p::PeerId;
 use tokio::sync::watch;
 
 use crate::doc::{check_doc, check_offer, network_model_id, CheckedDoc, CheckedOffer, Offer, ProviderDoc, MAX_MODELS};
-use crate::grant::{GrantProof, VerifiedGrant};
+use crate::grant::{outranks, GrantProof, VerifiedGrant};
 use crate::network::NetworkId;
 use crate::signed::{hex32, Signed};
 
@@ -130,6 +130,12 @@ impl Book {
             Ok(c) => c,
             Err(e) => return Verdict::Reject(e),
         };
+        // A verified authorization can settle a tie even when the key's
+        // document is too soon to replace the one held.
+        let tie = self.latest.get(&c.account).is_some_and(|l| l.grant.auth_version == c.auth_version);
+        if tie {
+            self.note_grant(c.account, &doc.body.grant, &c.grant_keys, now);
+        }
         if let Some(why) = self.revoked(&c.account, &c.key, c.auth_version) {
             return Verdict::Ignore(why);
         }
@@ -144,7 +150,9 @@ impl Book {
         } else if self.docs.len() >= MAX_DOCS {
             return Verdict::Ignore(format!("this computer holds {MAX_DOCS} documents already"));
         }
-        self.note_grant(c.account, &doc.body.grant, &c.grant_keys, now);
+        if !tie {
+            self.note_grant(c.account, &doc.body.grant, &c.grant_keys, now);
+        }
         let models: Vec<B32> = c.models.iter().map(|(_, id)| *id).collect();
         self.offers.retain(|(k, m), _| *k != c.key || models.contains(m));
         self.docs.insert(c.key, HeldDoc { signed: doc, checked: c });
@@ -152,14 +160,14 @@ impl Book {
     }
 
     /// Takes `grant`, which lists `keys`, as its account's latest when it
-    /// is newer than the one known, at `now`. Keys the newer authorization
+    /// outranks the one known, at `now`. Keys the chosen authorization
     /// still lists keep their documents and offers until their own next
     /// document carries it; the others lose theirs, and the streams that
     /// requesters' proofs opened check their keys again.
     fn note_grant(&mut self, account: Address, grant: &GrantProof, keys: &[[u8; 32]], now: u64) {
         if let Some(l) = self.latest.get_mut(&account) {
-            if grant.auth_version <= l.grant.auth_version {
-                if grant.auth_version == l.grant.auth_version {
+            if !outranks(grant.auth_version, keys, l.grant.auth_version, &l.keys) {
+                if grant.auth_version == l.grant.auth_version && keys == l.keys {
                     l.seen = l.seen.max(now);
                 }
                 return;
@@ -196,16 +204,12 @@ impl Book {
     }
 
     /// Why `key`, under authorization `version` of `account`, no longer
-    /// counts here: a newer authorization known here leaves it out. None
+    /// counts here: the winning authorization here leaves it out. None
     /// while it counts.
     pub fn revoked(&self, account: &Address, key: &[u8; 32], version: u64) -> Option<String> {
         let l = self.latest.get(account)?;
-        (l.grant.auth_version > version && !l.keys.contains(key)).then(|| {
-            format!(
-                "authorization {} of {account} leaves this key out, and it is newer than authorization {version}",
-                l.grant.auth_version
-            )
-        })
+        (l.grant.auth_version >= version && !l.keys.contains(key))
+            .then(|| format!("authorization {} of {account} leaves this key out", l.grant.auth_version))
     }
 
     /// Checks a requester's proof of its account, made by `key` under
@@ -223,10 +227,10 @@ impl Book {
         key: &[u8; 32],
         now: u64,
     ) -> Result<(), String> {
+        self.note_grant(v.account, grant, &v.keys, now);
         if let Some(why) = self.revoked(&v.account, key, v.auth_version) {
             return Err(why);
         }
-        self.note_grant(v.account, grant, &v.keys, now);
         Ok(())
     }
 
@@ -588,6 +592,55 @@ mod tests {
             price_out_per_m: None,
         };
         Signed::sign(body, &m.key, net).unwrap()
+    }
+
+    #[test]
+    fn a_tie_converges_in_both_orders_and_excludes_the_other_key() {
+        let net = NetworkId::new("t").unwrap();
+        let (a, b) = (machine(1), machine(2));
+        let (winner, loser) = if a.key.public() < b.key.public() { (&a, &b) } else { (&b, &a) };
+        let wallet = [0x42; 32];
+        let win = sign_for_tests(&wallet, &net, 1, &[winner.key.public()]).unwrap();
+        let lose = sign_for_tests(&wallet, &net, 1, &[loser.key.public()]).unwrap();
+        let v = lose.verify(&net).unwrap();
+        for first_wins in [true, false] {
+            let mut book = Book::new(net.clone());
+            let (first, second) =
+                if first_wins { ((winner, &win), (loser, &lose)) } else { ((loser, &lose), (winner, &win)) };
+            assert_eq!(book.accept_doc(doc(first.0, first.1, NOW, &net), NOW), Verdict::Accept);
+            let watched = book.newer_grants();
+            book.accept_doc(doc(second.0, second.1, NOW, &net), NOW);
+            assert_eq!(book.latest_grant(&v.account), Some(win.clone()));
+            assert_eq!(watched.has_changed().unwrap(), !first_wins);
+            assert!(book.doc(&winner.key.public()).is_some());
+            assert!(book.doc(&loser.key.public()).is_none());
+            assert!(book.revoked(&v.account, &loser.key.public(), 1).is_some());
+            assert!(book.check_proof(&lose, &v, &loser.key.public(), NOW).is_err());
+            let next = sign_for_tests(&wallet, &net, 2, &[loser.key.public()]).unwrap();
+            assert_eq!(book.accept_doc(doc(loser, &next, NOW + 1, &net), NOW), Verdict::Accept);
+            assert_eq!(book.latest_grant(&v.account), Some(next));
+        }
+    }
+
+    #[test]
+    fn a_tie_seen_in_a_proof_agrees_with_a_document() {
+        let net = NetworkId::new("t").unwrap();
+        let (a, b) = (machine(1), machine(2));
+        let wallet = [0x42; 32];
+        let both = sign_for_tests(&wallet, &net, 1, &[a.key.public(), b.key.public()]).unwrap();
+        let one = sign_for_tests(&wallet, &net, 1, &[b.key.public()]).unwrap();
+        let v = one.verify(&net).unwrap();
+        for doc_first in [true, false] {
+            let mut book = Book::new(net.clone());
+            if doc_first {
+                assert_eq!(book.accept_doc(doc(&a, &both, NOW, &net), NOW), Verdict::Accept);
+                assert_eq!(book.accept_offer(offer(&a, &both.account, NOW, &net), NOW), Verdict::Accept);
+            }
+            assert_eq!(book.check_proof(&one, &v, &b.key.public(), NOW), Ok(()));
+            assert!(matches!(book.accept_doc(doc(&a, &both, NOW + 1, &net), NOW), Verdict::Ignore(_)));
+            assert_eq!(book.offer_count(), 0);
+            assert_eq!(book.latest_grant(&v.account), Some(one.clone()));
+        }
     }
 
     #[test]

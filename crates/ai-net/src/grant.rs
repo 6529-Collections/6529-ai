@@ -54,6 +54,13 @@ pub struct VerifiedGrant {
     pub keys: Vec<[u8; 32]>,
 }
 
+/// Compare two verified authorizations of one account on one network.
+/// At a tie the shorter list wins, so an empty list always revokes.
+/// Compare equal lengths by the raw key bytes in the order signed.
+pub(crate) fn outranks(version: u64, keys: &[[u8; 32]], held: u64, other: &[[u8; 32]]) -> bool {
+    version > held || (version == held && (keys.len(), keys) < (other.len(), other))
+}
+
 impl VerifiedGrant {
     /// Whether the authorization lists `key`.
     pub fn lists(&self, key: &[u8; 32]) -> bool {
@@ -167,13 +174,9 @@ pub(crate) fn effective_listing(
             if checked.account != account {
                 return Err("the authorization belongs to a different account".into());
             }
-            if checked.auth_version > d.auth_version {
+            let local: Vec<_> = d.keys.iter().filter_map(|k| k.public()).collect();
+            if outranks(checked.auth_version, &checked.keys, d.auth_version, &local) {
                 return Ok(checked.lists(key).then_some(other));
-            }
-            if checked.auth_version == d.auth_version
-                && !checked.keys.iter().copied().eq(d.keys.iter().filter_map(|k| k.public()))
-            {
-                return Err("two authorizations at the same version list different keys".into());
             }
         }
         return Ok(if d.lists(key) { Some(GrantProof::from_draft(&d)?) } else { None });
@@ -312,7 +315,7 @@ mod tests {
         assert!(on_t.verify(&t).is_ok());
         let choose = |proof: GrantProof| effective_listing(&dir, &me.public(), &t, |_| Some(proof));
         assert_eq!(choose(on_t.clone()).unwrap(), Some(on_t.clone()));
-        assert!(choose(sign_for_tests(&wallet, &t, 1, &[]).unwrap()).is_err());
+        assert_eq!(choose(sign_for_tests(&wallet, &t, 1, &[]).unwrap()), Ok(None));
         assert_eq!(choose(sign_for_tests(&wallet, &t, 2, &[]).unwrap()).unwrap(), None);
         assert!(choose(sign_for_tests(&wallet, &u, 3, &[me.public()]).unwrap()).is_err());
         let e = latest_listing(&dir, &me.public(), &u).unwrap_err();
@@ -333,5 +336,35 @@ mod tests {
         let renewed = sign_for_tests(&wallet, &t, 3, &[me.public()]).unwrap();
         assert_eq!(choose(renewed.clone()).unwrap(), Some(renewed));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tie_lists_the_same_key_on_both_computers() {
+        use ai_keys::grant::{DraftRequest, KeySpec};
+        let net = NetworkId::new("lab-t").unwrap();
+        let wallet = ai_keys::keccak256(b"two computers");
+        let account = eip712::address_of_secret(&wallet).unwrap();
+        let rd = registry_domain();
+        let a = ServingKey::from_secret([1; 32]);
+        let b = ServingKey::from_secret([2; 32]);
+        let first = a.public().min(b.public());
+        for (me, peer) in [(&a, &b), (&b, &a)] {
+            let dir = std::env::temp_dir().join(format!("ai-net-grant-tie-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let req = DraftRequest { account, keys: vec![KeySpec::Key(encode0x(&me.public()))], revoke: false };
+            let (_, d) = grant::draft(&dir, &rd, net.id(), me, &req, 1).unwrap();
+            let sig = eip712::sign(&wallet, &decode_fixed::<32>(&d.digest).unwrap()).unwrap();
+            grant::import(&dir, &rd, net.id(), &account, None, sig, 2).unwrap();
+            let local = GrantProof::from_draft(&grant::latest_signed_for(&dir, net.id()).unwrap()).unwrap();
+            let carried = sign_for_tests(&wallet, &net, 1, &[peer.public()]).unwrap();
+            assert_eq!(local.auth_version, 1);
+            for key in [me.public(), peer.public()] {
+                let got = effective_listing(&dir, &key, &net, |_| Some(carried.clone())).unwrap();
+                assert_eq!(got.is_some(), key == first);
+            }
+            let later = sign_for_tests(&wallet, &net, 2, &[peer.public()]).unwrap();
+            assert_eq!(effective_listing(&dir, &me.public(), &net, |_| Some(later)), Ok(None));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

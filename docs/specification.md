@@ -1907,6 +1907,12 @@ with its account and NETWORK_ID, so it adds a key on that network only.
 For each account and network the highest signed `authVersion` counts,
 even if the computer's clock went back between signatures. Each
 authorization lists every key. An empty list stops them all.
+Without the chain, two computers can sign different lists at one version.
+The shorter list wins. At equal lengths, compare the 32-byte public keys
+in the order signed. The list with the smaller byte at the first difference
+wins. The order in which the lists arrive makes no difference once both
+are known. A computer that has seen only one uses that list. To settle
+a conflict, sign the intended list at a higher version.
 The service drafts for the network
 running here, else for the one its config names. It keeps the
 authorization in `account/` in the data folder, numbered one above the
@@ -4572,10 +4578,10 @@ It is at most 16,384 bytes. A computer keeps a document when:
    hasn't expired;
 4. its version is higher than the one held from the key, by a minute or
    more unless it carries a newer authorization;
-5. its `authVersion` is the highest seen for the account, or the highest
-   still lists its key.
+5. the authorization that counts for the account under 2.4 still lists
+   its key, including when two signed lists have the same version.
 
-A document with a newer authorization drops the documents held from keys
+A document with a winning authorization drops the documents held from keys
 it no longer lists, with their offers. No status, bond or posted
 SERVING_GRANT is checked. A computer holds at most 4,096 documents.
 
