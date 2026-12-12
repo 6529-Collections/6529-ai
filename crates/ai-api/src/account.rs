@@ -518,10 +518,28 @@ mod tests {
         let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
         assert_eq!(desk.authorize_with(t, &account, None, sign), Ok(true));
         let (path, d) = grant::drafts(&desk.dir()).pop().unwrap();
+        assert_eq!(path, dir.join(format!("account/{account}-1.json")));
         let check = |record: &DraftFile| {
             let bytes = serde_json::to_vec(record).unwrap();
             std::fs::write(&path, &bytes).unwrap();
-            assert!(desk.authorize_with(t, &account, Some(&net), |_| panic!("must not sign")).is_err());
+            let error = desk.authorize_with(t, &account, Some(&net), |_| panic!("must not sign")).unwrap_err();
+            if record.format > grant::DRAFT_FORMAT {
+                assert_eq!(
+                    error,
+                    format!(
+                        "account/{account}-1.json was saved by a newer release of 6529 AI. \
+                         Install the newest release from 6529.io/ai now."
+                    )
+                );
+            } else if record.format < grant::DRAFT_FORMAT {
+                assert_eq!(
+                    error,
+                    format!(
+                        "Authorization number 1 of {account} is damaged: account/{account}-1.json. \
+                         Move the file out of the account folder, then try again."
+                    )
+                );
+            }
             assert!(!desk.authorized(t, &account, Some(&net)));
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
             assert_eq!(grant::drafts(&desk.dir()).len(), 1);
@@ -540,6 +558,15 @@ mod tests {
         bad.signature = None;
         check(&bad);
         bad.signature = Some("0x12".into());
+        check(&bad);
+        let mut sig = hex::decode_fixed::<65>(d.signature.as_deref().unwrap()).unwrap();
+        sig[64] = 29;
+        bad.signature = Some(hex::encode0x(&sig));
+        check(&bad);
+        bad.signature.clone_from(&d.signature);
+        bad.keys[0].pubkey = "0x12".into();
+        check(&bad);
+        bad.keys[0].pubkey = format!("0x{}zz", "11".repeat(31));
         check(&bad);
         net.stop().await;
         let _ = std::fs::remove_dir_all(dir);

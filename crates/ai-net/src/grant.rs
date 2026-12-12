@@ -223,14 +223,15 @@ pub(crate) fn effective_listing(
             d.account().map_err(|e| e.to_string())?;
             let sig = d.signature.as_deref().and_then(|s| grant::parse_signature(s).ok());
             if !sig.is_some_and(|s| matches!(s[64], 27 | 28)) || d.keys.iter().any(|k| k.public().is_none()) {
-                return Err(ListingError::Invalid("The old authorization has a damaged signature or key.".into()));
+                return Err(ListingError::Invalid(d.format_error().to_string()));
             }
         }
         grant::DRAFT_FORMAT if !d.network_id.is_empty() => {
             let source = decode_fixed::<32>(&d.network_id)?;
             d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
         }
-        _ => return Err(ListingError::Invalid(why)),
+        grant::DRAFT_FORMAT => return Err(ListingError::Invalid(why)),
+        _ => return Err(ListingError::Invalid(d.format_error().to_string())),
     }
     if listed {
         return Err(ListingError::OtherNetwork(why));

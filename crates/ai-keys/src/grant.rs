@@ -265,6 +265,26 @@ impl DraftFile {
         Ok(())
     }
 
+    /// Name the file when an old record is damaged or its format is unsupported.
+    pub fn format_error(&self) -> Fail {
+        let account = match self.account() {
+            Ok(account) => account,
+            Err(e) => return e,
+        };
+        let n = self.auth_version;
+        if self.format > DRAFT_FORMAT {
+            Fail::Conflict(format!(
+                "account/{account}-{n}.json was saved by a newer release of 6529 AI. \
+                 Install the newest release from 6529.io/ai now."
+            ))
+        } else {
+            Fail::Conflict(format!(
+                "Authorization number {n} of {account} is damaged: account/{account}-{n}.json. \
+                 Move the file out of the account folder, then try again."
+            ))
+        }
+    }
+
     /// Recheck the saved signature and every key's proof before using the
     /// authorization or carrying any of its keys into a new one.
     ///
@@ -273,10 +293,7 @@ impl DraftFile {
     /// The authorization is unsigned, changed or for a different network.
     pub fn verify_signed(&self, rd: &B32, nid: &B32) -> Res<()> {
         if self.format != DRAFT_FORMAT {
-            return Err(Fail::Conflict(format!(
-                "Authorization number {} has format {}. This computer requires format {DRAFT_FORMAT}.",
-                self.auth_version, self.format
-            )));
+            return Err(self.format_error());
         }
         self.check(rd, nid)?;
         let signature = self
@@ -849,10 +866,25 @@ mod tests {
         let (_, d) = draft(&dir, &rd(), &nid(), &me, &request, 1).unwrap();
         let mut signed = import(&dir, &rd(), &nid(), &account, None, sign_draft(&secret, &d), 2).unwrap();
         signed.verify_signed(&rd(), &nid()).unwrap();
-        for format in [1, 3] {
+        signed.account[2..].make_ascii_uppercase();
+        for format in [0, 1, 3, u32::MAX] {
             signed.format = format;
             assert!(signed.names_network(&nid()));
-            assert!(matches!(signed.verify_signed(&rd(), &nid()), Err(Fail::Conflict(_))));
+            let Err(Fail::Conflict(why)) = signed.verify_signed(&rd(), &nid()) else {
+                panic!("expected a conflict for format {format}");
+            };
+            let expected = if format > DRAFT_FORMAT {
+                format!(
+                    "account/{account}-1.json was saved by a newer release of 6529 AI. \
+                     Install the newest release from 6529.io/ai now."
+                )
+            } else {
+                format!(
+                    "Authorization number 1 of {account} is damaged: account/{account}-1.json. \
+                     Move the file out of the account folder, then try again."
+                )
+            };
+            assert_eq!(why, expected);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
