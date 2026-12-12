@@ -15,8 +15,8 @@ export type AccountReply = {
  */
 servingKey: string, 
 /**
- * The authorization signed last here for this computer's network lists
- * this computer's key.
+ * The authorization in force lists this computer's key. Online, a
+ * peer can carry a list that takes precedence over the local copy.
  */
 linked: boolean, 
 /**

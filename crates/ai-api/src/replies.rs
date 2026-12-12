@@ -434,8 +434,8 @@ pub struct ForwardView {
 pub struct AccountReply {
     /// This computer's serving key, `0x` hex.
     pub serving_key: String,
-    /// The authorization signed last here for this computer's network lists
-    /// this computer's key.
+    /// The authorization in force lists this computer's key. Online, a
+    /// peer can carry a list that takes precedence over the local copy.
     pub linked: bool,
     /// The authorization signed last here for this computer's network, or
     /// else the one signed last for any network, which `forThisNetwork`
