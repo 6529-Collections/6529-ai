@@ -128,9 +128,18 @@ pub fn may_install(feed: &Feed, version: &str) -> bool {
 
 /// Whether a computer running `current` may go back to `version`, the
 /// release it ran before: listed, not `current`, not listed unsafe, not
-/// below `min_supported`, and adjacent ([`adjacent`]).
+/// below `min_supported`, and adjacent ([`adjacent`]). Once a build
+/// requires both signatures it cannot go back to one that trusts ECDSA alone.
 pub fn may_go_back(feed: &Feed, version: &str, current: &str) -> bool {
-    version != current
+    let (Ok(target), Ok(running), Ok(first)) =
+        (Version::parse(version), Version::parse(current), Version::parse("0.1.0-rc.12"))
+    else {
+        return false;
+    };
+    // A restored state file can name two releases from before this
+    // updater. Neither version in that file sets the minimum.
+    target < running
+        && target >= first
         && feed.release(version).is_some()
         && may_install(feed, version)
         && adjacent(feed, version, current)
@@ -271,30 +280,42 @@ mod tests {
     }
 
     #[test]
+    fn recovery_keeps_the_requirement_for_both_signatures() {
+        let mut f = sample();
+        f.releases = vec![release("0.1.0-rc.12", TEST, 12), release("0.1.0-rc.11", TEST, 11)];
+        assert!(!may_go_back(&f, "0.1.0-rc.11", "0.1.0-rc.12"));
+        f.releases.push(release("0.1.0-rc.10", TEST, 10));
+        assert!(!may_go_back(&f, "0.1.0-rc.10", "0.1.0-rc.11"));
+        assert!(!may_go_back(&f, "0.1.0-rc.12", "0.1.0-rc.11"));
+        assert!(may_go_back(&f, "0.1.0-rc.12", "0.1.0-rc.13"));
+    }
+
+    #[test]
     fn install_and_go_back_follow_the_lists_rules() {
         let mut f = sample();
         f.min_supported = None;
         f.deadline = None;
-        f.releases.insert(0, release("0.1.0-rc.3.1", TEST, 31));
-        assert!(may_install(&f, "0.1.0-rc.3.1") && !may_install(&f, "not a version"));
-        assert!(may_go_back(&f, "0.1.0-rc.3", "0.1.0-rc.3.1"));
-        assert!(!may_go_back(&f, "0.1.0-rc.3.1", "0.1.0-rc.3.1"), "never to itself");
-        assert!(!may_go_back(&f, "0.1.0-rc.2", "0.1.0-rc.3.1"), "not a release the list doesn't name");
+        f.releases = vec![release("0.1.0-rc.12", TEST, 12)];
+        f.releases.insert(0, release("0.1.0-rc.12.1", TEST, 31));
+        assert!(may_install(&f, "0.1.0-rc.12.1") && !may_install(&f, "not a version"));
+        assert!(may_go_back(&f, "0.1.0-rc.12", "0.1.0-rc.12.1"));
+        assert!(!may_go_back(&f, "0.1.0-rc.12.1", "0.1.0-rc.12.1"), "never to itself");
+        assert!(!may_go_back(&f, "0.1.0-rc.2", "0.1.0-rc.12.1"), "not a release the list doesn't name");
         // A release between the two.
-        f.releases.insert(0, release("0.1.0-rc.4", TEST, 4));
-        assert!(!may_go_back(&f, "0.1.0-rc.3", "0.1.0-rc.4"));
-        assert!(may_go_back(&f, "0.1.0-rc.3.1", "0.1.0-rc.4"));
+        f.releases.insert(0, release("0.1.0-rc.13", TEST, 4));
+        assert!(!may_go_back(&f, "0.1.0-rc.12", "0.1.0-rc.13"));
+        assert!(may_go_back(&f, "0.1.0-rc.12.1", "0.1.0-rc.13"));
         // An unsafe version between the two, unlisted.
-        f.unsafe_versions.push(UnsafeVersion { version: "0.1.0-rc.3.5".into(), reason: "Broken.".into() });
-        assert!(!may_go_back(&f, "0.1.0-rc.3.1", "0.1.0-rc.4"));
+        f.unsafe_versions.push(UnsafeVersion { version: "0.1.0-rc.12.5".into(), reason: "Broken.".into() });
+        assert!(!may_go_back(&f, "0.1.0-rc.12.1", "0.1.0-rc.13"));
         f.unsafe_versions.clear();
         // Below min_supported, or unsafe: neither.
-        f.min_supported = Some("0.1.0-rc.4".into());
-        assert!(!may_go_back(&f, "0.1.0-rc.3.1", "0.1.0-rc.4"));
-        assert!(!may_install(&f, "0.1.0-rc.3.1"));
+        f.min_supported = Some("0.1.0-rc.13".into());
+        assert!(!may_go_back(&f, "0.1.0-rc.12.1", "0.1.0-rc.13"));
+        assert!(!may_install(&f, "0.1.0-rc.12.1"));
         f.min_supported = None;
-        f.unsafe_versions.push(UnsafeVersion { version: "0.1.0-rc.3.1".into(), reason: "Broken.".into() });
-        assert!(!may_go_back(&f, "0.1.0-rc.3.1", "0.1.0-rc.4"));
-        assert!(!may_install(&f, "0.1.0-rc.3.1"));
+        f.unsafe_versions.push(UnsafeVersion { version: "0.1.0-rc.12.1".into(), reason: "Broken.".into() });
+        assert!(!may_go_back(&f, "0.1.0-rc.12.1", "0.1.0-rc.13"));
+        assert!(!may_install(&f, "0.1.0-rc.12.1"));
     }
 }

@@ -203,7 +203,7 @@ pub fn failed_not_back_up(v: &str, prev: &str) -> String {
 pub enum NoBack {
     /// Releases came out between the two.
     Between,
-    /// The list no longer allows the release before.
+    /// The release before is below the updater's minimum or the list rules it out.
     NotAllowed,
     /// No checked copy of the release before's file: its installer on
     /// Windows, its package on Linux.
@@ -222,10 +222,9 @@ pub fn no_back(v: &str, prev: &str, why: &NoBack) -> String {
             "{v} didn't run properly, and {SELF} can't go back to {prev} by itself: releases came out between the \
              two. This computer stays on {v}. {next}"
         ),
-        NoBack::NotAllowed => format!(
-            "{v} didn't run properly, and {SELF} can't go back to {prev}, because 6529's release list no longer \
-             allows it. {next}"
-        ),
+        NoBack::NotAllowed => {
+            format!("{v} didn't run properly. The updater can't restore {prev} under the current update rules. {next}")
+        }
         NoBack::NoCopy(what) => format!(
             "{v} didn't run properly, and going back to {prev} failed: no {what} of {prev} is kept on this computer, \
              and {SELF} hasn't downloaded it. {next}"
@@ -308,6 +307,9 @@ pub const MAC_CANT_REPLACE: &str = "This Mac account can't replace 6529 AI in Ap
 /// U14's reason when the list held is more than 30 days old.
 pub const LIST_TOO_OLD: &str = "6529's release list on this computer is more than 30 days old. Install the update \
                                 from 6529.io/ai.";
+
+/// The list's date is too far ahead to use.
+pub const LIST_IN_FUTURE: &str = "The release list is dated more than five minutes ahead. Check this computer's clock.";
 
 /// U14's reason when the disk is full.
 pub const DISK_FULL: &str = "This computer's disk is full. Free some space. The updater tries again within an hour.";

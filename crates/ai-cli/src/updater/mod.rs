@@ -252,7 +252,8 @@ fn load_state(sys: &dyn Sys) -> State {
 
 fn kept_list(sys: &dyn Sys) -> Option<Held> {
     let bytes = std::fs::read(kept(sys).join(LIST_FILE)).ok()?;
-    Held::from_envelope(&bytes, sys.keys()).ok()
+    let h = Held::from_envelope(&bytes, sys.keys()).ok()?;
+    (!records::list_in_future(h.feed.published_unix(), sys.now())).then_some(h)
 }
 
 /// The newest list verified: the service's when it verifies and its
@@ -260,23 +261,42 @@ fn kept_list(sys: &dyn Sys) -> Option<Held> {
 fn newest_list(sys: &dyn Sys, st: &mut State) -> Result<Held, String> {
     let theirs = sys
         .read_data(Path::new("update/releases.envelope"), ai_releases::envelope::MAX_ENVELOPE_BYTES as u64)
-        .and_then(|b| Held::from_envelope(&b, sys.keys()).map_err(|e| e.to_string()));
-    let ours = kept_list(sys);
+        .and_then(|b| Held::from_envelope(&b, sys.keys()).map_err(|e| e.to_string()))
+        .and_then(|h| {
+            if records::list_in_future(h.feed.published_unix(), sys.now()) {
+                Err(words::LIST_IN_FUTURE.to_string())
+            } else {
+                Ok(h)
+            }
+        });
+    // Restoring a folder can leave an older, correctly signed list beside
+    // a newer state.json. Neither copy can take us below that floor.
+    let ours = kept_list(sys).filter(|h| h.feed.sequence >= st.floor);
     match theirs {
         Ok(h) if h.feed.sequence >= st.floor && ours.as_ref().is_none_or(|o| h.feed.sequence >= o.feed.sequence) => {
-            if ours.as_ref().is_none_or(|o| o.feed.sequence < h.feed.sequence) {
-                std::fs::write(kept(sys).join(LIST_FILE), h.envelope())
-                    .map_err(|e| format!("couldn't keep the release list: {e}"))?;
+            if let Some(o) = ours.filter(|o| o.feed.sequence == h.feed.sequence) {
+                if o.feed != h.feed {
+                    return Err("two different release lists have the same sequence".into());
+                }
+                return Ok(o);
             }
-            st.floor = st.floor.max(h.feed.sequence);
+            let path = kept(sys).join(LIST_FILE);
+            let tmp = path.with_extension("new");
+            std::fs::write(&tmp, h.envelope())
+                .and_then(|()| std::fs::rename(&tmp, &path))
+                .map_err(|e| format!("couldn't keep the release list: {e}"))?;
+            st.floor = h.feed.sequence;
             Ok(h)
         }
         Ok(h) => {
+            let Some(o) = ours else {
+                return Err("the service's release list is older than the one this updater checked".into());
+            };
             sys.log(&format!(
                 "the service's release list (sequence {}) is below the floor {}; using the one kept",
                 h.feed.sequence, st.floor
             ));
-            ours.ok_or_else(|| "the service's release list is older than the one this updater checked".to_string())
+            Ok(o)
         }
         Err(e) => {
             if ours.is_none() {
@@ -481,9 +501,9 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
     if !(check && auto) {
         return Ok(Ran::Nothing);
     }
-    if now.saturating_sub(held.feed.published_unix()) > records::FRESH_SECS {
-        status.blocked = Some(words::LIST_TOO_OLD.into());
-        return Ok(Ran::Blocked(words::LIST_TOO_OLD.into()));
+    if let Some(why) = records::list_time_error(held.feed.published_unix(), now) {
+        status.blocked = Some(why.into());
+        return Ok(Ran::Blocked(why.into()));
     }
     if now < st.not_before {
         status.blocked = Some(words::DISK_FULL.into());
@@ -874,6 +894,12 @@ fn go_back(
     feed: &Feed,
     why: BackWhy,
 ) -> Result<Ran, String> {
+    // The list can expire during the watch, a restart or probation.
+    // Keep the pending recovery until a fresh list authorizes it.
+    if let Some(why) = records::list_time_error(feed.published_unix(), sys.now()) {
+        status.blocked = Some(why.into());
+        return Ok(Ran::Blocked(why.into()));
+    }
     let (from, to) = (st.from.clone(), st.to.clone());
     st.phase = Phase::Idle;
     refuse(st, &to, Some(st.to_sha256.clone()), Outcome::RolledBack);
@@ -887,7 +913,7 @@ fn go_back(
         refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
         return Ok(result(sys, st, Outcome::Failed, words::no_back(&to, &from, &NoBack::Between), &from, &to));
     }
-    if !ai_releases::may_go_back(feed, &from, &to) {
+    if !ai_releases::may_go_back(feed, &from, &to) || sys.installed()?.version != to {
         refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
         return Ok(result(sys, st, Outcome::Failed, words::no_back(&to, &from, &NoBack::NotAllowed), &from, &to));
     }

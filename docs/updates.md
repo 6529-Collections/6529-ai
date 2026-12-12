@@ -6,7 +6,8 @@ you when a newer release is out. With automatic updates on, the default,
 the service downloads the newer release by itself, and a separate
 program, the updater, installs it while 6529 AI is idle: answering no
 request and loading no model. When a new release doesn't answer within
-its watch, the updater goes back to the one before. Only a release in a
+its watch, the updater tries to restore the previous release if it still
+meets the update rules (section 8.5). Only a release in a
 list signed with 6529's key installs, and from `0.1.0-rc.12` on the list
 must also carry 6529's post-quantum co-signature (section 3.5).
 
@@ -407,7 +408,16 @@ nothing, and an install or a restart it began waits. In a new release's
 watch (section 8.5) it can't go back to the release before, because it
 goes back by the list. Releases before `0.1.0-rc.12` take a list
 without a co-signature. Such a list offering `0.1.0-rc.12` would install
-it and leave each computer with no automatic way back.
+it and leave each computer with no list it can use.
+
+**The first enforcing release needs a separate way back.** For a list
+offering `0.1.0-rc.12` or later, the release tool requires
+`min_supported` of at least `0.1.0-rc.12` before signing or publishing.
+That stops an older updater acting on this list from restoring a version
+that accepts ECDSA alone. An older updater still trusts a different list
+signed with ECDSA alone. Check the first enforcing installer independently
+and keep a tested copy for manual repair. The first enforcing release
+has no earlier enforcing version to restore.
 
 **The command line.** `6529-ai-cli update check --feed` runs the same
 check. It exits 0 only for a list the release takes, and prints "post-quantum
@@ -486,6 +496,10 @@ the floor:
 
 - a list with a lower sequence is refused, so a stale or replayed copy
   can't hide a newer release;
+- a list that changes a field the service reads must have a new
+  sequence. Signing the same list again leaves the held copy in place;
+- a list dated more than five minutes ahead of this computer's clock
+  is refused, on fetch and after a restart;
 - a list whose signature isn't 6529's is refused;
 - a list without a valid post-quantum co-signature is refused (section
   3.5);
@@ -672,7 +686,7 @@ the U11 line that names the package (section 6.3), with Update now.
 | `FAILED` | The `.deb` needs a package the computer lacks (section 8.3) | "0.1.0-rc.6 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs 0.1.0-rc.5 until then." With more than one: "needs the packages acl and passwd: run sudo apt install acl passwd" |
 | `FAILED` | Couldn't be installed, and the release before didn't answer | "0.1.0-rc.4 couldn't be installed, and 0.1.0-rc.3 didn't answer within 10 minutes after it. If 6529 AI isn't running now, restart this computer, and if it still doesn't start, install the newest release from 6529.io/ai." |
 | `FAILED` | Can't go back: releases in between | "0.1.0-rc.4 didn't run properly, and 6529 AI can't go back to 0.1.0-rc.3 by itself: releases came out between the two. This computer stays on 0.1.0-rc.4. Install the next release from 6529.io/ai once it's out." |
-| `FAILED` | Can't go back: not allowed by the list | "0.1.0-rc.4 didn't run properly, and 6529 AI can't go back to 0.1.0-rc.3, because 6529's release list no longer allows it. Install the next release from 6529.io/ai once it's out." |
+| `FAILED` | The updater or the list rules out the previous release | "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11 under the current update rules. Install the next release from 6529.io/ai once it's out." |
 | `FAILED` | Can't go back: no copy of the release before | "0.1.0-rc.4 didn't run properly, and going back to 0.1.0-rc.3 failed: no installer of 0.1.0-rc.3 is kept on this computer, and 6529 AI hasn't downloaded it. Install the next release from 6529.io/ai once it's out." On Linux, "package" for "installer". |
 | `FAILED` | Going back failed | "0.1.0-rc.4 didn't run properly, and going back to 0.1.0-rc.3 failed: \<why\>. Install the next release from 6529.io/ai once it's out." |
 | `FAILED` | Went back, and the release before didn't answer | "0.1.0-rc.4 didn't run properly, and 0.1.0-rc.3 didn't answer within 10 minutes after it. If 6529 AI isn't running now, restart this computer, and if it still doesn't start, install the newest release from 6529.io/ai." |
@@ -809,8 +823,13 @@ wrote but as a pointer.
    into the updater. Its sequence
    is no lower than the highest the updater checked before, which it
    keeps in its own folder with that list. So the service can't hand it an
-   older list; the updater then acts on the one it kept.
-3. The list was published within the last 30 days.
+   older list. The updater uses the copy it kept only if both signatures
+   still verify and its sequence meets that same floor. If two lists at
+   one sequence disagree on a field the updater reads, it waits.
+3. The list is at most 30 days old and dated no more than five minutes
+   ahead of the computer's clock. The updater checks
+   its age again before going back, since the list can expire during
+   the watch or probation.
 4. The newest release the list offers this install is newer than the
    installed one, isn't listed in `unsafe_versions`, and isn't below
    `min_supported`. It isn't a release the updater refused with the same
@@ -998,6 +1017,8 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Only to the release before, and only when no release in the list, nor
     a version it names unsafe, lies between the two, and the list allows
     it: listed, not unsafe, not below `min_supported`.
+  - From `0.1.0-rc.12` on, the updater also refuses to go back below
+    that version, even if the signed list allows it.
   - Windows: the release before's own `Setup.exe`, checked against the
     list and with the system's check, from the copy the updater installed
     last time or the service's way-back download.
@@ -1078,7 +1099,7 @@ computer?", and [install/privacy.md](install/privacy.md) lists it.
   an organization policy denies them changes to the key's policy and the
   signer role.
 - **The floor stops a rollback only once a list is held.** A fresh install
-  holds no list, and takes any list the key signed, an older one too. The
+  holds no list and can take an older list with both signatures. The
   updater acts on no list published more than 30 days ago.
 - **Releases before `0.1.0-rc.12` take a list on the ECDSA key alone.**
   `0.1.0-rc.11` checks the post-quantum co-signature and logs what it

@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use ai_api::update::{DeskFuture, UpdateDesk, UpdateView};
 use ai_releases::records::{self, Gap, GapKind, ModelState, Ready, Settings, UpdaterResult, UpdaterStatus};
-use ai_releases::{assess, Build, Held, PqCheck};
+use ai_releases::{assess, words, Build, Held, PqCheck};
 use serde::Deserialize;
 use tokio::sync::Notify;
 
@@ -237,6 +237,9 @@ impl Updates {
         let path = store::envelope_path(&self.data);
         let Ok(bytes) = std::fs::read(&path) else { return };
         match Held::from_envelope(&bytes, self.keys) {
+            Ok(h) if records::list_in_future(h.feed.published_unix(), now_unix()) => {
+                log::warn!("update: {}", words::LIST_IN_FUTURE);
+            }
             Ok(h) => {
                 log::info!(
                     "update: holds the release list of sequence {}, published {}",
@@ -391,6 +394,9 @@ impl Updates {
 
     /// Keeps `held` when it is at least as new as the list held.
     pub(crate) fn take(&self, held: Held) -> Result<(), String> {
+        if records::list_in_future(held.feed.published_unix(), now_unix()) {
+            return Err(words::LIST_IN_FUTURE.into());
+        }
         let mut st = self.lock();
         if let Some(h) = &st.held {
             if held.feed.sequence < h.feed.sequence {
@@ -400,6 +406,9 @@ impl Updates {
                 ));
             }
             if held.feed.sequence == h.feed.sequence {
+                if held.feed != h.feed {
+                    return Err("two different release lists have the same sequence".into());
+                }
                 return Ok(());
             }
         }
