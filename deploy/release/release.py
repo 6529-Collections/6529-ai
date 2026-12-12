@@ -2108,6 +2108,12 @@ def cmd_feed(a):
             "published": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "download_page": DOWNLOAD_PAGE, **extra, "releases": releases}
     if a.min_supported:
+        previous_min = extra.get("min_supported")
+        try:
+            if previous_min and version_key(a.min_supported) < version_key(previous_min):
+                die(f"--min-supported cannot lower the minimum in --previous from {previous_min} to {a.min_supported}")
+        except ValueError as e:
+            die(f"invalid minimum version: {e}")
         feed["min_supported"] = a.min_supported
     if a.deadline:
         feed["deadline"], feed["deadline_reason"] = a.deadline, a.deadline_reason
@@ -2193,11 +2199,31 @@ def require_recent_list(feed, now):
 
 def require_recovery_floor(feed):
     """The updater that began the install can still be an older one.
-    Its signed minimum must keep it from restoring that version."""
-    first = version_key("0.1.0-rc.12")
-    if any(version_key(r["version"]) >= first for r in feed["releases"]):
-        if version_key(feed.get("min_supported") or "0.0.0") < first:
-            die("a list offering 0.1.0-rc.12 or later needs min_supported of at least 0.1.0-rc.12")
+    Its signed minimum must keep it from restoring that version. The
+    minimum alone gives no warning when automatic updates are off."""
+    version = "0.1.0-rc.12"
+    first = version_key(version)
+    minimum = version_key(feed.get("min_supported") or "0.0.0")
+    if minimum < first and any(version_key(r["version"]) >= first for r in feed["releases"]):
+        die("a list offering 0.1.0-rc.12 or later needs min_supported of at least 0.1.0-rc.12")
+    entry = next((r for r in feed["releases"] if r["version"] == version), None)
+    if minimum != first and entry is None:
+        return
+
+    def explained(text):
+        return plain(text, 300) and text.strip()
+
+    if entry and entry.get("severity") == "urgent" and explained(entry.get("reason")):
+        return
+    deadline = feed.get("deadline")
+    if (isinstance(deadline, str) and deadline.isascii() and UTC_TIME.fullmatch(deadline)
+            and explained(feed.get("deadline_reason"))):
+        try:
+            if datetime.datetime.strptime(deadline, "%Y-%m-%dT%H:%M:%SZ").year >= 1970:
+                return
+        except ValueError:
+            pass
+    die("mark 0.1.0-rc.12 urgent with a reason or give the list a deadline and deadline_reason")
 
 
 def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None, release_key=False):
@@ -2910,7 +2936,12 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
     test("a member that isn't an array: refused",
          refused(lambda: pq_split(body.replace(b"{", b'{"pq_signatures":{},', 1)), "not an array at the end"))
     test("an empty member: refused", refused(lambda: pq_entries(b"[]"), "1 to 8 entries"))
-    enforcing = {"releases": [{"version": "0.1.0-rc.12"}]}
+    first = "0.1.0-rc.12"
+    enforcing = {"releases": [{"version": first}]}
+    silent = dict(enforcing, min_supported=first)
+    reason = "The updater cannot restore 0.1.0-rc.11 after this update."
+    urgent = dict(version=first, severity="urgent", reason=reason)
+    deadline = "2026-12-15T00:00:00Z"
     issued = datetime.datetime(2026, 12, 12, tzinfo=datetime.timezone.utc)
     dated = {"published": issued.strftime("%Y-%m-%dT%H:%M:%SZ")}
     ts = int(issued.timestamp())
@@ -2920,8 +2951,50 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
          refused(lambda: require_recent_list(dated, ts + 30 * 86400 + 1), "30 days old"))
     test("an enforcing release needs a signed minimum that rules out earlier versions",
          refused(lambda: require_recovery_floor(enforcing), "needs min_supported") and
-         refused(lambda: require_recovery_floor(dict(enforcing, min_supported="0.1.0-rc.11")), "needs min_supported") and
-         require_recovery_floor(dict(enforcing, min_supported="0.1.0-rc.12")) is None)
+         refused(lambda: require_recovery_floor(dict(enforcing, min_supported="0.1.0-rc.11")), "needs min_supported"))
+    test("the signed minimum alone gives no warning",
+         refused(lambda: require_recovery_floor(silent), "urgent"))
+    test("an urgent reason on the first enforcing release or a deadline with a reason warns older builds",
+         require_recovery_floor(dict(silent, releases=[urgent])) is None and
+         require_recovery_floor(dict(silent, deadline=deadline, deadline_reason=reason)) is None)
+    incomplete = [dict(silent, releases=[dict(urgent, reason="  ")]),
+                  dict(silent, releases=[dict(urgent, severity="normal")]),
+                  dict(silent, releases=[dict(urgent, version="0.1.0-rc.13"), *silent["releases"]]),
+                  dict(silent, deadline=deadline), dict(silent, deadline_reason=reason),
+                  dict(silent, deadline=deadline, deadline_reason=" "),
+                  dict(silent, deadline="2026-02-30T00:00:00Z", deadline_reason=reason)]
+    test("a different urgent release or an incomplete notice leaves the first update unexplained",
+         all(refused(lambda: require_recovery_floor(item), "urgent") for item in incomplete))
+
+    # Exercise sign_list with both signers standing by. Neither may see the list.
+    guards = tmp / "before-signing"
+    release = tmp / first
+    _made_up_release(release, first, "1" * 40)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_feed(ns(dist=release, notes=notes, channel="test", out=guards, min_supported=first))
+    proposed = json.loads((guards / "releases.json.next").read_bytes())
+    warned = dict(proposed, deadline=deadline, deadline_reason=reason)
+
+    def stopped_before_signing(item, why):
+        write_next(guards, item)
+        before = signed_files(guards)
+        asked = []
+
+        def unexpected(message):
+            asked.append(message)
+            die("a signer was called")
+
+        pub = public_of(TEST_SECRET)
+        return (refused(lambda: sign_list(guards, unexpected, pub, address_of(pub),
+                                          cosigner=(unexpected, public, key_id), release_key=True), why)
+                and not asked and signed_files(guards) == before)
+
+    test("signing stops before either signer when the minimum or warning is missing",
+         stopped_before_signing(dict(warned, min_supported="0.1.0-rc.11"), "needs min_supported") and
+         stopped_before_signing(proposed, "urgent"))
+    test("signing stops before either signer on a stale or future list",
+         stopped_before_signing(dict(warned, published="2000-01-01T00:00:00Z"), "30 days old") and
+         stopped_before_signing(dict(warned, published="2099-01-01T00:00:00Z"), "five minutes ahead"))
     test("--pq-secret-file with the release key: refused",
          refused(lambda: cmd_sign_feed(ns(feed=str(tmp), test_key=False, expect_sha256="0" * 64,
                                           pq_secret_file=str(notes))), "goes with --test-key"))
@@ -3008,6 +3081,31 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
         test("both signatures verify before the release files are checked and the bundle written",
              parse_bundle((feed / "releases.bundle.json").read_bytes()) ==
              (data, (feed / "releases.json.sig").read_bytes()))
+        next_dist = tmp / "0.1.0-rc.14"
+        _made_up_release(next_dist, next_dist.name, "2" * 40)
+        previous, out = tmp / "previous", tmp / "proposal"
+        higher = "0.1.0-rc.13"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=release, notes=notes, channel="test", out=previous, min_supported=first,
+                        severity="urgent", reason=reason, deadline=deadline, deadline_reason=reason))
+            cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
+            next_release = tmp / higher
+            _made_up_release(next_release, higher, "3" * 40)
+            cmd_feed(ns(dist=next_release, notes=notes, channel="test", previous=previous, out=previous,
+                        min_supported=higher, test_key=False))
+            cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
+        reuse = ns(dist=next_dist, notes=notes, channel="test", previous=previous, out=out,
+                   min_supported=first, test_key=False)
+        test("--previous with a higher signed minimum cannot be lowered",
+             refused(lambda: cmd_feed(reuse), "lower") and not out.exists())
+        reuse.min_supported = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(reuse)
+        carried = json.loads((out / "releases.json.next").read_bytes())
+        test("--previous keeps the higher minimum and both warnings",
+             carried["min_supported"] == higher and carried["deadline"] == deadline and
+             carried["deadline_reason"] == reason and carried["releases"][-1]["reason"] == reason and
+             carried["releases"][-1]["severity"] == "urgent" and require_recovery_floor(carried) is None)
         a = ns(feed=str(bad), test_key=False)
         test("a new ECDSA signature cannot replace a failed co-signature",
              refused(lambda: cmd_verify_feed(a), "doesn't verify")
@@ -3219,6 +3317,13 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
         test("a list with ECDSA alone cannot be used for a release",
              all(refused(lambda c=command: c(a), why) for command in
                  (cmd_verify_feed, cmd_feed_bundle, cmd_resign, cmd_withdraw)))
+        previous = ns(previous=feed1, dist=feed1.parent / "0.1.0-rc.3.1", notes=feed1.parent / "notes.txt",
+                      channel="test", out=feed1.parent / "cannot-reuse", test_key=False)
+        test("--previous with ECDSA alone cannot supply a release list",
+             refused(lambda: cmd_feed(previous), why) and not previous.out.exists())
+        with real:
+            test("the site cannot supply a sequence with ECDSA alone",
+                 refused(lambda: served_sequence(args(feed3, test_key=False), *real_pinned(True)), why))
         test("a publish and its dry run both refuse a list without a co-signature",
              publish(real, feed3, why, test_key=False)
              and refused(lambda: publish_bundle(ns(feed=str(feed3), dry_run=True, test_key=False)), why)

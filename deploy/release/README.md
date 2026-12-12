@@ -826,9 +826,10 @@ looks like.
    and the release key. Also a profile that writes to the releases
    bucket, and the bucket names, which this repository never holds. The release key must
    be in `release-key.pub` and in `ai_releases::RELEASE_KEYS`.
-2. **Cut.** Set the version in `Cargo.toml`. Write the summary, plain
-   text of at most 1,000 characters, and `NOTES.md`; `release.py feed`
-   runs the notes check on both and refuses one that breaks it. Say
+2. **Cut.** Set the version in `Cargo.toml`. Write the full notes in
+   `NOTES.md` at the repository root. Give `--notes` a separate summary
+   in plain text of at most 1,000 characters. `release.py feed` checks
+   both files and refuses one that breaks the notes rules. Say
    plainly what automatic updates do and how to turn them off. Merge to
    `main` with every check of CONTRIBUTING.md passing. Then build the
    guest from that commit and pin it, steps 1 to 3 of Publish a new
@@ -853,13 +854,30 @@ looks like.
    1. Upload each file of the release to `releases/VERSION/FILE` with its
       SHA-256 in base64, so S3 refuses bytes that differ, and read each
       back with `head-object --checksum-mode ENABLED`.
-   2. Download the list and signature now served into a folder.
-      For the first enforcing release, test manual repair with a copy
-      of the installer checked against both signatures. There is no
-      earlier enforcing release to restore. Run `release.py feed
-      --dist DIST --notes NOTES --channel test --previous SERVED
-      --min-supported 0.1.0-rc.12`. Keep any higher minimum already in
-      force. The command prints the SHA-256 of the new list.
+   2. Download the list and signature now served into `SERVED`. Run
+      `release.py feed --dist DIST --notes NOTES --channel test
+      --previous SERVED` with the options for this release. The tool
+      keeps the previous minimum and refuses to lower it.
+
+      For `0.1.0-rc.12`, add `--min-supported 0.1.0-rc.12`. If the
+      minimum is already higher, stop and choose a release that meets it.
+      The updater cannot restore `0.1.0-rc.11` if the update fails.
+      Test manual repair with a copy of the installer checked against
+      both signatures before publishing.
+
+      The minimum alone gives people who turned off automatic updates
+      no warning. For this release, set `--severity urgent` and give
+      `--reason` one line such as "Older releases accept lists without
+      a post-quantum signature. Update now. If the update fails, 6529 AI
+      can't restore 0.1.0-rc.11. Reinstall 0.1.0-rc.12 from 6529.io/ai."
+      Set `--deadline` to the agreed time in UTC (`YYYY-MM-DDTHH:MM:SSZ`)
+      and explain why support ends in `--deadline-reason`. Each reason
+      fits on one line of at most 300 characters.
+
+      Check the minimum, warning and deadline in `DIST/feed/releases.json.next`.
+      Signing and publishing require an urgent reason on `0.1.0-rc.12`
+      or a deadline with a reason while that release is listed or sets
+      the minimum. Use the SHA-256 that `feed` prints as `H`.
    3. `release.py sign-feed --feed DIST/feed --expect-sha256 H`.
    4. `release.py verify-feed --feed DIST/feed --files DIST`, and
       `6529-ai-cli update check --feed DIST/feed/releases.json` with the
