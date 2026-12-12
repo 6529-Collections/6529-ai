@@ -394,6 +394,22 @@ pub fn download_at(first_seen: u64, urgent: bool, pick: u64) -> u64 {
 /// A list published more than this long ago installs nothing.
 pub const FRESH_SECS: u64 = 30 * 86_400;
 
+/// Allow five minutes for the publisher's clock to lead this computer's.
+pub fn list_in_future(published: u64, now: u64) -> bool {
+    published > now.saturating_add(300)
+}
+
+/// Why a list cannot authorize an install or a return to an older release.
+pub fn list_time_error(published: u64, now: u64) -> Option<&'static str> {
+    if list_in_future(published, now) {
+        Some(crate::words::LIST_IN_FUTURE)
+    } else if now.saturating_sub(published) > FRESH_SECS {
+        Some(crate::words::LIST_TOO_OLD)
+    } else {
+        None
+    }
+}
+
 /// A list published more than this long ago never says "You're on the
 /// newest release."
 pub const STALE_SECS: u64 = 90 * 86_400;
@@ -403,6 +419,14 @@ mod tests {
     use super::*;
 
     const DAY: u64 = 20_774 * 86_400;
+
+    #[test]
+    fn publication_time_has_both_limits() {
+        assert_eq!(list_time_error(DAY + 300, DAY), None);
+        assert_eq!(list_time_error(DAY + 301, DAY), Some(crate::words::LIST_IN_FUTURE));
+        assert_eq!(list_time_error(DAY - FRESH_SECS, DAY), None);
+        assert_eq!(list_time_error(DAY - FRESH_SECS - 1, DAY), Some(crate::words::LIST_TOO_OLD));
+    }
 
     #[test]
     fn each_install_has_its_file() {

@@ -42,6 +42,8 @@ use crate::upstream_routes;
 use crate::upstreams;
 use crate::{ApiState, Surface};
 
+mod chat_grants;
+
 pub(crate) struct Ctx {
     pub state: Arc<ApiState>,
     pub surface: Surface,
@@ -136,6 +138,20 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         return login::sign_in(&headers, &body, &ctx.state, port);
     }
 
+    if let Some(token) = bearer(req.headers()).filter(|s| s.starts_with(ai_store::chat_grants::PREFIX)) {
+        if !local
+            || req.method() != Method::POST
+            || path != "/v1/chat/completions"
+            || req.headers().contains_key(hyper::header::ORIGIN)
+        {
+            return Err(error(StatusCode::FORBIDDEN, "scope_denied", "a chat grant only runs a local chat request"));
+        }
+        if !ctx.state.store.chat_grant_live(token).map_err(store_error)? {
+            return Err(error(StatusCode::UNAUTHORIZED, "invalid_api_key", "no live chat grant"));
+        }
+        let key = Secret::new(token);
+        return held(busy(ctx), chat_grants::run(req, ctx, tag, key).await);
+    }
     let (caller, session) = authenticate(&req, ctx, session)?;
     if !origin_ok(req.headers(), &caller) {
         return Err(error(StatusCode::FORBIDDEN, "scope_denied", "this key may not be used from that origin"));
@@ -253,6 +269,11 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             crate::loras::route(req, ctx, &rest).await
         }
         (&Method::GET, "/ai/v1/keys") => list_keys(ctx),
+        (&Method::GET, "/ai/v1/chat-grants") => chat_grants::list(ctx),
+        (&Method::POST, "/ai/v1/chat-grants") => chat_grants::create(req, ctx).await,
+        (m, p) if p.starts_with("/ai/v1/chat-grants/") => {
+            chat_grants::change(ctx, m, &p["/ai/v1/chat-grants/".len()..])
+        }
         (&Method::POST, "/ai/v1/keys") => create_key(req, ctx).await,
         (&Method::DELETE, p) if p.starts_with("/ai/v1/keys/") => revoke_key(ctx, &p["/ai/v1/keys/".len()..]),
         (&Method::GET, "/ai/v1/offers") => offer_routes::list(ctx).await,

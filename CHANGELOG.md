@@ -10,6 +10,21 @@ candidates are published as test releases: `0.1.0-rc.1` to
 `0.1.0-rc.11`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
+Changes for `0.1.0-rc.12`
+
+- If you run `0.1.0-rc.11`, update now. If the update to
+  `0.1.0-rc.12` fails, 6529 AI can't go back to `0.1.0-rc.11` by
+  itself. Releases before `0.1.0-rc.12` accept a release list with only
+  one signature.
+  Install the newest release from [6529.io/ai](https://6529.io/ai).
+- 6529 AI now requires both the ECDSA and the post-quantum ML-DSA-87
+  signatures on the release list. It refuses a list dated more than
+  five minutes ahead of this computer's clock. It also refuses a
+  different list with the same sequence number.
+- With `POST /ai/v1/chat-grants`, you can give an agent a `6529task_`
+  key for one exact local chat request. You set how many times the
+  agent can send that request and when the key expires.
+
 The repository, for its public start:
 
 - README.md opens with what 6529 AI runs and where, shows the chat page,

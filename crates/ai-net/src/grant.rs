@@ -54,6 +54,13 @@ pub struct VerifiedGrant {
     pub keys: Vec<[u8; 32]>,
 }
 
+/// Compare two verified authorizations of one account on one network.
+/// At a tie the shorter list wins, so an empty list always revokes.
+/// Compare equal lengths by the raw key bytes in the order signed.
+pub(crate) fn outranks(version: u64, keys: &[[u8; 32]], held: u64, other: &[[u8; 32]]) -> bool {
+    version > held || (version == held && (keys.len(), keys) < (other.len(), other))
+}
+
 impl VerifiedGrant {
     /// Whether the authorization lists `key`.
     pub fn lists(&self, key: &[u8; 32]) -> bool {
@@ -147,22 +154,89 @@ fn short_id(id: &str) -> String {
 /// says, in words for the log and the page, that the wallet must sign one
 /// again for this network.
 pub fn latest_listing(account_dir: &Path, key: &[u8; 32], net: &NetworkId) -> Result<Option<GrantProof>, String> {
-    if let Some(d) = grant::latest_signed_for(account_dir, net.id()) {
-        return Ok(if d.lists(key) { GrantProof::from_draft(&d).ok() } else { None });
-    }
-    match grant::latest_signed(account_dir) {
-        Some(d) if d.lists(key) => {
-            let fault = d.network_fault(net.id()).unwrap_or("was signed for another network");
-            Err(format!(
-                "authorization {} of {} {fault}, so it doesn't count on {}: sign it again for this network on the \
-                 Keys screen",
-                d.auth_version,
-                d.account,
-                net.name()
-            ))
+    effective_listing(account_dir, key, net, |_| None).map_err(ListingError::message)
+}
+
+/// Setup can sign for this network when a verified record names another
+/// or an old record predates network IDs. Neither can authorize serving here.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListingError {
+    OtherNetwork(String),
+    Invalid(String),
+}
+
+impl ListingError {
+    pub fn message(self) -> String {
+        match self {
+            Self::OtherNetwork(s) | Self::Invalid(s) => s,
         }
-        _ => Ok(None),
     }
+}
+
+impl From<String> for ListingError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+/// Compare versions before testing membership. An authorization with no
+/// keys revokes every previous listing, including ones other computers
+/// still carry. With no account selected locally a peer can introduce one.
+pub(crate) fn effective_listing(
+    account_dir: &Path,
+    key: &[u8; 32],
+    net: &NetworkId,
+    carried: impl FnOnce(Option<&Address>) -> Option<GrantProof>,
+) -> Result<Option<GrantProof>, ListingError> {
+    if let Some(d) = grant::latest_signed_for(account_dir, net.id()) {
+        d.verify_signed(&registry_domain(), net.id()).map_err(|e| e.to_string())?;
+        let account = d.account().map_err(|e| e.to_string())?;
+        if let Some(other) = carried(Some(&account)) {
+            let checked = other.verify(net)?;
+            if checked.account != account {
+                return Err(ListingError::Invalid("the authorization belongs to a different account".into()));
+            }
+            let local: Vec<_> = d.keys.iter().filter_map(|k| k.public()).collect();
+            if outranks(checked.auth_version, &checked.keys, d.auth_version, &local) {
+                return Ok(checked.lists(key).then_some(other));
+            }
+        }
+        return Ok(if d.lists(key) { Some(GrantProof::from_draft(&d)?) } else { None });
+    }
+    if let Some(other) = carried(None) {
+        return Ok(other.verify(net)?.lists(key).then_some(other));
+    }
+    let Some(d) = grant::latest_signed(account_dir) else { return Ok(None) };
+    let listed = d.lists(key);
+    let fault = d.network_fault(net.id()).ok_or_else(|| "the authorization changed during lookup".to_string())?;
+    let why = format!(
+        "authorization {} of {} {fault}, so it doesn't count on {}: sign it again for this network on the \
+         Keys screen",
+        d.auth_version,
+        d.account,
+        net.name()
+    );
+    match d.format {
+        1 if d.network_id.is_empty() => {
+            // Format 1 has no network to verify against. Check the saved
+            // record's shape, but never use its keys or signature as a grant.
+            d.account().map_err(|e| e.to_string())?;
+            let sig = d.signature.as_deref().and_then(|s| grant::parse_signature(s).ok());
+            if !sig.is_some_and(|s| matches!(s[64], 27 | 28)) || d.keys.iter().any(|k| k.public().is_none()) {
+                return Err(ListingError::Invalid(d.format_error().to_string()));
+            }
+        }
+        grant::DRAFT_FORMAT if !d.network_id.is_empty() => {
+            let source = decode_fixed::<32>(&d.network_id)?;
+            d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
+        }
+        grant::DRAFT_FORMAT => return Err(ListingError::Invalid(why)),
+        _ => return Err(ListingError::Invalid(d.format_error().to_string())),
+    }
+    if listed {
+        return Err(ListingError::OtherNetwork(why));
+    }
+    Ok(None)
 }
 
 /// A grant signed by `wallet` for `keys` on the network `net`: for tests
@@ -279,6 +353,11 @@ mod tests {
         grant::import(&dir, &rd, t.id(), &account, None, sig, 2).unwrap();
         let on_t = latest_listing(&dir, &me.public(), &t).unwrap().unwrap();
         assert!(on_t.verify(&t).is_ok());
+        let choose = |proof: GrantProof| effective_listing(&dir, &me.public(), &t, |_| Some(proof));
+        assert_eq!(choose(on_t.clone()).unwrap(), Some(on_t.clone()));
+        assert_eq!(choose(sign_for_tests(&wallet, &t, 1, &[]).unwrap()), Ok(None));
+        assert_eq!(choose(sign_for_tests(&wallet, &t, 2, &[]).unwrap()).unwrap(), None);
+        assert!(choose(sign_for_tests(&wallet, &u, 3, &[me.public()]).unwrap()).is_err());
         let e = latest_listing(&dir, &me.public(), &u).unwrap_err();
         assert_eq!(
             e,
@@ -288,6 +367,44 @@ mod tests {
             )
         );
         assert_eq!(latest_listing(&dir, &ServingKey::from_secret([2; 32]).public(), &u), Ok(None), "another key");
+        let revoke = DraftRequest { account, keys: vec![], revoke: true };
+        let (_, stop) = grant::draft(&dir, &rd, t.id(), &me, &revoke, 1).unwrap();
+        let sig = eip712::sign(&wallet, &decode_fixed::<32>(&stop.digest).unwrap()).unwrap();
+        grant::import(&dir, &rd, t.id(), &account, None, sig, 1).unwrap();
+        assert_eq!(latest_listing(&dir, &me.public(), &t), Ok(None));
+        assert_eq!(choose(on_t).unwrap(), None, "an older peer listing cannot undo a local revocation");
+        let renewed = sign_for_tests(&wallet, &t, 3, &[me.public()]).unwrap();
+        assert_eq!(choose(renewed.clone()).unwrap(), Some(renewed));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tie_lists_the_same_key_on_both_computers() {
+        use ai_keys::grant::{DraftRequest, KeySpec};
+        let net = NetworkId::new("lab-t").unwrap();
+        let wallet = ai_keys::keccak256(b"two computers");
+        let account = eip712::address_of_secret(&wallet).unwrap();
+        let rd = registry_domain();
+        let a = ServingKey::from_secret([1; 32]);
+        let b = ServingKey::from_secret([2; 32]);
+        let first = a.public().min(b.public());
+        for (me, peer) in [(&a, &b), (&b, &a)] {
+            let dir = std::env::temp_dir().join(format!("ai-net-grant-tie-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let req = DraftRequest { account, keys: vec![KeySpec::Key(encode0x(&me.public()))], revoke: false };
+            let (_, d) = grant::draft(&dir, &rd, net.id(), me, &req, 1).unwrap();
+            let sig = eip712::sign(&wallet, &decode_fixed::<32>(&d.digest).unwrap()).unwrap();
+            grant::import(&dir, &rd, net.id(), &account, None, sig, 2).unwrap();
+            let local = GrantProof::from_draft(&grant::latest_signed_for(&dir, net.id()).unwrap()).unwrap();
+            let carried = sign_for_tests(&wallet, &net, 1, &[peer.public()]).unwrap();
+            assert_eq!(local.auth_version, 1);
+            for key in [me.public(), peer.public()] {
+                let got = effective_listing(&dir, &key, &net, |_| Some(carried.clone())).unwrap();
+                assert_eq!(got.is_some(), key == first);
+            }
+            let later = sign_for_tests(&wallet, &net, 2, &[peer.public()]).unwrap();
+            assert_eq!(effective_listing(&dir, &me.public(), &net, |_| Some(later)), Ok(None));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

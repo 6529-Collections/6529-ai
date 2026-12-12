@@ -305,7 +305,15 @@ async fn a_good_list_is_kept_and_a_lower_or_forged_one_refused() {
     u.check_once().await.unwrap();
     assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 100);
     let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
-    assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().feed.sequence, 100);
+    let stored = ai_releases::Held::from_envelope(&kept, test_trust()).unwrap();
+    assert_eq!(stored.feed.sequence, 100);
+
+    // A fresh signature of the same list is fine. Changing the file
+    // requires a new sequence, even with both signatures.
+    u.take(verified(&stored.feed.canonical())).unwrap();
+    let conflict = verified(&feed(100, env!("CARGO_PKG_VERSION"), ("f", b"y")).canonical());
+    assert!(u.take(conflict).unwrap_err().contains("same sequence"));
+    assert_eq!(std::fs::read(store::envelope_path(&dir)).unwrap(), kept);
 
     // A lower sequence: refused, the held list stays.
     let old = cosign(&feed(99, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical());
@@ -399,6 +407,22 @@ async fn a_kept_list_without_a_co_signature_is_not_held_at_start() {
     assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 101);
     let kept = std::fs::read(store::envelope_path(&dir)).unwrap();
     assert_eq!(ai_releases::Held::from_envelope(&kept, test_trust()).unwrap().feed.sequence, 101);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_service_refuses_a_future_list_on_fetch_and_restart() {
+    let dir = tmp("future-list");
+    let u = updates(9, &dir, Here::default());
+    let mut list = feed(50, env!("CARGO_PKG_VERSION"), ("f", b"x"));
+    list.published = ai_releases::time::format_utc(now_unix() + 3600);
+    let h = verified(&list.canonical());
+    assert_eq!(u.take(h.clone()).unwrap_err(), words::LIST_IN_FUTURE);
+    store::write_atomic(&store::envelope_path(&dir), &h.envelope()).unwrap();
+    u.load_held();
+    assert!(u.lock().held.is_none());
+    u.take(verified(&feed(10, env!("CARGO_PKG_VERSION"), ("f", b"x")).canonical())).unwrap();
+    assert_eq!(u.lock().held.as_ref().unwrap().feed.sequence, 10);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -255,7 +255,9 @@ pub(crate) async fn view(ctx: &Ctx) -> Reply {
     });
     if let Some(account) = address {
         let nid = *ctx.state.grant_network().id();
-        v["authorized"] = json!(ctx.state.account.as_ref().is_some_and(|a| a.authorized(&nid, &account)));
+        let online = ctx.state.network();
+        v["authorized"] =
+            json!(ctx.state.account.as_ref().is_some_and(|a| a.authorized(&nid, &account, online.as_deref())));
         if let (Value::Object(o), Value::Object(c)) = (&mut v, chain_view(&ctx.state, &d, &account).await) {
             o.extend(c);
         }
@@ -467,7 +469,8 @@ async fn run_setup(state: &crate::ApiState, d: &ChainDesk, account: &Address) ->
     d.wallet.set_step(0, |s| s.state = "signing");
     let desk = state.account.as_ref().ok_or("this service has no data folder for its serving key")?;
     let nid = *state.grant_network().id();
-    let signed = desk.authorize_with(&nid, &account, |digest| d.wallet.sign(&account, digest))?;
+    let signed =
+        desk.authorize_with(&nid, &account, state.network().as_deref(), |digest| d.wallet.sign(&account, digest))?;
     d.wallet.set_step(0, |s| s.state = if signed { "signed" } else { "holds" });
     // The network serves, and its document gives the addresses the record
     // names, only once it has read the new authorization.

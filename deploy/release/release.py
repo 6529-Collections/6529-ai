@@ -40,8 +40,8 @@
                                                  both in AWS KMS, into
                                                  releases.json and its .sig
     release.py verify-feed --feed FEED [--files DIR]
-                                                 checks releases.json.sig and the
-                                                 list's rules, then each file of
+                                                 checks both release signatures
+                                                 and the rules, then each file of
                                                  the release found in DIR
     release.py feed-bundle --feed FEED           writes FEED/releases.bundle.json,
                                                  the one object the site serves
@@ -88,9 +88,9 @@ gives them.
 `sign-feed` runs the AWS CLI: `aws kms sign` with the key
 RELEASE_SIGNING_KEY names, a key ID or alias, through the AWS profile
 RELEASE_SIGNING_PROFILE names, after `aws kms get-public-key` shows it is
-the key in release-key.pub beside this file. Both must be set. `verify` and `verify-feed` need nothing
-but Python: they check Ed25519 and secp256k1 signatures with their own
-code.
+the key in release-key.pub beside this file. Both must be set. Python
+checks Ed25519 and secp256k1 signatures. The release list's ML-DSA-87
+co-signature needs OpenSSL 3.5 or later.
 
 Before that, `sign-feed` co-signs the list (docs/updates.md, section
 3.5): `aws kms sign` with MessageType EXTERNAL_MU over the list's mu, with
@@ -1929,13 +1929,12 @@ def sig_file(address, r, s):
                        separators=(",", ":")) + "\n").encode()
 
 
-def verify_pair(data, sig_bytes, pub, address):
+def verify_pair(data, sig_bytes, pub, address, *, release_key=True):
     """The list as a dict, once its signature verifies with `pub`, it keeps
     every rule and it is in canonical form; or die. The dict leaves out the
     post-quantum co-signature, so a list written from it holds none: only
-    sign-feed puts one in. The co-signature's entries are checked for their
-    form here, and for their signature by sign-feed and `6529-ai-cli update
-    check --feed`."""
+    sign-feed puts one in. A list signed with the release key also needs
+    6529's ML-DSA-87 signature. Test lists need only the member's form."""
     if len(data) > MAX_LIST or len(sig_bytes) > MAX_SIG:
         die("releases.json is over 56 KiB, or its signature over 1 KiB")
     try:
@@ -1962,15 +1961,20 @@ def verify_pair(data, sig_bytes, pub, address):
         feed.pop("pq_signatures", None)
     if canonical(feed) != body:
         die("releases.json is not in canonical form")
+    if release_key:
+        require_cosignature(data)
     return feed
 
 
-def load_list(feed_dir, pub, address):
+def load_list(feed_dir, a):
+    pub, address = pinned(a.test_key, a.secret_file)
     d = Path(feed_dir)
     for n in ("releases.json", "releases.json.sig"):
         if not (d / n).is_file():
             die(f"no {d / n}")
-    return verify_pair((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes(), pub, address)
+    feed = verify_pair((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes(), pub, address,
+                       release_key=not (a.test_key or a.secret_file))
+    return feed, address
 
 
 def import_ed25519(old_dir):
@@ -2088,11 +2092,12 @@ def cmd_feed(a):
     entry = release_entry(a.dist, a.notes, a.channel, a.severity, a.reason, date)
     prev_seq, releases, extra = 0, [], {}
     if a.previous:
-        pub, address = pinned(a.test_key, a.secret_file)
-        prev = load_list(a.previous, pub, address)
+        prev, _ = load_list(a.previous, a)
         prev_seq, releases = prev["sequence"], prev["releases"]
-        extra = {k: prev[k] for k in ("min_supported", "deadline", "deadline_reason", "unsafe_versions") if prev.get(k)}
+        extra = {k: prev[k] for k in ("min_supported", "unsafe_versions") if prev.get(k)}
     if a.import_ed25519:
+        if not (a.test_key or a.secret_file):
+            die("the Ed25519 archive has no post-quantum co-signature. Only test lists can import it")
         seq, old = import_ed25519(a.import_ed25519)
         prev_seq = max(prev_seq, seq)
         releases = releases + [r for r in old if r["version"] not in {x["version"] for x in releases}]
@@ -2103,6 +2108,12 @@ def cmd_feed(a):
             "published": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "download_page": DOWNLOAD_PAGE, **extra, "releases": releases}
     if a.min_supported:
+        previous_min = extra.get("min_supported")
+        try:
+            if previous_min and version_key(a.min_supported) < version_key(previous_min):
+                die(f"--min-supported cannot lower the minimum in --previous from {previous_min} to {a.min_supported}")
+        except ValueError as e:
+            die(f"invalid minimum version: {e}")
         feed["min_supported"] = a.min_supported
     if a.deadline:
         feed["deadline"], feed["deadline_reason"] = a.deadline, a.deadline_reason
@@ -2120,8 +2131,7 @@ def cmd_withdraw(a):
     """A list that supersedes FEED's: without VERSION, or with it listed
     unsafe (--unsafe REASON), and a new sequence (the release standard's
     R37). Sign it with sign-feed."""
-    pub, address = pinned(a.test_key, a.secret_file)
-    feed = load_list(a.feed, pub, address)
+    feed, _ = load_list(a.feed, a)
     now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     if not any(r["version"] == a.version for r in feed["releases"]):
         die(f"the list doesn't hold {a.version}")
@@ -2139,8 +2149,7 @@ def cmd_withdraw(a):
 def cmd_resign(a):
     """The same list with a new sequence and date: a list re-signed at
     least every 21 days, so no updater sees one more than 30 days old."""
-    pub, address = pinned(a.test_key, a.secret_file)
-    feed = load_list(a.feed, pub, address)
+    feed, _ = load_list(a.feed, a)
     now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     feed["sequence"] = next_sequence(feed["sequence"], now)
     feed["published"] = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2178,6 +2187,45 @@ def kms_sign_digest(d):
     return r, (_SN - s if s > _SN // 2 else s)
 
 
+def require_recent_list(feed, now):
+    """A new list must fit the updater's time limits when it goes out."""
+    try:
+        published = datetime.datetime.strptime(feed["published"], "%Y-%m-%dT%H:%M:%SZ")
+    except (KeyError, TypeError, ValueError):
+        die("the release list needs a publication date in UTC")
+    if not -300 <= now - int(published.replace(tzinfo=datetime.timezone.utc).timestamp()) <= 30 * 86400:
+        die("the release list is over 30 days old or more than five minutes ahead")
+
+
+def require_recovery_floor(feed):
+    """The updater that began the install can still be an older one.
+    Its signed minimum must keep it from restoring that version. The
+    minimum alone gives no warning when automatic updates are off."""
+    version = "0.1.0-rc.12"
+    first = version_key(version)
+    minimum = version_key(feed.get("min_supported") or "0.0.0")
+    if minimum < first and any(version_key(r["version"]) >= first for r in feed["releases"]):
+        die("a list offering 0.1.0-rc.12 or later needs min_supported of at least 0.1.0-rc.12")
+    entry = next((r for r in feed["releases"] if r["version"] == version), None)
+    if minimum != first and entry is None:
+        return
+
+    def explained(text):
+        return plain(text, 300) and text.strip()
+
+    if entry and entry.get("severity") == "urgent" and explained(entry.get("reason")):
+        return
+    deadline = feed.get("deadline")
+    if (isinstance(deadline, str) and deadline.isascii() and UTC_TIME.fullmatch(deadline)
+            and explained(feed.get("deadline_reason"))):
+        try:
+            if datetime.datetime.strptime(deadline, "%Y-%m-%dT%H:%M:%SZ").year >= 1970:
+                return
+        except ValueError:
+            pass
+    die("mark 0.1.0-rc.12 urgent with a reason or give the list a deadline and deadline_reason")
+
+
 def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None, release_key=False):
     """Signs FEED/releases.json.next into releases.json and its .sig. With
     `cosigner`, (signer, public key, key id), the list gets its
@@ -2204,6 +2252,9 @@ def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None, releas
     why = check_list(listed)
     if why:
         die(f"the list breaks a rule: {why}")
+    if release_key:
+        require_recovery_floor(listed)
+        require_recent_list(listed, int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
     if cosigner:
         data = cosign(data, *cosigner)
     r, s = signer(digest(data))
@@ -2214,7 +2265,8 @@ def sign_list(feed_dir, signer, pub, address, expect=None, cosigner=None, releas
     if cosigner:
         nxt.write_bytes(data)
     os.replace(nxt, d / "releases.json")
-    feed = verify_pair((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes(), pub, address)
+    feed = verify_pair((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes(), pub, address,
+                       release_key=release_key)
     print(f"signed {d / 'releases.json'}: sequence {feed['sequence']}, {len(feed['releases'])} releases, by {address}")
 
 
@@ -2253,15 +2305,12 @@ def cmd_sign_feed(a):
 
 
 def cmd_verify_feed(a):
-    pub, address = pinned(a.test_key, a.secret_file)
-    feed = load_list(a.feed, pub, address)
+    feed, address = load_list(a.feed, a)
     print(f"releases.json: signed by {address}; sequence {feed['sequence']}, published {feed['published']}")
-    _, member = pq_split((Path(a.feed) / "releases.json").read_bytes())
-    if member is None:
-        print("  no post-quantum co-signature")
+    if a.test_key or a.secret_file:
+        print("  test list. This command did not check the post-quantum signature")
     else:
-        print(f"  post-quantum co-signature by {', '.join(e['key'] for e in pq_entries(member))}, checked when it "
-              "was signed; 6529-ai-cli update check --feed checks it again")
+        print("  post-quantum co-signature verified with release-key-pq.pub")
     for r in feed["releases"]:
         print(f"  {r['version']}, {r['channel']}{', ' + r['severity'] if r.get('severity') else ''}, {r['date']}, "
               f"commit {r['commit']}: {len(r['files'])} files")
@@ -2320,7 +2369,7 @@ def cmd_feed_bundle(a):
     pub, address = pinned(a.test_key, a.secret_file)
     d = Path(a.feed)
     data, sig = (d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes()
-    verify_pair(data, sig, pub, address)
+    verify_pair(data, sig, pub, address, release_key=not (a.test_key or a.secret_file))
     blob = bundle_bytes(data, sig)
     if parse_bundle(blob) != (data, sig):
         die("the bundle does not decode to the exact list and signature: nothing written")
@@ -2333,13 +2382,28 @@ def quiet_window(now):
     return s >= QUIET_START or s < QUIET_END
 
 
-def served_sequence(url):
-    """The sequence of the list 6529.io serves now. Any failure to read it
-    stops the publication."""
+def served_sequence(a, pub, address):
+    """Check the served pair before using its sequence. Only a first
+    publication can start with both files absent."""
+    url = a.served_url
+    pair = []
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"Cache-Control": "no-cache"}), timeout=30) as r:
-            seq = json.loads(r.read(MAX_LIST + 1))["sequence"]
-    except Exception as e:  # noqa: BLE001 - every failure stops it
+        for path, limit in ((url, MAX_LIST), (url + ".sig", MAX_SIG)):
+            req = urllib.request.Request(path, headers={"Cache-Control": "no-cache"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    pair.append(r.read(limit + 1))
+            except urllib.error.HTTPError as e:
+                if not a.first or e.code != 404:
+                    raise
+                pair.append(None)
+        if a.first:
+            if pair != [None, None]:
+                die("--first needs both files absent from the site")
+            return 0
+        feed = verify_pair(*pair, pub, address, release_key=not (a.test_key or a.secret_file))
+        seq = feed["sequence"]
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - every failure stops it
         die(f"couldn't read the sequence of the list 6529.io serves at {url} ({e}): nothing published")
     if type(seq) is not int or seq <= 0:
         die(f"the list 6529.io serves at {url} has no sequence: nothing published")
@@ -2378,7 +2442,7 @@ def bucket_list(a, pub, address):
         blob = out.read_bytes()
     try:
         data, sig = parse_bundle(blob)
-        feed = verify_pair(data, sig, pub, address)
+        feed = verify_pair(data, sig, pub, address, release_key=not (a.test_key or a.secret_file))
     except SystemExit as e:
         die(f"the list in the bucket fails its check ({str(e.code).removeprefix('release.py: ')}): nothing published")
     return feed["sequence"], etag
@@ -2393,9 +2457,7 @@ def cmd_publish(a):
 
 
 def require_cosignature(data):
-    """A real publish never sends a list with the ECDSA signature alone: the
-    list must carry a post-quantum co-signature by the key in
-    release-key-pq.pub that verifies; or die."""
+    """Check the co-signature with release-key-pq.pub, or die."""
     public, kid = pq_pinned()
     body, member = pq_split(data)
     ours = [e for e in (pq_entries(member) if member is not None else [])
@@ -2404,11 +2466,9 @@ def require_cosignature(data):
     for e in ours:
         signature = strict_b64(e["signature"])
         if signature is None or not pq_verify(public, pq_message(body), signature):
-            die(f"the bundle's list has a post-quantum co-signature by {kid} that doesn't verify: a real publish "
-                "refuses it (run sign-feed again)")
+            die(f"the list has a post-quantum co-signature by {kid} that doesn't verify")
     if not ours:
-        die(f"the bundle's list has no post-quantum co-signature by {kid}: a real publish refuses it "
-            "(run sign-feed again)")
+        die(f"the list has no post-quantum co-signature by {kid}")
 
 
 def publish_bundle(a):
@@ -2420,11 +2480,15 @@ def publish_bundle(a):
     pub, address = pinned(a.test_key, a.secret_file)
     blob = (Path(a.feed) / "releases.bundle.json").read_bytes()
     data, sig = parse_bundle(blob)
-    feed = verify_pair(data, sig, pub, address)
-    if not (a.test_key or a.secret_file or a.dry_run):
-        require_cosignature(data)
+    feed = verify_pair(data, sig, pub, address, release_key=not (a.test_key or a.secret_file))
+    if not (a.test_key or a.secret_file):
+        require_recovery_floor(feed)
+        require_recent_list(feed, int(datetime.datetime.now(datetime.timezone.utc).timestamp()))
+    d = Path(a.feed)
+    if (data, sig) != ((d / "releases.json").read_bytes(), (d / "releases.json.sig").read_bytes()):
+        die("the bundle differs from the signed pair in its folder. Run feed-bundle again")
     held, etag = bucket_list(a, pub, address)
-    served = 0 if a.first else served_sequence(a.served_url)
+    served = served_sequence(a, pub, address)
     if feed["sequence"] <= max(held, served):
         die(f"the list's sequence {feed['sequence']} is not above the bucket's, {held}, and the served one, {served}")
     cmd = ["aws", "--profile", a.profile, "s3api", "put-object", "--bucket", a.bucket, "--key", a.key,
@@ -2435,7 +2499,13 @@ def publish_bundle(a):
     if a.dry_run:
         print("would run: " + " ".join(cmd[:2] + ["PROFILE"] + cmd[3:6] + ["BUCKET"] + cmd[7:]))
         return
-    run = subprocess.run(cmd, capture_output=True, text=True)
+    # Upload the bytes checked above even if another build replaces the
+    # bundle while the two sequence checks run. S3 checks their SHA-256.
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "releases.bundle.json"
+        snapshot.write_bytes(blob)
+        cmd[cmd.index("--body") + 1] = str(snapshot)
+        run = subprocess.run(cmd, capture_output=True, text=True)
     if run.returncode != 0:
         if "PreconditionFailed" in run.stderr or "ConditionalRequestConflict" in run.stderr:
             die(f"{a.key} changed in the bucket after it was read: nothing published; run publish again")
@@ -2458,7 +2528,7 @@ def cmd_served(a):
                 got, got_sig = r1.read(MAX_LIST + 1), r2.read(MAX_SIG + 1)
                 p1, p2 = r1.headers.get("X-Release-List-Pair"), r2.headers.get("X-Release-List-Pair")
             if p1 == p2 == want and got == data and got_sig == sig:
-                verify_pair(got, got_sig, pub, address)
+                verify_pair(got, got_sig, pub, address, release_key=not (a.test_key or a.secret_file))
                 print(f"served: pair {want}, byte for byte, signature verified")
                 return
             last = f"pairs {p1} and {p2}, want {want}; bytes {'match' if got == data else 'differ'}"
@@ -2704,6 +2774,9 @@ def self_test_list():
         dist = tmp / "0.1.0-rc.3"
         _made_up_release(dist, "0.1.0-rc.3", commit)
         feed = tmp / "feed"
+        case("a release cannot inherit an Ed25519 archive",
+             refused(lambda: cmd_feed(ns(dist=str(dist), notes=str(notes), channel="test", out=str(feed),
+                                         import_ed25519=str(tmp), test_key=False)), "Only test lists"))
         try:
             quiet(lambda: cmd_feed(ns(dist=str(dist), notes=str(notes), channel="test", out=str(feed))))
             quiet(lambda: cmd_sign_feed(ns(feed=str(feed))))
@@ -2863,6 +2936,65 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
     test("a member that isn't an array: refused",
          refused(lambda: pq_split(body.replace(b"{", b'{"pq_signatures":{},', 1)), "not an array at the end"))
     test("an empty member: refused", refused(lambda: pq_entries(b"[]"), "1 to 8 entries"))
+    first = "0.1.0-rc.12"
+    enforcing = {"releases": [{"version": first}]}
+    silent = dict(enforcing, min_supported=first)
+    reason = "The updater cannot restore 0.1.0-rc.11 after this update."
+    urgent = dict(version=first, severity="urgent", reason=reason)
+    deadline = "2026-12-15T00:00:00Z"
+    issued = datetime.datetime(2026, 12, 12, tzinfo=datetime.timezone.utc)
+    dated = {"published": issued.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    ts = int(issued.timestamp())
+    test("the release time fits the updater's clock limits",
+         require_recent_list(dated, ts - 300) is None and require_recent_list(dated, ts + 30 * 86400) is None and
+         refused(lambda: require_recent_list(dated, ts - 301), "five minutes ahead") and
+         refused(lambda: require_recent_list(dated, ts + 30 * 86400 + 1), "30 days old"))
+    test("an enforcing release needs a signed minimum that rules out earlier versions",
+         refused(lambda: require_recovery_floor(enforcing), "needs min_supported") and
+         refused(lambda: require_recovery_floor(dict(enforcing, min_supported="0.1.0-rc.11")), "needs min_supported"))
+    test("the signed minimum alone gives no warning",
+         refused(lambda: require_recovery_floor(silent), "urgent"))
+    test("an urgent reason on the first enforcing release or a deadline with a reason warns older builds",
+         require_recovery_floor(dict(silent, releases=[urgent])) is None and
+         require_recovery_floor(dict(silent, deadline=deadline, deadline_reason=reason)) is None)
+    incomplete = [dict(silent, releases=[dict(urgent, reason="  ")]),
+                  dict(silent, releases=[dict(urgent, severity="normal")]),
+                  dict(silent, releases=[dict(urgent, version="0.1.0-rc.13"), *silent["releases"]]),
+                  dict(silent, deadline=deadline), dict(silent, deadline_reason=reason),
+                  dict(silent, deadline=deadline, deadline_reason=" "),
+                  dict(silent, deadline="2026-02-30T00:00:00Z", deadline_reason=reason)]
+    test("a different urgent release or an incomplete notice leaves the first update unexplained",
+         all(refused(lambda: require_recovery_floor(item), "urgent") for item in incomplete))
+
+    # Exercise sign_list with both signers standing by. Neither may see the list.
+    guards = tmp / "before-signing"
+    release = tmp / first
+    _made_up_release(release, first, "1" * 40)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_feed(ns(dist=release, notes=notes, channel="test", out=guards, min_supported=first))
+    proposed = json.loads((guards / "releases.json.next").read_bytes())
+    warned = dict(proposed, deadline=deadline, deadline_reason=reason)
+
+    def stopped_before_signing(item, why):
+        write_next(guards, item)
+        before = signed_files(guards)
+        asked = []
+
+        def unexpected(message):
+            asked.append(message)
+            die("a signer was called")
+
+        pub = public_of(TEST_SECRET)
+        return (refused(lambda: sign_list(guards, unexpected, pub, address_of(pub),
+                                          cosigner=(unexpected, public, key_id), release_key=True), why)
+                and not asked and signed_files(guards) == before)
+
+    test("signing stops before either signer when the minimum or warning is missing",
+         stopped_before_signing(dict(warned, min_supported="0.1.0-rc.11"), "needs min_supported") and
+         stopped_before_signing(proposed, "urgent"))
+    test("signing stops before either signer on a stale or future list",
+         stopped_before_signing(dict(warned, published="2000-01-01T00:00:00Z"), "30 days old") and
+         stopped_before_signing(dict(warned, published="2099-01-01T00:00:00Z"), "five minutes ahead"))
     test("--pq-secret-file with the release key: refused",
          refused(lambda: cmd_sign_feed(ns(feed=str(tmp), test_key=False, expect_sha256="0" * 64,
                                           pq_secret_file=str(notes))), "goes with --test-key"))
@@ -2884,7 +3016,7 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
             (feed / "releases.json").write_bytes(data)
             (feed / "releases.json.sig").write_bytes(sig_file(address_of(public_of(TEST_SECRET)), r, s))
             got = verify_pair(data, (feed / "releases.json.sig").read_bytes(), public_of(TEST_SECRET),
-                              address_of(public_of(TEST_SECRET)))
+                              address_of(public_of(TEST_SECRET)), release_key=False)
             cmd_verify_feed(ns(feed=str(feed)))
             cmd_resign(ns(feed=str(feed)))
     except SystemExit as e:
@@ -2935,6 +3067,72 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
     (bad / "releases.json").write_bytes(data[:at] + (b"B" if data[at:at + 1] != b"B" else b"C") + data[at + 1:])
     test("one byte of the co-signature changed: the release key's signature refuses it",
          refused(lambda: cmd_verify_feed(ns(feed=str(bad))), "not a signature"))
+    # Run the release checks with the two test public keys. An ECDSA
+    # signature on the changed list still leaves a bad co-signature.
+    r, s = ecdsa_sign(TEST_SECRET, digest((bad / "releases.json").read_bytes()))
+    (bad / "releases.json.sig").write_bytes(sig_file(address_of(public_of(TEST_SECRET)), r, s))
+    real_pinned, real_pq = pinned, pq_pinned
+    globals()["pinned"] = lambda *_: real_pinned(True)
+    globals()["pq_pinned"] = lambda: (test_public, TEST_PQ_KEY_ID)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_verify_feed(ns(feed=str(feed), test_key=False, files=str(dist)))
+            cmd_feed_bundle(ns(feed=str(feed), test_key=False))
+        test("both signatures verify before the release files are checked and the bundle written",
+             parse_bundle((feed / "releases.bundle.json").read_bytes()) ==
+             (data, (feed / "releases.json.sig").read_bytes()))
+        next_dist = tmp / "0.1.0-rc.14"
+        _made_up_release(next_dist, next_dist.name, "2" * 40)
+        previous, out = tmp / "previous", tmp / "proposal"
+        higher = "0.1.0-rc.13"
+        unsafe = {"version": "0.1.0-rc.10", "reason": "A test withdrawal."}
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(ns(dist=release, notes=notes, channel="test", out=previous, min_supported=first,
+                        severity="urgent", reason=reason, deadline=deadline, deadline_reason=reason,
+                        unsafe=[unsafe["version"] + "=" + unsafe["reason"]]))
+            cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
+            next_release = tmp / higher
+            _made_up_release(next_release, higher, "3" * 40)
+            later = ns(dist=next_release, notes=notes, channel="test", previous=previous, out=previous, test_key=False)
+            cmd_feed(later)
+            unchanged = json.loads((previous / "releases.json.next").read_bytes())
+            later.min_supported = higher
+            cmd_feed(later)
+            raised = json.loads((previous / "releases.json.next").read_bytes())
+            later.deadline = "2027-01-09T00:00:00Z"
+            later.deadline_reason = "The new minimum applies to another release."
+            cmd_feed(later)
+            cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
+            explicit, _ = load_list(previous, later)
+        test("--previous drops the old deadline and reason even when the minimum stays the same",
+             unchanged["min_supported"] == first and "deadline" not in unchanged and "deadline_reason" not in unchanged)
+        test("--previous with a higher minimum also drops the old deadline and reason",
+             raised["min_supported"] == higher and "deadline" not in raised and "deadline_reason" not in raised)
+        test("a new deadline and its reason appear in the signed list when set explicitly",
+             explicit.get("deadline") == later.deadline and explicit.get("deadline_reason") == later.deadline_reason)
+        reuse = ns(dist=next_dist, notes=notes, channel="test", previous=previous, out=out,
+                   min_supported=first, test_key=False)
+        test("--previous with a higher signed minimum cannot be lowered",
+             refused(lambda: cmd_feed(reuse), "lower") and not out.exists())
+        reuse.min_supported = None
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_feed(reuse)
+        carried = json.loads((out / "releases.json.next").read_bytes())
+        test("--previous keeps the higher minimum, unsafe versions and urgent warning without a deadline",
+             carried["min_supported"] == higher and carried.get("unsafe_versions") == [unsafe] and
+             "deadline" not in carried and "deadline_reason" not in carried and
+             carried["releases"][-1]["reason"] == reason and carried["releases"][-1]["severity"] == "urgent" and
+             require_recovery_floor(carried) is None)
+        a = ns(feed=str(bad), test_key=False)
+        test("a new ECDSA signature cannot replace a failed co-signature",
+             refused(lambda: cmd_verify_feed(a), "doesn't verify")
+             and refused(lambda: cmd_feed_bundle(a), "doesn't verify")
+             and refused(lambda: cmd_resign(a), "doesn't verify")
+             and not (bad / "releases.json.next").exists())
+    except SystemExit as e:
+        test(f"release checks with the test keys failed ({e.code})", False)
+    finally:
+        globals()["pinned"], globals()["pq_pinned"] = real_pinned, real_pq
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             cmd_resign(ns(feed=str(feed)))
@@ -3039,6 +3237,8 @@ class FakeBucket:
     def urlopen(self, request, timeout=None):
         if isinstance(self.served, Exception):
             raise self.served
+        if isinstance(self.served, tuple):
+            return io.BytesIO(self.served[int(request.full_url.endswith(".sig"))])
         return io.BytesIO(self.served)
 
     def __enter__(self):
@@ -3081,7 +3281,7 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
                 return False
 
     one, three, four = bundle(feed1), bundle(feed3), bundle(feed4)
-    served1 = (feed1 / "releases.json").read_bytes()
+    served1 = parse_bundle(one)
     f = FakeBucket(three, served1)
     test("a newer list in place of the bucket's, on the condition of its ETag",
          publish(f, feed4) and f.body == four and f.puts[0][-2:] == ["--if-match", '"0a"'])
@@ -3090,6 +3290,23 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
          publish(f, feed3, "couldn't read the sequence") and f.body == one and not f.puts)
     f = FakeBucket(one, b"<html>Bad gateway</html>")
     test("6529.io serves a page with no list: refused", publish(f, feed3, "couldn't read the sequence") and not f.puts)
+    f = FakeBucket(one, (served1[0], parse_bundle(three)[1]))
+    test("the served signature belongs to a different list",
+         publish(f, feed3, "couldn't read the sequence") and not f.puts)
+    f = FakeBucket(one, parse_bundle(four))
+    test("the served list is ahead of the bucket", publish(f, feed3, "not above the bucket's") and not f.puts)
+    local = feed3 / "releases.bundle.json"
+    try:
+        local.write_bytes(four)
+        f = FakeBucket(one, served1)
+        test("the local bundle differs from the signed pair", publish(f, feed3, "bundle differs") and not f.puts)
+        local.write_bytes(three)
+        f = FakeBucket(one, served1, between=lambda _: local.write_bytes(four))
+        test("a change during upload leaves the checked bytes in the bucket",
+             publish(f, feed3) and f.body == three and
+             f.puts[0][f.puts[0].index("--checksum-sha256") + 1] == base64.b64encode(hashlib.sha256(three).digest()).decode())
+    finally:
+        local.write_bytes(three)
     f = FakeBucket(one, served1, get_error="Could not connect to the endpoint URL")
     test("the bucket can't be read: refused", publish(f, feed3, "couldn't read") and not f.puts)
     f = FakeBucket(four, served1)
@@ -3106,20 +3323,36 @@ def self_test_publish(feed1, feed3, feed4, case, refused, ns):
     test("base64 as the apps read it: canonical padding, no stray bits",
          strict_b64("AA==") == b"\x00" and strict_b64("AB==") is None and strict_b64("AA") is None
          and strict_b64(7) is None)
-    # A real publish (the release key, not a dry run) of a list without the
-    # co-signature: refused before the bucket is read. The test key stands
-    # in for the release key here.
+    # The test key stands in for the release key. A list with only its
+    # ECDSA signature cannot be checked, reused or published.
     real_pinned = globals()["pinned"]
     globals()["pinned"] = lambda test_key=False, secret_file=None: real_pinned(True)
     try:
         real = FakeBucket(one, served1)
-        test("a real publish of a list without the co-signature: refused, nothing put",
-             publish(real, feed3, "no post-quantum co-signature", test_key=False) and not real.puts)
+        why = "no post-quantum co-signature"
+        a = ns(feed=str(feed3), test_key=False)
+        test("a list with ECDSA alone cannot be used for a release",
+             all(refused(lambda c=command: c(a), why) for command in
+                 (cmd_verify_feed, cmd_feed_bundle, cmd_resign, cmd_withdraw)))
+        previous = ns(previous=feed1, dist=feed1.parent / "0.1.0-rc.3.1", notes=feed1.parent / "notes.txt",
+                      channel="test", out=feed1.parent / "cannot-reuse", test_key=False)
+        test("--previous with ECDSA alone cannot supply a release list",
+             refused(lambda: cmd_feed(previous), why) and not previous.out.exists())
+        with real:
+            test("the site cannot supply a sequence with ECDSA alone",
+                 refused(lambda: served_sequence(args(feed3, test_key=False), *real_pinned(True)), why))
+        test("a publish and its dry run both refuse a list without a co-signature",
+             publish(real, feed3, why, test_key=False)
+             and refused(lambda: publish_bundle(ns(feed=str(feed3), dry_run=True, test_key=False)), why)
+             and not real.puts)
     finally:
         globals()["pinned"] = real_pinned
     test("--first into an empty bucket, on the condition that it holds none",
          publish(f, feed3, first=True) and f.body == three and f.puts[0][-2:] == ["--if-none-match", "*"])
     test("--first over a list: refused", publish(FakeBucket(one, served1), feed3, "is for the first list alone", first=True))
+    test("--first needs an empty site and a working connection",
+         publish(FakeBucket(None, served1), feed3, "both files absent", first=True)
+         and publish(FakeBucket(None, urllib.error.URLError("timeout")), feed3, "couldn't read", first=True))
     return failed
 
 
@@ -3354,7 +3587,7 @@ def main():
     c.add_argument("--severity", choices=("normal", "urgent"))
     c.add_argument("--reason", help="why it is urgent, one line")
     c.add_argument("--previous", help="a folder holding the signed list now served, whose releases the new one keeps")
-    c.add_argument("--import-ed25519", help="a folder holding a list of the format 0.1.0-rc.2's site read, "
+    c.add_argument("--import-ed25519", help="test lists only. A folder holding a list of the format 0.1.0-rc.2's site read, "
                    "with manifests/VERSION/manifest.json of each release")
     c.add_argument("--min-supported")
     c.add_argument("--deadline")

@@ -19,6 +19,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod chat_grants;
+
 /// Every key starts with this, so a leaked one is easy to spot in a log or a
 /// repository scan.
 pub const KEY_PREFIX: &str = "6529ai_";
@@ -196,6 +198,7 @@ impl Store {
         if !has_metrics {
             conn.execute_batch("ALTER TABLE keys ADD COLUMN metrics INTEGER NOT NULL DEFAULT 0;")?;
         }
+        chat_grants::init(&conn)?;
         Ok(Store { conn: Mutex::new(conn) })
     }
 
@@ -308,7 +311,8 @@ fn row_to_key(r: &rusqlite::Row<'_>) -> rusqlite::Result<AppKey> {
     Ok(AppKey {
         id: r.get(0)?,
         name: r.get(1)?,
-        models: models.and_then(|m| serde_json::from_str(&m).ok()),
+        // Only a SQL NULL gives access to every model.
+        models: models.map(|m| serde_json::from_str(&m).unwrap_or_default()),
         origins: serde_json::from_str(&origins).unwrap_or_default(),
         created_at: r.get(4)?,
         expires_at: r.get(5)?,
@@ -481,6 +485,18 @@ mod tests {
         assert!(!found.allows_model("other"));
         assert!(store.check_key("6529ai_aaaaaaaaaaaaaaaaaaaaaaaaaa", NOW).unwrap().is_none());
         assert!(store.check_key("not-a-key", NOW).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_damaged_allowlist_never_gives_access_to_every_model() {
+        let store = Store::open_in_memory().unwrap();
+        let made = store.create_key(new_key("app", Some(vec!["a"])), NOW).unwrap();
+        for bad in ["[", "null", "{}", "[123]"] {
+            store.conn().execute("UPDATE keys SET models = ?1", [bad]).unwrap();
+            let key = store.check_key(&made.key, NOW).unwrap().unwrap();
+            assert!(!key.allows_model("b"));
+            assert_eq!(key.models, Some(vec![]));
+        }
     }
 
     #[test]

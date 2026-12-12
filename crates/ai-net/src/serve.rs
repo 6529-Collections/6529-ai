@@ -817,25 +817,23 @@ pub(crate) async fn docs(inner: Arc<Inner>, peer: PeerId, mut stream: Stream, wa
 }
 
 /// The authorization a provider's document carries: the one signed here,
-/// or a later one, in a listed provider's document, that also lists this
-/// computer's key. An error when that later one leaves the key out.
+/// or the one the book prefers if it also lists this computer's key.
 fn current_grant(inner: &Inner, setup: &ProviderSetup) -> Result<GrantProof, String> {
     let mine = setup.grant.verify(&inner.net)?;
     let latest = lock(&inner.book).latest_grant(&mine.account);
-    match latest {
-        Some(l) if l.auth_version > setup.grant.auth_version => {
-            let v = l.verify(&inner.net)?;
-            if v.lists(&setup.key.public()) {
-                Ok(l)
-            } else {
-                Err(format!(
-                    "authorization {} of {} leaves this computer's key out; it serves nothing until one lists it",
+    if let Some(l) = latest {
+        let v = l.verify(&inner.net)?;
+        if crate::grant::outranks(v.auth_version, &v.keys, mine.auth_version, &mine.keys) {
+            if !v.lists(&setup.key.public()) {
+                return Err(format!(
+                    "authorization {} of {} leaves this computer's key out. It serves nothing until one lists it",
                     v.auth_version, v.account
-                ))
+                ));
             }
+            return Ok(l);
         }
-        _ => Ok(setup.grant.clone()),
     }
+    Ok(setup.grant.clone())
 }
 
 /// Signs this computer's document and offers when its setup changes, and

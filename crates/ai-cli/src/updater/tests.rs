@@ -79,6 +79,7 @@ const T0: u64 = 1_795_000_000 - 1_795_000_000 % 86_400 + 12 * 3600;
 
 struct Fake {
     dir: PathBuf,
+    previous: &'static str,
     data: PathBuf,
     installed: RefCell<Installed>,
     check_fails: RefCell<Option<String>>,
@@ -115,6 +116,7 @@ impl Fake {
         std::fs::create_dir_all(data.join("update").join("download")).unwrap();
         Fake {
             dir: base.join("updater"),
+            previous: "0.1.0-rc.3",
             data,
             installed: RefCell::new(Installed { version: "0.1.0-rc.3".into(), file_id: "f0".into() }),
             check_fails: RefCell::new(None),
@@ -138,6 +140,14 @@ impl Fake {
         }
     }
 
+    fn enforcing(name: &str) -> Fake {
+        let mut f = Fake::new(name);
+        f.previous = "0.1.0-rc.12";
+        f.set_installed(f.previous);
+        *f.healthy.borrow_mut() = vec![f.previous.into(), "0.1.0-rc.12.1".into()];
+        f
+    }
+
     fn set_installed(&self, v: &str) {
         let n = self.file_n.get() + 1;
         self.file_n.set(n);
@@ -154,7 +164,7 @@ impl Fake {
     /// The service's list, co-signed with the test post-quantum key and
     /// signed with `secret`, and its download.
     fn offer(&self, seq: u64, version: &str, body: &[u8], secret: &[u8; 32]) -> Feed {
-        let f = feed(seq, version, body, &self.now.get());
+        let f = feed_from(self.previous, seq, version, body, &self.now.get());
         self.list(&cosign(&f.canonical()), secret);
         let name = format!("6529-ai-{version}-windows-x64-setup.exe");
         std::fs::write(self.data.join("update/download").join(&name), body).unwrap();
@@ -170,7 +180,8 @@ impl Fake {
         std::fs::write(self.data.join("update/ready.json"), serde_json::to_vec(&ready).unwrap()).unwrap();
         // The way back, as the service downloads it.
         std::fs::create_dir_all(self.data.join("update/way-back")).unwrap();
-        std::fs::write(self.data.join("update/way-back/6529-ai-0.1.0-rc.3-windows-x64-setup.exe"), b"rc3").unwrap();
+        let name = format!("6529-ai-{}-windows-x64-setup.exe", self.previous);
+        std::fs::write(self.data.join("update/way-back").join(name), b"rc3").unwrap();
         f
     }
 
@@ -246,6 +257,10 @@ impl Fake {
 }
 
 pub(crate) fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
+    feed_from("0.1.0-rc.3", seq, newest, body, now)
+}
+
+fn feed_from(previous: &str, seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
     let rel = |v: &str, files: Vec<ReleaseFile>| Release {
         version: v.into(),
         channel: "test".into(),
@@ -264,10 +279,10 @@ pub(crate) fn feed(seq: u64, newest: &str, body: &[u8], now: &u64) -> Feed {
         sha256: ai_releases::sha256_hex(b),
     };
     let mut releases = vec![];
-    if newest != "0.1.0-rc.3" {
+    if newest != previous {
         releases.push(rel(newest, vec![file(newest, body)]));
     }
-    releases.push(rel("0.1.0-rc.3", vec![file("0.1.0-rc.3", b"rc3")]));
+    releases.push(rel(previous, vec![file(previous, b"rc3")]));
     Feed {
         format: 1,
         sequence: seq,
@@ -482,6 +497,165 @@ fn a_later_co_signed_list_is_taken() {
     assert_eq!(kept_list(&f).unwrap().feed.sequence, 11);
 }
 
+#[test]
+fn neither_copy_can_lower_the_floor() {
+    let f = Fake::new("restored-list");
+    f.offer(12, "0.1.0-rc.3", b"", &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    // A backup restored the older list but left state.json in place.
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let service = f.data.join("update/releases.envelope");
+    std::fs::copy(&service, kept(&f).join(LIST_FILE)).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    std::fs::remove_file(service).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 0);
+    assert_eq!(f.state().floor, 12);
+    f.offer(13, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(kept_list(&f).unwrap().feed.sequence, 13);
+}
+
+#[test]
+fn two_lists_at_one_sequence_cannot_change_the_offer() {
+    let f = Fake::new("conflicting-list");
+    f.offer(10, "0.1.0-rc.3", b"", &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    let original = kept_list(&f).unwrap();
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("same sequence")));
+    assert_eq!(f.installs.get(), 0);
+    assert_eq!(kept_list(&f).unwrap(), original);
+}
+
+#[test]
+fn recovery_waits_for_both_signatures_at_or_above_the_floor() {
+    let f = Fake::enforcing("recovery-list");
+    let body = f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET).canonical();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.1");
+    // The cached and incoming lists both have only an ECDSA signature.
+    f.list(&body, &SECRET);
+    let service = f.data.join("update/releases.envelope");
+    std::fs::copy(&service, kept(&f).join(LIST_FILE)).unwrap();
+    for _ in 0..2 {
+        f.sleep(900);
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+    }
+    assert_eq!(f.state().silent, 0);
+    f.offer(11, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    // The updater can now use its own checked copy offline.
+    std::fs::remove_file(service).unwrap();
+    f.sleep(900);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.state().floor, 11);
+}
+
+#[test]
+fn a_future_list_never_sets_the_floor_or_restores_a_release() {
+    let f = Fake::enforcing("future-list");
+    let mut list = f.offer(50, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    list.published = ai_releases::time::format_utc(T0 + 301);
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains(words::LIST_IN_FUTURE)));
+    assert_eq!(f.state().floor, 0);
+    assert_eq!(f.installs.get(), 0);
+    let future = std::fs::read(f.data.join("update/releases.envelope")).unwrap();
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.1");
+    f.now.set(T0 - 3600);
+    std::fs::write(kept(&f).join(LIST_FILE), &future).unwrap();
+    std::fs::write(f.data.join("update/releases.envelope"), future).unwrap();
+    for _ in 0..2 {
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+    }
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.1");
+    assert_eq!(f.state().floor, 10);
+}
+
+#[test]
+fn a_saved_watch_of_two_legacy_releases_cannot_restore_the_first() {
+    let f = Fake::new("legacy-resume");
+    f.offer(10, "0.1.0-rc.11", b"rc11", &SECRET);
+    f.set_installed("0.1.0-rc.11");
+    let saved = State {
+        format: RECORD_FORMAT,
+        phase: Phase::Installing,
+        from: f.previous.into(),
+        to: "0.1.0-rc.11".into(),
+        floor: 10,
+        ..State::default()
+    };
+    std::fs::create_dir_all(kept(&f).join("way-back")).unwrap();
+    let name = "6529-ai-0.1.0-rc.3-windows-x64-setup.exe";
+    std::fs::copy(f.data.join("update/way-back").join(name), kept(&f).join("way-back").join(name)).unwrap();
+    write_json(&f.dir.join(STATE_FILE), &saved).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, w) if w.contains("can't restore")));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.11");
+    assert_eq!(f.state().floor, 10);
+}
+
+#[test]
+fn the_first_enforcing_release_cannot_restore_a_legacy_updater() {
+    let f = Fake::new("legacy-back");
+    let list = f.offer(10, "0.1.0-rc.12", b"rc12", &SECRET);
+    assert!(list.min_supported.is_none());
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12");
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn a_different_installed_release_is_never_replaced_during_recovery() {
+    let mut f = Fake::enforcing("changed-before-recovery");
+    f.previous = "0.1.0-rc.12.1";
+    f.set_installed(f.previous);
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    let list = f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let mut st = f.state();
+    assert_eq!((st.from.as_str(), st.to.as_str()), ("0.1.0-rc.12.1", "0.1.0-rc.12.2"));
+    assert!(ai_releases::may_go_back(&list, &st.from, &st.to));
+    assert!(way_back_file(&f, &list, &st.from).is_some());
+    let mut status: UpdaterStatus =
+        serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+
+    // Someone installed another release after the updater read its state.
+    f.set_installed("0.1.0-rc.12.3");
+    let ran = go_back(&f, &mut st, &mut status, &list, BackWhy::Silent).unwrap();
+    assert!(matches!(ran, Ran::Result(Outcome::Failed, w) if w.contains("can't restore")));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.3");
+    assert_eq!(*f.config.borrow(), "after");
+}
+
+#[test]
+fn recovery_refuses_a_release_below_the_signed_minimum() {
+    let f = Fake::enforcing("unsupported-back");
+    let mut list = f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    list.min_supported = Some("0.1.0-rc.12.2".into());
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.2");
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn a_list_that_expires_during_the_watch_cannot_authorize_recovery() {
+    let f = Fake::enforcing("watch-expiry");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    // The list starts an hour old. It expires a minute into the watch.
+    f.now.set(T0 + records::FRESH_SECS - 3600 - 60);
+    assert_eq!(run(&f).unwrap(), Ran::Blocked(words::LIST_TOO_OLD.into()));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.2");
+    assert_eq!(f.state().phase, Phase::Installing);
+    f.offer(11, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12");
+}
+
 /// Each pair of an installed `.deb` flavor and a downloaded one: an install
 /// takes its own flavor's file from a list that carries all four, and no
 /// other: not the CPU package for the CUDA one, nor another architecture's.
@@ -585,36 +759,36 @@ fn a_deb_whose_needs_cant_be_checked_waits() {
 
 #[test]
 fn a_release_that_doesnt_answer_goes_back_and_isnt_tried_again() {
-    let f = Fake::new("back");
-    f.offer(10, "0.1.0-rc.3.2", b"rc32", &SECRET);
-    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.2");
+    let f = Fake::enforcing("back");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.2");
     let ran = run(&f).unwrap();
     assert_eq!(
         ran,
         Ran::Result(
             Outcome::RolledBack,
-            "0.1.0-rc.3.2 didn't run properly, so 6529 AI went back to 0.1.0-rc.3. Settings changed since 0.1.0-rc.3.2 was installed are back as they were."
+            "0.1.0-rc.12.2 didn't run properly, so 6529 AI went back to 0.1.0-rc.12. Settings changed since 0.1.0-rc.12.2 was installed are back as they were."
                 .into()
         )
     );
-    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3");
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12");
     assert_eq!(*f.config.borrow(), "before", "the config is put back");
     // While the release before was watched, the status already named the
-    // refusal, so its service didn't fetch 0.1.0-rc.3.2 again.
+    // refusal, so its service didn't fetch 0.1.0-rc.12.2 again.
     let seen = f.status_seen.borrow().clone().unwrap();
-    assert_eq!(seen.to.as_deref(), Some("0.1.0-rc.3"));
-    assert_eq!(seen.refused.map(|r| (r.version, r.outcome)), Some(("0.1.0-rc.3.2".into(), Outcome::RolledBack)));
+    assert_eq!(seen.to.as_deref(), Some("0.1.0-rc.12"));
+    assert_eq!(seen.refused.map(|r| (r.version, r.outcome)), Some(("0.1.0-rc.12.2".into(), Outcome::RolledBack)));
     // As the run ends, the status is idle again, with the refusal.
     let end: UpdaterStatus = serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
     assert_eq!((end.phase.as_str(), end.to), ("idle", None));
-    assert_eq!(end.refused.map(|r| r.version), Some("0.1.0-rc.3.2".into()));
+    assert_eq!(end.refused.map(|r| r.version), Some("0.1.0-rc.12.2".into()));
     // Not tried again while the list offers the same file.
     let ran = run(&f).unwrap();
-    assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("6529 AI went back from 0.1.0-rc.3.2")), "{ran:?}");
+    assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("6529 AI went back from 0.1.0-rc.12.2")), "{ran:?}");
     assert_eq!(f.installs.get(), 1);
     // A new file of the same release is tried.
-    f.offer(11, "0.1.0-rc.3.2", b"rc32 fixed", &SECRET);
-    f.healthy.borrow_mut().push("0.1.0-rc.3.2".into());
+    f.offer(11, "0.1.0-rc.12.2", b"rc32 fixed", &SECRET);
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
 }
 
@@ -708,21 +882,21 @@ fn turning_automatic_updates_off_stops_it() {
 
 #[test]
 fn silence_on_probation_sends_it_back() {
-    let f = Fake::new("silent");
-    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let f = Fake::enforcing("silent");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
-    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.1");
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.1");
     f.sleep(900);
     assert_eq!(run(&f).unwrap(), Ran::Probation, "one silent run");
     f.sleep(900);
     let ran = run(&f).unwrap();
     assert!(
-        matches!(&ran, Ran::Result(Outcome::RolledBack, l) if l.starts_with("0.1.0-rc.3.1 stopped answering")),
+        matches!(&ran, Ran::Result(Outcome::RolledBack, l) if l.starts_with("0.1.0-rc.12.1 stopped answering")),
         "{ran:?}"
     );
     // A person's stop is never silence.
-    let g = Fake::new("stopped");
-    g.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let g = Fake::enforcing("stopped");
+    g.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
     assert!(matches!(run(&g).unwrap(), Ran::Result(Outcome::Updated, _)));
     g.stopped.set(true);
     for _ in 0..3 {
@@ -733,8 +907,8 @@ fn silence_on_probation_sends_it_back() {
 
 #[test]
 fn a_model_the_release_before_served_must_start() {
-    let f = Fake::new("model");
-    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    let f = Fake::enforcing("model");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
     *f.models.borrow_mut() = vec![ModelState { model: "qwen3-4b".into(), state: "ready".into() }];
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
     *f.models.borrow_mut() = vec![ModelState { model: "qwen3-4b".into(), state: "starting".into() }];
@@ -744,7 +918,7 @@ fn a_model_the_release_before_served_must_start() {
     let ran = run(&f).unwrap();
     assert_eq!(
         ran,
-        Ran::Result(Outcome::RolledBack, "0.1.0-rc.3.1 couldn't start qwen3-4b, which 0.1.0-rc.3 served, so 6529 AI went back to 0.1.0-rc.3. Settings changed since 0.1.0-rc.3.1 was installed are back as they were.".into())
+        Ran::Result(Outcome::RolledBack, "0.1.0-rc.12.1 couldn't start qwen3-4b, which 0.1.0-rc.12 served, so 6529 AI went back to 0.1.0-rc.12. Settings changed since 0.1.0-rc.12.1 was installed are back as they were.".into())
     );
 }
 
@@ -802,13 +976,13 @@ fn a_failed_install_counts_and_a_busy_installer_doesnt() {
 
 #[test]
 fn going_back_needs_an_adjacent_release_and_a_checked_copy() {
-    let f = Fake::new("adjacent");
-    f.offer(10, "0.1.0-rc.3.2", b"rc32", &SECRET);
-    std::fs::remove_file(f.data.join("update/way-back/6529-ai-0.1.0-rc.3-windows-x64-setup.exe")).unwrap();
-    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.3.2");
+    let f = Fake::enforcing("adjacent");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    std::fs::remove_file(f.data.join("update/way-back/6529-ai-0.1.0-rc.12-windows-x64-setup.exe")).unwrap();
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.2");
     let ran = run(&f).unwrap();
     assert!(
-        matches!(&ran, Ran::Result(Outcome::Failed, l) if l.contains("going back to 0.1.0-rc.3 failed: no installer of 0.1.0-rc.3 is kept on this computer, and 6529 AI hasn't downloaded it")),
+        matches!(&ran, Ran::Result(Outcome::Failed, l) if l.contains("going back to 0.1.0-rc.12 failed: no installer of 0.1.0-rc.12 is kept on this computer, and 6529 AI hasn't downloaded it")),
         "{ran:?}"
     );
 }

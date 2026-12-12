@@ -5,6 +5,7 @@
 //! these strings, so each says the same thing in the same words.
 
 use crate::time::{clock, date_time};
+use crate::Version;
 
 /// How 6529 AI names itself in a sentence.
 pub const SELF: &str = "6529 AI";
@@ -203,7 +204,7 @@ pub fn failed_not_back_up(v: &str, prev: &str) -> String {
 pub enum NoBack {
     /// Releases came out between the two.
     Between,
-    /// The list no longer allows the release before.
+    /// The updater or the list rules it out, or the installed release changed.
     NotAllowed,
     /// No checked copy of the release before's file: its installer on
     /// Windows, its package on Linux.
@@ -222,10 +223,18 @@ pub fn no_back(v: &str, prev: &str, why: &NoBack) -> String {
             "{v} didn't run properly, and {SELF} can't go back to {prev} by itself: releases came out between the \
              two. This computer stays on {v}. {next}"
         ),
-        NoBack::NotAllowed => format!(
-            "{v} didn't run properly, and {SELF} can't go back to {prev}, because 6529's release list no longer \
-             allows it. {next}"
-        ),
+        NoBack::NotAllowed => {
+            let reason = match (Version::parse(prev), Version::parse("0.1.0-rc.12")) {
+                (Ok(previous), Ok(first)) if previous < first => {
+                    "Releases before 0.1.0-rc.12 accept a release list with only one signature."
+                }
+                _ => "The release list rules it out, or a different release is already installed.",
+            };
+            format!(
+                "{v} didn't run properly. The updater can't restore {prev}. {reason} \
+                 Install the newest release from {SITE} now."
+            )
+        }
         NoBack::NoCopy(what) => format!(
             "{v} didn't run properly, and going back to {prev} failed: no {what} of {prev} is kept on this computer, \
              and {SELF} hasn't downloaded it. {next}"
@@ -309,6 +318,9 @@ pub const MAC_CANT_REPLACE: &str = "This Mac account can't replace 6529 AI in Ap
 pub const LIST_TOO_OLD: &str = "6529's release list on this computer is more than 30 days old. Install the update \
                                 from 6529.io/ai.";
 
+/// The list's date is too far ahead to use.
+pub const LIST_IN_FUTURE: &str = "The release list is dated more than five minutes ahead. Check this computer's clock.";
+
 /// U14's reason when the disk is full.
 pub const DISK_FULL: &str = "This computer's disk is full. Free some space. The updater tries again within an hour.";
 
@@ -389,6 +401,22 @@ mod tests {
     use super::*;
     use crate::records::Outcome;
     use crate::time::parse_utc;
+
+    #[test]
+    fn no_back_says_why_and_where_to_reinstall() {
+        assert_eq!(
+            no_back("0.1.0-rc.12", "0.1.0-rc.11", &NoBack::NotAllowed),
+            "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11. \
+             Releases before 0.1.0-rc.12 accept a release list with only one signature. \
+             Install the newest release from 6529.io/ai now."
+        );
+        assert_eq!(
+            no_back("0.1.0-rc.13", "0.1.0-rc.12", &NoBack::NotAllowed),
+            "0.1.0-rc.13 didn't run properly. The updater can't restore 0.1.0-rc.12. \
+             The release list rules it out, or a different release is already installed. \
+             Install the newest release from 6529.io/ai now."
+        );
+    }
 
     #[test]
     fn the_states_read_as_the_standard_writes_them() {

@@ -548,7 +548,9 @@ From 0.1.0-rc.3, check a release against 6529's signed release list:
 download `releases.json` and `releases.json.sig` from 6529.io/ai into a
 folder, and the release's files into another, then run `release.py
 verify-feed --feed FOLDER --files FILES`, or `6529-ai-cli update check
---feed FOLDER/releases.json` offline.
+--feed FOLDER/releases.json` offline. The command line checks the list.
+The Python command also checks the files you downloaded against that
+list. Use OpenSSL 3.5 or later for Python's check of the co-signature.
 
 For 0.1.0-rc.1 and 0.1.0-rc.2, [release-key-ed25519.pub](release-key-ed25519.pub)
 is the Ed25519 key's public half,
@@ -710,17 +712,35 @@ header `X-Release-List-Pair`, and each release's files at
 | `withdraw --feed FEED --version V [--unsafe REASON]` | A list that supersedes FEED's, without V or listing it unsafe; the list is never deleted |
 | `sign-feed --feed FEED --expect-sha256 H` | Co-signs the list first (docs/updates.md, section 3.5). Then checks that the KMS key is the one in `release-key.pub`, has KMS sign the digest, converts the signature to a low `s`, checks it, and only then writes `releases.json` and `.sig` |
 | `sign-feed ... --pq-secret-file PEM` | Co-signs a test list with a test ML-DSA-87 key in PEM. Required with `--secret-file`, and then only the test key from the seed `[0x65; 32]`. A `--test-key` list has no co-signature without it |
-| `verify-feed --feed FEED [--files DIR]` | Checks the signature, the rules and the canonical bytes, and the co-signature's form, then each file of the release found in DIR. `6529-ai-cli update check --feed` checks the co-signature itself |
+| `verify-feed --feed FEED [--files DIR]` | Checks both release signatures, the rules and the canonical bytes, then each file of the release found in DIR |
 | `feed-bundle --feed FEED` | Writes `releases.bundle.json`, checked to decode back to the exact pair |
 | `publish --feed FEED --bucket B --profile P` | Refuses the vote window (23:00 to 01:30 UTC), a sequence not above 6529.io's, and a real list without a valid co-signature; then one `put-object` with S3's SHA-256 check |
 | `served --feed FEED` | Fetches both files from 6529.io with a fresh query string until both carry the bundle's pair header and its exact bytes, and the signature verifies |
+
+Before any command reuses a release list, it checks both signatures.
+This includes a dry run of `publish`. A missing or invalid co-signature
+stops the command. Use a copy of the last list that passed both checks,
+and check its sequence against the published one before signing.
+
+`publish` compares the bundle with both files in its folder. It checks
+the signed lists in the bucket and on the site, then uploads a copy of
+the bytes it checked. Only `--first` allows an empty bucket, and then
+both files on the site must return HTTP 404. The self-test uses a
+stand-in for the bucket and the site.
+
+Before signing or publishing, the tool refuses a list dated more than
+five minutes ahead or more than 30 days ago. You can still check an
+older pair with `verify-feed`. Checking a signature alone tells you
+nothing about whether the list is current.
 
 `--test-key` signs and checks with the test secret `[0x65; 32]`, and
 `--secret-file FILE` with a test key's secret, for the end-to-end tests'
 lists. From `0.1.0-rc.12` on, a test-feed build refuses a list without a
 valid co-signature, so `sign-feed --secret-file` refuses to sign without
 `--pq-secret-file` and the test ML-DSA-87 key (docs/TESTING.md, Automatic
-updates). `--import-ed25519 DIR` reads the list in the format 0.1.0-rc.1's
+updates). For these test lists alone, `verify-feed` checks only the form
+of a co-signature. Only a test list can use `--import-ed25519 DIR`.
+It reads the list in the format 0.1.0-rc.1's
 and 0.1.0-rc.2's site read, checked with `release-key-ed25519.pub`, and adds its
 releases; DIR also holds `manifests/VERSION/manifest.json` of each, for
 its software ID.
@@ -806,9 +826,10 @@ looks like.
    and the release key. Also a profile that writes to the releases
    bucket, and the bucket names, which this repository never holds. The release key must
    be in `release-key.pub` and in `ai_releases::RELEASE_KEYS`.
-2. **Cut.** Set the version in `Cargo.toml`. Write the summary, plain
-   text of at most 1,000 characters, and `NOTES.md`; `release.py feed`
-   runs the notes check on both and refuses one that breaks it. Say
+2. **Cut.** Set the version in `Cargo.toml`. Write the full notes in
+   `NOTES.md` at the repository root. Give `--notes` a separate summary
+   in plain text of at most 1,000 characters. `release.py feed` checks
+   both files and refuses one that breaks the notes rules. Say
    plainly what automatic updates do and how to turn them off. Merge to
    `main` with every check of CONTRIBUTING.md passing. Then build the
    guest from that commit and pin it, steps 1 to 3 of Publish a new
@@ -833,9 +854,34 @@ looks like.
    1. Upload each file of the release to `releases/VERSION/FILE` with its
       SHA-256 in base64, so S3 refuses bytes that differ, and read each
       back with `head-object --checksum-mode ENABLED`.
-   2. Download the list now served into a folder, then `release.py feed
-      --dist DIST --notes NOTES --channel test --previous SERVED`. It
-      prints the SHA-256 of the new list.
+   2. Download the list and signature now served into `SERVED`. Run
+      `release.py feed --dist DIST --notes NOTES --channel test
+      --previous SERVED` with the options for this release. The tool
+      keeps the previous minimum and refuses to lower it. It keeps the
+      list of unsafe versions too. To give a later release a deadline,
+      set `--deadline` and `--deadline-reason` again. `--previous` drops
+      both fields even when the minimum stays the same.
+
+      For `0.1.0-rc.12`, add `--min-supported 0.1.0-rc.12`. If the
+      minimum is already higher, stop and choose a release that meets it.
+      The updater cannot restore `0.1.0-rc.11` if the update fails.
+      Test manual repair with a copy of the installer checked against
+      both signatures before publishing.
+
+      The minimum alone gives people who turned off automatic updates
+      no warning. For this release, set `--severity urgent` and use
+      these exact words for `--reason`.
+
+      > It checks 6529's release list with a second signature built to resist future quantum computers. After it installs, the updater can't go back to an earlier release on its own.
+
+      Set `--deadline` to the agreed time in UTC (`YYYY-MM-DDTHH:MM:SSZ`)
+      and explain why support ends in `--deadline-reason`. Each reason
+      fits on one line of at most 300 characters.
+
+      Check the minimum, warning and deadline in `DIST/feed/releases.json.next`.
+      Signing and publishing require an urgent reason on `0.1.0-rc.12`
+      or a deadline with a reason while that release is listed or sets
+      the minimum. Use the SHA-256 that `feed` prints as `H`.
    3. `release.py sign-feed --feed DIST/feed --expect-sha256 H`.
    4. `release.py verify-feed --feed DIST/feed --files DIST`, and
       `6529-ai-cli update check --feed DIST/feed/releases.json` with the

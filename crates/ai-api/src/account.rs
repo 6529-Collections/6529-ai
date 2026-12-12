@@ -31,7 +31,8 @@ use std::sync::{Arc, Mutex};
 use ai_keys::grant::{self, DraftFile, DraftRequest, Fail, JoinCode, KeySpec};
 use ai_keys::serving::ServingKey;
 use ai_keys::{hex, provisional, Address};
-use ai_net::NetworkId;
+use ai_net::grant::{GrantProof, ListingError};
+use ai_net::{Net, NetworkId};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
@@ -64,21 +65,36 @@ impl AccountDesk {
         self.key()
     }
 
-    /// Whether the authorization signed last here for the network `nid`
-    /// is `account`'s and lists this computer's serving key.
-    pub(crate) fn authorized(&self, nid: &[u8; 32], account: &Address) -> bool {
+    /// While the network runs, a peer may carry a newer authorization
+    /// or one that wins a tie with the copy signed here.
+    fn listing(
+        &self,
+        nid: &[u8; 32],
+        mine: &[u8; 32],
+        online: Option<&Net>,
+    ) -> Result<Option<GrantProof>, ListingError> {
+        if let Some(net) = online.filter(|n| n.network().id() == nid) {
+            return net.checked_serving_grant(&self.dir(), mine);
+        }
+        let Some(local) = grant::latest_signed_for(&self.dir(), nid) else { return Ok(None) };
+        local.verify_signed(&provisional::registry_domain(), nid).map_err(|e| e.to_string())?;
+        if local.lists(mine) {
+            return Ok(Some(GrantProof::from_draft(&local)?));
+        }
+        Ok(None)
+    }
+
+    /// Whether this computer can serve for the wallet's account.
+    pub(crate) fn authorized(&self, nid: &[u8; 32], account: &Address, online: Option<&Net>) -> bool {
         let Ok(key) = self.key() else { return false };
         let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
-        grant::latest_signed_for(&self.dir(), nid)
-            .is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&key.public()))
+        for_account(self.listing(nid, &key.public(), online).ok().flatten().as_ref(), account)
     }
 
     /// Has `sign`, the account's wallet, sign an authorization of this
     /// computer's serving key for the network `nid`, keeping the keys the
-    /// account's last authorization here for it lists. False when the
-    /// authorization in force here, the one signed last for `nid`, is
-    /// already the account's and lists this computer's key, so nothing was
-    /// signed.
+    /// account's last authorization here for it lists. False when this
+    /// computer already has an effective authorization for the account.
     ///
     /// # Errors
     ///
@@ -87,20 +103,47 @@ impl AccountDesk {
         &self,
         nid: &[u8; 32],
         account: &Address,
+        online: Option<&Net>,
+        sign: impl FnOnce(&[u8; 32]) -> Result<[u8; 65], String>,
+    ) -> Result<bool, String> {
+        self.authorize_checked(nid, account, |mine| self.listing(nid, mine, online), sign)
+    }
+
+    fn authorize_checked(
+        &self,
+        nid: &[u8; 32],
+        account: &Address,
+        listing: impl FnOnce(&[u8; 32]) -> Result<Option<GrantProof>, ListingError>,
         sign: impl FnOnce(&[u8; 32]) -> Result<[u8; 65], String>,
     ) -> Result<bool, String> {
         let key = self.key().map_err(|_| "this computer's serving key can't be read".to_string())?;
         let mine = key.public();
         let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.dir();
+        let rd = provisional::registry_domain();
+        match listing(&mine) {
+            Ok(proof) if for_account(proof.as_ref(), account) => return Ok(false),
+            Ok(_) | Err(ListingError::OtherNetwork(_)) => {}
+            Err(ListingError::Invalid(why)) => return Err(why),
+        }
         let in_force = grant::latest_signed_for(&dir, nid);
-        if in_force.is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&mine)) {
-            return Ok(false);
+        if let Some(current) =
+            in_force.filter(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&mine))
+        {
+            return Err(format!(
+                "This computer's key is in local authorization {}, but the authorization in force leaves it out. \
+                 On the computer where you signed the latest authorization, open Keys, review the keys to keep \
+                 and sign a new authorization for this network.",
+                current.auth_version
+            ));
         }
         // The account's own last authorization for the network, even when
         // another account's was signed after it: a new one that left out
         // its other computers' keys would stop them.
         let last = grant::latest_for(&dir, account, nid);
+        if let Some(a) = &last {
+            a.verify_signed(&rd, nid).map_err(|e| e.to_string())?;
+        }
         let mut keys: Vec<KeySpec> = last
             .iter()
             .flat_map(|a| a.keys.iter())
@@ -112,7 +155,6 @@ impl AccountDesk {
         if !last.as_ref().is_some_and(|a| a.lists(&mine)) {
             keys.push(KeySpec::Key(hex::encode0x(&mine)));
         }
-        let rd = provisional::registry_domain();
         let req = DraftRequest { account: *account, keys, revoke: false };
         let (_, drafted) = grant::draft(&dir, &rd, nid, &key, &req, now()).map_err(|e| fail_text(&e))?;
         let digest = hex::decode_fixed::<32>(&drafted.digest).map_err(|e| format!("the draft's digest: {e}"))?;
@@ -142,6 +184,17 @@ impl AccountDesk {
         *k = Some(made.clone());
         Ok(made)
     }
+}
+
+fn for_account(grant: Option<&GrantProof>, account: &Address) -> bool {
+    grant.is_some_and(|g| g.account.eq_ignore_ascii_case(&account.to_string()))
+}
+
+// A peer's proof can link this computer without publishing the local copy.
+fn link_status(shown: Option<&DraftFile>, listing: Option<&GrantProof>, serving: bool) -> (bool, bool) {
+    let published_local =
+        serving && listing.is_some_and(|g| shown.and_then(|a| GrantProof::from_draft(a).ok()).as_ref() == Some(g));
+    (listing.is_some(), published_local)
 }
 
 fn desk(ctx: &Ctx) -> Result<&AccountDesk, Response<Body>> {
@@ -214,20 +267,21 @@ pub(crate) fn account(ctx: &Ctx) -> Reply {
     let key = d.key()?;
     let mine = key.public();
     let net = ctx.state.grant_network();
-    let shown = {
+    let online = ctx.state.network();
+    let (shown, listing) = {
         let _files = d.files.lock().unwrap_or_else(|p| p.into_inner());
-        grant::shown(&d.dir(), net.id())
+        (grant::shown(&d.dir(), net.id()), d.listing(net.id(), &mine, online.as_deref()).ok().flatten())
     };
     let rd = provisional::registry_domain();
-    let linked = shown.as_ref().is_some_and(|a| a.names_network(net.id()) && a.lists(&mine));
-    let published = serving(ctx);
+    let serving = online.is_some_and(|n| n.network() == &net && n.serving());
+    let (linked, local_published) = link_status(shown.as_ref(), listing.as_ref(), serving);
     Ok(json(
         StatusCode::OK,
         &AccountReply {
             serving_key: hex::encode0x(&mine),
             linked,
-            authorization: shown.as_ref().map(|a| authorization_reply(a, &mine, &net, published)),
-            published: published && linked,
+            authorization: shown.as_ref().map(|a| authorization_reply(a, &mine, &net, local_published)),
+            published: serving && linked,
             domain: GrantDomainReply {
                 name: provisional::GRANT_DOMAIN_NAME,
                 version: provisional::GRANT_DOMAIN_VERSION,
@@ -370,6 +424,286 @@ pub(crate) async fn join_code(req: Request<Incoming>, ctx: &Ctx) -> Reply {
 mod tests {
     use super::*;
 
+    async fn local_network() -> Net {
+        Net::start(ai_net::NetConfig {
+            network: NetworkId::new("setup-t").unwrap(),
+            listen: vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()],
+            announce: vec![],
+            providers: vec![],
+            peer_key: ai_net::Keypair::generate_ed25519(),
+            policy: ai_net::Policy::default(),
+            prove_account: true,
+            timing: ai_net::Timing::default(),
+            software: "6529-ai/test".into(),
+            data_dir: None,
+            dialing: ai_net::Dialing::DIRECT,
+            onion_service: false,
+            dial_private_addrs: false,
+            post_quantum: true,
+        })
+        .await
+        .unwrap()
+    }
+
+    // Like the old-file fixture in ai-keys, keep a signed record but remove
+    // the network field. The old signature never grants access on this network.
+    async fn upgrade_old_file(listed: bool) {
+        let dir = std::env::temp_dir().join(format!("ai-api-old-{listed}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let net = local_network().await;
+        let t = net.network().id();
+        let secret = [0x31; 32];
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let mine = desk.key().unwrap();
+        let other = ServingKey::from_secret([0x32; 32]);
+        let previous = if listed { mine.as_ref() } else { &other };
+        let req = DraftRequest { account, keys: vec![KeySpec::Key(hex::encode0x(&previous.public()))], revoke: false };
+        let rd = provisional::registry_domain();
+        let (path, draft) = grant::draft(&desk.dir(), &rd, t, previous, &req, 1).unwrap();
+        let mut old = serde_json::to_value(&draft).unwrap();
+        old["format"] = 1.into();
+        old.as_object_mut().unwrap().remove("networkId");
+        old["state"] = grant::SIGNED.into();
+        old["signature"] = hex::encode0x(&[0x1b; 65]).into();
+        let original = serde_json::to_vec_pretty(&old).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        assert!(!desk.authorized(t, &account, Some(&net)));
+        assert!(grant::latest_for(&desk.dir(), &account, t).is_none());
+        let lookup = net.checked_serving_grant(&desk.dir(), &mine.public());
+        if listed {
+            assert!(matches!(lookup, Err(ListingError::OtherNetwork(_))));
+        } else {
+            assert_eq!(lookup, Ok(None));
+        }
+        let mut calls = 0;
+        let result = desk.authorize_with(t, &account, Some(&net), |digest| {
+            calls += 1;
+            ai_keys::eip712::sign(&secret, digest).map_err(|e| e.to_string())
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls, 1);
+        let new = grant::latest_for(&desk.dir(), &account, t).unwrap();
+        assert_eq!(new.format, grant::DRAFT_FORMAT);
+        assert_eq!(new.auth_version, draft.auth_version + 1);
+        assert_eq!(new.keys.len(), 1);
+        assert!(new.lists(&mine.public()));
+        new.verify_signed(&rd, t).unwrap();
+        assert_eq!(desk.authorize_with(t, &account, Some(&net), |_| panic!("signed twice")), Ok(false));
+        assert_eq!(grant::drafts(&desk.dir()).len(), 2);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn format_one_listing_this_key_needs_one_new_signature() {
+        upgrade_old_file(true).await;
+    }
+
+    #[tokio::test]
+    async fn format_one_listing_another_key_needs_one_new_signature() {
+        upgrade_old_file(false).await;
+    }
+
+    #[tokio::test]
+    async fn format_one_route_refuses_damage_and_other_formats() {
+        let dir = std::env::temp_dir().join(format!("ai-api-format-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let net = local_network().await;
+        let t = net.network().id();
+        let secret = [0x34; 32];
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(t, &account, None, sign), Ok(true));
+        let (path, d) = grant::drafts(&desk.dir()).pop().unwrap();
+        assert_eq!(path, dir.join(format!("account/{account}-1.json")));
+        let check = |record: &DraftFile| {
+            let bytes = serde_json::to_vec(record).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let error = desk.authorize_with(t, &account, Some(&net), |_| panic!("must not sign")).unwrap_err();
+            if record.format > grant::DRAFT_FORMAT {
+                assert_eq!(
+                    error,
+                    format!(
+                        "account/{account}-1.json was saved by a newer release of 6529 AI. \
+                         Install the newest release from 6529.io/ai now."
+                    )
+                );
+            } else if record.format < grant::DRAFT_FORMAT {
+                assert_eq!(
+                    error,
+                    format!(
+                        "Authorization number 1 of {account} is damaged: account/{account}-1.json. \
+                         Move the file out of the account folder, then try again."
+                    )
+                );
+            }
+            assert!(!desk.authorized(t, &account, Some(&net)));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(grant::drafts(&desk.dir()).len(), 1);
+        };
+        for (format, id) in [(2, ""), (3, ""), (2, "0x12"), (1, &d.network_id), (3, &d.network_id)] {
+            let mut bad = d.clone();
+            bad.format = format;
+            bad.network_id = id.into();
+            check(&bad);
+            bad.keys.clear();
+            check(&bad);
+        }
+        let mut bad = d.clone();
+        bad.network_id.clear();
+        bad.format = 1;
+        bad.signature = None;
+        check(&bad);
+        bad.signature = Some("0x12".into());
+        check(&bad);
+        let mut sig = hex::decode_fixed::<65>(d.signature.as_deref().unwrap()).unwrap();
+        sig[64] = 29;
+        bad.signature = Some(hex::encode0x(&sig));
+        check(&bad);
+        bad.signature.clone_from(&d.signature);
+        bad.keys[0].pubkey = "0x12".into();
+        check(&bad);
+        bad.keys[0].pubkey = format!("0x{}zz", "11".repeat(31));
+        check(&bad);
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn online_setup_signs_once_for_this_network_and_keeps_the_other() {
+        let dir = std::env::temp_dir().join(format!("ai-api-online-switch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let u = NetworkId::new("setup-u").unwrap();
+        let net = local_network().await;
+        let t = net.network();
+        let secret = [0x25; 32];
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(u.id(), &account, None, sign), Ok(true));
+        let mine = desk.key().unwrap().public();
+        let (path, before) = grant::drafts(&desk.dir()).pop().unwrap();
+        let original = std::fs::read(&path).unwrap();
+        assert!(net.serving_grant(&desk.dir(), &mine).unwrap_err().contains("signed for another network"));
+        assert!(matches!(desk.listing(t.id(), &mine, Some(&net)), Err(ListingError::OtherNetwork(_))));
+        // An invalid record with similar diagnostic text must still stop setup.
+        let invalid = |_: &[u8; 32]| Err(ListingError::Invalid("signed for another network".into()));
+        assert!(desk.authorize_checked(t.id(), &account, invalid, |_| panic!("must not sign")).is_err());
+        assert!(!desk.authorized(t.id(), &account, Some(&net)));
+        let mut calls = 0;
+        let result = desk.authorize_with(t.id(), &account, Some(&net), |d| {
+            calls += 1;
+            sign(d)
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls, 1);
+        let after = grant::latest_for(&desk.dir(), &account, t.id()).unwrap();
+        assert_eq!(after.auth_version, before.auth_version + 1);
+        assert_eq!(after.keys.len(), 1);
+        assert!(after.lists(&mine));
+        after.verify_signed(&provisional::registry_domain(), t.id()).unwrap();
+        assert!(after.verify_signed(&provisional::registry_domain(), u.id()).is_err());
+        assert!(desk.authorized(t.id(), &account, Some(&net)));
+        assert_eq!(desk.authorize_with(t.id(), &account, Some(&net), |_| panic!("signed twice")), Ok(false));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        assert_eq!(grant::latest_for(&desk.dir(), &account, u.id()), Some(before));
+        assert_eq!(desk.authorize_with(u.id(), &account, None, |_| panic!("replaced U")), Ok(false));
+        let other = ai_keys::eip712::address_of_secret(&[0x27; 32]).unwrap();
+        assert!(!desk.authorized(t.id(), &other, Some(&net)));
+        assert!(grant::latest_for(&desk.dir(), &other, t.id()).is_none());
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn online_setup_refuses_damaged_authorizations_on_either_network() {
+        let dir = std::env::temp_dir().join(format!("ai-api-online-damage-{}", std::process::id()));
+        let net = local_network().await;
+        let target = net.network().id();
+        let account = ai_keys::eip712::address_of_secret(&[0x26; 32]).unwrap();
+        for nid in [target, NetworkId::new("setup-u").unwrap().id()] {
+            let _ = std::fs::remove_dir_all(&dir);
+            let desk = AccountDesk::new(dir.clone());
+            let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&[0x26; 32], d).map_err(|e| e.to_string());
+            assert_eq!(desk.authorize_with(nid, &account, None, sign), Ok(true));
+            let (path, mut d) = grant::drafts(&desk.dir()).pop().unwrap();
+            d.signature = None;
+            let damaged = serde_json::to_vec(&d).unwrap();
+            std::fs::write(&path, &damaged).unwrap();
+            assert!(desk.authorize_with(target, &account, Some(&net), |_| panic!("must not sign")).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), damaged);
+            assert_eq!(grant::drafts(&desk.dir()).len(), 1);
+            std::fs::write(&path, b"{").unwrap();
+            assert!(desk.authorize_with(target, &account, Some(&net), |_| panic!("must not sign")).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        }
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_excluded_local_key_is_unlinked_and_setup_signs_nothing() {
+        let dir = std::env::temp_dir().join(format!("ai-api-excluded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let net = NetworkId::new("excluded-key").unwrap();
+        let wallet = [0x33; 32];
+        let account = ai_keys::eip712::address_of_secret(&wallet).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&wallet, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(net.id(), &account, None, sign), Ok(true));
+        let shown = grant::shown(&desk.dir(), net.id()).unwrap();
+        let local = GrantProof::from_draft(&shown).unwrap();
+        assert_eq!(link_status(Some(&shown), Some(&local), true), (true, true));
+        // serving_grant returns None when a winning authorization leaves this key out.
+        assert_eq!(link_status(Some(&shown), None, true), (false, false));
+        assert!(!for_account(None, &account));
+        let result = desk.authorize_checked(net.id(), &account, |_| Ok(None), |_| panic!("must not sign"));
+        assert!(result.unwrap_err().contains("computer where you signed the latest authorization"));
+        assert_eq!(grant::drafts(&desk.dir()).len(), 1);
+        assert!(desk.authorized(net.id(), &account, None), "the offline copy is unchanged");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_carried_listing_links_only_its_account_without_signing_locally() {
+        let dir = std::env::temp_dir().join(format!("ai-api-carried-{}", std::process::id()));
+        let desk = AccountDesk::new(dir.clone());
+        let net = NetworkId::new("carried-key").unwrap();
+        let key = desk.key().unwrap().public();
+        let proof = ai_net::grant::sign_for_tests(&[0x44; 32], &net, 2, &[key]).unwrap();
+        let account = proof.verify(&net).unwrap().account;
+        assert!(for_account(Some(&proof), &account));
+        assert!(!for_account(Some(&proof), &Address([0; 20])));
+        assert_eq!(link_status(None, Some(&proof), true), (true, false));
+        let result = desk.authorize_checked(net.id(), &account, |_| Ok(Some(proof)), |_| panic!("must not sign"));
+        assert_eq!(result, Ok(false));
+        assert!(grant::drafts(&desk.dir()).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_changed_authorization_cannot_silently_keep_or_add_keys() {
+        let dir = std::env::temp_dir().join(format!("ai-api-grant-check-{}", std::process::id()));
+        let desk = AccountDesk::new(dir.clone());
+        let nid = [7u8; 32];
+        let secret = ai_keys::keccak256(b"cow");
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(&nid, &account, None, sign), Ok(true));
+        let (path, mut d) = grant::drafts(&dir.join("account")).pop().unwrap();
+        d.signature = None;
+        std::fs::write(&path, serde_json::to_vec(&d).unwrap()).unwrap();
+        assert!(!desk.authorized(&nid, &account, None));
+        assert!(desk.authorize_with(&nid, &account, None, |_| panic!("must not sign")).is_err());
+        d.keys.clear();
+        std::fs::write(&path, serde_json::to_vec(&d).unwrap()).unwrap();
+        assert!(desk.authorize_with(&nid, &account, None, |_| panic!("must not sign")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An authorization is signed when another account's is in force, and
     /// lists this computer's key once even when the account's own last one
     /// listed it already.
@@ -385,15 +719,15 @@ mod tests {
         let by = |s: [u8; 32]| move |d: &[u8; 32]| ai_keys::eip712::sign(&s, d).map_err(|e| e.to_string());
         // The one signed last counts, by the second it was signed in.
         let tick = || std::thread::sleep(std::time::Duration::from_millis(1100));
-        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(true));
-        assert!(desk.authorized(&nid, &a));
-        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(false), "in force already");
+        assert_eq!(desk.authorize_with(&nid, &a, None, by(sa)), Ok(true));
+        assert!(desk.authorized(&nid, &a, None));
+        assert_eq!(desk.authorize_with(&nid, &a, None, by(sa)), Ok(false), "in force already");
         tick();
-        assert_eq!(desk.authorize_with(&nid, &b, by(sb)), Ok(true));
-        assert!(!desk.authorized(&nid, &a) && desk.authorized(&nid, &b));
+        assert_eq!(desk.authorize_with(&nid, &b, None, by(sb)), Ok(true));
+        assert!(!desk.authorized(&nid, &a, None) && desk.authorized(&nid, &b, None));
         tick();
-        assert_eq!(desk.authorize_with(&nid, &a, by(sa)), Ok(true), "A again, its own last one listing the key");
-        assert!(desk.authorized(&nid, &a));
+        assert_eq!(desk.authorize_with(&nid, &a, None, by(sa)), Ok(true), "A again, its own last one listing the key");
+        assert!(desk.authorized(&nid, &a, None));
         let mine = desk.key().unwrap().public();
         let shown = grant::latest_signed_for(&dir.join("account"), &nid).unwrap();
         assert_eq!(shown.keys.iter().filter(|k| k.public() == Some(mine)).count(), 1);
