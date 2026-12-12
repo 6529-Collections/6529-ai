@@ -69,8 +69,11 @@ impl AccountDesk {
     pub(crate) fn authorized(&self, nid: &[u8; 32], account: &Address) -> bool {
         let Ok(key) = self.key() else { return false };
         let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
-        grant::latest_signed_for(&self.dir(), nid)
-            .is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&key.public()))
+        grant::latest_signed_for(&self.dir(), nid).is_some_and(|a| {
+            a.account.eq_ignore_ascii_case(&account.to_string())
+                && a.lists(&key.public())
+                && a.verify_signed(&provisional::registry_domain(), nid).is_ok()
+        })
     }
 
     /// Has `sign`, the account's wallet, sign an authorization of this
@@ -93,14 +96,21 @@ impl AccountDesk {
         let mine = key.public();
         let _files = self.files.lock().unwrap_or_else(|p| p.into_inner());
         let dir = self.dir();
+        let rd = provisional::registry_domain();
         let in_force = grant::latest_signed_for(&dir, nid);
-        if in_force.is_some_and(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&mine)) {
+        if let Some(current) =
+            in_force.filter(|a| a.account.eq_ignore_ascii_case(&account.to_string()) && a.lists(&mine))
+        {
+            current.verify_signed(&rd, nid).map_err(|e| e.to_string())?;
             return Ok(false);
         }
         // The account's own last authorization for the network, even when
         // another account's was signed after it: a new one that left out
         // its other computers' keys would stop them.
         let last = grant::latest_for(&dir, account, nid);
+        if let Some(a) = &last {
+            a.verify_signed(&rd, nid).map_err(|e| e.to_string())?;
+        }
         let mut keys: Vec<KeySpec> = last
             .iter()
             .flat_map(|a| a.keys.iter())
@@ -112,7 +122,6 @@ impl AccountDesk {
         if !last.as_ref().is_some_and(|a| a.lists(&mine)) {
             keys.push(KeySpec::Key(hex::encode0x(&mine)));
         }
-        let rd = provisional::registry_domain();
         let req = DraftRequest { account: *account, keys, revoke: false };
         let (_, drafted) = grant::draft(&dir, &rd, nid, &key, &req, now()).map_err(|e| fail_text(&e))?;
         let digest = hex::decode_fixed::<32>(&drafted.digest).map_err(|e| format!("the draft's digest: {e}"))?;
@@ -369,6 +378,26 @@ pub(crate) async fn join_code(req: Request<Incoming>, ctx: &Ctx) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_authorization_cannot_silently_keep_or_add_keys() {
+        let dir = std::env::temp_dir().join(format!("ai-api-grant-check-{}", std::process::id()));
+        let desk = AccountDesk::new(dir.clone());
+        let nid = [7u8; 32];
+        let secret = ai_keys::keccak256(b"cow");
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(&nid, &account, sign), Ok(true));
+        let (path, mut d) = grant::drafts(&dir.join("account")).pop().unwrap();
+        d.signature = None;
+        std::fs::write(&path, serde_json::to_vec(&d).unwrap()).unwrap();
+        assert!(!desk.authorized(&nid, &account));
+        assert!(desk.authorize_with(&nid, &account, |_| panic!("must not sign")).is_err());
+        d.keys.clear();
+        std::fs::write(&path, serde_json::to_vec(&d).unwrap()).unwrap();
+        assert!(desk.authorize_with(&nid, &account, |_| panic!("must not sign")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// An authorization is signed when another account's is in force, and
     /// lists this computer's key once even when the account's own last one

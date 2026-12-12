@@ -764,14 +764,9 @@ async fn refresh(
         // fetches when its providers list names that computer: the later
         // one counts. One signed here for another network serves nowhere
         // here, and says so.
-        let (here, stale) = match ai_net::grant::latest_listing(&data.join("account"), &key.public(), net.network()) {
+        let (grant, stale) = match net.serving_grant(&data.join("account"), &key.public()) {
             Ok(h) => (h, None),
             Err(why) => (None, Some(why)),
-        };
-        let carried = net.grant_listing(&key.public());
-        let grant = match (here, carried) {
-            (Some(h), Some(c)) => Some(if c.auth_version > h.auth_version && c.account == h.account { c } else { h }),
-            (h, c) => h.or(c),
         };
         net.set_identity(grant.clone().map(|g| (key.clone(), g)));
         if offering.is_empty() && others.names.is_empty() {

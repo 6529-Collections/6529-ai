@@ -1350,6 +1350,26 @@ because every other path touches prompts or money.
 | `classes` | Allowed classes: float, proved, TEE, upstream. Upstream only when listed by name | No |
 | `rate` | Requests a minute and tokens a day | No |
 
+For one local job the owner can give an agent a chat grant instead.
+`POST /ai/v1/chat-grants` takes `request`, `uses` (1 to 65,535) and
+`expiresAt` (Unix seconds, at most 90 days ahead). The request has
+exactly three fields. They are the local chat model's `model` ID,
+`messages` (a list of pairs of `role` and text `content`) and
+`max_tokens` (1 to 65,535). Each role is `system`, `user` or
+`assistant`. Each body fits in 1 MiB.
+
+The owner gives the agent the request and the returned key. The agent
+sends the same request to the local `POST /v1/chat/completions` with
+the key as a bearer token and no Origin header. Field order and JSON
+spacing can change. The grant reaches no other API, upstream or network
+model. The service keeps SHA-256 hashes of the key and request. Someone
+with the database can check guesses about a short prompt.
+
+Each admission costs one use, even if the engine fails. The engine
+enforces the reply length. Revoking or rotating a key stops new
+admissions under it. Work already admitted can finish. Restoring an
+older database can also restore old grants and their unused calls.
+
 - **OpenAI SDKs work unchanged:** base URL `http://127.0.0.1:<port>/v1`,
   API key = an app key. Not tested yet with the SDKs themselves (11.1).
 
@@ -1779,6 +1799,8 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `GET /ai/v1/offers` | The machine profile, suggestions and `modelBudget` (2.3). Each offer's state: `off`, `starting`, `running`, `stopping` or `failed`, with the detail or reason. What runs for IPFS, sessions and the proxy, with their pins, sessions and clients counted. The guard's state |
 | `POST /ai/v1/offers/{offer}` `{enabled}` | Turn one offer on or off, keep the choice in `offers.json`, and answer with its state once it has stopped, started or failed, or after 10 seconds |
 | `GET /ai/v1/keys`, `POST /ai/v1/keys`, `DELETE /ai/v1/keys/{id}` | List, make and revoke app keys. `POST` takes `name`, `models`, `origins`, `sessions`, `mcp`, `metrics`, and `expiresAt` or `expiresInDays`, and returns the key once |
+| `GET /ai/v1/chat-grants`, `POST /ai/v1/chat-grants`, `DELETE /ai/v1/chat-grants/{id}` | List, make and revoke grants for one local chat request. The owner gets the key once |
+| `POST /ai/v1/chat-grants/{id}/rotate` | Replace the key on a live grant, keeping its request, expiry and uses left |
 | `GET /ai/v1/upstreams`, `POST /ai/v1/upstreams` | List the upstreams added in the page, with their chosen models and the last check of each key, never the key. Add one `{kind, key, name?, baseUrl?}` once its model list answers (1.4) |
 | `GET /ai/v1/upstreams/{id}/available`, `POST /ai/v1/upstreams/{id}/models` `{models}`, `DELETE /ai/v1/upstreams/{id}` | Read its model list again, which checks the key and marks the list seen; choose the models Chat and `/v1/models` show; remove it and delete its key file |
 | `GET /ai/v1/loras` | Each LoRA kept here with its ID, name, family, size and when it was added. Also the families, the image models this computer serves with their families, the size limit and the strength range |
@@ -1871,8 +1893,10 @@ key's signature over
 `H("6529.AI.ServingKeyPoP.v1", registryDomain("6529-ai"), NETWORK_ID, pubkey, account)`,
 with `H` the tagged hash of 3.1. A join code carries one such signature,
 with its account and NETWORK_ID, so it adds a key on that network only.
-The latest `authVersion` counts, so each authorization lists every key,
-and an empty list stops them all. The service drafts for the network
+For each account and network the highest signed `authVersion` counts,
+even if the computer's clock went back between signatures. Each
+authorization lists every key. An empty list stops them all.
+The service drafts for the network
 running here, else for the one its config names. It keeps the
 authorization in `account/` in the data folder, numbered one above the
 account's latest signed here for any network. While this computer serves

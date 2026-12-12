@@ -265,6 +265,24 @@ impl DraftFile {
         Ok(())
     }
 
+    /// Recheck the saved signature and every key's proof before using the
+    /// authorization or carrying any of its keys into a new one.
+    ///
+    /// # Errors
+    ///
+    /// The authorization is unsigned, changed or for a different network.
+    pub fn verify_signed(&self, rd: &B32, nid: &B32) -> Res<()> {
+        self.check(rd, nid)?;
+        let signature = self
+            .signature
+            .as_deref()
+            .filter(|_| self.state == SIGNED)
+            .ok_or_else(|| Fail::Conflict("the authorization has no signature".into()))?;
+        let grant = self.grant(parse_signature(signature)?)?;
+        validate_grant(&grant, rd, nid).map_err(|e| Fail::Conflict(e.to_string()))?;
+        Ok(())
+    }
+
     /// The [`Grant`] with `signature`.
     ///
     /// # Errors
@@ -332,24 +350,34 @@ fn last_number(dir: &Path, account: &Address) -> u64 {
         .unwrap_or(0)
 }
 
-/// The authorization signed last on this computer, for any account and any
-/// network. A computer serves one account at a time.
-pub fn latest_signed(dir: &Path) -> Option<DraftFile> {
-    drafts(dir)
-        .into_iter()
+// Local time selects the account and network this computer serves.
+// Within that pair only the signed version counts. A clock correction
+// must never bring back a key a later version removed.
+fn selected(dir: &Path, network: Option<&B32>) -> Option<DraftFile> {
+    let all = drafts(dir);
+    let (_, last) = all
+        .iter()
+        .filter(|(_, d)| d.state == SIGNED && network.is_none_or(|id| d.names_network(id)))
+        .max_by_key(|(_, d)| (d.signed_unix.unwrap_or(0), d.auth_version))?;
+    all.iter()
         .map(|(_, d)| d)
-        .filter(|d| d.state == SIGNED)
-        .max_by_key(|d| (d.signed_unix.unwrap_or(0), d.auth_version))
+        .filter(|d| {
+            d.state == SIGNED
+                && d.account.eq_ignore_ascii_case(&last.account)
+                && d.network_id.eq_ignore_ascii_case(&last.network_id)
+        })
+        .max_by_key(|d| d.auth_version)
+        .cloned()
 }
 
-/// The authorization signed last on this computer for the network
-/// `network_id`, for any account.
+/// The highest signed version for the account and network used last.
+pub fn latest_signed(dir: &Path) -> Option<DraftFile> {
+    selected(dir, None)
+}
+
+/// The highest signed version for the account used last on `network_id`.
 pub fn latest_signed_for(dir: &Path, network_id: &B32) -> Option<DraftFile> {
-    drafts(dir)
-        .into_iter()
-        .map(|(_, d)| d)
-        .filter(|d| d.state == SIGNED && d.names_network(network_id))
-        .max_by_key(|d| (d.signed_unix.unwrap_or(0), d.auth_version))
+    selected(dir, Some(network_id))
 }
 
 /// The authorization the page shows on the network `network_id`: the one
@@ -579,8 +607,15 @@ pub fn draft(
     now: u64,
 ) -> Res<(PathBuf, DraftFile)> {
     let held = latest_for(dir, &req.account, nid);
+    // A damaged record cannot supply keys to a new draft. Keep the
+    // owner's ability to revoke every key, which copies nothing.
+    if let Some(saved) = held.as_ref().filter(|_| !req.revoke) {
+        saved.verify_signed(rd, nid)?;
+    }
     let keys = resolve_keys(serving, held.as_ref(), rd, nid, req)?;
-    let auth_version = last_number(dir, &req.account) + 1;
+    let auth_version = last_number(dir, &req.account)
+        .checked_add(1)
+        .ok_or_else(|| Fail::Conflict("no authorization number remains for this account".into()))?;
     let existing = draft_path(dir, &req.account, auth_version);
     if let Ok(t) = std::fs::read_to_string(&existing) {
         if let Ok(old) = serde_json::from_str::<DraftFile>(&t) {
@@ -966,6 +1001,42 @@ mod tests {
         assert_eq!(drafts(&dir).len(), 2, "{:?}", drafts(&dir).iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
         // Naming no keys without asking to revoke is refused.
         assert!(draft(&dir, &rd(), &nid(), &me, &req(account, vec![]), 6).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_key_needs_a_signed_authorization_to_be_kept() {
+        let dir = temp("keep");
+        let me = ServingKey::from_secret([1; 32]);
+        let laptop = ServingKey::from_secret([2; 32]);
+        let (secret, account) = wallet();
+        let code = join_code(&laptop, &rd(), &nid(), &account);
+        let (_, d) = draft(&dir, &rd(), &nid(), &me, &req(account, vec![KeySpec::Code(code)]), 1).unwrap();
+        let mut saved = import(&dir, &rd(), &nid(), &account, None, sign_draft(&secret, &d), 2).unwrap();
+        saved.signature = None;
+        std::fs::write(draft_path(&dir, &account, 1), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let keep = req(account, vec![KeySpec::Key(encode0x(&laptop.public()))]);
+        assert!(matches!(draft(&dir, &rd(), &nid(), &me, &keep, 3), Err(Fail::Conflict(_))));
+        let stop = DraftRequest { account, keys: vec![], revoke: true };
+        assert!(draft(&dir, &rd(), &nid(), &me, &stop, 3).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_set_back_never_revives_a_revoked_serving_key() {
+        let dir = temp("clock");
+        let me = ServingKey::from_secret([1; 32]);
+        let (secret, account) = wallet();
+        let request = req(account, vec![KeySpec::Key(encode0x(&me.public()))]);
+        let (_, first) = draft(&dir, &rd(), &nid(), &me, &request, 99).unwrap();
+        import(&dir, &rd(), &nid(), &account, None, sign_draft(&secret, &first), 100).unwrap();
+        let revoke = DraftRequest { account, keys: vec![], revoke: true };
+        let (_, stop) = draft(&dir, &rd(), &nid(), &me, &revoke, 49).unwrap();
+        import(&dir, &rd(), &nid(), &account, None, sign_draft(&secret, &stop), 50).unwrap();
+        let shown = latest_signed_for(&dir, &nid()).unwrap();
+        assert_eq!(shown.auth_version, 2);
+        assert!(!shown.lists(&me.public()));
+        assert_eq!(latest_signed(&dir).unwrap().auth_version, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

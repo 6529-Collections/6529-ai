@@ -147,8 +147,39 @@ fn short_id(id: &str) -> String {
 /// says, in words for the log and the page, that the wallet must sign one
 /// again for this network.
 pub fn latest_listing(account_dir: &Path, key: &[u8; 32], net: &NetworkId) -> Result<Option<GrantProof>, String> {
+    effective_listing(account_dir, key, net, |_| None)
+}
+
+/// Compare versions before testing membership. An authorization with no
+/// keys revokes every previous listing, including ones other computers
+/// still carry. With no account selected locally a peer can introduce one.
+pub(crate) fn effective_listing(
+    account_dir: &Path,
+    key: &[u8; 32],
+    net: &NetworkId,
+    carried: impl FnOnce(Option<&Address>) -> Option<GrantProof>,
+) -> Result<Option<GrantProof>, String> {
     if let Some(d) = grant::latest_signed_for(account_dir, net.id()) {
-        return Ok(if d.lists(key) { GrantProof::from_draft(&d).ok() } else { None });
+        d.verify_signed(&registry_domain(), net.id()).map_err(|e| e.to_string())?;
+        let account = d.account().map_err(|e| e.to_string())?;
+        if let Some(other) = carried(Some(&account)) {
+            let checked = other.verify(net)?;
+            if checked.account != account {
+                return Err("the authorization belongs to a different account".into());
+            }
+            if checked.auth_version > d.auth_version {
+                return Ok(checked.lists(key).then_some(other));
+            }
+            if checked.auth_version == d.auth_version
+                && !checked.keys.iter().copied().eq(d.keys.iter().filter_map(|k| k.public()))
+            {
+                return Err("two authorizations at the same version list different keys".into());
+            }
+        }
+        return Ok(if d.lists(key) { Some(GrantProof::from_draft(&d)?) } else { None });
+    }
+    if let Some(other) = carried(None) {
+        return Ok(other.verify(net)?.lists(key).then_some(other));
     }
     match grant::latest_signed(account_dir) {
         Some(d) if d.lists(key) => {
@@ -279,6 +310,11 @@ mod tests {
         grant::import(&dir, &rd, t.id(), &account, None, sig, 2).unwrap();
         let on_t = latest_listing(&dir, &me.public(), &t).unwrap().unwrap();
         assert!(on_t.verify(&t).is_ok());
+        let choose = |proof: GrantProof| effective_listing(&dir, &me.public(), &t, |_| Some(proof));
+        assert_eq!(choose(on_t.clone()).unwrap(), Some(on_t.clone()));
+        assert!(choose(sign_for_tests(&wallet, &t, 1, &[]).unwrap()).is_err());
+        assert_eq!(choose(sign_for_tests(&wallet, &t, 2, &[]).unwrap()).unwrap(), None);
+        assert!(choose(sign_for_tests(&wallet, &u, 3, &[me.public()]).unwrap()).is_err());
         let e = latest_listing(&dir, &me.public(), &u).unwrap_err();
         assert_eq!(
             e,
@@ -288,6 +324,14 @@ mod tests {
             )
         );
         assert_eq!(latest_listing(&dir, &ServingKey::from_secret([2; 32]).public(), &u), Ok(None), "another key");
+        let revoke = DraftRequest { account, keys: vec![], revoke: true };
+        let (_, stop) = grant::draft(&dir, &rd, t.id(), &me, &revoke, 1).unwrap();
+        let sig = eip712::sign(&wallet, &decode_fixed::<32>(&stop.digest).unwrap()).unwrap();
+        grant::import(&dir, &rd, t.id(), &account, None, sig, 1).unwrap();
+        assert_eq!(latest_listing(&dir, &me.public(), &t), Ok(None));
+        assert_eq!(choose(on_t).unwrap(), None, "an older peer listing cannot undo a local revocation");
+        let renewed = sign_for_tests(&wallet, &t, 3, &[me.public()]).unwrap();
+        assert_eq!(choose(renewed.clone()).unwrap(), Some(renewed));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

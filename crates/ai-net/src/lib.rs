@@ -416,6 +416,21 @@ impl Net {
         lock(&self.inner.book).grant_listing(key)
     }
 
+    /// The current authorization for both serving and proving an identity.
+    ///
+    /// # Errors
+    ///
+    /// A signed record fails verification or conflicts with a peer's record.
+    pub fn serving_grant(&self, dir: &std::path::Path, key: &[u8; 32]) -> Result<Option<grant::GrantProof>, String> {
+        grant::effective_listing(dir, key, self.network(), |account| {
+            let book = lock(&self.inner.book);
+            match account {
+                Some(a) => book.latest_grant(a),
+                None => book.grant_listing(key),
+            }
+        })
+    }
+
     /// Answers `/6529/ai/1/docs` with `answer` as it is, in place of this
     /// computer's own document and offers, or with its own again when
     /// None: for tests of what a requester does with a bad answer.
