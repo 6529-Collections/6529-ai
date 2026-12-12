@@ -609,6 +609,29 @@ fn the_first_enforcing_release_cannot_restore_a_legacy_updater() {
 }
 
 #[test]
+fn a_different_installed_release_is_never_replaced_during_recovery() {
+    let mut f = Fake::enforcing("changed-before-recovery");
+    f.previous = "0.1.0-rc.12.1";
+    f.set_installed(f.previous);
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    let list = f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let mut st = f.state();
+    assert_eq!((st.from.as_str(), st.to.as_str()), ("0.1.0-rc.12.1", "0.1.0-rc.12.2"));
+    assert!(ai_releases::may_go_back(&list, &st.from, &st.to));
+    assert!(way_back_file(&f, &list, &st.from).is_some());
+    let mut status: UpdaterStatus =
+        serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+
+    // Someone installed another release after the updater read its state.
+    f.set_installed("0.1.0-rc.12.3");
+    let ran = go_back(&f, &mut st, &mut status, &list, BackWhy::Silent).unwrap();
+    assert!(matches!(ran, Ran::Result(Outcome::Failed, w) if w.contains("can't restore")));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.3");
+    assert_eq!(*f.config.borrow(), "after");
+}
+
+#[test]
 fn recovery_refuses_a_release_below_the_signed_minimum() {
     let f = Fake::enforcing("unsupported-back");
     let mut list = f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);

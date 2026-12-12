@@ -5,6 +5,7 @@
 //! these strings, so each says the same thing in the same words.
 
 use crate::time::{clock, date_time};
+use crate::Version;
 
 /// How 6529 AI names itself in a sentence.
 pub const SELF: &str = "6529 AI";
@@ -203,7 +204,7 @@ pub fn failed_not_back_up(v: &str, prev: &str) -> String {
 pub enum NoBack {
     /// Releases came out between the two.
     Between,
-    /// The release before is below the updater's minimum or the list rules it out.
+    /// The updater or the list rules it out, or the installed release changed.
     NotAllowed,
     /// No checked copy of the release before's file: its installer on
     /// Windows, its package on Linux.
@@ -223,7 +224,19 @@ pub fn no_back(v: &str, prev: &str, why: &NoBack) -> String {
              two. This computer stays on {v}. {next}"
         ),
         NoBack::NotAllowed => {
-            format!("{v} didn't run properly. The updater can't restore {prev} under the current update rules. {next}")
+            let reason = match (Version::parse(prev), Version::parse("0.1.0-rc.12")) {
+                (Ok(previous), Ok(first)) if previous < first => {
+                    "Releases before 0.1.0-rc.12 can accept updates without a post-quantum signature."
+                }
+                _ => {
+                    "The release list may set a higher minimum, mark the previous release unsafe or leave it out. \
+                     A different release may already be installed."
+                }
+            };
+            format!(
+                "{v} didn't run properly. The updater can't restore {prev}. {reason} \
+                 Install the newest release from {SITE} now."
+            )
         }
         NoBack::NoCopy(what) => format!(
             "{v} didn't run properly, and going back to {prev} failed: no {what} of {prev} is kept on this computer, \
@@ -391,6 +404,22 @@ mod tests {
     use super::*;
     use crate::records::Outcome;
     use crate::time::parse_utc;
+
+    #[test]
+    fn no_back_says_why_and_where_to_reinstall() {
+        assert_eq!(
+            no_back("0.1.0-rc.12", "0.1.0-rc.11", &NoBack::NotAllowed),
+            "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11. \
+             Releases before 0.1.0-rc.12 can accept updates without a post-quantum signature. \
+             Install the newest release from 6529.io/ai now."
+        );
+        assert_eq!(
+            no_back("0.1.0-rc.13", "0.1.0-rc.12", &NoBack::NotAllowed),
+            "0.1.0-rc.13 didn't run properly. The updater can't restore 0.1.0-rc.12. \
+             The release list may set a higher minimum, mark the previous release unsafe or leave it out. \
+             A different release may already be installed. Install the newest release from 6529.io/ai now."
+        );
+    }
 
     #[test]
     fn the_states_read_as_the_standard_writes_them() {

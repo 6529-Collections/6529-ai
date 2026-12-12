@@ -686,7 +686,7 @@ the U11 line that names the package (section 6.3), with Update now.
 | `FAILED` | The `.deb` needs a package the computer lacks (section 8.3) | "0.1.0-rc.6 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs 0.1.0-rc.5 until then." With more than one: "needs the packages acl and passwd: run sudo apt install acl passwd" |
 | `FAILED` | Couldn't be installed, and the release before didn't answer | "0.1.0-rc.4 couldn't be installed, and 0.1.0-rc.3 didn't answer within 10 minutes after it. If 6529 AI isn't running now, restart this computer, and if it still doesn't start, install the newest release from 6529.io/ai." |
 | `FAILED` | Can't go back: releases in between | "0.1.0-rc.4 didn't run properly, and 6529 AI can't go back to 0.1.0-rc.3 by itself: releases came out between the two. This computer stays on 0.1.0-rc.4. Install the next release from 6529.io/ai once it's out." |
-| `FAILED` | The updater or the list rules out the previous release | "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11 under the current update rules. Install the next release from 6529.io/ai once it's out." |
+| `FAILED` | The updater rules out the previous release | "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11. Releases before 0.1.0-rc.12 can accept updates without a post-quantum signature. Install the newest release from 6529.io/ai now." |
 | `FAILED` | Can't go back: no copy of the release before | "0.1.0-rc.4 didn't run properly, and going back to 0.1.0-rc.3 failed: no installer of 0.1.0-rc.3 is kept on this computer, and 6529 AI hasn't downloaded it. Install the next release from 6529.io/ai once it's out." On Linux, "package" for "installer". |
 | `FAILED` | Going back failed | "0.1.0-rc.4 didn't run properly, and going back to 0.1.0-rc.3 failed: \<why\>. Install the next release from 6529.io/ai once it's out." |
 | `FAILED` | Went back, and the release before didn't answer | "0.1.0-rc.4 didn't run properly, and 0.1.0-rc.3 didn't answer within 10 minutes after it. If 6529 AI isn't running now, restart this computer, and if it still doesn't start, install the newest release from 6529.io/ai." |
@@ -1049,7 +1049,11 @@ needs a package the computer lacks isn't refused (section 8.3).
     or another release installed by hand.
 - **A fresh list.** A list published more than 30 days ago installs
   nothing, so a service that holds back newer lists can't keep an old one
-  in force.
+  in force. If the list passes 30 days during the watch or probation,
+  the updater waits for a fresh list before it can go back. Only the
+  service fetches lists. If the new service won't start, this computer
+  stays on the broken release. Install the newest release from 6529.io/ai
+  by hand.
 
 ### 8.6 What it writes
 
