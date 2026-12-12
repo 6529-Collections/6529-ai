@@ -715,6 +715,65 @@ async fn status_lists_engines_and_the_machine() {
 }
 
 #[tokio::test]
+async fn only_the_matching_version_can_spend_a_chat_grant() {
+    use sha2::{Digest, Sha256};
+
+    let env = setup().await;
+    let body = json!({"model":"llama","messages":[{"role":"user","content":"hi"}],"max_tokens":8});
+    let grant = json!({"request":body,"uses":1,"expiresAt":ai_store::now_unix()+60});
+    let reply: Value = env.post("/ai/v1/chat-grants", OWNER, grant).send().await.unwrap().json().await.unwrap();
+    let current = reply["key"].as_str().unwrap();
+    // The old candidate serialized these fields in declaration order.
+    let bytes = br#"{"model":"llama","messages":[{"role":"user","content":"hi"}],"max_tokens":8}"#;
+    let old_hash: [u8; 32] =
+        Sha256::new().chain_update(b"6529-ai/local-chat/v1\0").chain_update(bytes).finalize().into();
+    assert!(!env.store.take_chat_use(current, &old_hash).unwrap());
+    let (id, old) = env.store.create_chat_grant("llama", &old_hash, 1, ai_store::now_unix() + 60).unwrap();
+    let route = "/v1/chat/completions";
+    assert_eq!(env.post(route, &old, body.clone()).send().await.unwrap().status(), 401);
+    env.store.revoke_chat_grant(id).unwrap();
+    assert!(!env.store.take_chat_use(&old, &old_hash).unwrap());
+    assert_eq!(env.post(route, current, body).send().await.unwrap().status(), 200);
+    assert_eq!(env.engine.requests(route).len(), 1);
+    env.running.stop().await;
+}
+
+#[tokio::test]
+async fn grants_require_an_authenticated_local_chat_engine_and_keep_its_kind() {
+    let env = setup().await;
+    let path = "/ai/v1/chat-grants";
+    let route = "/v1/chat/completions";
+    let body = json!({"model":"llama", "messages":[{"role":"user","content":"hi"}], "max_tokens":8});
+    let grant = json!({"request":body,"uses":1,"expiresAt":ai_store::now_unix()+60});
+    let made: Value = env.post(path, OWNER, grant.clone()).send().await.unwrap().json().await.unwrap();
+    let key = made["key"].as_str().unwrap();
+    let attach = |kind, base: &str, auth: Option<&str>| {
+        let slot = env.state.engines.add("llama", Modality::Chat, kind, vec![]).unwrap();
+        slot.attach(base.into(), auth.map(Secret::new));
+    };
+    for (kind, base, auth) in [
+        (Engine::PyTorch, env.engine.base.as_str(), Some(ENGINE_KEY)),
+        (Engine::LlamaCpp, env.engine.base.as_str(), None),
+        (Engine::LlamaCpp, env.engine.base.as_str(), Some("")),
+        (Engine::LlamaCpp, "http://192.0.2.1", Some(ENGINE_KEY)),
+    ] {
+        assert!(env.state.engines.remove("llama").await);
+        attach(kind, base, auth);
+        assert_eq!(env.post(path, OWNER, grant.clone()).send().await.unwrap().status(), 400);
+        assert_eq!(env.post(route, key, body.clone()).send().await.unwrap().status(), 401);
+    }
+    assert!(env.state.engines.remove("llama").await);
+    attach(Engine::Vllm, &env.engine.base, Some(ENGINE_KEY));
+    assert_eq!(env.post(route, key, body.clone()).send().await.unwrap().status(), 401);
+    assert!(env.engine.requests(route).is_empty());
+    assert!(env.state.engines.remove("llama").await);
+    attach(Engine::LlamaCpp, &env.engine.base, Some(ENGINE_KEY));
+    assert_eq!(env.post(route, key, body).send().await.unwrap().status(), 200);
+    assert_eq!(env.engine.requests(route).len(), 1);
+    env.running.stop().await;
+}
+
+#[tokio::test]
 async fn a_chat_grant_checks_the_whole_request_and_the_local_engine() {
     let env = setup().await;
     let path = "/ai/v1/chat-grants";

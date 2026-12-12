@@ -32,7 +32,7 @@ struct Message {
 }
 
 impl Chat {
-    fn encode(&self) -> Result<(Bytes, [u8; 32]), Response<Body>> {
+    fn encode(&self, family: &[u8]) -> Result<(Bytes, [u8; 32]), Response<Body>> {
         if self.max_tokens == 0
             || self.messages.is_empty()
             || self.messages.iter().any(|m| !matches!(m.role.as_str(), "user" | "system" | "assistant"))
@@ -40,17 +40,38 @@ impl Chat {
             return Err(bad_request("give text messages and a positive max_tokens"));
         }
         let body = serde_json::to_vec(self).map_err(|_| bad_request("cannot encode the chat request"))?;
-        let hash = Sha256::new().chain_update(b"6529-ai/local-chat/v1\0").chain_update(&body).finalize();
+        // The first draft of the local grant left out the runtime. Use a
+        // separate domain so neither version can spend the other's grants.
+        let hash =
+            Sha256::new().chain_update(b"6529-ai/local-chat/v2\0").chain_update(family).chain_update(&body).finalize();
         Ok((body.into(), hash.into()))
     }
 }
 
-fn engine(ctx: &Ctx, model: &str) -> Result<EngineHandle, Response<Body>> {
-    ctx.state
-        .engines
-        .find(model)
-        .filter(|h| h.modality == Modality::Chat && !h.is_upstream())
-        .ok_or_else(|| bad_request("choose a local chat model"))
+struct LocalChat {
+    handle: EngineHandle,
+    status: EngineStatus,
+    family: &'static [u8],
+}
+
+// Operators can attach a server by hand. Check the address and engine key
+// at issue and at use. Send to the very same snapshot that passed the check.
+fn engine(ctx: &Ctx, model: &str) -> Option<LocalChat> {
+    use ai_types::Engine;
+    let handle = ctx.state.engines.find(model).filter(|h| h.modality == Modality::Chat)?;
+    let family: &[u8] = match handle.engine {
+        Engine::LlamaCpp => b"llama.cpp\0",
+        Engine::Mlx => b"mlx\0",
+        Engine::Vllm => b"vllm\0",
+        _ => return None,
+    };
+    let status = handle.status();
+    if status.auth.as_ref()?.expose().trim().is_empty()
+        || status.base_url.as_ref().is_some_and(|base| !is_loopback(&format!("{base}/v1/chat/completions")))
+    {
+        return None;
+    }
+    Some(LocalChat { handle, status, family })
 }
 
 pub(super) fn list(ctx: &Ctx) -> Reply {
@@ -67,8 +88,9 @@ fn show_once(status: StatusCode, id: i64, key: String) -> Reply {
 pub(super) async fn create(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     let body = read_body(req, LIMIT).await?;
     let g: Grant = serde_json::from_slice(&body).map_err(|_| bad_request("give a chat request, uses and expiresAt"))?;
-    engine(ctx, &g.request.model)?;
-    let (_, hash) = g.request.encode()?;
+    let local =
+        engine(ctx, &g.request.model).ok_or_else(|| bad_request("choose a local chat engine with an API key"))?;
+    let (_, hash) = g.request.encode(local.family)?;
     let (id, key) =
         ctx.state.store.create_chat_grant(&g.request.model, &hash, g.uses, g.expires_at).map_err(store_error)?;
     show_once(StatusCode::CREATED, id, key)
@@ -93,21 +115,18 @@ pub(super) fn change(ctx: &Ctx, method: &Method, path: &str) -> Reply {
 pub(super) async fn run(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metrics::Tag, key: Secret) -> Reply {
     let body = read_body(req, LIMIT).await?;
     let chat: Chat = serde_json::from_slice(&body).map_err(|_| bad_request("give model, messages and max_tokens"))?;
-    let (body, hash) = chat.encode()?;
+    let denied = || error(StatusCode::UNAUTHORIZED, "invalid_api_key", "no live grant for this request");
+    let LocalChat { handle, status, family } = engine(ctx, &chat.model).ok_or_else(denied)?;
+    let (body, hash) = chat.encode(family)?;
     if !ctx.state.store.take_chat_use(key.expose(), &hash).map_err(store_error)? {
-        return Err(error(StatusCode::UNAUTHORIZED, "invalid_api_key", "no live grant for this request"));
+        return Err(denied());
     }
-    let handle = engine(ctx, &chat.model)?;
     tag.model(&chat.model);
-    let status = handle.status();
     let base =
         status.base_url.as_deref().filter(|_| status.state.accepts_requests()).ok_or_else(|| {
             error(StatusCode::SERVICE_UNAVAILABLE, "no_provider", "the local chat model is unavailable")
         })?;
     let url = format!("{base}/v1/chat/completions");
-    if !is_loopback(&url) {
-        return Err(error(StatusCode::FORBIDDEN, "scope_denied", "the engine must run on loopback"));
-    }
     let reply = send(ctx, &handle, &url, status.auth.as_ref(), "application/json", body).await;
     Ok(stream_back(unless_gpu_fault(&handle, status.gpu_faults, reply, false).await?))
 }

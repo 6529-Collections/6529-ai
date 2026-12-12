@@ -1362,7 +1362,16 @@ The owner gives the agent the request and the returned key. The agent
 sends the same request to the local `POST /v1/chat/completions` with
 the key as a bearer token and no Origin header. Field order and JSON
 spacing can change. The grant reaches no other API, upstream or network
-model. The service keeps SHA-256 hashes of the key and request. Someone
+model. A grant requires a local llama.cpp, MLX or vLLM engine with an
+API key. The service checks for that key and a loopback address before
+dispatch. An operator who attaches an engine must check that the engine
+itself refuses requests without the key.
+
+The grant binds the model ID and engine family. Changing the family
+under the same ID requires a new grant. Keeping both while replacing
+the weights does not. The service keeps SHA-256 hashes of the key and
+request. The request hash uses the v2 local chat domain. The earlier
+local draft and v2 cannot spend one another's grants. Someone
 with the database can check guesses about a short prompt.
 
 Each admission costs one use, even if the engine fails. The engine
