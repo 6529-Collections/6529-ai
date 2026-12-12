@@ -230,7 +230,6 @@ pub(crate) fn effective_listing(
             let source = decode_fixed::<32>(&d.network_id)?;
             d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
         }
-        grant::DRAFT_FORMAT => return Err(ListingError::Invalid(why)),
         _ => return Err(ListingError::Invalid(d.format_error().to_string())),
     }
     if listed {

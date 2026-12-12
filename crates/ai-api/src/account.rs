@@ -531,7 +531,7 @@ mod tests {
                          Install the newest release from 6529.io/ai now."
                     )
                 );
-            } else if record.format < grant::DRAFT_FORMAT {
+            } else if record.format < grant::DRAFT_FORMAT || record.network_id.is_empty() {
                 assert_eq!(
                     error,
                     format!(
