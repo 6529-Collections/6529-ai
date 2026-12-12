@@ -40,8 +40,7 @@ impl Chat {
             return Err(bad_request("give text messages and a positive max_tokens"));
         }
         let body = serde_json::to_vec(self).map_err(|_| bad_request("cannot encode the chat request"))?;
-        // The first draft of the local grant left out the runtime. Use a
-        // separate domain so neither version can spend the other's grants.
+        // Bind the engine family even if another engine serves the same model ID.
         let hash =
             Sha256::new().chain_update(b"6529-ai/local-chat/v2\0").chain_update(family).chain_update(&body).finalize();
         Ok((body.into(), hash.into()))
@@ -118,14 +117,16 @@ pub(super) async fn run(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metrics:
     let denied = || error(StatusCode::UNAUTHORIZED, "invalid_api_key", "no live grant for this request");
     let LocalChat { handle, status, family } = engine(ctx, &chat.model).ok_or_else(denied)?;
     let (body, hash) = chat.encode(family)?;
-    if !ctx.state.store.take_chat_use(key.expose(), &hash).map_err(store_error)? {
-        return Err(denied());
-    }
-    tag.model(&chat.model);
     let base =
         status.base_url.as_deref().filter(|_| status.state.accepts_requests()).ok_or_else(|| {
             error(StatusCode::SERVICE_UNAVAILABLE, "no_provider", "the local chat model is unavailable")
         })?;
+    // Loading costs no use. Commit before dispatch because a lost reply
+    // cannot tell us whether the engine ran the request.
+    if !ctx.state.store.take_chat_use(key.expose(), &hash).map_err(store_error)? {
+        return Err(denied());
+    }
+    tag.model(&chat.model);
     let url = format!("{base}/v1/chat/completions");
     let reply = send(ctx, &handle, &url, status.auth.as_ref(), "application/json", body).await;
     Ok(stream_back(unless_gpu_fault(&handle, status.gpu_faults, reply, false).await?))

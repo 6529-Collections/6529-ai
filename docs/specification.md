@@ -1354,11 +1354,11 @@ For one local job the owner can give an agent a chat grant instead.
 `POST /ai/v1/chat-grants` takes `request`, `uses` (1 to 65,535) and
 `expiresAt` (Unix seconds, at most 90 days ahead). The request has
 exactly three fields. They are the local chat model's `model` ID,
-`messages` (a list of pairs of `role` and text `content`) and
+`messages` (one or more pairs of `role` and text `content`) and
 `max_tokens` (1 to 65,535). Each role is `system`, `user` or
 `assistant`. Each body fits in 1 MiB.
 
-The owner gives the agent the request and the returned key. The agent
+The owner gives the agent the request and the returned `6529task_` key. The agent
 sends the same request to the local `POST /v1/chat/completions` with
 the key as a bearer token and no Origin header. Field order and JSON
 spacing can change. The grant reaches no other API, upstream or network
@@ -1370,12 +1370,14 @@ itself refuses requests without the key.
 The grant binds the model ID and engine family. Changing the family
 under the same ID requires a new grant. Keeping both while replacing
 the weights does not. The service keeps SHA-256 hashes of the key and
-request. The request hash uses the v2 local chat domain. The earlier
-local draft and v2 cannot spend one another's grants. Someone
+request. The request hash uses the v2 local chat domain. Someone
 with the database can check guesses about a short prompt.
 
-Each admission costs one use, even if the engine fails. The engine
-enforces the reply length. Revoking or rotating a key stops new
+If the model is still loading, the service returns 503 without spending
+a use. Once the engine can take requests, the service checks the grant
+and spends one use in a single transaction before sending the request.
+A failed send or an error from the engine still costs that use. The
+engine enforces the reply length. Revoking or rotating a key stops new
 admissions under it. Work already admitted can finish. Restoring an
 older database can also restore old grants and their unused calls.
 
