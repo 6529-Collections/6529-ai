@@ -857,7 +857,10 @@ looks like.
    2. Download the list and signature now served into `SERVED`. Run
       `release.py feed --dist DIST --notes NOTES --channel test
       --previous SERVED` with the options for this release. The tool
-      keeps the previous minimum and refuses to lower it.
+      keeps the previous minimum and refuses to lower it. It keeps the
+      list of unsafe versions too. To give a later release a deadline,
+      set `--deadline` and `--deadline-reason` again. `--previous` drops
+      both fields even when the minimum stays the same.
 
       For `0.1.0-rc.12`, add `--min-supported 0.1.0-rc.12`. If the
       minimum is already higher, stop and choose a release that meets it.
@@ -866,10 +869,11 @@ looks like.
       both signatures before publishing.
 
       The minimum alone gives people who turned off automatic updates
-      no warning. For this release, set `--severity urgent` and give
-      `--reason` one line such as "Older releases accept lists without
-      a post-quantum signature. Update now. If the update fails, 6529 AI
-      can't restore 0.1.0-rc.11. Reinstall 0.1.0-rc.12 from 6529.io/ai."
+      no warning. For this release, set `--severity urgent` and use
+      these exact words for `--reason`.
+
+      > It checks 6529's release list with a second signature built to resist future quantum computers. After it installs, the updater can't go back to an earlier release on its own.
+
       Set `--deadline` to the agreed time in UTC (`YYYY-MM-DDTHH:MM:SSZ`)
       and explain why support ends in `--deadline-reason`. Each reason
       fits on one line of at most 300 characters.

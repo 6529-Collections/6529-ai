@@ -617,15 +617,25 @@ pub fn draft(
         .checked_add(1)
         .ok_or_else(|| Fail::Conflict("no authorization number remains for this account".into()))?;
     let existing = draft_path(dir, &req.account, auth_version);
-    if let Ok(t) = std::fs::read_to_string(&existing) {
-        if let Ok(old) = serde_json::from_str::<DraftFile>(&t) {
+    // An unreadable signed file can be missing from the draft listing.
+    // Never replace it with a fresh draft at the same number.
+    match std::fs::read(&existing) {
+        Ok(bytes) => {
+            let old = serde_json::from_slice::<DraftFile>(&bytes).map_err(|_| {
+                Fail::Conflict(format!("Can't read authorization number {auth_version} of {}.", req.account))
+            })?;
             if old.state != DRAFT {
                 return Err(Fail::Conflict(format!(
                     "Authorization number {auth_version} of {} is already signed. Draft again.",
                     req.account
                 )));
             }
+            if old.signature.is_some() || old.account()? != req.account || old.auth_version != auth_version {
+                return Err(Fail::Conflict("The saved draft doesn't match its file.".into()));
+            }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Fail::Io(format!("{}: {e}", existing.display()))),
     }
     let d = DraftFile::new(rd, nid, &req.account, auth_version, keys, now)?;
     let path = save(dir, &d)?;

@@ -226,12 +226,9 @@ pub fn no_back(v: &str, prev: &str, why: &NoBack) -> String {
         NoBack::NotAllowed => {
             let reason = match (Version::parse(prev), Version::parse("0.1.0-rc.12")) {
                 (Ok(previous), Ok(first)) if previous < first => {
-                    "Releases before 0.1.0-rc.12 can accept updates without a post-quantum signature."
+                    "Releases before 0.1.0-rc.12 accept a release list with only one signature."
                 }
-                _ => {
-                    "The release list may set a higher minimum, mark the previous release unsafe or leave it out. \
-                     A different release may already be installed."
-                }
+                _ => "The release list rules it out, or a different release is already installed.",
             };
             format!(
                 "{v} didn't run properly. The updater can't restore {prev}. {reason} \
@@ -410,14 +407,14 @@ mod tests {
         assert_eq!(
             no_back("0.1.0-rc.12", "0.1.0-rc.11", &NoBack::NotAllowed),
             "0.1.0-rc.12 didn't run properly. The updater can't restore 0.1.0-rc.11. \
-             Releases before 0.1.0-rc.12 can accept updates without a post-quantum signature. \
+             Releases before 0.1.0-rc.12 accept a release list with only one signature. \
              Install the newest release from 6529.io/ai now."
         );
         assert_eq!(
             no_back("0.1.0-rc.13", "0.1.0-rc.12", &NoBack::NotAllowed),
             "0.1.0-rc.13 didn't run properly. The updater can't restore 0.1.0-rc.12. \
-             The release list may set a higher minimum, mark the previous release unsafe or leave it out. \
-             A different release may already be installed. Install the newest release from 6529.io/ai now."
+             The release list rules it out, or a different release is already installed. \
+             Install the newest release from 6529.io/ai now."
         );
     }
 

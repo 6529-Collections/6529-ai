@@ -422,6 +422,19 @@ impl Net {
     ///
     /// A signed record fails verification or names a different account.
     pub fn serving_grant(&self, dir: &std::path::Path, key: &[u8; 32]) -> Result<Option<grant::GrantProof>, String> {
+        self.checked_serving_grant(dir, key).map_err(grant::ListingError::message)
+    }
+
+    /// The same lookup for callers that need to distinguish a network switch.
+    ///
+    /// # Errors
+    ///
+    /// A verified local authorization names another network, or a check failed.
+    pub fn checked_serving_grant(
+        &self,
+        dir: &std::path::Path,
+        key: &[u8; 32],
+    ) -> Result<Option<grant::GrantProof>, grant::ListingError> {
         grant::effective_listing(dir, key, self.network(), |account| {
             let book = lock(&self.inner.book);
             match account {

@@ -2094,7 +2094,7 @@ def cmd_feed(a):
     if a.previous:
         prev, _ = load_list(a.previous, a)
         prev_seq, releases = prev["sequence"], prev["releases"]
-        extra = {k: prev[k] for k in ("min_supported", "deadline", "deadline_reason", "unsafe_versions") if prev.get(k)}
+        extra = {k: prev[k] for k in ("min_supported", "unsafe_versions") if prev.get(k)}
     if a.import_ed25519:
         if not (a.test_key or a.secret_file):
             die("the Ed25519 archive has no post-quantum co-signature. Only test lists can import it")
@@ -3085,15 +3085,31 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
         _made_up_release(next_dist, next_dist.name, "2" * 40)
         previous, out = tmp / "previous", tmp / "proposal"
         higher = "0.1.0-rc.13"
+        unsafe = {"version": "0.1.0-rc.10", "reason": "A test withdrawal."}
         with contextlib.redirect_stdout(io.StringIO()):
             cmd_feed(ns(dist=release, notes=notes, channel="test", out=previous, min_supported=first,
-                        severity="urgent", reason=reason, deadline=deadline, deadline_reason=reason))
+                        severity="urgent", reason=reason, deadline=deadline, deadline_reason=reason,
+                        unsafe=[unsafe["version"] + "=" + unsafe["reason"]]))
             cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
             next_release = tmp / higher
             _made_up_release(next_release, higher, "3" * 40)
-            cmd_feed(ns(dist=next_release, notes=notes, channel="test", previous=previous, out=previous,
-                        min_supported=higher, test_key=False))
+            later = ns(dist=next_release, notes=notes, channel="test", previous=previous, out=previous, test_key=False)
+            cmd_feed(later)
+            unchanged = json.loads((previous / "releases.json.next").read_bytes())
+            later.min_supported = higher
+            cmd_feed(later)
+            raised = json.loads((previous / "releases.json.next").read_bytes())
+            later.deadline = "2027-01-09T00:00:00Z"
+            later.deadline_reason = "The new minimum applies to another release."
+            cmd_feed(later)
             cmd_sign_feed(ns(feed=previous, pq_secret_file=str(pem)))
+            explicit, _ = load_list(previous, later)
+        test("--previous drops the old deadline and reason even when the minimum stays the same",
+             unchanged["min_supported"] == first and "deadline" not in unchanged and "deadline_reason" not in unchanged)
+        test("--previous with a higher minimum also drops the old deadline and reason",
+             raised["min_supported"] == higher and "deadline" not in raised and "deadline_reason" not in raised)
+        test("a new deadline and its reason appear in the signed list when set explicitly",
+             explicit.get("deadline") == later.deadline and explicit.get("deadline_reason") == later.deadline_reason)
         reuse = ns(dist=next_dist, notes=notes, channel="test", previous=previous, out=out,
                    min_supported=first, test_key=False)
         test("--previous with a higher signed minimum cannot be lowered",
@@ -3102,10 +3118,11 @@ def self_test_cosign(tmp, dist, notes, case, refused, ns):
         with contextlib.redirect_stdout(io.StringIO()):
             cmd_feed(reuse)
         carried = json.loads((out / "releases.json.next").read_bytes())
-        test("--previous keeps the higher minimum and both warnings",
-             carried["min_supported"] == higher and carried["deadline"] == deadline and
-             carried["deadline_reason"] == reason and carried["releases"][-1]["reason"] == reason and
-             carried["releases"][-1]["severity"] == "urgent" and require_recovery_floor(carried) is None)
+        test("--previous keeps the higher minimum, unsafe versions and urgent warning without a deadline",
+             carried["min_supported"] == higher and carried.get("unsafe_versions") == [unsafe] and
+             "deadline" not in carried and "deadline_reason" not in carried and
+             carried["releases"][-1]["reason"] == reason and carried["releases"][-1]["severity"] == "urgent" and
+             require_recovery_floor(carried) is None)
         a = ns(feed=str(bad), test_key=False)
         test("a new ECDSA signature cannot replace a failed co-signature",
              refused(lambda: cmd_verify_feed(a), "doesn't verify")

@@ -154,7 +154,29 @@ fn short_id(id: &str) -> String {
 /// says, in words for the log and the page, that the wallet must sign one
 /// again for this network.
 pub fn latest_listing(account_dir: &Path, key: &[u8; 32], net: &NetworkId) -> Result<Option<GrantProof>, String> {
-    effective_listing(account_dir, key, net, |_| None)
+    effective_listing(account_dir, key, net, |_| None).map_err(ListingError::message)
+}
+
+/// Setup can sign for this network when a verified record names another.
+/// A failed check must stop setup as well as serving.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListingError {
+    OtherNetwork(String),
+    Invalid(String),
+}
+
+impl ListingError {
+    pub fn message(self) -> String {
+        match self {
+            Self::OtherNetwork(s) | Self::Invalid(s) => s,
+        }
+    }
+}
+
+impl From<String> for ListingError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
 }
 
 /// Compare versions before testing membership. An authorization with no
@@ -165,14 +187,14 @@ pub(crate) fn effective_listing(
     key: &[u8; 32],
     net: &NetworkId,
     carried: impl FnOnce(Option<&Address>) -> Option<GrantProof>,
-) -> Result<Option<GrantProof>, String> {
+) -> Result<Option<GrantProof>, ListingError> {
     if let Some(d) = grant::latest_signed_for(account_dir, net.id()) {
         d.verify_signed(&registry_domain(), net.id()).map_err(|e| e.to_string())?;
         let account = d.account().map_err(|e| e.to_string())?;
         if let Some(other) = carried(Some(&account)) {
             let checked = other.verify(net)?;
             if checked.account != account {
-                return Err("the authorization belongs to a different account".into());
+                return Err(ListingError::Invalid("the authorization belongs to a different account".into()));
             }
             let local: Vec<_> = d.keys.iter().filter_map(|k| k.public()).collect();
             if outranks(checked.auth_version, &checked.keys, d.auth_version, &local) {
@@ -184,19 +206,24 @@ pub(crate) fn effective_listing(
     if let Some(other) = carried(None) {
         return Ok(other.verify(net)?.lists(key).then_some(other));
     }
-    match grant::latest_signed(account_dir) {
-        Some(d) if d.lists(key) => {
-            let fault = d.network_fault(net.id()).unwrap_or("was signed for another network");
-            Err(format!(
-                "authorization {} of {} {fault}, so it doesn't count on {}: sign it again for this network on the \
-                 Keys screen",
-                d.auth_version,
-                d.account,
-                net.name()
-            ))
-        }
-        _ => Ok(None),
+    let Some(d) = grant::latest_signed(account_dir) else { return Ok(None) };
+    let fault = d.network_fault(net.id()).ok_or_else(|| "the authorization changed during lookup".to_string())?;
+    let why = format!(
+        "authorization {} of {} {fault}, so it doesn't count on {}: sign it again for this network on the \
+         Keys screen",
+        d.auth_version,
+        d.account,
+        net.name()
+    );
+    if d.format != grant::DRAFT_FORMAT || d.network_id.is_empty() {
+        return Err(ListingError::Invalid(why));
     }
+    let source = decode_fixed::<32>(&d.network_id)?;
+    d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
+    if d.lists(key) {
+        return Err(ListingError::OtherNetwork(why));
+    }
+    Ok(None)
 }
 
 /// A grant signed by `wallet` for `keys` on the network `net`: for tests

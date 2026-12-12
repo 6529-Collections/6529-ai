@@ -1,8 +1,9 @@
 # 6529 AI 0.1.0-rc.12
 
-If you run `0.1.0-rc.11`, update now. That release can accept a release
-list signed with ECDSA alone. From `0.1.0-rc.12` on, 6529 AI requires
-both the ECDSA signature and a post-quantum signature (ML-DSA-87).
+If you run `0.1.0-rc.11`, update now. Releases before `0.1.0-rc.12`
+accept a release list with only one signature. From `0.1.0-rc.12` on,
+6529 AI requires both the ECDSA signature and a post-quantum signature
+(ML-DSA-87).
 
 **If the update to `0.1.0-rc.12` fails, 6529 AI can't go back to
 `0.1.0-rc.11` by itself.** Install the newest release from
