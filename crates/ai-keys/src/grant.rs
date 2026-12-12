@@ -272,6 +272,12 @@ impl DraftFile {
     ///
     /// The authorization is unsigned, changed or for a different network.
     pub fn verify_signed(&self, rd: &B32, nid: &B32) -> Res<()> {
+        if self.format != DRAFT_FORMAT {
+            return Err(Fail::Conflict(format!(
+                "Authorization number {} has format {}. This computer requires format {DRAFT_FORMAT}.",
+                self.auth_version, self.format
+            )));
+        }
         self.check(rd, nid)?;
         let signature = self
             .signature
@@ -617,25 +623,26 @@ pub fn draft(
         .checked_add(1)
         .ok_or_else(|| Fail::Conflict("no authorization number remains for this account".into()))?;
     let existing = draft_path(dir, &req.account, auth_version);
+    let file = format!("account/{}-{auth_version}.json", req.account);
+    let remedy = "Restore the file or move it out of the account folder, then try again.";
     // An unreadable signed file can be missing from the draft listing.
     // Never replace it with a fresh draft at the same number.
     match std::fs::read(&existing) {
         Ok(bytes) => {
-            let old = serde_json::from_slice::<DraftFile>(&bytes).map_err(|_| {
-                Fail::Conflict(format!("Can't read authorization number {auth_version} of {}.", req.account))
-            })?;
+            let old = serde_json::from_slice::<DraftFile>(&bytes)
+                .map_err(|_| Fail::Conflict(format!("Can't read {file}. {remedy}")))?;
             if old.state != DRAFT {
                 return Err(Fail::Conflict(format!(
                     "Authorization number {auth_version} of {} is already signed. Draft again.",
                     req.account
                 )));
             }
-            if old.signature.is_some() || old.account()? != req.account || old.auth_version != auth_version {
-                return Err(Fail::Conflict("The saved draft doesn't match its file.".into()));
+            if old.signature.is_some() || old.account().ok() != Some(req.account) || old.auth_version != auth_version {
+                return Err(Fail::Conflict(format!("The saved draft doesn't match {file}. {remedy}")));
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Fail::Io(format!("{}: {e}", existing.display()))),
+        Err(_) => return Err(Fail::Io(format!("Can't read {file}. {remedy}"))),
     }
     let d = DraftFile::new(rd, nid, &req.account, auth_version, keys, now)?;
     let path = save(dir, &d)?;
@@ -799,6 +806,55 @@ mod tests {
 
     fn sign_draft(secret: &[u8; 32], d: &DraftFile) -> [u8; 65] {
         sign(secret, &decode_fixed::<32>(&d.digest).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_blocked_draft_names_the_file_and_how_to_retry_without_overwriting_it() {
+        let dir = temp("blocked");
+        let me = ServingKey::from_secret([1; 32]);
+        let (_, account) = wallet();
+        let request = req(account, vec![KeySpec::Key(encode0x(&me.public()))]);
+        let (path, mut saved) = draft(&dir, &rd(), &nid(), &me, &request, 1).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        saved.auth_version = 2;
+        let mut wrong = saved.clone();
+        wrong.auth_version = 1;
+        wrong.account = "invalid".into();
+        for (bytes, why) in [
+            (b"{".to_vec(), "Can't read"),
+            (serde_json::to_vec(&saved).unwrap(), "The saved draft doesn't match"),
+            (serde_json::to_vec(&wrong).unwrap(), "The saved draft doesn't match"),
+        ] {
+            std::fs::write(&path, &bytes).unwrap();
+            let error = draft(&dir, &rd(), &nid(), &me, &request, 2).unwrap_err();
+            assert_eq!(
+                error,
+                Fail::Conflict(format!(
+                    "{why} account/{account}-1.json. Restore the file or move it out of the account folder, then try again."
+                ))
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        std::fs::write(&path, original).unwrap();
+        assert_eq!(draft(&dir, &rd(), &nid(), &me, &request, 3).unwrap().0, path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_signed_authorization_needs_the_current_format_even_when_the_network_matches() {
+        let dir = temp("signed-format");
+        let me = ServingKey::from_secret([1; 32]);
+        let (secret, account) = wallet();
+        let request = req(account, vec![KeySpec::Key(encode0x(&me.public()))]);
+        let (_, d) = draft(&dir, &rd(), &nid(), &me, &request, 1).unwrap();
+        let mut signed = import(&dir, &rd(), &nid(), &account, None, sign_draft(&secret, &d), 2).unwrap();
+        signed.verify_signed(&rd(), &nid()).unwrap();
+        for format in [1, 3] {
+            signed.format = format;
+            assert!(signed.names_network(&nid()));
+            assert!(matches!(signed.verify_signed(&rd(), &nid()), Err(Fail::Conflict(_))));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

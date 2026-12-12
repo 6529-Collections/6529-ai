@@ -445,6 +445,106 @@ mod tests {
         .unwrap()
     }
 
+    // Like the old-file fixture in ai-keys, keep a signed record but remove
+    // the network field. The old signature never grants access on this network.
+    async fn upgrade_old_file(listed: bool) {
+        let dir = std::env::temp_dir().join(format!("ai-api-old-{listed}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let net = local_network().await;
+        let t = net.network().id();
+        let secret = [0x31; 32];
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let mine = desk.key().unwrap();
+        let other = ServingKey::from_secret([0x32; 32]);
+        let previous = if listed { mine.as_ref() } else { &other };
+        let req = DraftRequest { account, keys: vec![KeySpec::Key(hex::encode0x(&previous.public()))], revoke: false };
+        let rd = provisional::registry_domain();
+        let (path, draft) = grant::draft(&desk.dir(), &rd, t, previous, &req, 1).unwrap();
+        let mut old = serde_json::to_value(&draft).unwrap();
+        old["format"] = 1.into();
+        old.as_object_mut().unwrap().remove("networkId");
+        old["state"] = grant::SIGNED.into();
+        old["signature"] = hex::encode0x(&[0x1b; 65]).into();
+        let original = serde_json::to_vec_pretty(&old).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        assert!(!desk.authorized(t, &account, Some(&net)));
+        assert!(grant::latest_for(&desk.dir(), &account, t).is_none());
+        let lookup = net.checked_serving_grant(&desk.dir(), &mine.public());
+        if listed {
+            assert!(matches!(lookup, Err(ListingError::OtherNetwork(_))));
+        } else {
+            assert_eq!(lookup, Ok(None));
+        }
+        let mut calls = 0;
+        let result = desk.authorize_with(t, &account, Some(&net), |digest| {
+            calls += 1;
+            ai_keys::eip712::sign(&secret, digest).map_err(|e| e.to_string())
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(calls, 1);
+        let new = grant::latest_for(&desk.dir(), &account, t).unwrap();
+        assert_eq!(new.format, grant::DRAFT_FORMAT);
+        assert_eq!(new.auth_version, draft.auth_version + 1);
+        assert_eq!(new.keys.len(), 1);
+        assert!(new.lists(&mine.public()));
+        new.verify_signed(&rd, t).unwrap();
+        assert_eq!(desk.authorize_with(t, &account, Some(&net), |_| panic!("signed twice")), Ok(false));
+        assert_eq!(grant::drafts(&desk.dir()).len(), 2);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn format_one_listing_this_key_needs_one_new_signature() {
+        upgrade_old_file(true).await;
+    }
+
+    #[tokio::test]
+    async fn format_one_listing_another_key_needs_one_new_signature() {
+        upgrade_old_file(false).await;
+    }
+
+    #[tokio::test]
+    async fn format_one_route_refuses_damage_and_other_formats() {
+        let dir = std::env::temp_dir().join(format!("ai-api-format-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let desk = AccountDesk::new(dir.clone());
+        let net = local_network().await;
+        let t = net.network().id();
+        let secret = [0x34; 32];
+        let account = ai_keys::eip712::address_of_secret(&secret).unwrap();
+        let sign = |d: &[u8; 32]| ai_keys::eip712::sign(&secret, d).map_err(|e| e.to_string());
+        assert_eq!(desk.authorize_with(t, &account, None, sign), Ok(true));
+        let (path, d) = grant::drafts(&desk.dir()).pop().unwrap();
+        let check = |record: &DraftFile| {
+            let bytes = serde_json::to_vec(record).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(desk.authorize_with(t, &account, Some(&net), |_| panic!("must not sign")).is_err());
+            assert!(!desk.authorized(t, &account, Some(&net)));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(grant::drafts(&desk.dir()).len(), 1);
+        };
+        for (format, id) in [(2, ""), (3, ""), (2, "0x12"), (1, &d.network_id), (3, &d.network_id)] {
+            let mut bad = d.clone();
+            bad.format = format;
+            bad.network_id = id.into();
+            check(&bad);
+            bad.keys.clear();
+            check(&bad);
+        }
+        let mut bad = d.clone();
+        bad.network_id.clear();
+        bad.format = 1;
+        bad.signature = None;
+        check(&bad);
+        bad.signature = Some("0x12".into());
+        check(&bad);
+        net.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn online_setup_signs_once_for_this_network_and_keeps_the_other() {
         let dir = std::env::temp_dir().join(format!("ai-api-online-switch-{}", std::process::id()));

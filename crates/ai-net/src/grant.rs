@@ -157,8 +157,8 @@ pub fn latest_listing(account_dir: &Path, key: &[u8; 32], net: &NetworkId) -> Re
     effective_listing(account_dir, key, net, |_| None).map_err(ListingError::message)
 }
 
-/// Setup can sign for this network when a verified record names another.
-/// A failed check must stop setup as well as serving.
+/// Setup can sign for this network when a verified record names another
+/// or an old record predates network IDs. Neither can authorize serving here.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ListingError {
     OtherNetwork(String),
@@ -207,6 +207,7 @@ pub(crate) fn effective_listing(
         return Ok(other.verify(net)?.lists(key).then_some(other));
     }
     let Some(d) = grant::latest_signed(account_dir) else { return Ok(None) };
+    let listed = d.lists(key);
     let fault = d.network_fault(net.id()).ok_or_else(|| "the authorization changed during lookup".to_string())?;
     let why = format!(
         "authorization {} of {} {fault}, so it doesn't count on {}: sign it again for this network on the \
@@ -215,12 +216,23 @@ pub(crate) fn effective_listing(
         d.account,
         net.name()
     );
-    if d.format != grant::DRAFT_FORMAT || d.network_id.is_empty() {
-        return Err(ListingError::Invalid(why));
+    match d.format {
+        1 if d.network_id.is_empty() => {
+            // Format 1 has no network to verify against. Check the saved
+            // record's shape, but never use its keys or signature as a grant.
+            d.account().map_err(|e| e.to_string())?;
+            let sig = d.signature.as_deref().and_then(|s| grant::parse_signature(s).ok());
+            if !sig.is_some_and(|s| matches!(s[64], 27 | 28)) || d.keys.iter().any(|k| k.public().is_none()) {
+                return Err(ListingError::Invalid("The old authorization has a damaged signature or key.".into()));
+            }
+        }
+        grant::DRAFT_FORMAT if !d.network_id.is_empty() => {
+            let source = decode_fixed::<32>(&d.network_id)?;
+            d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
+        }
+        _ => return Err(ListingError::Invalid(why)),
     }
-    let source = decode_fixed::<32>(&d.network_id)?;
-    d.verify_signed(&registry_domain(), &source).map_err(|e| e.to_string())?;
-    if d.lists(key) {
+    if listed {
         return Err(ListingError::OtherNetwork(why));
     }
     Ok(None)

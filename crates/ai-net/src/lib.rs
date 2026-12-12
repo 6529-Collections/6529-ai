@@ -429,7 +429,7 @@ impl Net {
     ///
     /// # Errors
     ///
-    /// A verified local authorization names another network, or a check failed.
+    /// A local authorization names another network, predates network IDs, or fails a check.
     pub fn checked_serving_grant(
         &self,
         dir: &std::path::Path,
