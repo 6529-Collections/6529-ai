@@ -365,10 +365,9 @@ pub const EXPORT_FORMAT: &str = "6529-ai chain draft 1";
 /// node, has the wallet sign the typed data the node answers with, and
 /// submits the signed transaction.
 ///
-/// A grant's `postBefore` (Unix ms) is when the serving key's proof in it
-/// lapses; the node refuses the grant after that. A grant names the
-/// record's next grant version, so the node also refuses it once the record
-/// has taken another grant.
+/// A grant's `postBefore` (Unix ms) is when it lapses: the node refuses
+/// the grant after that. A grant names the record's next grant version,
+/// so the node also refuses it once the record has taken another grant.
 #[must_use]
 pub fn export(network: &B32, account: &Address, body: &Body) -> Value {
     let (case, fields) = draft_fields(body);

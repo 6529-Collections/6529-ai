@@ -17,7 +17,7 @@ Changes after `0.1.0-rc.12`
   the transaction `chain draft` makes as a JSON file. A wallet that signs
   on another page, such as 6529.io's, posts it from there: the file holds
   the request the service sends the chain API's `POST /v1/draft`. A
-  grant's file says when the serving key's proof in it lapses.
+  grant's file says when the grant lapses.
 
 Changes for `0.1.0-rc.12`
 

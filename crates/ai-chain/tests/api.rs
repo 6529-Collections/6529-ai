@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use ai_chain::api::{ApiError, ChainApi, TxState};
 use ai_chain::read;
 use ai_chain::register::{self, Limits};
-use ai_chain::tx::{Body, Tx, TxHeader};
+use ai_chain::tx::{Body, ModelRegister, Tx, TxHeader};
 use ai_keys::{Address, B32};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -314,8 +314,85 @@ async fn the_model_list_is_read_and_each_entry_hashes_to_its_id() {
     }
 }
 
+fn vector<'a>(f: &'a Value, op: &str, name: &str) -> &'a Value {
+    f["vectors"].as_array().unwrap().iter().find(|v| v["opType"] == op && v["name"] == name).unwrap()
+}
+
+fn u64_of(v: &Value) -> u64 {
+    v.as_u64().unwrap()
+}
+
+/// The examples in docs/chain-export, which 6529.io's screens are built
+/// against, are what `register::export` writes for the chain's accepted
+/// vectors: SERVING_GRANT's two forms and a MODEL_REGISTER.
+#[test]
+fn the_export_examples_are_what_the_code_writes() {
+    let f = fixture(include_str!("first-cut.json"));
+    let net = b32(&f["networkId"]);
+    let example = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+    let signer = |v: &Value| Address::parse(v["signer"].as_str().unwrap()).unwrap();
+    let keys = |b: &Value| -> Vec<B32> { b["keys"].as_array().unwrap().iter().map(b32).collect() };
+    let proofs = |b: &Value| -> Vec<Vec<u8>> { b["keyProofs"].as_array().unwrap().iter().map(bytes).collect() };
+
+    let v = vector(&f, "0x1009", "SERVING_GRANT accepted: two new keys, posted by another account");
+    let b = &v["body"];
+    let post = Body::ServingGrantPost {
+        account: Address::parse(b["account"].as_str().unwrap()).unwrap(),
+        auth_version: u64_of(&b["authVersion"]),
+        keys: keys(b),
+        key_proofs: proofs(b),
+        key_count: u8::try_from(u64_of(&b["keyCount"])).unwrap(),
+        post_before: u64_of(&b["postBefore"]),
+        anchor_epoch: u64_of(&b["anchorEpoch"]),
+        anchor_mix: b32(&b["anchorMix"]),
+        signature: bytes(&b["signature"]),
+    };
+    let file = register::export(&net, &signer(v), &post);
+    assert_eq!(file, example(include_str!("../../../docs/chain-export/grant-form-1.json")));
+
+    let v = vector(&f, "0x1009", "SERVING_GRANT accepted: the own form, posted by the account itself, while PAUSED");
+    let b = &v["body"];
+    let own = Body::ServingGrantOwn {
+        account: Address::parse(b["account"].as_str().unwrap()).unwrap(),
+        auth_version: u64_of(&b["authVersion"]),
+        keys: keys(b),
+        key_proofs: proofs(b),
+        key_count: u8::try_from(u64_of(&b["keyCount"])).unwrap(),
+        post_before: u64_of(&b["postBefore"]),
+        post_before_seconds: u64_of(&b["postBeforeSeconds"]),
+    };
+    let file = register::export(&net, &signer(v), &own);
+    assert_eq!(file, example(include_str!("../../../docs/chain-export/grant-form-2.json")));
+
+    let m = fixture(include_str!("part-a-models.json"));
+    let v = vector(&m, "0x1001", "MODEL_REGISTER accepted: a text model llama.cpp runs, Apache-2.0");
+    let b = &v["body"];
+    let small = |name: &str| u64_of(&b[name]);
+    let model = Body::ModelRegister(ModelRegister {
+        kind: u8::try_from(small("kind")).unwrap(),
+        inputs: u8::try_from(small("inputs")).unwrap(),
+        outputs: u16::try_from(small("outputs")).unwrap(),
+        files_cid: bytes(&b["filesCid"]),
+        cid_profile: u8::try_from(small("cidProfile")).unwrap(),
+        files_root: b32(&b["filesRoot"]),
+        total_bytes: small("totalBytes"),
+        license_id: u16::try_from(small("licenseId")).unwrap(),
+        license_class: u8::try_from(small("licenseClass")).unwrap(),
+        conditions: u32::try_from(small("conditions")).unwrap(),
+        engines: u16::try_from(small("engines")).unwrap(),
+        manifest_cid: bytes(&b["manifestCid"]),
+        manifest_sha256: b32(&b["manifestSha256"]),
+        base_model_id: b32(&b["baseModelId"]),
+        relation: u8::try_from(small("relation")).unwrap(),
+        audit_ref: Vec::new(),
+    });
+    assert!(b["auditRef"].as_array().unwrap().is_empty());
+    let file = register::export(&b32(&m["networkId"]), &signer(v), &model);
+    assert_eq!(file, example(include_str!("../../../docs/chain-export/model.json")));
+}
+
 /// A grant's export names SERVING_GRANT's own form, the wallet that signs
-/// it, and when the serving key's proof in it lapses.
+/// it, and when the grant lapses.
 #[test]
 fn a_grants_export_names_its_form_and_when_it_lapses() {
     let account = Address([5; 20]);

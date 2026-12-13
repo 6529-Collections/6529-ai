@@ -2866,16 +2866,44 @@ with the key's proof. `6529-ai-cli chain draft` gives the typed data for
 the account's wallet, and the test wallet's `chain register` signs it on
 test machines. For a wallet that signs on another page, such as
 6529.io's, `6529-ai-cli chain export provider|grant|model` writes the same
-transaction as a JSON file:
-- `format`: `6529-ai chain draft 1`;
-- `op`: the operation's name, such as `SERVING_GRANT`;
-- `network` and `account`: the network the service drafts for, and the
-  account whose wallet signs;
-- `draft`: the `POST /v1/draft` request the service sends the chain API
-  for the same transaction, with `opType`, `principal`, `keyType`,
-  `signer`, `body` by field name and, for SERVING_GRANT, `variantCase`;
-- `postBefore`, for a grant only: the Unix time in ms at which the serving
-  key's proof in it lapses.
+transaction as a JSON file. Hex is lowercase with `0x`:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `format` | string | `6529-ai chain draft 1` |
+| `op` | string | `PROVIDER_REGISTER`, `PROVIDER_UPDATE`, `SERVING_GRANT` or `MODEL_REGISTER` |
+| `network` | string | The network ID the service drafts for, 32 bytes in hex |
+| `account` | string | The address whose wallet signs the transaction, 20 bytes in hex |
+| `postBefore` | number | SERVING_GRANT only: the Unix time in ms at which the grant lapses, the same as the body's `postBefore` |
+| `draft` | object | The `POST /v1/draft` request the service sends the chain API for the same transaction |
+
+`draft` holds:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `opType` | string | `0x1004`, `0x1005`, `0x1009` or `0x1001` |
+| `variantCase` | number | SERVING_GRANT only: its form, 1 or 2 |
+| `principal` | string | 32 zero bytes: the wallet signs for its own address account |
+| `keyType` | number | 1, a wallet |
+| `signer` | string | The same address as `account` |
+| `body` | object | The operation's fields by name. Integers of 64 bits or more are decimal strings, smaller ones numbers, bytes hex |
+
+SERVING_GRANT comes in two forms:
+- form 1, the signed form, with `account`, `authVersion`, `keys`,
+  `keyProofs`, `keyCount`, `postBefore`, `anchorEpoch`, `anchorMix` and
+  `signature`. The account's wallet signs the grant, and any account can
+  post it, so `account` at the top names the poster. The service writes
+  no file of this form today;
+- form 2, the own form, with `account`, `authVersion`, `keys`,
+  `keyProofs`, `keyCount`, `postBefore` and `postBeforeSeconds`. The
+  account posts its own grant, and its wallet's signature on the
+  transaction is the authorization. `chain export grant` writes this form.
+
+`keyProofs` carries a proof for each key the grant seats for the first
+time, and the chain refuses the grant after `postBefore`. docs/chain-export holds
+an example of each form and of a MODEL_REGISTER, made from the chain's
+accepted test vectors, and an ai-chain test checks that the code writes
+each one as given.
 
 The page sends `draft` to the chain API, has the wallet sign the typed
 data the chain API answers with, and submits the signed transaction. A
