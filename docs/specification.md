@@ -2909,9 +2909,20 @@ each one as given.
 The page sends `draft` to the chain API's `POST /v1/draft`. Before the
 wallet signs the typed data that comes back, the page checks that:
 - `domain.salt` is `network`;
-- `message.body` has the value of `draft.body` in every field;
+- `message.body` has the value of `draft.body` in every field, compared
+  as values: hex in either case, and a number the same as its decimal
+  string;
 - `message.header` has `principal` 32 zero bytes, `keyType` 1, and as
-  `keyId` the address `account`, after 12 zero bytes.
+  `keyId` the address `account`, after 12 zero bytes;
+- `message.header` has `authRef`, `sponsorRef` and `ethRefHash` zero,
+  `ethRefNumber`, `nonceLane` and `tipPerRU` 0, and `feeMode` 3, the
+  signer paying its own fee;
+- `maxFee` is no more than the account agreed to pay, and the window from
+  `notBefore` to `expiresAt` is open now and short. The service allows
+  0.1 of the currency and a day, by default.
+
+A provider record that names no document, as the service writes today,
+has `docCid` "0x" and `docHash` 32 zero bytes, and a page accepts them.
 
 The service makes the same checks of its own drafts, and more: it
 compares the chain API's bytes with its own encoding. Without them, a

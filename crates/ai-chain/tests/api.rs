@@ -322,6 +322,19 @@ fn u64_of(v: &Value) -> u64 {
     v.as_u64().unwrap()
 }
 
+/// A provider record that names no document, as the service writes today,
+/// goes out with `docCid` "0x" and `docHash` 32 zero bytes.
+#[test]
+fn a_record_without_a_document_exports_empty_bytes_and_a_zero_hash() {
+    let record =
+        Body::ProviderRegister { offers: 1, classes: 0, doc_cid: Vec::new(), doc_hash: [0; 32], contact: Vec::new() };
+    let file = register::export(&[7; 32], &Address([9; 20]), &record);
+    let body = &file["draft"]["body"];
+    assert_eq!(body["docCid"], "0x");
+    assert_eq!(body["docHash"], format!("0x{}", "00".repeat(32)));
+    assert_eq!(body["contact"], json!([]));
+}
+
 /// The examples in docs/chain-export, which 6529.io's screens are built
 /// against, are what `register::export` writes for the chain's accepted
 /// vectors: the provider record's two operations, SERVING_GRANT's two

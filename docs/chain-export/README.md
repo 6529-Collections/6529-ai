@@ -17,9 +17,14 @@ writes.
 
 The files hold test data. The network is the test vectors' network, and
 the accounts are test accounts whose private keys are public. Build and
-test a page against them, but never post them to a chain. Both grants'
-`postBefore` is 1797416400000, 16 December 2026 at 10:20 UTC, and a chain
-refuses either grant after that time.
+test a page against them, but never post them to a chain. Both grants
+lapse on 16 December 2026 at 10:20 UTC: form 1's `postBefore` is
+1797416400999 and form 2's is 1797416400000, and a chain refuses each
+grant after its time.
+
+The provider examples name a document: `docCid` holds its CID and
+`docHash` its hash. The service names none today, so the files it writes
+have `docCid` "0x" and `docHash` 32 zero bytes. A page accepts both.
 
 Section 3.3 of [the specification](../specification.md) gives each
 field, its type, and what a page checks before the wallet signs.

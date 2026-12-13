@@ -791,7 +791,15 @@ async fn the_chain_export_is_the_owners_and_checks_its_request_first() {
     }
     let r = env.post(path, OWNER, json!({"action": "grant", "account": "0xab"})).send().await.unwrap();
     assert_eq!(r.status(), 400, "not an address");
-    for (extra, value) in [("model", json!("m")), ("to", json!(account)), ("amount", json!("1")), ("days", json!(7))] {
+    let extras = [
+        ("model", json!("m")),
+        ("to", json!(account)),
+        ("amount", json!("1")),
+        ("channel", json!("0x01")),
+        ("days", json!(7)),
+        ("hours", json!(1)),
+    ];
+    for (extra, value) in extras {
         let mut body = grant.clone();
         body[extra] = value;
         assert_eq!(env.post(path, OWNER, body).send().await.unwrap().status(), 400, "{extra}");
