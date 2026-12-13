@@ -338,6 +338,53 @@ impl Prepared {
     }
 }
 
+/// `body`'s form, for an operation with more than one, and its fields as
+/// the node's draft takes them.
+fn draft_fields(body: &Body) -> (Option<u16>, Value) {
+    let case = match body {
+        Body::ServingGrantPost { .. } => Some(1),
+        Body::ServingGrantOwn { .. } => Some(2),
+        _ => None,
+    };
+    let mut fields = body.json();
+    // SERVING_GRANT's own form takes postBeforeSeconds in its body; the
+    // node's draft builds the rest from these fields.
+    if let Value::Object(o) = &mut fields {
+        o.retain(|_, v| !v.is_null());
+    }
+    (case, fields)
+}
+
+/// The `format` of an [`export`] file.
+pub const EXPORT_FORMAT: &str = "6529-ai chain draft 1";
+
+/// The file that lets another wallet's page, such as 6529.io's, post
+/// `body` from `account` on `network`: the operation's name, and under
+/// `draft` the `POST /v1/draft` request this computer sends the node for
+/// it, byte for byte the same JSON. The page sends that request to the
+/// node, has the wallet sign the typed data the node answers with, and
+/// submits the signed transaction.
+///
+/// A grant's `postBefore` (Unix ms) is when the serving key's proof in it
+/// lapses; the node refuses the grant after that. A grant names the
+/// record's next grant version, so the node also refuses it once the record
+/// has taken another grant.
+#[must_use]
+pub fn export(network: &B32, account: &Address, body: &Body) -> Value {
+    let (case, fields) = draft_fields(body);
+    let mut v = serde_json::json!({
+        "format": EXPORT_FORMAT,
+        "op": body.op_name(),
+        "network": ai_keys::hex32(network),
+        "account": account.to_string(),
+        "draft": crate::api::draft_request(body.op_type(), case, account, &[0; 32], &fields),
+    });
+    if let Body::ServingGrantPost { post_before, .. } | Body::ServingGrantOwn { post_before, .. } = body {
+        v["postBefore"] = serde_json::json!(post_before);
+    }
+    v
+}
+
 /// Asks the node to draft `body` for `account`'s wallet on `network`, and
 /// checks the draft against this computer's own encoding. `network` is the
 /// operator's, never the node's: the wallet's signature counts on that
@@ -371,17 +418,7 @@ pub async fn prepare_as(
     body: Body,
     limits: Limits,
 ) -> Result<Prepared, String> {
-    let case = match &body {
-        Body::ServingGrantPost { .. } => Some(1),
-        Body::ServingGrantOwn { .. } => Some(2),
-        _ => None,
-    };
-    let mut fields = body.json();
-    // SERVING_GRANT's own form takes postBeforeSeconds in its body; the
-    // node's draft builds the rest from these fields.
-    if let Value::Object(o) = &mut fields {
-        o.retain(|_, v| !v.is_null());
-    }
+    let (case, fields) = draft_fields(&body);
     let draft = api.draft_as(body.op_type(), case, account, principal, &fields).await.map_err(|e| e.to_string())?;
     let u = parse_unsigned(&draft.unsigned)?;
     let tx = Tx { header: u.header.clone(), body };

@@ -314,6 +314,34 @@ async fn the_model_list_is_read_and_each_entry_hashes_to_its_id() {
     }
 }
 
+/// A grant's export names SERVING_GRANT's own form, the wallet that signs
+/// it, and when the serving key's proof in it lapses.
+#[test]
+fn a_grants_export_names_its_form_and_when_it_lapses() {
+    let account = Address([5; 20]);
+    let body = Body::ServingGrantOwn {
+        account,
+        auth_version: 2,
+        keys: vec![[3; 32]],
+        key_proofs: vec![vec![4; 64]],
+        key_count: 1,
+        post_before: 1_800_000_000_000,
+        post_before_seconds: 1_800_000_000,
+    };
+    let file = register::export(&[9; 32], &account, &body);
+    assert_eq!(file["op"], "SERVING_GRANT");
+    assert_eq!(file["postBefore"], 1_800_000_000_000_u64);
+    let draft = &file["draft"];
+    assert_eq!(draft["opType"], "0x1009");
+    assert_eq!(draft["variantCase"], 2);
+    assert_eq!(draft["signer"], account.to_string());
+    assert_eq!(draft["principal"], ai_keys::hex32(&[0; 32]));
+    assert_eq!(draft["keyType"], 1);
+    let fields = draft["body"].as_object().unwrap();
+    assert!(fields.values().all(|v| !v.is_null()), "the node fills in what the body leaves out");
+    assert_eq!(fields.len(), body.json().as_object().unwrap().values().filter(|v| !v.is_null()).count());
+}
+
 /// A draft the node answers with the vector's own bytes is taken; one whose
 /// bytes the node changed is refused before any wallet sees it.
 #[tokio::test]
@@ -359,6 +387,14 @@ async fn a_draft_is_taken_only_when_it_is_this_computers_encoding() {
     assert_eq!(asked["opType"], "0x1004");
     assert_eq!(asked["signer"], account.to_string());
     assert_eq!(asked["body"]["contact"], b["contact"]);
+    // The export file carries the same request, for a wallet's page to send.
+    let file = register::export(&net, &account, &body);
+    assert_eq!(file["draft"], asked);
+    assert_eq!(file["format"], register::EXPORT_FORMAT);
+    assert_eq!(file["op"], "PROVIDER_REGISTER");
+    assert_eq!(file["network"], ai_keys::hex32(&net));
+    assert_eq!(file["account"], account.to_string());
+    assert!(file.get("postBefore").is_none(), "only a grant lapses");
     // The signature goes in, and only the account's.
     let sig: [u8; 65] = bytes(&t["signature"]).try_into().unwrap();
     assert_eq!(p.signed(&account, &sig).unwrap(), bytes(&t["signedTx"]));

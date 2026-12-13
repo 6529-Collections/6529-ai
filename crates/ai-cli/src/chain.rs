@@ -11,10 +11,14 @@
 //!   a transaction's EIP-712 typed data for the account's wallet to sign,
 //!   such as with Foundry's `cast wallet sign --data --from-file`, and
 //!   `chain submit TXID SIGNATURE` sends the signed transaction.
+//! - `chain export provider|grant|model --account A [--model NAME] [--out
+//!   FILE]` writes the same transaction as a file that another wallet's
+//!   page, such as 6529.io's, posts from.
 //! - With the test-wallet feature, `chain register FILE [--model NAME]...`
 //!   signs each step itself with a test account's secret, waits for each
 //!   transaction to be final, and goes on to the next.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -151,6 +155,30 @@ pub(crate) async fn draft(api: &Api, action: &str, account: &str, model: Option<
         s(&d["maxFee"]),
         serde_json::to_string_pretty(&d["typedData"]).unwrap_or_default()
     ))
+}
+
+/// `chain export ACTION --account A [--model NAME] [--out FILE]`: the file
+/// another wallet's page posts the transaction from, written to `out` or
+/// printed.
+pub(crate) async fn export(
+    api: &Api,
+    action: &str,
+    account: &str,
+    model: Option<&str>,
+    out: Option<&Path>,
+) -> Result<String, String> {
+    let d = api
+        .call(
+            reqwest::Method::POST,
+            "/ai/v1/chain/export",
+            Some(json!({ "action": action, "account": account, "model": model })),
+        )
+        .await?;
+    let text = format!("{}\n", serde_json::to_string_pretty(&d).unwrap_or_default());
+    let Some(path) = out else { return Ok(text) };
+    std::fs::write(path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lapses = d["postBefore"].as_u64().map(|ms| format!("; post it before {ms} (Unix ms)")).unwrap_or_default();
+    Ok(format!("wrote {} for {} to {}{lapses}\n", s(&d["op"]), s(&d["account"]), path.display()))
 }
 
 /// `chain submit TXID SIGNATURE`.

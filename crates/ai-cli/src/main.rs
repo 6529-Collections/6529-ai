@@ -88,6 +88,10 @@ Commands:
                                grant of its serving key, or a registry
                                model's entry, and print the typed data the
                                account's wallet signs
+  chain export provider|grant|model --account ADDRESS [--model NAME] [--out FILE]
+                               write the same transaction as a file that
+                               another wallet's page, such as 6529.io's,
+                               posts from; printed without --out
   chain submit TXID SIGNATURE  send a draft the wallet signed
   chain wallet                 the wallet this computer keeps for the chain:
                                its address, $fake6529 balance and held
@@ -208,6 +212,12 @@ enum Command {
         action: String,
         account: String,
         model: Option<String>,
+    },
+    ChainExport {
+        action: String,
+        account: String,
+        model: Option<String>,
+        out: Option<PathBuf>,
     },
     ChainWallet,
     ChainWalletOpen {
@@ -409,25 +419,31 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         ["chain"] => Command::Chain,
         ["chain", "providers"] => Command::ChainProviders,
         ["chain", "models"] => Command::ChainModels,
-        ["chain", "draft", action, opts @ ..] => {
+        ["chain", verb @ ("draft" | "export"), action, opts @ ..] => {
             if !["provider", "grant", "model"].contains(action) {
-                return Err(format!("chain draft {action}: provider, grant or model"));
+                return Err(format!("chain {verb} {action}: provider, grant or model"));
             }
-            let (mut account, mut model) = (None, None);
+            let (mut account, mut model, mut out) = (None, None, None);
             let mut o = opts.iter();
             while let Some(flag) = o.next() {
                 let value = o.next().map(|v| v.to_string()).ok_or(format!("{flag} needs a value"))?;
                 match *flag {
                     "--account" => account = Some(value),
                     "--model" => model = Some(value),
+                    "--out" if *verb == "export" => out = Some(PathBuf::from(value)),
                     other => return Err(format!("unknown option {other}")),
                 }
             }
-            let account = account.ok_or("chain draft needs --account, the wallet's address")?;
+            let account = account.ok_or_else(|| format!("chain {verb} needs --account, the wallet's address"))?;
             if (*action == "model") != model.is_some() {
-                return Err("chain draft model needs --model NAME, and only it takes one".into());
+                return Err(format!("chain {verb} model needs --model NAME, and only it takes one"));
             }
-            Command::ChainDraft { action: action.to_string(), account, model }
+            let action = action.to_string();
+            if *verb == "export" {
+                Command::ChainExport { action, account, model, out }
+            } else {
+                Command::ChainDraft { action, account, model }
+            }
         }
         ["chain", "wallet"] => Command::ChainWallet,
         ["chain", "wallet", "create"] => Command::ChainWalletOpen { how: "create", secret: None },
@@ -719,6 +735,9 @@ async fn remote(data: &std::path::Path, command: Command) -> Result<String, Stri
         Command::ChainProviders => Ok(chain::providers_text(&api.call(get, "/ai/v1/chain/providers", None).await?)),
         Command::ChainModels => Ok(chain::models_text(&api.call(get, "/ai/v1/chain/models", None).await?)),
         Command::ChainDraft { action, account, model } => chain::draft(&api, &action, &account, model.as_deref()).await,
+        Command::ChainExport { action, account, model, out } => {
+            chain::export(&api, &action, &account, model.as_deref(), out.as_deref()).await
+        }
         Command::ChainSubmit { tx_id, signature } => chain::submit(&api, &tx_id, &signature).await,
         Command::ChainWallet => Ok(chain::wallet_text(&api.call(get, "/ai/v1/chain/wallet", None).await?)),
         Command::ChainWalletOpen { how, secret } => chain::wallet_open(&api, how, secret.as_deref()).await,
@@ -1151,6 +1170,23 @@ mod tests {
         assert!(args("chain draft grant --account 0xab --model m").is_err());
         assert!(args("chain draft grant").is_err(), "no account");
         assert!(args("chain draft burn --account 0xab").is_err());
+        assert_eq!(
+            args("chain export grant --account 0xab --out g.json").unwrap().command,
+            Command::ChainExport {
+                action: "grant".into(),
+                account: "0xab".into(),
+                model: None,
+                out: Some(PathBuf::from("g.json"))
+            }
+        );
+        assert_eq!(
+            args("chain export model --account 0xab --model m").unwrap().command,
+            Command::ChainExport { action: "model".into(), account: "0xab".into(), model: Some("m".into()), out: None }
+        );
+        assert!(args("chain export model --account 0xab").is_err(), "a model export names its model");
+        assert!(args("chain export open --account 0xab").is_err(), "only this computer's own records");
+        assert!(args("chain export grant").is_err(), "no account");
+        assert!(args("chain draft grant --account 0xab --out g.json").is_err(), "a draft prints its typed data");
         assert_eq!(args("chain wallet").unwrap().command, Command::ChainWallet);
         assert_eq!(
             args("chain wallet import key.txt").unwrap().command,

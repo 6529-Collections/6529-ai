@@ -775,6 +775,29 @@ async fn grants_require_an_authenticated_local_chat_engine_and_keep_its_kind() {
     env.running.stop().await;
 }
 
+/// The chain export is the owner's, checks its action and account before
+/// the chain, and answers `chain_off` while `[chain]` is off.
+#[tokio::test]
+async fn the_chain_export_is_the_owners_and_checks_its_request_first() {
+    let env = setup().await;
+    let path = "/ai/v1/chain/export";
+    let account = format!("0x{}ab", "0".repeat(38));
+    let grant = json!({"action": "grant", "account": account});
+    let app = env.app_key(None);
+    assert_eq!(env.post(path, &app, grant.clone()).send().await.unwrap().status(), 403);
+    for action in ["open", "collect", "close", "claim", "transfer", "burn"] {
+        let r = env.post(path, OWNER, json!({"action": action, "account": account})).send().await.unwrap();
+        assert_eq!(r.status(), 400, "{action}");
+    }
+    let r = env.post(path, OWNER, json!({"action": "grant", "account": "0xab"})).send().await.unwrap();
+    assert_eq!(r.status(), 400, "not an address");
+    let r = env.post(path, OWNER, grant).send().await.unwrap();
+    assert_eq!(r.status(), 503);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["error"]["code"], "chain_off");
+    env.running.stop().await;
+}
+
 #[tokio::test]
 async fn a_chat_grant_checks_the_whole_request_and_the_local_engine() {
     let env = setup().await;

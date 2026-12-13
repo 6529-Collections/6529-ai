@@ -10,6 +10,15 @@ candidates are published as test releases: `0.1.0-rc.1` to
 `0.1.0-rc.11`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
 history before the public repository's first commit.
 
+Changes after `0.1.0-rc.12`
+
+- `6529-ai-cli chain export provider|grant|model --account ADDRESS
+  [--model NAME] [--out FILE]`, and `POST /ai/v1/chain/export`, write
+  the transaction `chain draft` makes as a JSON file. A wallet that signs
+  on another page, such as 6529.io's, posts it from there: the file holds
+  the request the service sends the chain API's `POST /v1/draft`. A
+  grant's file says when the serving key's proof in it lapses.
+
 Changes for `0.1.0-rc.12`
 
 - If you run `0.1.0-rc.11`, update now. If the update to
