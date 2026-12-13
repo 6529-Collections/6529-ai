@@ -11,10 +11,14 @@
 //!   a transaction's EIP-712 typed data for the account's wallet to sign,
 //!   such as with Foundry's `cast wallet sign --data --from-file`, and
 //!   `chain submit TXID SIGNATURE` sends the signed transaction.
+//! - `chain export provider|grant|model --account A [--model NAME] [--out
+//!   FILE]` writes the same transaction as a file that another wallet's
+//!   page, such as 6529.io's, posts from.
 //! - With the test-wallet feature, `chain register FILE [--model NAME]...`
 //!   signs each step itself with a test account's secret, waits for each
 //!   transaction to be final, and goes on to the next.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -151,6 +155,36 @@ pub(crate) async fn draft(api: &Api, action: &str, account: &str, model: Option<
         s(&d["maxFee"]),
         serde_json::to_string_pretty(&d["typedData"]).unwrap_or_default()
     ))
+}
+
+/// `chain export ACTION --account A [--model NAME] [--out FILE]`: the file
+/// another wallet's page posts the transaction from, written to `out` or
+/// printed.
+pub(crate) async fn export(
+    api: &Api,
+    action: &str,
+    account: &str,
+    model: Option<&str>,
+    out: Option<&Path>,
+) -> Result<String, String> {
+    let d = api
+        .call(
+            reqwest::Method::POST,
+            "/ai/v1/chain/export",
+            Some(json!({ "action": action, "account": account, "model": model })),
+        )
+        .await?;
+    write_export(&d, out)
+}
+
+/// The export `d` as text, written to `out` when there is one; then a line
+/// that says what was written and, for a grant, when it lapses.
+fn write_export(d: &Value, out: Option<&Path>) -> Result<String, String> {
+    let text = format!("{}\n", serde_json::to_string_pretty(d).unwrap_or_default());
+    let Some(path) = out else { return Ok(text) };
+    std::fs::write(path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let lapses = d["postBefore"].as_u64().map(|ms| format!("; post it before {ms} (Unix ms)")).unwrap_or_default();
+    Ok(format!("wrote {} for {} to {}{lapses}\n", s(&d["op"]), s(&d["account"]), path.display()))
 }
 
 /// `chain submit TXID SIGNATURE`.
@@ -430,6 +464,27 @@ pub(crate) async fn wallet_send(api: &Api, a: &SendArgs) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_is_printed_or_written_with_its_lapse() {
+        let grant =
+            json!({ "op": "SERVING_GRANT", "account": "0xab", "postBefore": 1_797_416_400_000_u64, "draft": {} });
+        let printed = write_export(&grant, None).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&printed).unwrap(), grant);
+        let dir = std::env::temp_dir().join(format!("ai-cli-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("grant.json");
+        let said = write_export(&grant, Some(path.as_path())).unwrap();
+        assert!(said.starts_with("wrote SERVING_GRANT for 0xab to "), "{said}");
+        assert!(said.ends_with("; post it before 1797416400000 (Unix ms)\n"), "{said}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), printed);
+        let model = json!({ "op": "MODEL_REGISTER", "account": "0xab", "draft": {} });
+        let said = write_export(&model, Some(path.as_path())).unwrap();
+        assert!(!said.contains("post it before"), "only a grant lapses: {said}");
+        let missing = dir.join("no-such-folder").join("m.json");
+        assert!(write_export(&model, Some(missing.as_path())).unwrap_err().starts_with("cannot write "));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_status_says_what_the_chain_runs() {

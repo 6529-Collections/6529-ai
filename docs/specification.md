@@ -1858,6 +1858,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/account/join-code` | This computer's join code for `{account}` on this computer's network |
 | `GET /ai/v1/chain`, `GET /ai/v1/chain/providers`, `GET /ai/v1/chain/models` | With `[chain]` on, the chain as read last: its network, rule version, finalized block and currency, which of module 0x10's operations it runs, and the provider records and model registry entries (3.2, 3.3). HTTP 503 `chain_off` while `[chain]` is off |
 | `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3). HTTP 409 `chain_holds_it` when the chain holds what the draft would set already |
+| `POST /ai/v1/chain/export` `{action, account, model}` | The transaction `POST /ai/v1/chain/draft` makes for `provider`, `grant` or `model`, as a file another wallet's page posts from (3.3). HTTP 400 for another action or field; HTTP 409 `chain_holds_it` as for a draft |
 | `POST /ai/v1/chain/submit` `{txId, signature}`, `GET /ai/v1/chain/tx/{txId}` | Send a draft the wallet signed, once the signature recovers to the account; where a transaction stands: pending, in a block or final, with its result code |
 | `POST /ai/v1/chain/draft` `{action: "claim"}`, `{action: "transfer", to, amount}` | Draft a PENDING_CLAIM of the credits the chain holds for the account, up to 16, or a BALANCE_TRANSFER of `amount` $fake6529 to the address `to` |
 | `GET /ai/v1/chain/wallet` | The chain wallet: whether this computer has one, its address, whether it is unlocked, its $fake6529 balance at the finalized block and the credits held for it at the head block, the account's provider record, whether it lists this computer's serving key and from when, and where the provider setup stands |
@@ -2863,7 +2864,73 @@ onion address and the addresses its document gives. It drafts the own
 form of SERVING_GRANT that adds its serving key to the record's keys,
 with the key's proof. `6529-ai-cli chain draft` gives the typed data for
 the account's wallet, and the test wallet's `chain register` signs it on
-test machines. The limits:
+test machines. For a wallet that signs on another page, such as
+6529.io's, `6529-ai-cli chain export provider|grant|model` writes the same
+transaction as a JSON file. Hex is lowercase with `0x`:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `format` | string | `6529-ai chain draft 1` |
+| `op` | string | `PROVIDER_REGISTER`, `PROVIDER_UPDATE`, `SERVING_GRANT` or `MODEL_REGISTER` |
+| `network` | string | The network ID the service drafts for, 32 bytes in hex |
+| `account` | string | The address whose wallet signs the transaction, 20 bytes in hex |
+| `postBefore` | number | SERVING_GRANT only: the Unix time in ms at which the grant lapses, the same as the body's `postBefore` |
+| `draft` | object | The `POST /v1/draft` request the service sends the chain API for the same transaction |
+
+`draft` holds:
+
+| Field | Type | Holds |
+| --- | --- | --- |
+| `opType` | string | `0x1004`, `0x1005`, `0x1009` or `0x1001` |
+| `variantCase` | number | SERVING_GRANT only: its form, 1 or 2 |
+| `principal` | string | 32 zero bytes: the wallet signs for its own address account |
+| `keyType` | number | 1, a wallet |
+| `signer` | string | The same address as `account` |
+| `body` | object | The operation's fields by name. Integers of 64 bits or more are decimal strings, smaller ones numbers, bytes hex |
+
+SERVING_GRANT comes in two forms:
+- form 1, the signed form, with `account`, `authVersion`, `keys`,
+  `keyProofs`, `keyCount`, `postBefore`, `anchorEpoch`, `anchorMix` and
+  `signature`. The account's wallet signs the grant, and any account can
+  post it, so `account` at the top names the poster. The service writes
+  no file of this form today;
+- form 2, the own form, with `account`, `authVersion`, `keys`,
+  `keyProofs`, `keyCount`, `postBefore` and `postBeforeSeconds`. The
+  account posts its own grant, and its wallet's signature on the
+  transaction is the authorization. `chain export grant` writes this form.
+
+`keyProofs` carries a proof for each key the grant seats for the first
+time, and the chain refuses the grant after `postBefore`.
+`docs/chain-export` holds an example of PROVIDER_REGISTER, PROVIDER_UPDATE,
+each SERVING_GRANT form and MODEL_REGISTER, made from the chain's
+accepted test vectors, and an ai-chain test checks that the code writes
+each one as given.
+
+The page sends `draft` to the chain API's `POST /v1/draft`. Before the
+wallet signs the typed data that comes back, the page checks that:
+- `domain.salt` is `network`;
+- `message.body` has the value of `draft.body` in every field, compared
+  as values: hex in either case, and a number the same as its decimal
+  string;
+- `message.header` has `principal` 32 zero bytes, `keyType` 1, and as
+  `keyId` the address `account`, after 12 zero bytes;
+- `message.header` has `authRef`, `sponsorRef` and `ethRefHash` zero,
+  `ethRefNumber`, `nonceLane` and `tipPerRU` 0, and `feeMode` 3, the
+  signer paying its own fee;
+- `maxFee` is no more than the account agreed to pay, and the window from
+  `notBefore` to `expiresAt` is open now and short. The service allows
+  0.1 of the currency and a day, by default.
+
+A provider record that names no document, as the service writes today,
+has `docCid` "0x" and `docHash` 32 zero bytes, and a page accepts them.
+
+The service makes the same checks of its own drafts, and more: it
+compares the chain API's bytes with its own encoding. Without them, a
+chain API that drafts for another network, or with other fields, gets
+the wallet's signature on a provider record or a model entry; a grant's
+proofs fail on another network anyway. The page then submits the signed
+transaction. A grant names the record's next grant version, so the chain
+refuses it once the record has taken another grant. The limits:
 - the service checks no record's proof, so it trusts the chain API for
   every record;
 - it filters no provider by TDH, NIC or REP;

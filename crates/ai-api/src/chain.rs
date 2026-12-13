@@ -10,6 +10,7 @@
 //! | `GET /ai/v1/chain/providers` | The provider records, newest number first, with their keys, and whether a requester here uses each |
 //! | `GET /ai/v1/chain/models` | The model registry's entries, newest number first |
 //! | `POST /ai/v1/chain/draft` | `{action, account, model}`: drafts this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet |
+//! | `POST /ai/v1/chain/export` | `{action, account, model}` with `action` `provider`, `grant` or `model`: the file another wallet's page, such as 6529.io's, posts the same transaction from (`ai_chain::register::export`) |
 //! | `POST /ai/v1/chain/submit` | `{txId, signature}`: the wallet's signature for a draft; sent to the chain when it recovers to the account |
 //! | `GET /ai/v1/chain/tx/{txId}` | Where a transaction stands: pending, in a block or final, with its result code |
 //!
@@ -1031,6 +1032,31 @@ pub(crate) async fn draft(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     Ok(json(StatusCode::OK, &reply))
 }
 
+/// The actions `POST /ai/v1/chain/export` writes a file for: this
+/// computer's own records, whose fields only it holds.
+const EXPORTS: [&str; 3] = ["provider", "grant", "model"];
+
+/// `POST /ai/v1/chain/export`: the body a draft would carry, as a file for
+/// a wallet that signs elsewhere. The node drafts nothing here, and this
+/// computer keeps nothing of it.
+pub(crate) async fn export(req: Request<Incoming>, ctx: &Ctx) -> Reply {
+    let raw = read_body(req, 16 << 10).await?;
+    let b: DraftBody = serde_json::from_slice(&raw).map_err(|e| bad_request(format!("bad export request: {e}")))?;
+    if !EXPORTS.contains(&b.action.as_str()) {
+        return Err(bad_request(format!("action {:?}: provider, grant or model", b.action)));
+    }
+    let extra = b.to.is_some() || b.amount.is_some() || b.channel.is_some() || b.days.is_some() || b.hours.is_some();
+    if extra || (b.action == "model") != b.model.is_some() {
+        return Err(bad_request("an export takes `action` and `account`, and `model` for a model's entry alone"));
+    }
+    let account = address(&b.account)?;
+    let d = desk(ctx)?;
+    let action = Action { action: b.action, model: b.model, ..Action::default() };
+    let made = action_body(&ctx.state, &d, &action, &account).await?;
+    log::info!("chain: exported {} for {account}", made.op);
+    Ok(json(StatusCode::OK, &register::export(&made.network, &account, &made.body)))
+}
+
 /// The network a wallet signs for: the one the operator named, never one
 /// the API chose, once the chain has been read on it.
 pub(crate) fn signing_network(d: &ChainDesk) -> Result<B32, hyper::Response<crate::reply::Body>> {
@@ -1053,6 +1079,30 @@ pub(crate) async fn prepare_action(
     a: &Action,
     account: &Address,
 ) -> Result<(Prepared, &'static str), hyper::Response<crate::reply::Body>> {
+    let made = action_body(state, d, a, account).await?;
+    let prepared = register::prepare(&d.api(), &made.network, account, made.body, d.draft_limits(made.now))
+        .await
+        .map_err(refuse)?;
+    Ok((prepared, made.op))
+}
+
+/// A transaction body [`action_body`] made, before any node drafts it.
+pub(crate) struct Made {
+    pub body: Body,
+    pub op: &'static str,
+    /// The network a wallet signs it for.
+    pub network: B32,
+    /// The chain's time as this computer took it, Unix ms.
+    pub now: u64,
+}
+
+/// The body of `a` for `account`'s wallet, as the chain stands now.
+pub(crate) async fn action_body(
+    state: &crate::ApiState,
+    d: &ChainDesk,
+    a: &Action,
+    account: &Address,
+) -> Result<Made, hyper::Response<crate::reply::Body>> {
     let network = signing_network(d)?;
     let account = *account;
     let api = d.api();
@@ -1250,8 +1300,7 @@ pub(crate) async fn prepare_action(
             )))
         }
     };
-    let prepared = register::prepare(&api, &network, &account, body, d.draft_limits(now)).await.map_err(refuse)?;
-    Ok((prepared, op))
+    Ok(Made { body, op, network, now })
 }
 
 /// The most and least a channel lasts, as the stage 1 draft's defaults

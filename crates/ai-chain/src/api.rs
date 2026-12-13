@@ -197,6 +197,31 @@ pub struct Draft {
     pub typed_data: Value,
 }
 
+/// The request `POST /v1/draft` takes: the operation `op_type` by the
+/// wallet `signer` under `principal` (zero for the wallet's own address
+/// account), with `body` as JSON by field name, and the form for an
+/// operation with more than one.
+#[must_use]
+pub fn draft_request(
+    op_type: u16,
+    variant_case: Option<u16>,
+    signer: &ai_keys::Address,
+    principal: &B32,
+    body: &Value,
+) -> Value {
+    let mut req = json!({
+        "opType": format!("0x{op_type:04x}"),
+        "principal": ai_keys::hex32(principal),
+        "keyType": 1,
+        "signer": signer.to_string(),
+        "body": body,
+    });
+    if let Some(c) = variant_case {
+        req["variantCase"] = json!(c);
+    }
+    req
+}
+
 /// A credit held for an address that never signed on the chain, until a
 /// PENDING_CLAIM takes it or it returns to its sender at `expires_ms`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -461,16 +486,7 @@ impl ChainApi {
         principal: &B32,
         body: &Value,
     ) -> Result<Draft, ApiError> {
-        let mut req = json!({
-            "opType": format!("0x{op_type:04x}"),
-            "principal": ai_keys::hex32(principal),
-            "keyType": 1,
-            "signer": signer.to_string(),
-            "body": body,
-        });
-        if let Some(c) = variant_case {
-            req["variantCase"] = json!(c);
-        }
+        let req = draft_request(op_type, variant_case, signer, principal, body);
         let d = self.post("draft", &req).await?;
         Ok(Draft {
             tx_id: word(&d["txId"], "draft.txId")?,
