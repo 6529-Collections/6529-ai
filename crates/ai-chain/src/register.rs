@@ -361,7 +361,7 @@ pub const EXPORT_FORMAT: &str = "6529-ai chain draft 1";
 /// The file that lets another wallet's page, such as 6529.io's, post
 /// `body` from `account` on `network`: the operation's name, and under
 /// `draft` the `POST /v1/draft` request this computer sends the node for
-/// it, byte for byte the same JSON. The page sends that request to the
+/// it, the same JSON value. The page sends that request to the
 /// node, has the wallet sign the typed data the node answers with, and
 /// submits the signed transaction.
 ///

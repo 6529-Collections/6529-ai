@@ -324,7 +324,8 @@ fn u64_of(v: &Value) -> u64 {
 
 /// The examples in docs/chain-export, which 6529.io's screens are built
 /// against, are what `register::export` writes for the chain's accepted
-/// vectors: SERVING_GRANT's two forms and a MODEL_REGISTER.
+/// vectors: the provider record's two operations, SERVING_GRANT's two
+/// forms and a MODEL_REGISTER.
 #[test]
 fn the_export_examples_are_what_the_code_writes() {
     let f = fixture(include_str!("first-cut.json"));
@@ -333,6 +334,35 @@ fn the_export_examples_are_what_the_code_writes() {
     let signer = |v: &Value| Address::parse(v["signer"].as_str().unwrap()).unwrap();
     let keys = |b: &Value| -> Vec<B32> { b["keys"].as_array().unwrap().iter().map(b32).collect() };
     let proofs = |b: &Value| -> Vec<Vec<u8>> { b["keyProofs"].as_array().unwrap().iter().map(bytes).collect() };
+    let byte = |v: &Value| u8::try_from(u64_of(v)).unwrap();
+    let contact = |b: &Value| -> Vec<Vec<u8>> { b["contact"].as_array().unwrap().iter().map(bytes).collect() };
+
+    let v =
+        vector(&f, "0x1004", "PROVIDER_REGISTER accepted: the first provider, inference and VMs, one onion contact");
+    let b = &v["body"];
+    let record = Body::ProviderRegister {
+        offers: byte(&b["offers"]),
+        classes: byte(&b["classes"]),
+        doc_cid: bytes(&b["docCid"]),
+        doc_hash: b32(&b["docHash"]),
+        contact: contact(b),
+    };
+    let file = register::export(&net, &signer(v), &record);
+    assert_eq!(file, example(include_str!("../../../docs/chain-export/provider-register.json")));
+
+    let v = vector(&f, "0x1005", "PROVIDER_UPDATE accepted: pause");
+    let b = &v["body"];
+    let update = Body::ProviderUpdate {
+        expected_version: u32::try_from(u64_of(&b["expectedVersion"])).unwrap(),
+        offers: byte(&b["offers"]),
+        classes: byte(&b["classes"]),
+        doc_cid: bytes(&b["docCid"]),
+        doc_hash: b32(&b["docHash"]),
+        pause: byte(&b["pause"]),
+        contact: contact(b),
+    };
+    let file = register::export(&net, &signer(v), &update);
+    assert_eq!(file, example(include_str!("../../../docs/chain-export/provider-update.json")));
 
     let v = vector(&f, "0x1009", "SERVING_GRANT accepted: two new keys, posted by another account");
     let b = &v["body"];
@@ -414,9 +444,12 @@ fn a_grants_export_names_its_form_and_when_it_lapses() {
     assert_eq!(draft["signer"], account.to_string());
     assert_eq!(draft["principal"], ai_keys::hex32(&[0; 32]));
     assert_eq!(draft["keyType"], 1);
-    let fields = draft["body"].as_object().unwrap();
-    assert!(fields.values().all(|v| !v.is_null()), "the node fills in what the body leaves out");
-    assert_eq!(fields.len(), body.json().as_object().unwrap().values().filter(|v| !v.is_null()).count());
+    // Integers of 64 bits are decimal strings in the body, and the key
+    // count, a byte, a number.
+    assert_eq!(draft["body"]["authVersion"], "2");
+    assert_eq!(draft["body"]["postBefore"], "1800000000000");
+    assert_eq!(draft["body"]["postBeforeSeconds"], "1800000000");
+    assert_eq!(draft["body"]["keyCount"], 1);
 }
 
 /// A draft the node answers with the vector's own bytes is taken; one whose

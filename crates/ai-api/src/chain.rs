@@ -1045,6 +1045,10 @@ pub(crate) async fn export(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     if !EXPORTS.contains(&b.action.as_str()) {
         return Err(bad_request(format!("action {:?}: provider, grant or model", b.action)));
     }
+    let extra = b.to.is_some() || b.amount.is_some() || b.channel.is_some() || b.days.is_some() || b.hours.is_some();
+    if extra || (b.action == "model") != b.model.is_some() {
+        return Err(bad_request("an export takes `action` and `account`, and `model` for a model's entry alone"));
+    }
     let account = address(&b.account)?;
     let d = desk(ctx)?;
     let action = Action { action: b.action, model: b.model, ..Action::default() };

@@ -1858,7 +1858,7 @@ Windows the paths under `/ai/v1/vm/` answer HTTP 501 with
 | `POST /ai/v1/account/join-code` | This computer's join code for `{account}` on this computer's network |
 | `GET /ai/v1/chain`, `GET /ai/v1/chain/providers`, `GET /ai/v1/chain/models` | With `[chain]` on, the chain as read last: its network, rule version, finalized block and currency, which of module 0x10's operations it runs, and the provider records and model registry entries (3.2, 3.3). HTTP 503 `chain_off` while `[chain]` is off |
 | `POST /ai/v1/chain/draft` `{action, account, model}` | Draft this computer's PROVIDER_REGISTER or PROVIDER_UPDATE (`provider`), the SERVING_GRANT that seats its serving key (`grant`), or a registry model's MODEL_REGISTER (`model`), as typed data for the account's wallet (3.3). HTTP 409 `chain_holds_it` when the chain holds what the draft would set already |
-| `POST /ai/v1/chain/export` `{action, account, model}` | The transaction `POST /ai/v1/chain/draft` makes for `provider`, `grant` or `model`, as a file another wallet's page posts from (3.3). The chain API drafts nothing here, and the service keeps nothing of it. HTTP 409 `chain_holds_it` as for a draft |
+| `POST /ai/v1/chain/export` `{action, account, model}` | The transaction `POST /ai/v1/chain/draft` makes for `provider`, `grant` or `model`, as a file another wallet's page posts from (3.3). HTTP 400 for another action or field; HTTP 409 `chain_holds_it` as for a draft |
 | `POST /ai/v1/chain/submit` `{txId, signature}`, `GET /ai/v1/chain/tx/{txId}` | Send a draft the wallet signed, once the signature recovers to the account; where a transaction stands: pending, in a block or final, with its result code |
 | `POST /ai/v1/chain/draft` `{action: "claim"}`, `{action: "transfer", to, amount}` | Draft a PENDING_CLAIM of the credits the chain holds for the account, up to 16, or a BALANCE_TRANSFER of `amount` $fake6529 to the address `to` |
 | `GET /ai/v1/chain/wallet` | The chain wallet: whether this computer has one, its address, whether it is unlocked, its $fake6529 balance at the finalized block and the credits held for it at the head block, the account's provider record, whether it lists this computer's serving key and from when, and where the provider setup stands |
@@ -2900,15 +2900,26 @@ SERVING_GRANT comes in two forms:
   transaction is the authorization. `chain export grant` writes this form.
 
 `keyProofs` carries a proof for each key the grant seats for the first
-time, and the chain refuses the grant after `postBefore`. docs/chain-export holds
-an example of each form and of a MODEL_REGISTER, made from the chain's
+time, and the chain refuses the grant after `postBefore`.
+`docs/chain-export` holds an example of PROVIDER_REGISTER, PROVIDER_UPDATE,
+each SERVING_GRANT form and MODEL_REGISTER, made from the chain's
 accepted test vectors, and an ai-chain test checks that the code writes
 each one as given.
 
-The page sends `draft` to the chain API, has the wallet sign the typed
-data the chain API answers with, and submits the signed transaction. A
-grant names the record's next grant version, so the chain refuses it once
-the record has taken another grant. The limits:
+The page sends `draft` to the chain API's `POST /v1/draft`. Before the
+wallet signs the typed data that comes back, the page checks that:
+- `domain.salt` is `network`;
+- `message.body` has the value of `draft.body` in every field;
+- `message.header` has `principal` 32 zero bytes, `keyType` 1, and as
+  `keyId` the address `account`, after 12 zero bytes.
+
+The service makes the same checks of its own drafts, and more: it
+compares the chain API's bytes with its own encoding. Without them, a
+chain API that drafts for another network, or with other fields, gets
+the wallet's signature on a provider record or a model entry; a grant's
+proofs fail on another network anyway. The page then submits the signed
+transaction. A grant names the record's next grant version, so the chain
+refuses it once the record has taken another grant. The limits:
 - the service checks no record's proof, so it trusts the chain API for
   every record;
 - it filters no provider by TDH, NIC or REP;

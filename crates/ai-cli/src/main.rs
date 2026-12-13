@@ -88,7 +88,8 @@ Commands:
                                grant of its serving key, or a registry
                                model's entry, and print the typed data the
                                account's wallet signs
-  chain export provider|grant|model --account ADDRESS [--model NAME] [--out FILE]
+  chain export provider|grant|model --account ADDRESS [--model NAME]
+                    [--out FILE]
                                write the same transaction as a file that
                                another wallet's page, such as 6529.io's,
                                posts from; printed without --out
