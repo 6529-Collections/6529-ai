@@ -624,6 +624,7 @@ fn fetch_failed(e: &FetchError) -> String {
         FetchError::DiskBudget { .. } => {
             format!("the Linux guest didn't download: {e}. Free some disk space, then try again")
         }
+        FetchError::SourceRefused(_) => e.to_string(),
         FetchError::Io(_) => format!("the Linux guest couldn't be saved: {e}"),
     }
 }
