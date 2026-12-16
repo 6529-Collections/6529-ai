@@ -4,7 +4,7 @@ The scripts in this folder build the packages a community member
 installs 6529 AI from, without a compiler. macOS gets a `.dmg` holding
 an app, Windows an installer `.exe`, and Linux a `.tar.gz` and a `.deb`.
 They build the service and the command line from this repository, at
-the version in `Cargo.toml`, `0.1.0-rc.11`. They build the engines from
+the version in `Cargo.toml`, `0.1.0-rc.12`. They build the engines from
 the commits in [pins/engines.tsv](../../pins/engines.tsv), then write a
 checksum file and a manifest of every package. A maintainer runs them for
 each release.
