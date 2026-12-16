@@ -403,8 +403,24 @@ impl Pinner {
         }
     }
 
-    /// Compares the list with what Kubo pins. Nothing in the service calls
-    /// it, on a schedule or otherwise.
+    /// Drops a pin missing from the list in a Kubo repo this service owns.
+    /// A pin or unpin may have started since the call to [`Pinner::drift`].
+    pub async fn unpin_unlisted(&self, cid: &Cid) -> Result<(), PinError> {
+        let _claim = {
+            let mut s = self.lock();
+            if s.list.holds(cid) || !s.busy.insert(*cid) {
+                return Ok(());
+            }
+            Claim { pinner: self, cid: *cid, reserved: 0 }
+        };
+        match self.client.pin_rm(cid).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_not_pinned() => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Compares the list with what Kubo pins.
     pub async fn drift(&self) -> Result<PinDrift, PinError> {
         let pinned: HashSet<Cid> = self.client.pin_ls().await?.into_iter().collect();
         let listed: HashSet<Cid> = self.lock().list.cids().into_iter().collect();
@@ -585,6 +601,24 @@ mod tests {
         let cid = fake.put_raw(b"aaaa");
         pinner.lock().busy.insert(cid);
         assert_eq!(pinner.pin(cid, "agent-1").await, Err(PinError::Busy(cid)));
+    }
+
+    #[tokio::test]
+    async fn cleanup_skips_a_cid_claimed_or_listed_since_the_check() {
+        let fake = FakeKubo::start().await;
+        let cid = fake.put_raw(b"claimed");
+        let pinner = Pinner::open(fake.client(), 10_000, None).unwrap();
+        fake.client().pin_add(&cid, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(pinner.drift().await.unwrap().unlisted, [cid]);
+
+        pinner.lock().busy.insert(cid);
+        pinner.unpin_unlisted(&cid).await.unwrap();
+        assert!(fake.client().is_pinned(&cid).await.unwrap());
+        assert!(pinner.lock().busy.remove(&cid));
+
+        pinner.pin(cid, "model chat").await.unwrap();
+        pinner.unpin_unlisted(&cid).await.unwrap();
+        assert!(fake.client().is_pinned(&cid).await.unwrap());
     }
 
     #[tokio::test]

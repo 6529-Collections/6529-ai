@@ -1,10 +1,10 @@
 //! A stand-in for Kubo's `ipfs` program, so the service's tests can start,
 //! watch and stop the IPFS offer without Kubo installed. It knows
 //! `version --number`, `init`, and a `daemon` whose RPC API answers `id`,
-//! `version` and `shutdown`. Like Kubo, the daemon refuses a call with HTTP
+//! `version`, `pin/ls`, `repo/gc` and `shutdown`. The daemon returns HTTP
 //! 403 unless it carries a credential the config's `API.Authorizations`
 //! lists, when it lists any. Each daemon start appends a line to `starts`
-//! in the repository.
+//! in the repository. Each `repo/gc` appends a line to `collections`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -53,11 +53,12 @@ fn daemon(repo: &Path) {
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     for stream in listener.incoming().flatten() {
         let accepted = accepted.clone();
-        std::thread::spawn(move || answer(stream, &accepted));
+        let repo = repo.to_path_buf();
+        std::thread::spawn(move || answer(stream, &accepted, &repo));
     }
 }
 
-fn answer(mut stream: TcpStream, accepted: &[String]) {
+fn answer(mut stream: TcpStream, accepted: &[String], repo: &Path) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     if reader.read_line(&mut first).is_err() {
@@ -96,6 +97,12 @@ fn answer(mut stream: TcpStream, accepted: &[String]) {
     let reply = match path.as_str() {
         "/api/v0/id" => json!({ "ID": PEER_ID }),
         "/api/v0/version" => json!({ "Version": "0.38.1" }),
+        "/api/v0/pin/ls" => json!({"Keys": {}}),
+        "/api/v0/repo/gc" => {
+            let mut log = std::fs::OpenOptions::new().create(true).append(true).open(repo.join("collections")).unwrap();
+            writeln!(log, "collected").unwrap();
+            json!({})
+        }
         "/api/v0/shutdown" => json!({}),
         _ => json!({ "Message": "unknown command" }),
     }

@@ -333,7 +333,7 @@ pub(crate) async fn set_territory(req: Request<Incoming>, ctx: &Ctx) -> Reply {
     if let (Some(r), Some(ipfs)) = (registry.clone(), ctx.state.offers.ipfs()) {
         let task = tokio::spawn({
             let ipfs = ipfs.clone();
-            async move { r.share_on_disk(ipfs).await }
+            async move { r.share_models(ipfs, false).await }
         });
         ctx.state.offers.add_ipfs_task(&ipfs, task.abort_handle());
     }

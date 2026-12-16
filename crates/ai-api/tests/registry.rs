@@ -440,6 +440,11 @@ fn kubo_answer(state: &Mutex<KuboState>, path: &str, raw: &str, body: &[u8]) -> 
         }
         "pin/rm" if s.pins.remove(&arg) => ok(json!({"Pins": [arg]})),
         "pin/rm" => fail("not pinned or pinned indirectly"),
+        "pin/ls" if arg.is_empty() => {
+            let keys: serde_json::Map<String, Value> =
+                s.pins.iter().map(|c| (c.clone(), json!({"Type": "recursive"}))).collect();
+            ok(json!({"Keys": keys}))
+        }
         "pin/ls" if s.pins.contains(&arg) => ok(json!({"Keys": {arg: {"Type": "recursive"}}})),
         "pin/ls" => fail(&format!("path '{arg}' is not pinned")),
         "dag/stat" => {
@@ -1146,23 +1151,25 @@ async fn pins_a_license_now_excludes_go_when_kubo_starts_and_when_the_territory_
     assert_eq!(note(), "");
     assert_eq!(env.pins(), [(license.clone(), "model chat".to_string())]);
     assert!(env.registry.withdraw_excluded(&ipfs).await.is_empty());
+    // Changing the territory kept the pin, so it needed no collection.
+    assert_eq!(gcs(), 2);
     env.registry.share_on_disk(ipfs.clone()).await;
     assert_eq!(env.pins(), [(license.clone(), "model chat".to_string())]);
-    assert_eq!(gcs(), 2);
+    assert_eq!(gcs(), 3);
 
     // Then GP, another part of the Union: the POST's pass drops the pin
     // after the reply.
     let (code, v) = env.post("/ai/v1/territory", json!({"territory": ["GP"]})).await;
     assert_eq!(code, 200, "{v}");
     for _ in 0..500 {
-        if env.pins().is_empty() && gcs() == 3 {
+        if env.pins().is_empty() && gcs() == 4 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(env.pins().is_empty(), "{:?}", env.pins());
     assert!(!k.lock().unwrap().pins.contains(&license));
-    assert_eq!(gcs(), 3);
+    assert_eq!(gcs(), 4);
     assert!(note().contains("includes GP (in the EU)"), "{}", note());
 }
 
@@ -1257,6 +1264,92 @@ async fn an_add_under_way_when_the_territory_changes_leaves_no_pin() {
     let (_, v) = env.get("/ai/v1/ipfs").await;
     let note = ipfs_model(&v, "chat")["note"].as_str().unwrap_or_default().to_string();
     assert!(note.contains("includes DE (in the EU), so its files stay out of Kubo"), "{v}");
+}
+
+#[tokio::test]
+async fn a_territory_change_stops_kubo_before_the_next_file() {
+    for (tag, with_gateway, cut) in
+        [("mid-file-alone", false, false), ("mid-file-gateway", true, false), ("mid-file-retry", false, true)]
+    {
+        let f = Fixture::restricted(&["EU"], &["pin"]);
+        let k = Arc::new(Mutex::new(KuboState { blocks: f.blocks.clone(), ..KuboState::default() }));
+        let ipfs = ipfs_offer(kubo(k.clone()).await, 10_000_000);
+        let gateways = if with_gateway { vec![gateway(gateway_with(&f)).await] } else { vec![] };
+        if cut {
+            k.lock().unwrap().cut_cat = Some((f.cid_of("chat.gguf"), 100_000));
+        }
+        let env = setup(tag, IndexRef::Cid(f.index_cid.clone()), gateways).await;
+        env.offers.set_ipfs(Some(ipfs.clone()));
+        let result = env
+            .registry
+            .fetch("chat", Some(ipfs), &|p| {
+                if p.file == "chat.gguf" && p.done > 0 {
+                    env.registry.set_territory(vec!["DE".into()]);
+                }
+            })
+            .await;
+        let status = env.registry.status("chat").unwrap();
+        if with_gateway {
+            result.unwrap();
+            assert_eq!(status.via, Some(ai_api::registry::FetchVia::Gateway));
+        } else {
+            assert!(result.unwrap_err().contains("includes DE"), "{status:?}");
+        }
+        assert!(!status.pinned);
+        let s = k.lock().unwrap();
+        let reads = |file: &str| s.seen.iter().filter(|q| q.starts_with("cat?") && q.contains(&f.cid_of(file))).count();
+        assert_eq!(reads("chat.gguf"), 1);
+        assert_eq!(reads("LICENSE"), 0, "{:?}", s.seen);
+        assert!(s.pins.is_empty() && s.adds.is_empty());
+        assert!(!s.blocks.contains_key(&f.cid_of("chat.gguf")));
+    }
+}
+
+#[tokio::test]
+async fn kubo_also_cleans_up_without_a_configured_registry() {
+    let cid = raw_cid(b"orphan");
+    let k = Arc::new(Mutex::new(KuboState {
+        blocks: HashMap::from([(cid.clone(), b"orphan".to_vec())]),
+        pins: BTreeSet::from([cid]),
+        ..KuboState::default()
+    }));
+    let ipfs = ipfs_offer(kubo(k.clone()).await, 10_000_000);
+    ipfs.start_sharing(None).await;
+    let s = k.lock().unwrap();
+    assert!(s.pins.is_empty() && s.blocks.is_empty());
+}
+
+#[tokio::test]
+async fn kubo_start_drops_orphans_and_collects_even_without_a_pin_to_drop() {
+    let f = Fixture::new();
+    let orphan = f.cid_of("chat.gguf");
+    let kept = f.cid_of("LICENSE");
+    let k = Arc::new(Mutex::new(KuboState {
+        blocks: f.blocks.clone(),
+        pins: BTreeSet::from([orphan.clone()]),
+        ..KuboState::default()
+    }));
+    let ipfs = ipfs_offer(kubo(k.clone()).await, 10_000_000);
+    let env = setup("startup-cleanup", IndexRef::Cid(f.index_cid.clone()), vec![gateway(gateway_with(&f)).await]).await;
+    pin_again(&k, &f, &ipfs, "LICENSE", "checkpoint").await;
+    env.registry.share_on_disk(ipfs.clone()).await;
+    {
+        let mut s = k.lock().unwrap();
+        let rm = s.seen.iter().position(|q| q.starts_with("pin/rm?") && q.contains(&orphan)).unwrap();
+        let gc = s.seen.iter().position(|q| q.starts_with("repo/gc?")).unwrap();
+        assert!(rm < gc);
+        assert_eq!(s.pins, BTreeSet::from([kept.clone()]));
+        assert!(s.blocks.contains_key(&kept));
+        assert!(!s.blocks.contains_key(&orphan));
+        // The next stop comes after an unpin but before collection.
+        s.blocks.insert(orphan.clone(), f.files["chat.gguf"].clone());
+    }
+    env.registry.share_on_disk(ipfs).await;
+    let s = k.lock().unwrap();
+    assert_eq!(s.seen.iter().filter(|q| q.starts_with("repo/gc?")).count(), 2);
+    assert_eq!(s.seen.iter().filter(|q| q.starts_with("pin/rm?")).count(), 1);
+    assert!(!s.blocks.contains_key(&orphan));
+    assert!(s.blocks.contains_key(&kept));
 }
 
 #[tokio::test]
