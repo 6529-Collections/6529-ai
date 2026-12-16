@@ -395,17 +395,21 @@ impl ChainDesk {
     /// [`ChainClock::Chain`] the last status's block time carried forward
     /// at the chain's pace. Before the first status, this computer's clock.
     pub(crate) fn chain_now(&self) -> u64 {
+        self.chain_now_at(now_ms())
+    }
+
+    fn chain_now_at(&self, real: u64) -> u64 {
         if self.settings.clock == ChainClock::Computer {
-            return now_ms();
+            return real;
         }
         let (t, seen) = {
             let s = lock(&self.snap);
             (s.newest_ms, s.newest_seen_ms)
         };
         if t == 0 {
-            return now_ms();
+            return real;
         }
-        t.saturating_add(self.chain_span(now_ms().saturating_sub(seen)))
+        t.saturating_add(self.chain_span(real.saturating_sub(seen)))
     }
 
     /// The newest block time the last status gave, by the chain's clock:
@@ -422,7 +426,11 @@ impl ChainDesk {
     /// hours ahead of a test chain's, could not. Before the first status,
     /// "now" on the configured clock.
     pub(crate) fn voucher_date(&self) -> u64 {
-        let now = self.chain_now();
+        self.voucher_date_at(now_ms())
+    }
+
+    fn voucher_date_at(&self, real: u64) -> u64 {
+        let now = self.chain_now_at(real);
         self.newest_block_ms().map_or(now, |t| t.min(now))
     }
 
@@ -1555,16 +1563,16 @@ mod tests {
     #[test]
     fn the_chain_s_clock_runs_at_its_measured_pace() {
         let d = desk_on(Vec::new(), 0, ChainClock::Chain);
-        assert_eq!(d.chain_now(), now_ms(), "before a status read, this computer's clock");
-        let real = now_ms();
+        let real = 5_000 * HOUR;
+        assert_eq!(d.chain_now_at(real), real, "before a status read, this computer's clock");
         // 600 chain ms to the real ms, seen across 60 real seconds.
         let t0 = 1_000 * HOUR;
         d.saw_at(t0, real - 60_000);
         assert_eq!(d.chain_pace(), 1.0, "one block time measures no pace");
         d.saw_at(t0 + 600 * 60_000, real);
         assert!((d.chain_pace() - 600.0).abs() < 1e-9);
-        let now = d.chain_now();
-        assert!((t0 + 600 * 60_000..t0 + 600 * 120_000).contains(&now), "{now}");
+        assert_eq!(d.chain_now_at(real - 1), t0 + 600 * 60_000);
+        assert_eq!(d.chain_now_at(real + 1), t0 + 600 * 60_001);
         assert_eq!(d.draft_limits(0).max_skew_ms, 600 * 120_000, "2 real minutes at the chain's pace, past 6 hours");
         // A node a block behind steps back a little: the pace holds.
         d.saw_at(t0 + 600 * 59_000, real);
@@ -1573,7 +1581,7 @@ mod tests {
         // measures its pace anew.
         d.saw_at(5 * HOUR, real);
         assert_eq!(d.chain_pace(), 1.0);
-        assert!(d.chain_now() < 6 * HOUR);
+        assert_eq!(d.chain_now_at(real + 1), 5 * HOUR + 1);
         // Past 10 minutes the measure starts again from the last read, so
         // a chain that changes its pace is followed.
         let e = desk_on(Vec::new(), 0, ChainClock::Chain);
@@ -1592,7 +1600,7 @@ mod tests {
         assert!((f.chain_pace() - 100.0).abs() < 1e-9, "{}", f.chain_pace());
         let computer = desk_with(Vec::new(), 0);
         computer.saw_at(1_000_000 * HOUR, real);
-        assert!(computer.chain_now() < 1_000_000 * HOUR, "this computer's clock unless the config says otherwise");
+        assert_eq!(computer.chain_now_at(real), real, "this computer's clock unless the config says otherwise");
         assert_eq!(computer.draft_limits(0).max_skew_ms, register::Limits::default().max_skew_ms);
     }
 
@@ -1603,17 +1611,20 @@ mod tests {
     #[test]
     fn a_voucher_is_dated_at_a_time_the_chain_has_reached() {
         use ai_pay::tab::ISSUED_AHEAD_MS;
-        let real = now_ms();
+        let real = 5_000 * HOUR;
         // A live chain on this computer's clock, its newest block 3 s old.
         let live = desk_with(Vec::new(), 0);
-        assert!((real..=now_ms()).contains(&live.voucher_date()), "before a status, this computer's clock");
+        assert_eq!(live.voucher_date_at(real), real, "before a status, this computer's clock");
         assert_eq!(live.newest_block_ms(), None);
         live.saw_at(real - 3_000, real);
-        assert_eq!(live.voucher_date(), real - 3_000, "the newest block, not this computer's clock");
+        assert_eq!(live.voucher_date_at(real), real - 3_000, "the newest block, not this computer's clock");
         assert_eq!(live.issued_ahead(), ISSUED_AHEAD_MS);
         // A node whose block time is ahead of this computer's clock.
-        live.saw_at(real + HOUR, real);
-        assert!(live.voucher_date() <= now_ms(), "no later than the clock the config names");
+        let block = real + HOUR;
+        live.saw_at(block, real);
+        assert_eq!(live.voucher_date_at(block - 1), block - 1);
+        assert_eq!(live.voucher_date_at(block), block);
+        assert_eq!(live.voucher_date_at(block + 1), block);
         // A test chain on `clock = "chain"`, its clock at 150 times real
         // time and 34 hours behind this computer's.
         let lagging = desk_on(Vec::new(), 0, ChainClock::Chain);
@@ -1621,20 +1632,20 @@ mod tests {
         lagging.saw_at(behind - 150 * 60_000, real - 60_000);
         lagging.saw_at(behind, real);
         assert!((lagging.chain_pace() - 150.0).abs() < 1e-9);
-        assert!(lagging.chain_now() >= behind);
-        assert_eq!(lagging.voucher_date(), behind);
+        assert_eq!(lagging.chain_now_at(real + 1), behind + 150);
+        assert_eq!(lagging.voucher_date_at(real + 1), behind);
         assert_eq!(lagging.issued_ahead(), 150 * ISSUED_AHEAD_MS, "60 real seconds at the chain's pace");
         // A fast chain clock 10 days ahead of this computer's.
         let fast = desk_on(Vec::new(), 0, ChainClock::Chain);
         let ahead = real + 240 * HOUR;
         fast.saw_at(ahead - 150 * 60_000, real - 60_000);
         fast.saw_at(ahead, real);
-        assert_eq!(fast.voucher_date(), ahead);
+        assert_eq!(fast.voucher_date_at(real + 1), ahead);
         // Before the pace is measured, the allowance is 60 seconds.
         let fresh = desk_on(Vec::new(), 0, ChainClock::Chain);
         fresh.saw_at(behind, real);
         assert_eq!(fresh.issued_ahead(), ISSUED_AHEAD_MS);
-        assert_eq!(fresh.voucher_date(), behind);
+        assert_eq!(fresh.voucher_date_at(real + 1), behind);
     }
 
     /// A model listing that fails keeps the last one and notes why; the
