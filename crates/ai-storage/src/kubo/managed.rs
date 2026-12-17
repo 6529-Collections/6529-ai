@@ -12,8 +12,41 @@ use crate::rpc::INITIAL_DIR;
 
 #[derive(Debug)]
 pub(super) struct Managed {
-    _lock: File,
+    lock: File,
+    child: Activity,
     data: std::path::PathBuf,
+}
+
+// A cancelled wait or an error is not confirmation of exit. A later
+// child must not clear that uncertainty when it exits.
+#[derive(Debug)]
+enum Activity {
+    Idle,
+    Waiting,
+    Unconfirmed,
+}
+
+impl Managed {
+    pub(super) fn started(&mut self) {
+        self.child = if matches!(self.child, Activity::Idle) { Activity::Waiting } else { Activity::Unconfirmed };
+    }
+
+    pub(super) fn reaped(&mut self) {
+        if matches!(self.child, Activity::Waiting) {
+            self.child = Activity::Idle;
+        }
+    }
+}
+
+impl Drop for Managed {
+    fn drop(&mut self) {
+        // A copy of the file description can outlive the service between
+        // fork and exec. Only unlock explicitly after all children exited.
+        // On an uncertain exit or unlock error, rely on close as before.
+        if matches!(self.child, Activity::Idle) {
+            let _ = self.lock.unlock();
+        }
+    }
 }
 
 fn invalid(reason: &str) -> KuboError {
@@ -115,32 +148,36 @@ fn list_error(_: io::Error) -> KuboError {
 impl Kubo {
     // Ask Kubo offline without starting a daemon or rewriting the config.
     // Even with --offline, a CLI command can consult a running node's API.
-    async fn verify_empty(settings: &KuboSettings) -> Result<(), KuboError> {
+    async fn verify_empty(settings: &KuboSettings, guard: &mut Managed) -> Result<(), KuboError> {
         let repo = &settings.repo;
         if plain(&repo.join("api"), false)? {
             return Err(invalid("cannot check pins while the IPFS repository has a running node"));
         }
         let binary = find_ipfs(settings.binary.as_deref())?;
         let restore = || invalid("the IPFS pin list is missing. Restore db/pins.json before starting IPFS");
-        let roots = run(&binary, repo, &["--offline", "pin", "ls", "--type=recursive", "--quiet"])
+        let roots = run(Some(guard), &binary, repo, &["--offline", "pin", "ls", "--type=recursive", "--quiet"])
             .await
             .map_err(|_| restore())?;
         let roots = roots.trim();
         if !roots.is_empty() && roots != INITIAL_DIR {
             return Err(restore());
         }
-        let direct =
-            run(&binary, repo, &["--offline", "pin", "ls", "--type=direct", "--quiet"]).await.map_err(|_| restore())?;
+        let direct = run(Some(guard), &binary, repo, &["--offline", "pin", "ls", "--type=direct", "--quiet"])
+            .await
+            .map_err(|_| restore())?;
         if !direct.trim().is_empty() {
             return Err(restore());
         }
-        let stats = run(&binary, repo, &["--offline", "repo", "stat", "--enc=json"]).await.map_err(|_| restore())?;
+        let stats = run(Some(guard), &binary, repo, &["--offline", "repo", "stat", "--enc=json"])
+            .await
+            .map_err(|_| restore())?;
         let stats: Value = serde_json::from_str(&stats).map_err(|_| restore())?;
         match stats["NumObjects"].as_u64() {
             Some(0) if roots.is_empty() => Ok(()),
             Some(1) if roots == INITIAL_DIR => {
-                let block =
-                    run(&binary, repo, &["--offline", "block", "get", INITIAL_DIR]).await.map_err(|_| restore())?;
+                let block = run(Some(guard), &binary, repo, &["--offline", "block", "get", INITIAL_DIR])
+                    .await
+                    .map_err(|_| restore())?;
                 if block.as_bytes() != [0x0a, 0x02, 0x08, 0x01] {
                     return Err(restore());
                 }
@@ -167,7 +204,7 @@ impl Kubo {
             .open(path)
             .map_err(super::io_err("opening the IPFS service lock"))?;
         file.try_lock().map_err(|_| invalid("another service holds the IPFS data folder"))?;
-        let guard = Managed { _lock: file, data: data.to_owned() };
+        let mut guard = Managed { lock: file, child: Activity::Idle, data: data.to_owned() };
         guard.paths()?;
         let existing = plain(&settings.repo.join("config"), false)?;
         if existing {
@@ -182,13 +219,13 @@ impl Kubo {
         if !missing {
             PinList::read_existing(&list).map_err(list_error)?;
         } else if existing {
-            Self::verify_empty(&settings).await?;
+            Self::verify_empty(&settings, &mut guard).await?;
         }
         if missing {
             fs::create_dir_all(data.join("db")).map_err(list_error)?;
             PinList::default().save(&list).map_err(list_error)?;
         }
-        let mut node = Self::prepare(settings).await?;
+        let mut node = Self::prepare_in(settings, Some(&mut guard)).await?;
         guard.recheck(&node.peer_id)?;
         node.managed = Some(guard);
         Ok(node)
@@ -231,14 +268,17 @@ mod tests {
     }
 
     #[test]
-    fn unlocking_releases_only_the_current_owners_lock() {
+    fn dropping_the_guard_releases_only_the_current_owners_lock() {
         let dir = crate::fake_kubo::TempDir::new("unlock");
-        let owner = handle(&dir);
-        owner.try_lock().unwrap();
-        let copy = owner.try_clone().unwrap();
+        let lock = handle(&dir);
+        lock.try_lock().unwrap();
+        let mut owner = super::Managed { lock, data: dir.path().to_owned(), child: super::Activity::Idle };
+        let copy = owner.lock.try_clone().unwrap();
         let next = handle(&dir);
+        owner.started();
         busy(&next);
-        owner.unlock().unwrap();
+        owner.reaped();
+        busy(&next);
         drop(owner);
         next.try_lock().unwrap();
         drop(copy);
@@ -246,5 +286,44 @@ mod tests {
         busy(&third);
         next.unlock().unwrap();
         third.try_lock().unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_guard_stays_exclusive_through_stop_and_restart() {
+        let dir = crate::fake_kubo::TempDir::new("guard-restart");
+        let settings = super::super::tests::fake_settings(&dir);
+        let mut node = super::Kubo::prepare_managed(settings, dir.path()).await.unwrap();
+        let copy = node.managed.as_ref().unwrap().lock.try_clone().unwrap();
+        let other = handle(&dir);
+        for _ in 0..2 {
+            node.start().await.unwrap();
+            assert!(node.is_running());
+            busy(&other);
+            node.stop().await.unwrap();
+            assert!(!node.is_running());
+            busy(&other);
+        }
+        drop(node);
+        other.try_lock().unwrap();
+        drop(copy);
+        busy(&handle(&dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_exit_cannot_clear_an_unconfirmed_wait() {
+        let dir = crate::fake_kubo::TempDir::new("uncertain");
+        let lock = handle(&dir);
+        lock.try_lock().unwrap();
+        let mut owner = super::Managed { lock, data: dir.path().to_owned(), child: super::Activity::Idle };
+        let copy = owner.lock.try_clone().unwrap();
+        let next = handle(&dir);
+        owner.started();
+        owner.started();
+        owner.reaped();
+        drop(owner);
+        busy(&next);
+        drop(copy);
+        next.try_lock().unwrap();
     }
 }

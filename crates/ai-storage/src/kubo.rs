@@ -553,8 +553,12 @@ impl Kubo {
     /// the settings and the RPC API's secret into its config, making the
     /// secret first if the data folder has none. Nothing runs yet.
     pub async fn prepare(settings: KuboSettings) -> Result<Kubo, KuboError> {
+        Self::prepare_in(settings, None).await
+    }
+
+    async fn prepare_in(settings: KuboSettings, mut guard: Option<&mut managed::Managed>) -> Result<Kubo, KuboError> {
         let binary = find_ipfs(settings.binary.as_deref())?;
-        let out = run(&binary, &settings.repo, &["version", "--number"]).await?;
+        let out = run(guard.as_deref_mut(), &binary, &settings.repo, &["version", "--number"]).await?;
         let version = KuboVersion::parse(&out)
             .ok_or_else(|| KuboError::Command { what: "version".into(), detail: format!("unreadable: {out:?}") })?;
 
@@ -562,7 +566,7 @@ impl Kubo {
         if !config_path.exists() {
             std::fs::create_dir_all(&settings.repo).map_err(io_err("creating the repository folder"))?;
             // No help files: the repository holds only what is pinned.
-            run(&binary, &settings.repo, &["init", "--empty-repo"]).await?;
+            run(guard, &binary, &settings.repo, &["init", "--empty-repo"]).await?;
         }
         let secret = api_secret(&settings.secret_file)?;
         let peer_id = write_config(&config_path, &settings, version, &secret)?;
@@ -628,11 +632,17 @@ impl Kubo {
             }
         }
         self.child = Some(cmd.spawn().map_err(io_err("starting the daemon"))?);
+        if let Some(g) = &mut self.managed {
+            g.started();
+        }
 
         let deadline = Instant::now() + self.settings.start_timeout;
         loop {
             if let Some(child) = self.child.as_mut() {
                 if let Ok(Some(status)) = child.try_wait() {
+                    if let Some(g) = &mut self.managed {
+                        g.reaped();
+                    }
                     self.child = None;
                     return Err(KuboError::Exited(format!("{status}; see the Kubo log")));
                 }
@@ -694,7 +704,12 @@ impl Kubo {
         if self.check_health().await.is_ok() {
             let _ = self.health.shutdown().await;
             if let Some(child) = self.child.as_mut() {
-                if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_ok() {
+                if let Ok(result) = tokio::time::timeout(STOP_GRACE, child.wait()).await {
+                    if result.is_ok() {
+                        if let Some(g) = &mut self.managed {
+                            g.reaped();
+                        }
+                    }
                     self.child = None;
                     return Ok(());
                 }
@@ -706,7 +721,11 @@ impl Kubo {
 
     async fn kill(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill().await;
+            if child.kill().await.is_ok() {
+                if let Some(g) = &mut self.managed {
+                    g.reaped();
+                }
+            }
         }
     }
 
@@ -784,7 +803,10 @@ impl Kubo {
             let event = tokio::select! {
                 _ = stop_requested(stop) => Event::Stop,
                 exit = child.wait() => Event::Exited(match exit {
-                    Ok(status) => status.to_string(),
+                    Ok(status) => {
+                        if let Some(g) = &mut self.managed { g.reaped(); }
+                        status.to_string()
+                    },
                     Err(e) => e.to_string(),
                 }),
                 _ = tokio::time::sleep(HEALTH_EVERY) => Event::Tick,
@@ -833,14 +855,25 @@ fn command(binary: &Path, repo: &Path) -> Command {
 }
 
 /// Runs a short `ipfs` command and returns its standard output.
-async fn run(binary: &Path, repo: &Path, args: &[&str]) -> Result<String, KuboError> {
+async fn run(
+    mut guard: Option<&mut managed::Managed>,
+    binary: &Path,
+    repo: &Path,
+    args: &[&str],
+) -> Result<String, KuboError> {
     let what = args.join(" ");
     let mut cmd = command(binary, repo);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(g) = guard.as_deref_mut() {
+        g.started();
+    }
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
         .map_err(|_| KuboError::Command { what: what.clone(), detail: "timed out".into() })?
         .map_err(|e| KuboError::Command { what: what.clone(), detail: e.to_string() })?;
+    if let Some(g) = guard {
+        g.reaped();
+    }
     if !out.status.success() {
         let detail = format!("{}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
         return Err(KuboError::Command { what, detail });
@@ -1241,7 +1274,7 @@ mod tests {
         path
     }
 
-    fn fake_settings(dir: &TempDir) -> KuboSettings {
+    pub(super) fn fake_settings(dir: &TempDir) -> KuboSettings {
         KuboSettings {
             binary: Some(fake_ipfs()),
             api_port: free_port(),
