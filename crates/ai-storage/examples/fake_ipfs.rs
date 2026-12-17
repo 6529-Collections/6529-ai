@@ -33,6 +33,31 @@ fn main() {
         Some("version") => println!("0.38.1"),
         Some("init") => init(&repo),
         Some("daemon") => daemon(&repo),
+        Some("--offline")
+            if args[1..] == ["pin", "ls", "--type=recursive", "--quiet"]
+                || args[1..] == ["pin", "ls", "--type=direct", "--quiet"] =>
+        {
+            if repo.join("inventory-error").exists() {
+                std::process::exit(1);
+            }
+            if repo.join("has-pins").exists() || (args[3] == "--type=direct" && repo.join("direct").exists()) {
+                println!("held");
+            } else if args[3] == "--type=recursive" {
+                println!("QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn");
+            }
+        }
+        Some("--offline") if args[1..] == ["repo", "stat", "--enc=json"] => {
+            if repo.join("unknown").exists() {
+                println!("{}", json!({}));
+            } else {
+                println!("{}", json!({"NumObjects": if repo.join("other-block").exists() { 2 } else { 1 }}));
+            }
+        }
+        Some("--offline") if args[1..] == ["block", "get", "QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn"] => {
+            if !repo.join("bad-directory").exists() {
+                std::io::stdout().write_all(&[10, 2, 8, 1]).unwrap();
+            }
+        }
         other => {
             eprintln!("fake ipfs: unknown command {other:?}");
             std::process::exit(1);
@@ -43,6 +68,10 @@ fn main() {
 fn init(repo: &Path) {
     let config = json!({
         "Identity": { "PeerID": PEER_ID, "PrivKey": "fake" },
+        "Datastore": { "Spec": { "type": "mount", "mounts": [
+            { "mountpoint": "/blocks", "type": "flatfs", "path": "blocks" },
+            { "mountpoint": "/", "type": "levelds", "path": "datastore" }
+        ] } },
         "Addresses": {
             "API": "/ip4/127.0.0.1/tcp/5001",
             "Gateway": "/ip4/127.0.0.1/tcp/8080",

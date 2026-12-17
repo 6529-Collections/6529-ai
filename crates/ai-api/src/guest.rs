@@ -509,6 +509,7 @@ impl Guest {
             if !answers {
                 log::warn!("the Linux guest: Kubo's API did not answer within {} s", KUBO_START_WAIT.as_secs());
             } else {
+                let _blocks = ipfs.client.hold_blocks().await;
                 let cid = Cid::from_str(&self.pin.archive_cid).map_err(|e| format!("the guest's pin: {e}"))?;
                 let peers = registry.map(Registry::kubo_peers).unwrap_or_default();
                 let source =
@@ -624,6 +625,7 @@ fn fetch_failed(e: &FetchError) -> String {
         FetchError::DiskBudget { .. } => {
             format!("the Linux guest didn't download: {e}. Free some disk space, then try again")
         }
+        FetchError::SourceRefused(_) => e.to_string(),
         FetchError::Io(_) => format!("the Linux guest couldn't be saved: {e}"),
     }
 }

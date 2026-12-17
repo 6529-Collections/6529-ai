@@ -439,6 +439,33 @@ pub struct Registry {
     held_out: Mutex<HashMap<String, String>>,
 }
 
+impl IpfsOffer {
+    /// A stop between changing a pin in Kubo and saving the list can
+    /// leave a pin nobody holds. Only this service pins in this repo.
+    /// Each start also finishes any collection lost at the last stop.
+    pub async fn start_sharing(self: Arc<Self>, registry: Option<&Registry>) {
+        if let Err(e) = self.pinner.check_saved_list() {
+            log::warn!("Kubo startup cleanup needs a saved pin list: {e}");
+            return;
+        }
+        match self.pinner.drift().await {
+            Ok(drift) => {
+                for cid in drift.unlisted {
+                    if let Err(e) = self.pinner.unpin_unlisted(&cid).await {
+                        log::warn!("Kubo could not drop the unlisted pin {cid}: {e}");
+                    }
+                }
+            }
+            Err(e) => log::warn!("the service could not check Kubo for unlisted pins: {e}"),
+        }
+        if let Some(registry) = registry {
+            registry.share_models(self, true).await;
+        } else if let Err(e) = self.client.repo_gc(Duration::from_secs(600)).await {
+            log::warn!("Kubo's garbage collection failed: {e}");
+        }
+    }
+}
+
 impl Registry {
     /// `downloads` limits how many models fetch at once, shared with the
     /// catalog's models.
@@ -979,11 +1006,7 @@ impl Registry {
                     KUBO_START_WAIT.as_secs()
                 );
             } else if answers {
-                let source = KuboSource::new(
-                    ipfs.client.clone(),
-                    &self.manifest(name, Some(ipfs)).await.map_err(|e| e.to_string())?.1,
-                    self.kubo_peers(),
-                )?;
+                let source = KuboSource::new(ipfs.client.clone(), self, &manifest)?;
                 // Without that block a read through Kubo would stall, and
                 // be tried again, before the gateways get their turn.
                 if !self.settings.gateways.is_empty() && !source.finds(&missing[0]).await {
@@ -994,15 +1017,32 @@ impl Registry {
                     );
                     return self.fetch_from_gateways(name, entry, &report).await;
                 }
+                let blocks = ipfs.client.hold_blocks().await;
                 self.set_status(name, |s| s.via = Some(FetchVia::Kubo));
                 match self.fetcher.ensure_from(&entry.model, &source, &report).await {
                     Ok(dir) => {
-                        let pinned = self.pin(name, ipfs, &manifest, &source, &missing).await;
+                        let pinned = self.pin(name, ipfs, &source, &missing).await;
+                        drop(blocks);
+                        // A territory change may have missed the last pins.
+                        let pinned = self.recheck(name, ipfs, &manifest).await.and(pinned);
                         self.set_status(name, |s| {
                             s.pinned = pinned.is_ok();
                             s.detail = pinned.err();
                         });
                         return Ok((entry, dir));
+                    }
+                    Err(FetchError::SourceRefused(why)) => {
+                        drop(blocks);
+                        // No file from this fetch will be pinned. Kubo can
+                        // collect its blocks before a long gateway download.
+                        let fallback = !self.settings.gateways.is_empty();
+                        if fallback {
+                            self.set_status(name, |s| s.via = Some(FetchVia::Gateway));
+                        }
+                        self.withdraw_after_fetch(name, ipfs, &why).await;
+                        if !fallback {
+                            return Err(why);
+                        }
                     }
                     Err(e @ FetchError::Http(_)) if !self.settings.gateways.is_empty() => {
                         log::warn!("{name}: through Kubo: {e}; trying the gateways");
@@ -1046,15 +1086,12 @@ impl Registry {
     }
 
     /// Pins each file that came through Kubo, as `model <name>`. Every file
-    /// is tried; the error names the first that failed. When the license
-    /// excludes the territory by then, the territory having changed during
-    /// the fetch, the pins go again, and the error says why.
+    /// is tried; the error names the first that failed.
     async fn pin(
         &self,
         name: &str,
         ipfs: &IpfsOffer,
-        manifest: &Manifest,
-        source: &KuboSource,
+        source: &KuboSource<'_>,
         fetched: &[ModelFile],
     ) -> Result<(), String> {
         let requester = format!("model {name}");
@@ -1071,10 +1108,6 @@ impl Registry {
                 pin_docs(ipfs, &self.docs(&entry)).await;
             }
         }
-        // A change of territory starts a pass of its own, which sees only
-        // the pins taken by then. When the page set the territory during
-        // the fetch, these came later, the manifest's too.
-        self.recheck(name, ipfs, manifest).await?;
         first.map_or(Ok(()), Err)
     }
 
@@ -1086,12 +1119,16 @@ impl Registry {
     async fn recheck(&self, name: &str, ipfs: &IpfsOffer, manifest: &Manifest) -> Result<(), String> {
         let LicenseHere::Excluded(why) = self.license_here(manifest, Use::Pin) else { return Ok(()) };
         let why = format!("{why}, so its files stay out of Kubo");
-        log_withdrawn(name, &why, unpin_model(name, ipfs).await);
+        self.withdraw_after_fetch(name, ipfs, &why).await;
+        Err(why)
+    }
+
+    async fn withdraw_after_fetch(&self, name: &str, ipfs: &IpfsOffer, why: &str) {
+        log_withdrawn(name, why, unpin_model(name, ipfs).await);
         if let Err(e) = self.collect_garbage(ipfs).await {
             log::warn!("{e}");
         }
-        lock(&self.notes).insert(name.to_string(), why.clone());
-        Err(why)
+        lock(&self.notes).insert(name.to_string(), why.to_string());
     }
 
     /// The documents a computer that shares `entry`'s model pins beside its
@@ -1167,6 +1204,11 @@ impl Registry {
         }))
     }
 
+    /// Restores the models on disk and cleans up interrupted work when Kubo starts.
+    pub async fn share_on_disk(&self, ipfs: Arc<IpfsOffer>) {
+        ipfs.start_sharing(Some(self)).await;
+    }
+
     /// Adds the files of every registry model wholly on disk to Kubo and
     /// pins them, as a fetch while the IPFS offer runs does: the models
     /// fetched while IPFS was off, and any whose pins went. One model at a
@@ -1177,7 +1219,7 @@ impl Registry {
     /// hashes each file before it goes in, so a large model takes as long
     /// as reading it from disk. This runs when Kubo starts, and when
     /// `POST /ai/v1/territory` sets the territory.
-    pub async fn share_on_disk(&self, ipfs: Arc<IpfsOffer>) {
+    pub(crate) async fn share_models(&self, ipfs: Arc<IpfsOffer>, starting: bool) {
         // A model taken out of IPFS while Kubo was off still has its pins.
         let pinned = ipfs.pinner.list();
         let left: Vec<String> = self
@@ -1193,11 +1235,19 @@ impl Registry {
         // territory: the territory, or the rule, changed since they were
         // taken. One garbage collection serves both.
         dropped += self.withdraw_excluded_pins(&ipfs).await.1;
-        if dropped > 0 {
-            if let Err(e) = self.collect_garbage(&ipfs).await {
-                log::warn!("{e}");
+        // A guest download can hold blocks for minutes. Models on disk
+        // can start sharing while collection waits for those blocks.
+        let collect = async {
+            if starting || dropped > 0 {
+                if let Err(e) = self.collect_garbage(&ipfs).await {
+                    log::warn!("{e}");
+                }
             }
-        }
+        };
+        tokio::join!(collect, self.restore_models(ipfs.clone()));
+    }
+
+    async fn restore_models(&self, ipfs: Arc<IpfsOffer>) {
         let index = match self.index(Some(&ipfs)).await {
             Ok(index) => index,
             Err(e) => {
@@ -1374,7 +1424,8 @@ struct Collector {
 
 impl Collector {
     fn busy(adding: &Mutex<HashSet<String>>, status: &Mutex<HashMap<String, FetchStatus>>) -> bool {
-        !lock(adding).is_empty() || lock(status).values().any(|s| s.state == FetchState::Fetching)
+        !lock(adding).is_empty()
+            || lock(status).values().any(|s| s.state == FetchState::Fetching && s.via != Some(FetchVia::Gateway))
     }
 
     /// Runs the collection now, or once Kubo is no longer busy: Ok(false)
@@ -1541,8 +1592,10 @@ impl Counter {
 }
 
 /// The local Kubo as a source of a model's files, by each file's CID.
-pub(crate) struct KuboSource {
+pub(crate) struct KuboSource<'a> {
     client: KuboClient,
+    /// The guest archive has no registry license.
+    model: Option<(&'a Registry, &'a Manifest)>,
     cids: HashMap<String, Cid>,
     /// The configured peers and the network's IPFS providers, dialed
     /// again before each file and each retry: a transfer that broke off
@@ -1550,39 +1603,52 @@ pub(crate) struct KuboSource {
     peers: Peers,
 }
 
-impl KuboSource {
-    fn new(client: KuboClient, manifest: &Manifest, peers: Peers) -> Result<KuboSource, String> {
+impl<'a> KuboSource<'a> {
+    fn new(client: KuboClient, registry: &'a Registry, manifest: &'a Manifest) -> Result<Self, String> {
         let mut cids = HashMap::new();
         for f in &manifest.files {
             cids.insert(f.path.clone(), Cid::from_str(&f.cid).map_err(|e| format!("{}: {e}", f.path))?);
         }
-        Ok(KuboSource { client, cids, peers })
+        Ok(Self { client, cids, peers: registry.kubo_peers(), model: Some((registry, manifest)) })
+    }
+
+    fn check_license(&self) -> Result<(), FetchError> {
+        if let Some((registry, manifest)) = self.model {
+            if let LicenseHere::Excluded(why) = registry.license_here(manifest, Use::Pin) {
+                return Err(FetchError::SourceRefused(format!("{why}, so its files stay out of Kubo")));
+            }
+        }
+        Ok(())
     }
 
     /// A source for files that aren't a registry model's, each named with
     /// its CID: the Linux guest's archive.
-    pub(crate) fn of(client: KuboClient, cids: HashMap<String, Cid>, peers: Peers) -> KuboSource {
-        KuboSource { client, cids, peers }
+    pub(crate) fn of(client: KuboClient, cids: HashMap<String, Cid>, peers: Peers) -> Self {
+        Self { client, cids, peers, model: None }
     }
 
     /// Whether Kubo gets `file`'s first block within `KUBO_FIND_WAIT`.
     pub(crate) async fn finds(&self, file: &ModelFile) -> bool {
         let Some(cid) = self.cids.get(&file.name) else { return false };
         dial_peers(&self.client, &self.peers).await;
-        self.client.clone().with_timeout(KUBO_FIND_WAIT).block_stat(cid, false).await.is_ok()
+        self.check_license().is_ok()
+            && self.client.clone().with_timeout(KUBO_FIND_WAIT).block_stat(cid, false).await.is_ok()
     }
 }
 
-impl StreamSource for KuboSource {
+impl StreamSource for KuboSource<'_> {
     fn open<'a>(
         &'a self,
         file: &'a ModelFile,
         offset: u64,
-    ) -> ai_models::BoxFuture<'a, Result<Box<dyn ByteStream>, String>> {
+    ) -> ai_models::BoxFuture<'a, Result<Box<dyn ByteStream>, FetchError>> {
         Box::pin(async move {
-            let cid = self.cids.get(&file.name).ok_or_else(|| format!("{} has no CID", file.name))?;
+            self.check_license()?;
+            let cid =
+                self.cids.get(&file.name).ok_or_else(|| FetchError::Http(format!("Kubo: {} has no CID", file.name)))?;
             dial_peers(&self.client, &self.peers).await;
-            let cat = self.client.cat_from(cid, offset).await.map_err(|e| e.to_string())?;
+            self.check_license()?;
+            let cat = self.client.cat_from(cid, offset).await.map_err(|e| FetchError::Http(format!("Kubo: {e}")))?;
             Ok(Box::new(KuboStream(cat)) as Box<dyn ByteStream>)
         })
     }
@@ -1755,6 +1821,7 @@ impl AddJob {
         // disk it ran on.
         let wait = Duration::from_secs(600 + f.bytes / 20_000_000);
         let client = &self.ipfs.client;
+        let _blocks = client.hold_blocks().await;
         let differs = |got: &Cid| {
             format!(
                 "{} stays out of Kubo: Kubo gives it the CID {got}, and the manifest says {}; the file is still served from disk",

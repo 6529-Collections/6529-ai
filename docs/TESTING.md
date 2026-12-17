@@ -413,8 +413,21 @@ tested".
   model whose license names no territories keeps its pin, and its
   manifest isn't read. An add that Kubo holds while the page sets DE
   drops the pin it took. So does a fetch through Kubo whose pin Kubo
-  holds then, the manifest's pin included, and its status says why. The
-  IPFS offer's stop aborts the tasks kept for it. The IPFS section's
+  holds then, the manifest's pin included, and its status says why.
+  When the territory changes during the first file, Kubo gets no request
+  for the second. A gateway supplies it, or the fetch fails without one.
+  Startup checks that the repository belongs to the service. A second
+  service cannot take it over. A damaged list stops startup. An older
+  repository without a list starts only if Kubo reports nothing beyond
+  its initial empty directory. The test checks the CID and bytes of
+  that directory. Another download can start while collection waits. The
+  test with a real Kubo checks both an empty repository and one with
+  a pin. Collection waits for a guest download without a registry.
+  At startup Kubo drops a pin missing from the list, keeps a listed pin
+  and collects unpinned blocks even on a start with no pins to drop.
+  The service checks collection on first start, after a supervised
+  restart and after turning IPFS off and on again, without a registry.
+  The IPFS offer's stop aborts the tasks kept for it. The IPFS section's
   routes follow. Models fetched while IPFS was off go into Kubo by
   reference when it starts. One taken out of IPFS stays out, and so does
   one too big for the limit, whose reason the view gives. The page's

@@ -62,8 +62,9 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait StreamSource: Send + Sync {
     /// Opens `file` at byte `offset`: the stream gives the rest of the
     /// file. The fetcher checks the size and SHA-256 itself, so a source
-    /// need not.
-    fn open<'a>(&'a self, file: &'a ModelFile, offset: u64) -> BoxFuture<'a, Result<Box<dyn ByteStream>, String>>;
+    /// need not. A source that can no longer supply the file returns
+    /// `SourceRefused`. A network failure returns `Http` for a retry.
+    fn open<'a>(&'a self, file: &'a ModelFile, offset: u64) -> BoxFuture<'a, Result<Box<dyn ByteStream>, FetchError>>;
 
     /// What the source is, for logs: "Kubo".
     fn name(&self) -> &str;
@@ -95,6 +96,8 @@ pub enum FetchError {
         file: String,
         reason: String,
     },
+    /// The source now refuses this file. Retrying the transfer won't help.
+    SourceRefused(String),
     Http(String),
     Io(String),
 }
@@ -113,6 +116,7 @@ impl fmt::Display for FetchError {
                 gb(*reserve)
             ),
             FetchError::Mismatch { file, reason } => write!(f, "{file} does not match its pin ({reason}); deleted"),
+            FetchError::SourceRefused(m) => f.write_str(m),
             FetchError::Http(m) => write!(f, "download failed: {m}"),
             FetchError::Io(m) => write!(f, "disk error: {m}"),
         }
@@ -608,7 +612,7 @@ impl Fetcher {
         let mut hasher = if done > 0 { hash_prefix(&part, done).await? } else { Sha256::new() };
         if done < file.bytes {
             let failed = |e: String| FetchError::Http(format!("{}: {e}", src.name()));
-            let mut stream = src.open(file, done).await.map_err(failed)?;
+            let mut stream = src.open(file, done).await?;
             let mut out = tokio::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -1988,7 +1992,7 @@ mod tests {
     }
 
     impl StreamSource for MemorySource {
-        fn open<'a>(&'a self, _: &'a ModelFile, offset: u64) -> BoxFuture<'a, Result<Box<dyn ByteStream>, String>> {
+        fn open<'a>(&'a self, _: &'a ModelFile, offset: u64) -> BoxFuture<'a, Result<Box<dyn ByteStream>, FetchError>> {
             Box::pin(async move {
                 let first = {
                     let mut opened = self.opened.lock().unwrap();

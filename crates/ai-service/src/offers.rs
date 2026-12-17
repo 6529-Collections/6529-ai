@@ -840,7 +840,7 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
     let settings = kubo_settings(&cfg, &data);
     let gateway = settings.gateway_addr();
     let swarm_port = settings.swarm_port;
-    let kubo = match Kubo::prepare(settings).await {
+    let kubo = match Kubo::prepare_managed(settings, &data).await {
         Ok(k) => k,
         Err(e) => return failed(&offers, Offer::Ipfs, e.to_string()),
     };
@@ -852,7 +852,7 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
         announce: if cfg.announce { cfg.announce_addrs.clone() } else { Vec::new() },
     };
     let version = kubo.version();
-    let client = kubo.client().clone();
+    let client = kubo.client().clone().with_offer_stop(stop.clone());
     let serving = kubo.serving();
     let list = data.join("db").join("pins.json");
     let pinner = match std::fs::create_dir_all(data.join("db"))
@@ -872,10 +872,13 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
     offers.set_ipfs(Some(ipfs.clone()));
     let (status_tx, mut status) = watch::channel(KuboStatus::Stopped);
     let mut stopping = stop.clone();
-    let supervisor = tokio::spawn(kubo.supervise(stop, status_tx));
+    let inventory = ipfs.clone();
+    let supervisor = tokio::spawn(kubo.supervise_checked(stop, status_tx, move || {
+        inventory.pinner.check_saved_list().map_err(|e| ai_storage::KuboError::Config(e.to_string()))
+    }));
     let announcing = if cfg.announce { "announcing pins" } else { "announcing nothing" };
-    // Once Kubo first answers, the registry models already on disk go into
-    // it; the task ends with this run of Kubo.
+    // Each time Kubo starts, clean up interrupted work and share the
+    // registry models on disk. The task ends with this run of Kubo.
     let mut sharing: Option<JoinHandle<()>> = None;
     // The offer's state follows the node's until the supervisor ends.
     loop {
@@ -890,10 +893,9 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
                     "Kubo {version} runs as {peer_id}; gateway on {gateway}, peers on port {swarm_port}, {announcing}"
                 );
                 if sharing.is_none() {
-                    if let Some(registry) = offers.registry() {
-                        let ipfs = ipfs.clone();
-                        sharing = Some(tokio::spawn(async move { registry.share_on_disk(ipfs).await }));
-                    }
+                    let registry = offers.registry();
+                    let ipfs = ipfs.clone();
+                    sharing = Some(tokio::spawn(async move { ipfs.start_sharing(registry.as_deref()).await }));
                 }
                 OfferState::Running {
                     detail: Some(format!(
@@ -902,6 +904,11 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
                 }
             }
             KuboStatus::Restarting { attempt, after_ms, reason } => {
+                // Run startup cleanup again once the new Kubo answers.
+                if let Some(task) = sharing.take() {
+                    task.abort();
+                }
+                offers.abort_ipfs_tasks();
                 log::warn!("Kubo: {reason}; restarting in {} s", after_ms / 1000);
                 OfferState::Failed {
                     reason: format!("{reason}; restarting in {} s (attempt {attempt})", after_ms.div_ceil(1000)),
@@ -2422,6 +2429,17 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn kubo_is_started_stopped_and_started_again_with_its_repository() {
+        async fn wait_for_collections(data: &Path, count: usize) {
+            let path = data.join("ipfs").join("collections");
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while std::fs::read_to_string(&path).unwrap_or_default().lines().count() < count {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("Kubo collects at each start");
+        }
+
         let data = temp_dir("kubo");
         let ipfs = IpfsConfig {
             enabled: true,
@@ -2443,6 +2461,10 @@ pub(crate) mod tests {
         assert_eq!(ipfs.pinner.limit(), 1_000_000_000);
         assert!(ipfs.client.version().await.is_ok());
         assert!(ipfs.filestore, "on unless the config turns it off");
+        wait_for_collections(&data, 1).await;
+        // Kubo exits while the offer stays on. Its supervisor starts it again.
+        ipfs.client.shutdown().await.unwrap();
+        wait_for_collections(&data, 2).await;
         // Kubo's API takes the secret the service keeps in the data folder,
         // and a call without it is refused.
         let secret = std::fs::read_to_string(data.join("keys").join("kubo-api.secret")).unwrap();
@@ -2461,10 +2483,11 @@ pub(crate) mod tests {
         switch.set(Offer::Ipfs, true).await.unwrap();
         wait_for(&offers, Offer::Ipfs, running).await;
         assert!(offers.ipfs().unwrap().client.version().await.is_ok());
+        wait_for_collections(&data, 3).await;
         rt.stop().await;
         assert!(offers.ipfs().is_none());
         let starts = std::fs::read_to_string(data.join("ipfs").join("starts")).unwrap();
-        assert_eq!(starts.lines().count(), 2, "one repository, started twice");
+        assert_eq!(starts.lines().count(), 3, "one repository, started three times");
         let _ = std::fs::remove_dir_all(&data);
     }
 

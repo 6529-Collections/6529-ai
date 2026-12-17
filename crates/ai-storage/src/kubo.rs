@@ -26,6 +26,8 @@ use tokio::sync::watch;
 
 use crate::rpc::KuboClient;
 
+mod managed;
+
 /// Whether the node tells the IPFS network what it holds.
 ///
 /// Either way the node joins the public IPFS network: it bootstraps from
@@ -543,6 +545,7 @@ pub struct Kubo {
     client: KuboClient,
     health: KuboClient,
     child: Option<Child>,
+    managed: Option<managed::Managed>,
 }
 
 impl Kubo {
@@ -566,7 +569,7 @@ impl Kubo {
 
         let client = KuboClient::new(settings.api_addr()).with_timeout(Duration::from_secs(60)).with_secret(&secret);
         let health = KuboClient::new(settings.api_addr()).with_timeout(Duration::from_secs(5)).with_secret(&secret);
-        Ok(Kubo { settings, binary, version, peer_id, client, health, child: None })
+        Ok(Kubo { settings, binary, version, peer_id, client, health, child: None, managed: None })
     }
 
     pub fn version(&self) -> KuboVersion {
@@ -597,6 +600,9 @@ impl Kubo {
     pub async fn start(&mut self) -> Result<(), KuboError> {
         if self.is_running() {
             return Ok(());
+        }
+        if let Some(guard) = &self.managed {
+            guard.recheck(&self.peer_id)?;
         }
         let mut cmd = command(&self.binary, &self.settings.repo);
         // Garbage collection keeps the cache under the storage limit;
@@ -708,14 +714,33 @@ impl Kubo {
     /// restarting it with [`Backoff`] when it exits or stops answering, and
     /// reporting each change on `status`.
     pub async fn supervise(
+        self,
+        stop: watch::Receiver<bool>,
+        status: watch::Sender<KuboStatus>,
+    ) -> Result<(), KuboError> {
+        self.supervise_checked(stop, status, || Ok(())).await
+    }
+
+    /// Check the service's saved state before each start, including restarts.
+    pub async fn supervise_checked(
         mut self,
         mut stop: watch::Receiver<bool>,
         status: watch::Sender<KuboStatus>,
+        check: impl Fn() -> Result<(), KuboError>,
     ) -> Result<(), KuboError> {
         let mut backoff = Backoff::default();
         while !*stop.borrow() {
             status.send_replace(KuboStatus::Starting);
-            let reason = match self.start().await {
+            let ready = async {
+                check()?;
+                self.start().await?;
+                if let Err(e) = check() {
+                    self.stop().await?;
+                    return Err(e);
+                }
+                Ok(())
+            };
+            let reason = match ready.await {
                 Ok(()) => {
                     status.send_replace(KuboStatus::Running { peer_id: self.peer_id.clone() });
                     let started = Instant::now();
@@ -846,6 +871,10 @@ pub fn write_config(
     Ok(peer_id)
 }
 
+fn valid_secret(secret: &str) -> bool {
+    secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 /// The RPC API's secret, from `path`: 32 random bytes from the operating
 /// system, as 64 hex digits. The first call makes it, and a file that
 /// holds anything else is replaced with a new one. On Unix the file is
@@ -854,7 +883,7 @@ pub fn write_config(
 pub fn api_secret(path: &Path) -> Result<String, KuboError> {
     if let Ok(text) = std::fs::read_to_string(path) {
         let secret = text.trim();
-        if secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        if valid_secret(secret) {
             keep_private(path);
             return Ok(secret.to_string());
         }
@@ -1229,6 +1258,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn managed_start_requires_a_dedicated_store_on_every_restart() {
+        let dir = TempDir::new("managed");
+        let s = fake_settings(&dir);
+        let data = dir.path();
+        let mut node = Kubo::prepare_managed(s.clone(), data).await.unwrap();
+        let list = data.join("db/pins.json");
+        assert!(list.is_file());
+        assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+        let config = s.repo.join("config");
+        let original = std::fs::read(&config).unwrap();
+        let mut changed: Value = serde_json::from_slice(&original).unwrap();
+        changed["Identity"]["PeerID"] = json!("other");
+        std::fs::write(&config, changed.to_string()).unwrap();
+        assert!(matches!(node.start().await, Err(KuboError::Config(_))));
+        assert_eq!(starts(&s.repo), 0);
+        drop(node);
+        for field in ["API.Authorizations.other", "Datastore.Spec", "API.Authorizations"] {
+            let mut changed: Value = serde_json::from_slice(&original).unwrap();
+            set(&mut changed, field, json!({}));
+            let bytes = serde_json::to_vec(&changed).unwrap();
+            std::fs::write(&config, &bytes).unwrap();
+            assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+            assert!(std::fs::read(&config).unwrap() == bytes);
+        }
+        std::fs::write(&config, &original).unwrap();
+        std::fs::remove_file(&s.secret_file).unwrap();
+        assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+        assert!(!s.secret_file.exists());
+        let mut outside = s;
+        outside.repo = data.join("other");
+        assert!(Kubo::prepare_managed(outside, data).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_an_empty_inventory_recovers_a_missing_list() {
+        let dir = TempDir::new("old-pins");
+        let s = fake_settings(&dir);
+        let data = dir.path();
+        let list = data.join("db/pins.json");
+        drop(Kubo::prepare(s.clone()).await.unwrap());
+        for flag in ["has-pins", "direct", "api", "other-block", "bad-directory", "inventory-error", "unknown"] {
+            let path = s.repo.join(flag);
+            std::fs::write(&path, "").unwrap();
+            assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+            assert!(!list.exists());
+            std::fs::remove_file(path).unwrap();
+        }
+        let mut node = Kubo::prepare_managed(s.clone(), data).await.unwrap();
+        assert!(crate::pins::PinList::read_existing(&list).unwrap().records().is_empty());
+        std::fs::write(&list, "{").unwrap();
+        assert!(node.start().await.is_err());
+        drop(node);
+        assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "{");
+        std::fs::remove_file(&list).unwrap();
+        std::fs::create_dir(&list).unwrap();
+        assert!(Kubo::prepare_managed(s, data).await.is_err());
+    }
+
+    #[tokio::test]
     async fn prepare_inits_once_then_start_and_stop_a_daemon() {
         let dir = TempDir::new("fake-daemon");
         let s = fake_settings(&dir);
@@ -1309,6 +1398,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn supervised_start_waits_for_the_saved_list() {
+        let dir = TempDir::new("supervised-list");
+        let settings = fake_settings(&dir);
+        let kubo = Kubo::prepare_managed(settings.clone(), dir.path()).await.unwrap();
+        let list = dir.path().join("db/pins.json");
+        let pinner = crate::Pinner::open(kubo.client().clone(), 10_000, Some(list.clone())).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (status_tx, mut status_rx) = watch::channel(KuboStatus::Stopped);
+        let task = tokio::spawn(kubo.supervise_checked(stop_rx, status_tx, move || {
+            pinner.check_saved_list().map_err(|e| KuboError::Config(e.to_string()))
+        }));
+        tokio::time::timeout(Duration::from_secs(30), async {
+            status_rx.wait_for(|s| matches!(s, KuboStatus::Restarting { .. })).await.unwrap();
+            assert_eq!(starts(&settings.repo), 0);
+            crate::pins::PinList::default().save(&list).unwrap();
+            status_rx.wait_for(|s| matches!(s, KuboStatus::Running { .. })).await.unwrap();
+        })
+        .await
+        .unwrap();
+        stop_tx.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
     async fn another_node_on_the_api_port_is_noticed() {
         let other = crate::fake_kubo::FakeKubo::start().await;
         let dir = TempDir::new("fake-wrong-node");
@@ -1331,11 +1445,21 @@ mod tests {
         s.api_port = free_port();
         s.gateway_port = free_port();
         s.swarm_port = free_port();
-        let mut kubo = Kubo::prepare(s).await.unwrap();
+        drop(Kubo::prepare(s.clone()).await.unwrap());
+        let list = dir.path().join("db/pins.json");
+        let mut kubo = Kubo::prepare_managed(s.clone(), dir.path()).await.unwrap();
+        assert!(list.is_file());
         kubo.start().await.unwrap();
         kubo.check_health().await.unwrap();
 
         let client = kubo.client().clone();
+        let initial = crate::rpc::INITIAL_DIR.parse().unwrap();
+        assert!(client.is_pinned(&initial).await.unwrap());
+        assert_eq!(client.block_get(&initial, true).await.unwrap(), [0x0a, 0x02, 0x08, 0x01]);
+        let pinner = crate::Pinner::open(client.clone(), 10_000, Some(list.clone())).unwrap();
+        assert!(pinner.drift().await.unwrap().unlisted.is_empty());
+        pinner.unpin_unlisted(&initial).await.unwrap();
+        assert!(client.is_pinned(&initial).await.unwrap());
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
         let added = client.add("test.bin", &data, true).await.unwrap();
         assert!(client.is_pinned(&added.cid).await.unwrap());
@@ -1349,6 +1473,16 @@ mod tests {
 
         kubo.stop().await.unwrap();
         assert!(!kubo.is_running());
+        drop(kubo);
+
+        // The pin went straight to Kubo, so the service has no record of it.
+        std::fs::remove_file(&list).unwrap();
+        assert!(Kubo::prepare_managed(s.clone(), dir.path()).await.is_err());
+        assert!(!list.exists());
+        let mut prior = Kubo::prepare(s).await.unwrap();
+        prior.start().await.unwrap();
+        assert!(prior.client().is_pinned(&added.cid).await.unwrap());
+        prior.stop().await.unwrap();
     }
 
     /// Needs a real Kubo, like the test above. A file in the data folder,

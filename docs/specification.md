@@ -992,6 +992,22 @@ anyone for anything, models' weights included (3.2).
     model's files stay out of Kubo, as for a territory excluded from
     pinning (3.2), until the person shares it again. Its files stay on
     disk, and the model is still served here.
+  - The service uses its own Kubo repository in the data folder. Before
+    it starts an existing node, it checks that the repository belongs
+    to this service and that it can read the saved pin list. If an
+    older node has no list, the service creates one only after Kubo
+    reports an empty store offline. Kubo pins an empty directory when
+    it creates the store. The service keeps that directory. Any other
+    content stops recovery of the missing list. Restore the
+    missing or damaged `db/pins.json` from a backup before starting IPFS.
+    Use the data folder itself as the configured path. If you moved it,
+    set the new path directly. The service refuses links to another store.
+  - At each start the service compares Kubo's pins with the saved list.
+    It removes pins missing from the list, except Kubo's initial
+    directory and pins another task is changing. It asks Kubo to collect
+    unpinned blocks even if the lists match. This finishes a collection
+    interrupted by a stop. Collection waits for any fetch through Kubo
+    or add still in progress, including a download of the Linux guest.
   - Proofs of holding answer a verifier on the network. On one computer
     nobody sends a challenge, so the page leaves them out;
     `POST /ai/v1/ipfs/prove` answers as before.
@@ -2833,9 +2849,12 @@ two:
   holds, pinned or not, to an IPFS peer that asks. They come from the
   gateways, or the fetch fails without one. Nothing is added to Kubo, and
   pins an earlier run took for the model are dropped: at the fetch, when
-  Kubo starts, and when the page sets the territory. A fetch or an add
-  under way then reads the license again after it pins, and drops its
-  pins if the license now excludes the territory. Once a territory is
+  Kubo starts, and when the page sets the territory. A fetch checks the
+  license before each file and each retry through Kubo. If the territory
+  changes during a file, that file can finish. The rest come from the
+  gateways, or the fetch fails if there is no gateway. A fetch or an add
+  checks again after pinning and drops the pins if the license now
+  excludes the territory. Once a territory is
   stated, a model loses its pins too when its manifest can't be read, or
   when the index no longer names it. They stay only while the index
   itself can't be read. The log and the fetch's status say why.
