@@ -444,6 +444,10 @@ impl IpfsOffer {
     /// leave a pin nobody holds. Only this service pins in this repo.
     /// Each start also finishes any collection lost at the last stop.
     pub async fn start_sharing(self: Arc<Self>, registry: Option<&Registry>) {
+        if let Err(e) = self.pinner.check_saved_list() {
+            log::warn!("Kubo startup cleanup needs a saved pin list: {e}");
+            return;
+        }
         match self.pinner.drift().await {
             Ok(drift) => {
                 for cid in drift.unlisted {
@@ -1013,10 +1017,14 @@ impl Registry {
                     );
                     return self.fetch_from_gateways(name, entry, &report).await;
                 }
+                let blocks = ipfs.client.hold_blocks().await;
                 self.set_status(name, |s| s.via = Some(FetchVia::Kubo));
                 match self.fetcher.ensure_from(&entry.model, &source, &report).await {
                     Ok(dir) => {
-                        let pinned = self.pin(name, ipfs, &manifest, &source, &missing).await;
+                        let pinned = self.pin(name, ipfs, &source, &missing).await;
+                        drop(blocks);
+                        // A territory change may have missed the last pins.
+                        let pinned = self.recheck(name, ipfs, &manifest).await.and(pinned);
                         self.set_status(name, |s| {
                             s.pinned = pinned.is_ok();
                             s.detail = pinned.err();
@@ -1024,6 +1032,7 @@ impl Registry {
                         return Ok((entry, dir));
                     }
                     Err(FetchError::SourceRefused(why)) => {
+                        drop(blocks);
                         // No file from this fetch will be pinned. Kubo can
                         // collect its blocks before a long gateway download.
                         let fallback = !self.settings.gateways.is_empty();
@@ -1077,14 +1086,11 @@ impl Registry {
     }
 
     /// Pins each file that came through Kubo, as `model <name>`. Every file
-    /// is tried; the error names the first that failed. When the license
-    /// excludes the territory by then, the territory having changed during
-    /// the fetch, the pins go again, and the error says why.
+    /// is tried; the error names the first that failed.
     async fn pin(
         &self,
         name: &str,
         ipfs: &IpfsOffer,
-        manifest: &Manifest,
         source: &KuboSource<'_>,
         fetched: &[ModelFile],
     ) -> Result<(), String> {
@@ -1102,10 +1108,6 @@ impl Registry {
                 pin_docs(ipfs, &self.docs(&entry)).await;
             }
         }
-        // A change of territory starts a pass of its own, which sees only
-        // the pins taken by then. When the page set the territory during
-        // the fetch, these came later, the manifest's too.
-        self.recheck(name, ipfs, manifest).await?;
         first.map_or(Ok(()), Err)
     }
 
@@ -1811,6 +1813,7 @@ impl AddJob {
         // disk it ran on.
         let wait = Duration::from_secs(600 + f.bytes / 20_000_000);
         let client = &self.ipfs.client;
+        let _blocks = client.hold_blocks().await;
         let differs = |got: &Cid| {
             format!(
                 "{} stays out of Kubo: Kubo gives it the CID {got}, and the manifest says {}; the file is still served from disk",

@@ -992,11 +992,18 @@ anyone for anything, models' weights included (3.2).
     model's files stay out of Kubo, as for a territory excluded from
     pinning (3.2), until the person shares it again. Its files stay on
     disk, and the model is still served here.
+  - The service uses its own Kubo repository in the data folder. Before
+    it starts an existing node, it checks that the repository belongs
+    to this service and that it can read the saved pin list. If an
+    older node has no list, the service creates one only after Kubo
+    reports no pins offline. Otherwise, restore the missing or damaged
+    `db/pins.json` from a backup before starting IPFS.
   - At each start the service compares Kubo's pins with the saved list.
     It removes pins missing from the list, except those another task is
     changing. It asks Kubo to collect unpinned blocks even if the lists
     match. This finishes a collection interrupted by a stop. Collection
-    waits for any fetch through Kubo or add still in progress.
+    waits for any fetch through Kubo or add still in progress, including
+    a download of the Linux guest.
   - Proofs of holding answer a verifier on the network. On one computer
     nobody sends a challenge, so the page leaves them out;
     `POST /ai/v1/ipfs/prove` answers as before.

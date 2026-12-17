@@ -78,11 +78,15 @@ impl PinList {
 
     /// Reads a list saved by [`PinList::save`]; no file is an empty list.
     pub fn load(path: &Path) -> std::io::Result<PinList> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        match Self::read_existing(path) {
+            Ok(list) => Ok(list),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PinList::default()),
             Err(e) => Err(e),
         }
+    }
+
+    pub(crate) fn read_existing(path: &Path) -> std::io::Result<Self> {
+        serde_json::from_slice(&std::fs::read(path)?).map_err(std::io::Error::other)
     }
 
     /// Writes the list as JSON, replacing the old file in one rename so a
@@ -403,6 +407,18 @@ impl Pinner {
         }
     }
 
+    /// Startup must see the same complete list in memory and on disk.
+    pub fn check_saved_list(&self) -> Result<(), PinError> {
+        if let Some(path) = &self.path {
+            let s = self.lock();
+            let saved = PinList::read_existing(path).map_err(|e| PinError::Save(e.to_string()))?;
+            if saved != s.list {
+                return Err(PinError::Save("the saved IPFS pin list changed".into()));
+            }
+        }
+        Ok(())
+    }
+
     /// Drops a pin missing from the list in a Kubo repo this service owns.
     /// A pin or unpin may have started since the call to [`Pinner::drift`].
     pub async fn unpin_unlisted(&self, cid: &Cid) -> Result<(), PinError> {
@@ -583,6 +599,11 @@ mod tests {
         drop(first);
         let second = Pinner::open(fake.client(), 10_000, Some(path.clone())).unwrap();
         assert_eq!(second.list().records(), &[rec]);
+        second.check_saved_list().unwrap();
+        PinList::default().save(&path).unwrap();
+        assert!(second.check_saved_list().is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(second.check_saved_list().is_err());
         assert_eq!(PinList::load(&dir.path().join("none.json")).unwrap(), PinList::default());
     }
 

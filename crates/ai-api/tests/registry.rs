@@ -1314,7 +1314,12 @@ async fn kubo_also_cleans_up_without_a_configured_registry() {
         ..KuboState::default()
     }));
     let ipfs = ipfs_offer(kubo(k.clone()).await, 10_000_000);
-    ipfs.start_sharing(None).await;
+    let reader = ipfs.client.hold_blocks().await;
+    let mut start = Box::pin(ipfs.clone().start_sharing(None));
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut start).await.is_err());
+    assert!(!k.lock().unwrap().seen.iter().any(|q| q.starts_with("repo/gc?")));
+    drop(reader);
+    start.await;
     let s = k.lock().unwrap();
     assert!(s.pins.is_empty() && s.blocks.is_empty());
 }

@@ -136,6 +136,7 @@ pub struct DagSize {
 #[derive(Clone, Debug)]
 pub struct KuboClient {
     authority: String,
+    block_users: std::sync::Arc<tokio::sync::RwLock<()>>,
     http: Client<HttpConnector, ReqBody>,
     timeout: Duration,
     /// `Bearer <secret>`, sent on every call. Marked sensitive, so the
@@ -313,7 +314,13 @@ impl Cat {
 impl KuboClient {
     pub fn new(api: SocketAddr) -> Self {
         let http = Client::builder(TokioExecutor::new()).build_http();
-        KuboClient { authority: api.to_string(), http, timeout: Duration::from_secs(30), auth: None }
+        KuboClient {
+            authority: api.to_string(),
+            block_users: Default::default(),
+            http,
+            timeout: Duration::from_secs(30),
+            auth: None,
+        }
     }
 
     /// Sends `Authorization: Bearer <secret>` on every call, as a node whose
@@ -703,11 +710,18 @@ impl KuboClient {
         })
     }
 
+    /// Keep blocks while a download or add uses them. A collection
+    /// waiting for a guest download can otherwise begin during an add.
+    pub async fn hold_blocks(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.block_users.read().await
+    }
+
     /// `repo/gc`: removes every block no pin holds, references into files
     /// in the filestore included, so the node no longer has them to hand
     /// out. Returns how many blocks went. Kubo streams one line per block,
     /// and an `Error` line for a block it could not remove.
     pub async fn repo_gc(&self, timeout: Duration) -> Result<u64, RpcError> {
+        let _exclusive = self.block_users.write().await;
         #[derive(Deserialize)]
         struct Line {
             #[serde(rename = "Error", default)]

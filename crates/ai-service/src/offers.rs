@@ -840,7 +840,7 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
     let settings = kubo_settings(&cfg, &data);
     let gateway = settings.gateway_addr();
     let swarm_port = settings.swarm_port;
-    let kubo = match Kubo::prepare(settings).await {
+    let kubo = match Kubo::prepare_managed(settings, &data).await {
         Ok(k) => k,
         Err(e) => return failed(&offers, Offer::Ipfs, e.to_string()),
     };

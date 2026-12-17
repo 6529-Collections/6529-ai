@@ -31,6 +31,10 @@ fn main() {
 fn init(repo: &Path) {
     let config = json!({
         "Identity": { "PeerID": PEER_ID, "PrivKey": "fake" },
+        "Datastore": { "Spec": { "type": "mount", "mounts": [
+            { "mountpoint": "/blocks", "type": "flatfs", "path": "blocks" },
+            { "mountpoint": "/", "type": "levelds", "path": "datastore" }
+        ] } },
         "Addresses": { "API": "/ip4/127.0.0.1/tcp/5001", "Gateway": "/ip4/127.0.0.1/tcp/8080", "Swarm": [] }
     });
     std::fs::write(repo.join("config"), config.to_string()).unwrap();
