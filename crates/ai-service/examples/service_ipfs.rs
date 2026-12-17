@@ -52,9 +52,14 @@ fn daemon(repo: &Path) {
             .collect(),
         _ => vec![],
     };
+    // A busy port can make the supervisor retry before the daemon ever listens.
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => std::process::exit(2),
+        Err(e) => panic!("could not bind the API port: {e}"),
+    };
     let mut starts = std::fs::OpenOptions::new().create(true).append(true).open(repo.join("starts")).unwrap();
     writeln!(starts, "started").unwrap();
-    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     for stream in listener.incoming().flatten() {
         let accepted = accepted.clone();
         let repo = repo.to_path_buf();

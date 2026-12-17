@@ -2427,6 +2427,30 @@ pub(crate) mod tests {
         path
     }
 
+    #[test]
+    fn a_busy_port_does_not_count_as_a_daemon_start() {
+        let repo = temp_dir("busy-port");
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = busy.local_addr().unwrap().port();
+        let config = serde_json::json!({"Addresses": {"API": format!("/ip4/127.0.0.1/tcp/{port}")}});
+        std::fs::write(repo.join("config"), config.to_string()).unwrap();
+        let mut child = std::process::Command::new(fake_ipfs()).arg("daemon").env("IPFS_PATH", &repo).spawn().unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(10) {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("the daemon did not exit on a busy port");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = child.wait().unwrap();
+        drop(busy);
+        assert_eq!(status.code(), Some(2), "the API address is in use");
+        assert!(!repo.join("starts").try_exists().unwrap());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn kubo_is_started_stopped_and_started_again_with_its_repository() {
         async fn wait_for_collections(data: &Path, count: usize) {
@@ -2488,6 +2512,8 @@ pub(crate) mod tests {
         assert!(offers.ipfs().is_none());
         let starts = std::fs::read_to_string(data.join("ipfs").join("starts")).unwrap();
         assert_eq!(starts.lines().count(), 3, "one repository, started three times");
+        let collections = std::fs::read_to_string(data.join("ipfs").join("collections")).unwrap();
+        assert_eq!(collections.lines().count(), 3, "one collection per start");
         let _ = std::fs::remove_dir_all(&data);
     }
 
