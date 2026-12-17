@@ -864,6 +864,7 @@ mod tests {
         drop(current);
         for mut late in running {
             late.chained = true;
+            drop(late);
         }
         assert_eq!(take(next).unwrap().tab().unwrap().channel_id(), fresh);
     }
