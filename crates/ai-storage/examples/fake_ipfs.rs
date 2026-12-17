@@ -31,6 +31,11 @@ fn main() {
     let repo = PathBuf::from(std::env::var_os("IPFS_PATH").expect("IPFS_PATH is set"));
     match args.first().map(String::as_str) {
         Some("version") => println!("0.38.1"),
+        Some("wait-for-eof") => {
+            std::fs::write(repo.join("waiting"), "").unwrap();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).unwrap();
+        }
         Some("init") => init(&repo),
         Some("daemon") => daemon(&repo),
         Some("--offline")
