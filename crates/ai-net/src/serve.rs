@@ -190,7 +190,13 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     let prices = *lock(&inner.prices);
     if open.voucher.is_none() && !prices.is_free() {
         Counters::add(&inner.receipts.counts.vouchers_refused);
-        let why = "this model is priced: open a channel to this provider on the 6529 chain first";
+        let paused =
+            inner.channels.read().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|c| c.provider_paused());
+        let why = if paused {
+            crate::tabs::TRY_LATER
+        } else {
+            "this model is priced: open a channel to this provider on the 6529 chain first"
+        };
         send(&mut wr, &refuse(RefuseCode::Payment, why.into())).await;
         return;
     }
@@ -203,16 +209,21 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                 return;
             };
             let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
-            let served = match (channels, crate::signed::parse32(&w.channel_id)) {
+            let served = match (&channels, crate::signed::parse32(&w.channel_id)) {
                 (Some(c), Ok(id)) => c.provider_channel(&id).await,
                 _ => None,
             };
             let at = tab_now(&inner, served.is_some());
-            match inner.receipts.tabs.open_on(w, ai_receipts::typed::address_word(&own), at, served, prices) {
+            match inner.receipts.tabs.open_recorded(
+                channels.as_deref(),
+                w,
+                ai_receipts::typed::address_word(&own),
+                at,
+                served,
+                prices,
+            ) {
                 Ok(t) => {
                     Counters::add(&inner.receipts.counts.vouchers);
-                    let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
-                    crate::tabs::keep_served(channels.as_ref(), &t);
                     Some(t)
                 }
                 Err(e) => {
@@ -579,7 +590,14 @@ async fn wait_ack(
 ) {
     match tokio::time::timeout(RECEIPT_WAIT, paid.recv()).await {
         Ok(Some(Frame::Ack { voucher })) => {
-            match crate::tabs::ack(tab, &voucher, digest, tab_now(inner, chain_tab(tab))) {
+            let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
+            match crate::tabs::take_recorded(
+                channels.as_deref(),
+                tab,
+                &voucher,
+                Some(digest),
+                tab_now(inner, chain_tab(tab)),
+            ) {
                 Ok(()) => Counters::add(&inner.receipts.counts.acks),
                 Err(e) => log::info!("network: {peer}'s ack: {e}"),
             }
@@ -614,16 +632,15 @@ const VOUCHER_WAIT: Duration = Duration::from_secs(10);
 /// kept at once for a chain channel.
 fn take_voucher(inner: &Inner, peer: &PeerId, f: Frame, tab: Option<&std::sync::Mutex<crate::tabs::ProviderTab>>) {
     let taken = match (f, tab) {
-        (Frame::Voucher { voucher }, Some(t)) => crate::tabs::take(t, &voucher, tab_now(inner, chain_tab(t))),
+        (Frame::Voucher { voucher }, Some(t)) => {
+            let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
+            crate::tabs::take_recorded(channels.as_deref(), t, &voucher, None, tab_now(inner, chain_tab(t)))
+        }
         _ => Err("a voucher with no tab, or an ack before the receipt".into()),
     };
     match taken {
         Ok(()) => {
             Counters::add(&inner.receipts.counts.vouchers);
-            if let Some(t) = tab {
-                let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
-                crate::tabs::keep_served(channels.as_ref(), t);
-            }
         }
         Err(e) => {
             Counters::add(&inner.receipts.counts.vouchers_refused);
@@ -642,12 +659,7 @@ async fn send_close(
     wr: &mut (impl futures::io::AsyncWrite + Unpin),
 ) {
     let Some(channels) = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone() else { return };
-    let close = {
-        let t = lock(tab);
-        let Some(chain) = &t.chain else { return };
-        channels.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
-        crate::tabs::close_after(chain, t.meter.authorized())
-    };
+    let Some(close) = crate::tabs::finish_served(channels.as_ref(), tab) else { return };
     let Some(sig) = channels.provider_close(&close) else { return };
     let wire = crate::frames::CloseWire {
         channel_id: hex32(&close.channel_id),

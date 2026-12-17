@@ -121,6 +121,22 @@ pub struct ServedChannel {
     pub issued_ahead_ms: u64,
 }
 
+/// One provider update, run with the channels file held for writing.
+/// Take the tab lock inside the update, never across a call to the book.
+pub type ProviderUpdate<'a> = dyn FnMut() -> Result<(Progress, Option<SignedVoucher>), String> + 'a;
+
+/// What changes the provider's record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Record {
+    /// Take an opening voucher, a later voucher or an acknowledgement.
+    Voucher,
+    /// Save work already covered, even if an earlier write failed.
+    Finish,
+}
+
+/// What to tell a peer while a channel record is unavailable.
+pub const TRY_LATER: &str = "the provider cannot take a voucher right now. Try again later";
+
 /// The chain's channels as this computer holds them, both sides: what the
 /// service's wallet opened, and what pays this computer.
 pub trait Channels: Send + Sync {
@@ -141,6 +157,21 @@ pub trait Channels: Send + Sync {
     fn provider_channel<'a>(&'a self, id: &'a B32) -> BoxFuture<'a, Option<ServedChannel>>;
     /// Keeps how far the provider got on a channel, and its best voucher.
     fn provider_progress(&self, channel_id: &B32, progress: &Progress, best: Option<&SignedVoucher>);
+    /// Check the record, take one step and keep the result together.
+    /// File-backed providers serialize this with their writes and retries.
+    ///
+    /// # Errors
+    ///
+    /// The book cannot take a voucher now, or the step failed its checks.
+    fn provider_update(&self, id: &B32, _kind: Record, step: &mut ProviderUpdate<'_>) -> Result<(), String> {
+        let (progress, best) = step()?;
+        self.provider_progress(id, &progress, best.as_ref());
+        Ok(())
+    }
+    /// Whether a new paid request must wait for the channels file.
+    fn provider_paused(&self) -> bool {
+        false
+    }
     /// The provider's wallet's signature over a close, while it can sign.
     fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>>;
     /// "Now" for a chain channel's end date, Unix ms: this computer's
@@ -593,6 +624,9 @@ impl ProviderTabs {
         };
         if let Some(tab) = held {
             let mut t = lock(&tab);
+            if t.chain.is_some() != served.is_some() {
+                return Err(TRY_LATER.into());
+            }
             if t.key != key {
                 return Err("another pay key signs on this tab".into());
             }
@@ -697,14 +731,89 @@ pub fn ack(tab: &Mutex<ProviderTab>, w: &VoucherWire, digest: &B32, now_ms: u64)
     Ok(())
 }
 
-/// Keeps a chain channel's progress and best voucher with `channels`, as
-/// soon as a voucher is taken, so neither is lost to a stream that ends
-/// early or a restart.
+fn snapshot(tab: &ProviderTab) -> (Progress, Option<SignedVoucher>) {
+    (tab.meter.progress(), tab.meter.best().cloned())
+}
+
+impl ProviderTabs {
+    /// Takes and saves an opening voucher before another can follow.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::open_on`], or the provider cannot save vouchers.
+    pub fn open_recorded(
+        &self,
+        channels: Option<&dyn Channels>,
+        w: &VoucherWire,
+        provider: B32,
+        now_ms: u64,
+        served: Option<ServedChannel>,
+        prices: Prices,
+    ) -> Result<Arc<Mutex<ProviderTab>>, String> {
+        let Some(id) = served.as_ref().map(|s| s.channel.channel_id) else {
+            if (!prices.is_free() || w.cumulative != "0") && channels.is_some_and(Channels::provider_paused) {
+                return Err(TRY_LATER.into());
+            }
+            return self.open_on(w, provider, now_ms, None, prices);
+        };
+        let mut opened = None;
+        channels.ok_or(TRY_LATER)?.provider_update(&id, Record::Voucher, &mut || {
+            let tab = self.open_on(w, provider, now_ms, served.clone(), prices)?;
+            let result = snapshot(&lock(&tab));
+            opened = Some(tab);
+            Ok(result)
+        })?;
+        opened.ok_or_else(|| TRY_LATER.into())
+    }
+}
+
+/// Takes and saves a voucher or the acknowledgement of `receipt`.
+///
+/// # Errors
+///
+/// As for [`take`] or [`ack`], or the provider cannot save vouchers.
+pub fn take_recorded(
+    channels: Option<&dyn Channels>,
+    tab: &Mutex<ProviderTab>,
+    w: &VoucherWire,
+    receipt: Option<&B32>,
+    now_ms: u64,
+) -> Result<(), String> {
+    let apply = || match receipt {
+        Some(digest) => ack(tab, w, digest, now_ms),
+        None => take(tab, w, now_ms),
+    };
+    let id = lock(tab).chain.as_ref().map(|c| c.channel_id);
+    let Some(id) = id else {
+        if w.cumulative != "0" && channels.is_some_and(Channels::provider_paused) {
+            return Err(TRY_LATER.into());
+        }
+        return apply();
+    };
+    channels.ok_or(TRY_LATER)?.provider_update(&id, Record::Voucher, &mut || {
+        apply()?;
+        Ok(snapshot(&lock(tab)))
+    })
+}
+
+/// Keeps work already covered on a chain channel and returns its close.
+pub(crate) fn finish_served(channels: &dyn Channels, tab: &Mutex<ProviderTab>) -> Option<AiChannelClose> {
+    let id = lock(tab).chain.as_ref()?.channel_id;
+    let mut close = None;
+    channels
+        .provider_update(&id, Record::Finish, &mut || {
+            let t = lock(tab);
+            close = t.chain.as_ref().map(|c| close_after(c, t.meter.authorized()));
+            Ok(snapshot(&t))
+        })
+        .ok()?;
+    close
+}
+
+/// Keeps a chain channel's progress and best voucher with `channels`.
 pub fn keep_served(channels: Option<&Arc<dyn Channels>>, tab: &Mutex<ProviderTab>) {
-    let Some(c) = channels else { return };
-    let t = lock(tab);
-    if let Some(chain) = &t.chain {
-        c.provider_progress(&chain.channel_id, &t.meter.progress(), t.meter.best());
+    if let Some(c) = channels {
+        finish_served(c.as_ref(), tab);
     }
 }
 

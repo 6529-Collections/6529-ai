@@ -32,7 +32,7 @@ use ai_chain::api::TxState;
 use ai_chain::records::{self, Channel};
 use ai_chain::register;
 use ai_keys::{hex, Address, B32};
-use ai_net::tabs::{ChainChannel, Channels, ServedChannel};
+use ai_net::tabs::{ChainChannel, Channels, ProviderUpdate, Record, ServedChannel, TRY_LATER};
 use ai_pay::messages::{AiChannelClose, AiVoucher, PayKey};
 use ai_pay::tab::{Progress, SignedVoucher};
 use serde::{Deserialize, Serialize};
@@ -519,6 +519,21 @@ impl ChainDesk {
     }
 }
 
+impl Served {
+    fn keep(&mut self, progress: &Progress, best: Option<&SignedVoucher>) {
+        if progress.authorized >= self.progress.progress().authorized {
+            self.progress = ProgressFile::of(progress);
+        }
+        if let Some(b) = best {
+            let higher = self.best.as_ref().is_none_or(|old| b.voucher.cumulative >= amount(&old.cumulative));
+            if higher {
+                self.best = Some(voucher_file(b));
+            }
+        }
+        self.last_voucher_ms = now_ms();
+    }
+}
+
 impl Channels for ChainDesk {
     fn chain_now_ms(&self) -> u64 {
         self.chain_now()
@@ -591,6 +606,9 @@ impl Channels for ChainDesk {
 
     fn provider_channel<'a>(&'a self, id: &'a B32) -> ai_net::services::BoxFuture<'a, Option<ServedChannel>> {
         Box::pin(async move {
+            if self.provider_paused() {
+                return None;
+            }
             let network_id = self.chain_network()?;
             let key = h32(id);
             let held = self.channels.stored().served.into_iter().find(|c| c.channel_id == key);
@@ -643,22 +661,32 @@ impl Channels for ChainDesk {
         })
     }
 
-    fn provider_progress(&self, channel_id: &B32, progress: &Progress, best: Option<&SignedVoucher>) {
-        let id = h32(channel_id);
+    fn provider_progress(&self, id: &B32, progress: &Progress, best: Option<&SignedVoucher>) {
+        let id = h32(id);
         self.channels.change(|s| {
             if let Some(c) = s.served.iter_mut().find(|c| c.channel_id == id) {
-                if progress.authorized >= c.progress.progress().authorized {
-                    c.progress = ProgressFile::of(progress);
-                }
-                if let Some(b) = best {
-                    let higher = c.best.as_ref().is_none_or(|old| b.voucher.cumulative >= amount(&old.cumulative));
-                    if higher {
-                        c.best = Some(voucher_file(b));
-                    }
-                }
-                c.last_voucher_ms = now_ms();
+                c.keep(progress, best);
             }
         });
+    }
+
+    fn provider_paused(&self) -> bool {
+        self.channels.path.is_none() || self.channels.problem().is_some()
+    }
+
+    fn provider_update(&self, id: &B32, kind: Record, step: &mut ProviderUpdate<'_>) -> Result<(), String> {
+        // Hold the file from the last readiness check through the write.
+        // A stream that already read the channel can still have to wait.
+        let mut st = lock(&self.channels.st);
+        if kind == Record::Voucher && self.provider_paused() {
+            return Err(TRY_LATER.into());
+        }
+        let id = h32(id);
+        let c = st.served.iter_mut().find(|c| c.channel_id == id).ok_or(TRY_LATER)?;
+        let (progress, best) = step()?;
+        c.keep(&progress, best.as_ref());
+        self.channels.write(&st);
+        Ok(())
     }
 
     fn provider_close(&self, close: &AiChannelClose) -> Option<Vec<u8>> {
@@ -829,6 +857,14 @@ mod tests {
         let book = ChannelBook::open(Some(&dir));
         assert!(book.problem().unwrap().contains("doesn't parse"));
         book.change(|s| s.served.clear());
+        let desk = desk_in(Some(dir.clone()), crate::chain::ChainClock::Computer);
+        assert!(desk.provider_paused());
+        assert_eq!(
+            desk.provider_update(&[8; 32], Record::Voucher, &mut || panic!("must not take a voucher")).unwrap_err(),
+            TRY_LATER
+        );
+        desk.channels.retry();
+        assert!(desk.provider_paused());
         assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -929,6 +965,74 @@ mod tests {
             claimed_ms: 0,
             ended: false,
         }
+    }
+
+    #[test]
+    fn a_failed_write_pauses_all_vouchers_until_the_book_is_saved() {
+        use ai_net::tabs::{take_recorded, to_wire, ProviderTabs};
+        use ai_pay::messages::PaySigner;
+        use ai_pay::tab::{PayerTab, Prices, ReceiptMoney, Terms};
+        assert!(desk_in(None, crate::chain::ChainClock::Computer).provider_paused());
+        let dir = std::env::temp_dir().join(format!("ai-api-channels-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let clock = crate::chain::ChainClock::Computer;
+        let desk = desk_in(Some(dir.clone()), clock);
+        let provider = Address([3; 20]);
+        let id = [8; 32];
+        let now = now_ms();
+        let prices = Prices { in_per_m: 1_000_000, out_per_m: 1_000_000 };
+        let mut payer =
+            PayerTab::new(id, word(&provider), 1_000_000_000, Terms::new(prices), NET, PaySigner::from_secret([3; 32]));
+        let PayKey::Ed25519(key) = payer.pay_key() else { panic!("the payer's key") };
+        desk.channels.change(|s| {
+            let mut row = served_row(8, &provider, &key, now, now + 48 * HOUR);
+            row.best = None;
+            s.served.push(row);
+        });
+        let served = desk.served_of(&h32(&id), NET).unwrap();
+        let tabs = ProviderTabs::new(NET);
+        let channels: Option<&dyn Channels> = Some(desk.as_ref());
+        let open = to_wire(&payer.open(100, now).unwrap(), &payer.pay_key());
+        let admit = || tabs.open_recorded(channels, &open, word(&provider), now, Some(served.clone()), prices);
+        let tab = admit().unwrap();
+        let path = channels_path(&dir);
+        let saved = path.with_extension("saved");
+        std::fs::rename(&path, &saved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let more = to_wire(&payer.on_tokens(1000, now).unwrap(), &payer.pay_key());
+        take_recorded(channels, &tab, &more, None, now).unwrap();
+        assert!(desk.provider_paused());
+        let before = desk.channels.stored();
+        assert_eq!(before.served[0].best.as_ref().unwrap().seq, more.seq);
+        assert_eq!(admit().err().unwrap(), TRY_LATER, "even after a successful lookup");
+        let free_tabs = ai_net::tabs::PayerTabs::new(PaySigner::from_secret([4; 32]), NET);
+        let mut free = free_tabs.take([1; 32], word(&provider)).unwrap();
+        let free_open = free.open(100, now).unwrap();
+        assert!(tabs.open_recorded(channels, &free_open, word(&provider), now, None, ai_net::tabs::PRICES).is_ok());
+        assert_eq!(tabs.open_recorded(channels, &open, word(&provider), now, None, prices).err().unwrap(), TRY_LATER);
+        let next = to_wire(&payer.on_tokens(2000, now).unwrap(), &payer.pay_key());
+        assert_eq!(take_recorded(channels, &tab, &next, None, now).unwrap_err(), TRY_LATER);
+        let receipt = ReceiptMoney { digest: [5; 32], ..lock(&tab).meter.finish(40, 7) };
+        lock(&tab).pending = Some((receipt.clone(), receipt.digest));
+        let ack = to_wire(&payer.on_receipt(&receipt, 7, now).unwrap(), &payer.pay_key());
+        desk.channels.retry();
+        assert_eq!(take_recorded(channels, &tab, &ack, Some(&receipt.digest), now).unwrap_err(), TRY_LATER);
+        assert!(lock(&tab).pending.is_some());
+        assert_eq!(lock(&tab).meter.progress().seq, more.seq);
+        assert_eq!(desk.channels.stored(), before);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&saved, &path).unwrap();
+        desk.channels.retry();
+        assert!(!desk.provider_paused());
+        assert_eq!(ChannelBook::open(Some(&dir)).stored(), before);
+        assert!(take_recorded(channels, &tab, &ack, Some(&[6; 32]), now).is_err());
+        take_recorded(channels, &tab, &ack, Some(&receipt.digest), now).unwrap();
+        assert!(lock(&tab).pending.is_none());
+        let after = ChannelBook::open(Some(&dir)).stored();
+        assert_eq!(after.served[0].progress.seq, ack.seq);
+        assert_eq!(after.served[0].deposited, before.served[0].deposited);
+        assert_eq!(after.served[0].paid, before.served[0].paid);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Two desks, both on `clock = "chain"`, on a test chain whose clock
