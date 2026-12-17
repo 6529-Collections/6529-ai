@@ -234,6 +234,9 @@ impl ProviderSetup {
 /// What a computer knows of one peer.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PeerState {
+    /// Shared by all simultaneous links to this peer. Closing the last
+    /// link removes this state, even if the same peer soon reconnects.
+    pub free_tabs: Arc<()>,
     pub addr: Option<Multiaddr>,
     /// Some(true) once identify named this network, Some(false) another.
     pub identified: Option<bool>,

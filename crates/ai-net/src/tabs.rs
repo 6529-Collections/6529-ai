@@ -245,6 +245,8 @@ pub fn pay_signer(data_dir: Option<&Path>) -> Result<PaySigner, String> {
 pub struct TakenTab {
     pub tab: PayerTab,
     key: [u8; 32],
+    /// A provider can lose its in-memory free tabs between connections.
+    session: Option<Arc<()>>,
     /// A tab on a chain channel keeps its progress there after each voucher.
     chain: Option<Arc<dyn Channels>>,
 }
@@ -329,7 +331,7 @@ pub struct PayerTabs {
 
 #[derive(Default)]
 struct KeyTabs {
-    idle: Vec<PayerTab>,
+    idle: Vec<TakenTab>,
     /// Tabs taken by requests that run now.
     out: usize,
 }
@@ -365,6 +367,17 @@ impl PayerTabs {
     /// it, while no other stream does; a priced offer gets no tab without
     /// one.
     pub fn take_priced(&self, key: [u8; 32], provider: B32, prices: Prices, payer: Option<&B32>) -> Option<TakenTab> {
+        self.take_in(key, provider, prices, payer, None)
+    }
+
+    fn take_in(
+        &self,
+        key: [u8; 32],
+        provider: B32,
+        prices: Prices,
+        payer: Option<&B32>,
+        session: Option<Arc<()>>,
+    ) -> Option<TakenTab> {
         if let Some(ch) = self.channels() {
             if let Some((c, at)) = ch.payer_channel(&provider, payer, crate::now_ms()) {
                 if !lock(&self.busy).insert(c.channel_id) {
@@ -379,7 +392,7 @@ impl PayerTabs {
                     self.signer.clone(),
                     &at,
                 );
-                return Some(TakenTab { tab, key, chain: Some(ch) });
+                return Some(TakenTab { tab, key, session: None, chain: Some(ch) });
             }
         }
         if !prices.is_free() {
@@ -387,11 +400,20 @@ impl PayerTabs {
         }
         let mut st = lock(&self.st);
         let k = st.entry(key).or_default();
-        // A tab of another account's key never carries over.
-        k.idle.retain(|t| t.provider == provider);
-        if let Some(tab) = k.idle.pop() {
+        // Check on take, so even a receipt that arrives after a
+        // reconnect cannot put an old tab back into use. Outstanding
+        // requests still count against the same serving key's limit.
+        k.idle.retain(|t| {
+            t.tab.provider == provider
+                && match (&session, &t.session) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+        });
+        if let Some(taken) = k.idle.pop() {
             k.out += 1;
-            return Some(TakenTab { tab, key, chain: None });
+            return Some(taken);
         }
         if k.out >= MAX_TABS_EACH {
             return None;
@@ -399,7 +421,7 @@ impl PayerTabs {
         let channel_id = random32().ok()?;
         k.out += 1;
         let tab = PayerTab::new(channel_id, provider, u128::MAX, terms(), self.network_id, self.signer.clone());
-        Some(TakenTab { tab, key, chain: None })
+        Some(TakenTab { tab, key, session, chain: None })
     }
 
     /// Ends a request's use of its tab. `chained` is true when the typed
@@ -417,7 +439,7 @@ impl PayerTabs {
         let k = st.entry(taken.key).or_default();
         k.out = k.out.saturating_sub(1);
         if chained && k.idle.len() < MAX_TABS_EACH {
-            k.idle.push(taken.tab);
+            k.idle.push(taken);
         }
     }
 }
@@ -450,6 +472,21 @@ impl PayerTabs {
     /// use ends.
     pub fn use_tab(&self, key: [u8; 32], provider: B32) -> Option<TabUse<'_>> {
         self.take(key, provider).map(|t| TabUse { tabs: self, taken: Some(t), chained: false })
+    }
+
+    pub(crate) fn use_connected(
+        &self,
+        key: [u8; 32],
+        provider: B32,
+        prices: Prices,
+        payer: Option<&B32>,
+        session: Arc<()>,
+    ) -> Option<TabUse<'_>> {
+        self.take_in(key, provider, prices, payer, Some(session)).map(|t| TabUse {
+            tabs: self,
+            taken: Some(t),
+            chained: false,
+        })
     }
 
     /// A tab at `prices`, as [`PayerTabs::take_priced`], given back when the
@@ -762,6 +799,74 @@ mod tests {
         t.on_receipt(&ReceiptMoney { digest: [6; 32], ..money }, 3, 1_002).unwrap();
         provider.open(&t.open(10, 1_003).unwrap(), PROVIDER, 1_003).unwrap();
         assert_eq!(lock(&tab).meter.progress().last_receipt, [6; 32], "counted");
+    }
+
+    #[test]
+    fn free_tabs_chain_only_until_the_last_link_closes() {
+        let payer = PayerTabs::new(PaySigner::from_secret([3; 32]), NET);
+        let provider = ProviderTabs::new(NET);
+        let peer = crate::host::PeerState::default();
+        let other_link = peer.free_tabs.clone();
+        let take = |link| payer.use_connected([1; 32], PROVIDER, PRICES, None, link).unwrap();
+        let mut first = take(peer.free_tabs.clone());
+        let t = first.tab().unwrap();
+        let id = t.channel_id();
+        let signed = provider.open(&t.open(100, 1_000).unwrap(), PROVIDER, 1_000).unwrap();
+        let money = lock(&signed).meter.finish(40, 7);
+        let digest = [5; 32];
+        lock(&signed).meter.signed(&money, digest);
+        let ack = t.on_receipt(&ReceiptMoney { digest, ..money }, 7, 1_001).unwrap();
+        super::ack(&signed, &ack, &digest, 1_001).unwrap();
+        first.chained = true;
+        drop(first);
+        let mut still_connected = take(other_link);
+        let t = still_connected.tab().unwrap();
+        assert_eq!(id, t.channel_id());
+        let open = t.open(10, 1_002).unwrap();
+        assert_eq!(open.last_receipt, hex32(&digest));
+        let restarted = ProviderTabs::new(NET);
+        let stale = restarted.open(&open, PROVIDER, 1_002).unwrap();
+        let unchained = lock(&stale).meter.finish(10, 3);
+        assert!(t.on_receipt(&ReceiptMoney { digest: [6; 32], ..unchained }, 3, 1_003).is_err());
+        drop(still_connected);
+
+        // A dropped link alone also changes the session. The same
+        // provider can still have the old meter in memory.
+        let mut idle = take(peer.free_tabs.clone());
+        let old = idle.tab().unwrap().channel_id();
+        idle.chained = true;
+        drop(idle);
+        drop(peer);
+        let next = crate::host::PeerState::default();
+        let mut free = take(next.free_tabs);
+        let t = free.tab().unwrap();
+        assert_ne!(old, t.channel_id());
+        let open = t.open(10, 1_004).unwrap();
+        assert_eq!(open.last_receipt, hex32(&[0; 32]));
+        for server in [&provider, &restarted] {
+            let fresh = server.open(&open, PROVIDER, 1_004).unwrap();
+            assert_eq!(lock(&fresh).meter.finish(10, 3).prev_receipt, [0; 32]);
+        }
+    }
+
+    #[test]
+    fn a_reconnect_counts_active_tabs_but_never_reuses_their_late_returns() {
+        let payer = PayerTabs::new(PaySigner::from_secret([3; 32]), NET);
+        let take = |link| payer.use_connected([1; 32], PROVIDER, PRICES, None, link);
+        let old = Arc::new(());
+        let next = Arc::new(());
+        let mut running: Vec<_> = (0..MAX_TABS_EACH).map(|_| take(old.clone()).unwrap()).collect();
+        assert!(take(next.clone()).is_none());
+        drop(running.pop().unwrap());
+        let mut current = take(next.clone()).unwrap();
+        let fresh = current.tab().unwrap().channel_id();
+        current.chained = true;
+        drop(current);
+        for mut late in running {
+            late.chained = true;
+            drop(late);
+        }
+        assert_eq!(take(next).unwrap().tab().unwrap().channel_id(), fresh);
     }
 
     #[test]
