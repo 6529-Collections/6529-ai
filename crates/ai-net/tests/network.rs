@@ -107,12 +107,20 @@ async fn start(policy: Policy, providers: Vec<Multiaddr>, quic: bool) -> Net {
 }
 
 async fn start_with(policy: Policy, providers: Vec<ProviderEntry>, quic: bool, timing: Timing) -> Net {
-    start_as(policy, providers, quic, timing, true).await
+    start_as(policy, providers, quic, timing, true, Keypair::generate_ed25519()).await
 }
 
 /// A computer that speaks as 0.1.0-rc.10 does: no `/6529/ai/3/infer`.
 async fn start_classical(providers: Vec<Multiaddr>) -> Net {
-    start_as(Policy::default(), providers.into_iter().map(ProviderEntry::at).collect(), false, timing(), false).await
+    start_as(
+        Policy::default(),
+        providers.into_iter().map(ProviderEntry::at).collect(),
+        false,
+        timing(),
+        false,
+        Keypair::generate_ed25519(),
+    )
+    .await
 }
 
 async fn start_as(
@@ -121,6 +129,7 @@ async fn start_as(
     quic: bool,
     timing: Timing,
     post_quantum: bool,
+    peer_key: Keypair,
 ) -> Net {
     let listen = if quic { "/ip4/127.0.0.1/udp/0/quic-v1" } else { "/ip4/127.0.0.1/tcp/0" };
     Net::start(NetConfig {
@@ -128,7 +137,7 @@ async fn start_as(
         listen: vec![listen.parse().unwrap()],
         announce: vec![],
         providers,
-        peer_key: Keypair::generate_ed25519(),
+        peer_key,
         policy,
         prove_account: true,
         timing,
@@ -995,6 +1004,43 @@ async fn typed_receipts_come_with_vouchers_chain_on_a_tab_and_reach_their_leaf()
     for n in [r, p] {
         n.stop().await;
     }
+}
+
+/// The same peer and serving key can return without the old free tab.
+/// The requester checks and acknowledges both receipts on the first try.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restarted_provider_gets_a_new_free_tab() {
+    let key = Keypair::generate_ed25519();
+    let account = account(0x21, 61);
+    let engine = Fake::new("a");
+    let r = start(Policy::default(), vec![], false).await;
+    let mut tabs = Vec::new();
+    for peer_key in [key.clone(), key] {
+        let p = start_as(Policy::default(), vec![], false, timing(), true, peer_key).await;
+        serve(&p, &account, &engine);
+        r.set_providers(vec![(ProviderEntry::at(addr_of(&p)), Source::Config)], vec![]).unwrap();
+        let listed = wait_listed(&r, |l| l.state == ListedState::Reached && l.fetched.is_some()).await;
+        assert_eq!(listed.len(), 1);
+        wait_for_providers(&r, 1).await;
+
+        let (_, rx) = r.chat("m", request(), ChatOptions::default()).unwrap();
+        let (events, _) = collect(rx).await;
+        let typed = typed_of(&events);
+        let [ai_net::Typed::Kept(t)] = typed.as_slice() else { panic!("{events:?}") };
+        assert_ne!(t.receipt.channel_id, [0; 32]);
+        assert_eq!(t.receipt.prev_receipt, [0; 32]);
+        assert_eq!((t.receipt.charge, t.receipt.cumulative), (0, 0));
+        tabs.push(t.receipt.channel_id);
+        let seen = wait_receipts(&p, |x| x.acks == 1).await;
+        assert_eq!((seen.signed, seen.vouchers_taken, seen.vouchers_refused), (1, 1, 0));
+        p.stop().await;
+        wait_listed(&r, |l| l.state == ListedState::Unreached).await;
+    }
+    assert_ne!(tabs[0], tabs[1]);
+    assert_eq!(engine.requests().len(), 2);
+    assert_eq!(r.receipts(10).len(), 2);
+    assert_eq!(r.status().receipts.unchecked, 0);
+    r.stop().await;
 }
 
 /// A requester that opens /6529/ai/1/infer, as 0.1.0-rc.9.1 does, is
