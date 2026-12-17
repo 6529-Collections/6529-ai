@@ -1008,9 +1008,22 @@ mod tests {
         assert_eq!(before.served[0].best.as_ref().unwrap().seq, more.seq);
         assert_eq!(admit().err().unwrap(), TRY_LATER, "even after a successful lookup");
         let free_tabs = ai_net::tabs::PayerTabs::new(PaySigner::from_secret([4; 32]), NET);
-        let mut free = free_tabs.take([1; 32], word(&provider)).unwrap();
-        let free_open = free.open(100, now).unwrap();
-        assert!(tabs.open_recorded(channels, &free_open, word(&provider), now, None, ai_net::tabs::PRICES).is_ok());
+        for (peer, zero) in [(1, "0"), (2, "00"), (3, "0000")] {
+            let mut free = free_tabs.take([peer; 32], word(&provider)).unwrap();
+            let mut opening = free.open(100, now).unwrap();
+            opening.cumulative = zero.into();
+            let t = tabs.open_recorded(channels, &opening, word(&provider), now, None, ai_net::tabs::PRICES).unwrap();
+            let money = ReceiptMoney { digest: [peer; 32], ..lock(&t).meter.finish(40, 7) };
+            lock(&t).pending = Some((money.clone(), money.digest));
+            let mut ack = free.on_receipt(&money, 7, now).unwrap();
+            for blocked in ["", "+0", "01", "0000000000000000000000000000000000000000"] {
+                ack.cumulative = blocked.into();
+                assert_eq!(take_recorded(channels, &t, &ack, Some(&money.digest), now).unwrap_err(), TRY_LATER);
+            }
+            ack.cumulative = zero.into();
+            take_recorded(channels, &t, &ack, Some(&money.digest), now).unwrap();
+            assert!(lock(&t).pending.is_none());
+        }
         assert_eq!(tabs.open_recorded(channels, &open, word(&provider), now, None, prices).err().unwrap(), TRY_LATER);
         let next = to_wire(&payer.on_tokens(2000, now).unwrap(), &payer.pay_key());
         assert_eq!(take_recorded(channels, &tab, &next, None, now).unwrap_err(), TRY_LATER);

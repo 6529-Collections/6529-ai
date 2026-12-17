@@ -223,6 +223,13 @@ pub fn to_wire(v: &SignedVoucher, key: &PayKey) -> VoucherWire {
     }
 }
 
+fn amount(what: &str, s: &str) -> Result<u128, String> {
+    if s.is_empty() || s.len() > 39 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("the voucher's {what} is a decimal string of at most 39 digits"));
+    }
+    s.parse::<u128>().map_err(|e| format!("the voucher's {what}: {e}"))
+}
+
 /// The voucher a stream carried, for the provider whose account's address
 /// word is `provider`, and the key it names. Its signature is checked by
 /// [`ProviderMeter::take`].
@@ -231,12 +238,6 @@ pub fn to_wire(v: &SignedVoucher, key: &PayKey) -> VoucherWire {
 ///
 /// A field that doesn't parse.
 pub fn from_wire(w: &VoucherWire, provider: B32) -> Result<(SignedVoucher, PayKey), String> {
-    let amount = |what: &str, s: &str| -> Result<u128, String> {
-        if s.is_empty() || s.len() > 39 || !s.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(format!("the voucher's {what} is a decimal string of at most 39 digits"));
-        }
-        s.parse::<u128>().map_err(|e| format!("the voucher's {what}: {e}"))
-    };
     let channel_id = parse32(&w.channel_id).map_err(|e| format!("the voucher's channel: {e}"))?;
     let last_receipt = parse32(&w.last_receipt).map_err(|e| format!("the voucher's lastReceipt: {e}"))?;
     let key = PayKey::new(w.key_type, parse32(&w.key).map_err(|e| format!("the voucher's key: {e}"))?)?;
@@ -751,7 +752,9 @@ impl ProviderTabs {
         prices: Prices,
     ) -> Result<Arc<Mutex<ProviderTab>>, String> {
         let Some(id) = served.as_ref().map(|s| s.channel.channel_id) else {
-            if (!prices.is_free() || w.cumulative != "0") && channels.is_some_and(Channels::provider_paused) {
+            if (!prices.is_free() || amount("cumulative", &w.cumulative) != Ok(0))
+                && channels.is_some_and(Channels::provider_paused)
+            {
                 return Err(TRY_LATER.into());
             }
             return self.open_on(w, provider, now_ms, None, prices);
@@ -785,7 +788,7 @@ pub fn take_recorded(
     };
     let id = lock(tab).chain.as_ref().map(|c| c.channel_id);
     let Some(id) = id else {
-        if w.cumulative != "0" && channels.is_some_and(Channels::provider_paused) {
+        if amount("cumulative", &w.cumulative) != Ok(0) && channels.is_some_and(Channels::provider_paused) {
             return Err(TRY_LATER.into());
         }
         return apply();
