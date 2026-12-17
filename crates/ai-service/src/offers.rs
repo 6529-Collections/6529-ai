@@ -852,7 +852,7 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
         announce: if cfg.announce { cfg.announce_addrs.clone() } else { Vec::new() },
     };
     let version = kubo.version();
-    let client = kubo.client().clone();
+    let client = kubo.client().clone().with_offer_stop(stop.clone());
     let serving = kubo.serving();
     let list = data.join("db").join("pins.json");
     let pinner = match std::fs::create_dir_all(data.join("db"))

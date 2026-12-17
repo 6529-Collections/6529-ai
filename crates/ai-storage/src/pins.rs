@@ -413,7 +413,10 @@ impl Pinner {
             let s = self.lock();
             let saved = PinList::read_existing(path).map_err(|e| PinError::Save(e.to_string()))?;
             if saved != s.list {
-                return Err(PinError::Save("the saved IPFS pin list changed".into()));
+                return Err(PinError::Save(
+                    "the saved IPFS pin list changed. Check db/pins.json before restarting 6529 AI to reload it."
+                        .into(),
+                ));
             }
         }
         Ok(())

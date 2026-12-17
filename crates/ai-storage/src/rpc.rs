@@ -140,6 +140,7 @@ pub struct DagSize {
 pub struct KuboClient {
     authority: String,
     block_users: std::sync::Arc<tokio::sync::RwLock<()>>,
+    offer_stop: Option<tokio::sync::watch::Receiver<bool>>,
     http: Client<HttpConnector, ReqBody>,
     timeout: Duration,
     /// `Bearer <secret>`, sent on every call. Marked sensitive, so the
@@ -320,6 +321,7 @@ impl KuboClient {
         KuboClient {
             authority: api.to_string(),
             block_users: Default::default(),
+            offer_stop: None,
             http,
             timeout: Duration::from_secs(30),
             auth: None,
@@ -713,6 +715,12 @@ impl KuboClient {
         })
     }
 
+    /// Cancel collections and refuse new calls when the service stops this IPFS offer.
+    pub fn with_offer_stop(mut self, stop: tokio::sync::watch::Receiver<bool>) -> Self {
+        self.offer_stop = Some(stop);
+        self
+    }
+
     /// Keep blocks while a download or add uses them. A collection
     /// waiting for a guest download can otherwise begin during an add.
     pub async fn hold_blocks(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
@@ -724,20 +732,41 @@ impl KuboClient {
     /// out. Returns how many blocks went. Kubo streams one line per block,
     /// and an `Error` line for a block it could not remove.
     pub async fn repo_gc(&self, timeout: Duration) -> Result<u64, RpcError> {
+        let Some(mut stop) = self.offer_stop.clone() else {
+            return self.collect_blocks(timeout).await;
+        };
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|&stopping| stopping) => Err(RpcError::Transport("IPFS is stopping".into())),
+            result = self.collect_blocks(timeout) => result,
+        }
+    }
+
+    async fn collect_blocks(&self, timeout: Duration) -> Result<u64, RpcError> {
         #[derive(Deserialize)]
         struct Line {
             #[serde(rename = "Error", default)]
             error: String,
         }
-        let work = async {
-            // Waiting writers take priority over readers. Leave the queue
-            // open for another download until collection can run.
-            let _exclusive = loop {
-                if let Ok(guard) = self.block_users.try_write() {
+        // Give overlapping downloads one timeout period to join a
+        // download already in progress. Then queue behind current readers
+        // to collect before admitting more downloads.
+        // The RPC gets its full timeout once the last reader finishes.
+        let waiting = tokio::time::Instant::now();
+        let _exclusive = loop {
+            if let Ok(guard) = self.block_users.try_write() {
+                break guard;
+            }
+            if waiting.elapsed() >= timeout {
+                // A stalled download must not close the queue to readers
+                // indefinitely. Let them through and try again.
+                if let Ok(guard) = tokio::time::timeout(timeout, self.block_users.write()).await {
                     break guard;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            };
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let work = async {
             let resp = self.send("repo/gc", &[("stream-errors", "true")], None).await?;
             let mut body = resp.into_body();
             let (mut removed, mut pending) = (0u64, Vec::new());
@@ -839,6 +868,11 @@ impl KuboClient {
             None => whole(Bytes::new()),
         };
         let req = req.body(payload).map_err(|e| RpcError::Transport(e.to_string()))?;
+        // A collection cancelled by stop can still be running in the old
+        // daemon. Readers leaving the queue must not send it new work.
+        if self.offer_stop.as_ref().is_some_and(|stop| stop.has_changed().is_err() || *stop.borrow()) {
+            return Err(RpcError::Transport("IPFS is stopping".into()));
+        }
         let resp = self.http.request(req).await.map_err(|e| RpcError::Transport(e.to_string()))?;
         if resp.status().is_success() {
             return Ok(resp);
@@ -951,6 +985,90 @@ mod tests {
     use super::*;
     use crate::fake_kubo::FakeKubo;
     use crate::proof::{cid_for, RAW};
+
+    // Poll once, without running the collector again while the test sleeps.
+    // A late wake then starts a new wait, never races its end.
+    async fn pending<F: std::future::Future + Unpin>(f: &mut F) {
+        tokio::select! {
+            biased;
+            _ = f => panic!("the collection ended while a reader held blocks"),
+            () = std::future::ready(()) => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn collection_outwaits_a_long_download_and_gets_a_turn_before_new_readers() {
+        let fake = FakeKubo::start().await;
+        let client = fake.client();
+        let reader = client.hold_blocks().await;
+        let budget = Duration::from_secs(1);
+        let mut gc = Box::pin(client.repo_gc(budget));
+        pending(&mut gc).await;
+        assert!(client.block_users.try_read().is_ok());
+        tokio::time::sleep(budget + Duration::from_millis(50)).await;
+        pending(&mut gc).await;
+        assert!(client.block_users.try_read().is_err());
+        assert!(!fake.requests().iter().any(|r| r.path == "/api/v0/repo/gc"));
+        drop(reader);
+        tokio::time::timeout(Duration::from_secs(5), gc).await.unwrap().unwrap();
+        assert_eq!(fake.requests().iter().filter(|r| r.path == "/api/v0/repo/gc").count(), 1);
+        assert!(client.block_users.try_read().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_reader_allows_a_retry_and_stopping_cancels_the_queued_writer() {
+        let fake = FakeKubo::start().await;
+        let (stop, stopping) = tokio::sync::watch::channel(false);
+        let client = fake.client().with_offer_stop(stopping);
+        let reader = client.hold_blocks().await;
+        let budget = Duration::from_millis(150);
+        let mut gc = Box::pin(client.repo_gc(budget));
+        pending(&mut gc).await;
+        tokio::time::sleep(budget + Duration::from_millis(50)).await;
+        pending(&mut gc).await;
+        assert!(client.block_users.try_read().is_err());
+        tokio::time::sleep(budget + Duration::from_millis(50)).await;
+        pending(&mut gc).await;
+        assert!(client.block_users.try_read().is_ok());
+        tokio::time::sleep(budget + Duration::from_millis(50)).await;
+        pending(&mut gc).await;
+        assert!(client.block_users.try_read().is_err());
+        stop.send(true).unwrap();
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(1), gc).await, Ok(Err(RpcError::Transport(_)))));
+        assert!(client.block_users.try_read().is_ok());
+        drop(reader);
+        assert!(!fake.requests().iter().any(|r| r.path == "/api/v0/repo/gc"));
+    }
+
+    #[tokio::test]
+    async fn stopping_during_collection_refuses_new_calls_from_the_old_offer() {
+        let fake = FakeKubo::start().await;
+        fake.set_hang(true);
+        let (stop, stopping) = tokio::sync::watch::channel(false);
+        let client = fake.client().with_offer_stop(stopping);
+        let cancel = async {
+            while fake.requests().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(fake.requests()[0].path, "/api/v0/repo/gc");
+            assert!(client.block_users.try_read().is_err());
+            stop.send_replace(true);
+        };
+        let run = async { tokio::join!(client.repo_gc(Duration::from_secs(60)), cancel) };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), run).await.unwrap();
+        assert!(matches!(result, Err(RpcError::Transport(_))));
+        fake.set_hang(false);
+        let _reader = client.hold_blocks().await;
+        assert!(matches!(client.version().await, Err(RpcError::Transport(_))));
+        let (sender, closed) = tokio::sync::watch::channel(false);
+        drop(sender);
+        let disconnected = fake.client().with_offer_stop(closed);
+        assert!(matches!(disconnected.version().await, Err(RpcError::Transport(_))));
+        assert!(matches!(disconnected.repo_gc(Duration::from_secs(1)).await, Err(RpcError::Transport(_))));
+        assert_eq!(fake.requests().len(), 1);
+        // The supervisor has its own client for health checks and shutdown.
+        assert!(fake.client().version().await.is_ok());
+    }
 
     #[tokio::test]
     async fn calls_are_posts_to_api_v0_with_encoded_args() {
