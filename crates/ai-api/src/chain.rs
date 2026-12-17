@@ -1555,7 +1555,9 @@ mod tests {
     #[test]
     fn the_chain_s_clock_runs_at_its_measured_pace() {
         let d = desk_on(Vec::new(), 0, ChainClock::Chain);
-        assert_eq!(d.chain_now(), now_ms(), "before a status read, this computer's clock");
+        let before = now_ms();
+        let chain = d.chain_now();
+        assert!((before..=now_ms()).contains(&chain), "before a status read, this computer's clock");
         let real = now_ms();
         // 600 chain ms to the real ms, seen across 60 real seconds.
         let t0 = 1_000 * HOUR;
@@ -1606,7 +1608,8 @@ mod tests {
         let real = now_ms();
         // A live chain on this computer's clock, its newest block 3 s old.
         let live = desk_with(Vec::new(), 0);
-        assert!((real..=now_ms()).contains(&live.voucher_date()), "before a status, this computer's clock");
+        let date = live.voucher_date();
+        assert!((real..=now_ms()).contains(&date), "before a status, this computer's clock");
         assert_eq!(live.newest_block_ms(), None);
         live.saw_at(real - 3_000, real);
         assert_eq!(live.voucher_date(), real - 3_000, "the newest block, not this computer's clock");
