@@ -995,6 +995,8 @@ mod tests {
         let open = to_wire(&payer.open(100, now).unwrap(), &payer.pay_key());
         let admit = || tabs.open_recorded(channels, &open, word(&provider), now, Some(served.clone()), prices);
         let tab = admit().unwrap();
+        let mismatch = tabs.open_recorded(channels, &open, word(&provider), now, None, ai_net::tabs::PRICES);
+        assert!(mismatch.err().unwrap().contains("disagree"), "a different tab kind");
         let path = channels_path(&dir);
         let saved = path.with_extension("saved");
         std::fs::rename(&path, &saved).unwrap();
@@ -1020,11 +1022,21 @@ mod tests {
         assert!(lock(&tab).pending.is_some());
         assert_eq!(lock(&tab).meter.progress().seq, more.seq);
         assert_eq!(desk.channels.stored(), before);
+        // A close can still record the work covered before the pause.
+        assert!(desk.provider_update(&[9; 32], Record::Finish, &mut || panic!("no row to close")).is_err());
+        desk.provider_update(&id, Record::Finish, &mut || {
+            let t = lock(&tab);
+            Ok((t.meter.progress(), t.meter.best().cloned()))
+        })
+        .unwrap();
+        assert!(desk.provider_paused(), "the file is still blocked");
+        let saved_progress = desk.channels.stored();
+        assert_eq!(saved_progress.served[0].best, before.served[0].best);
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(&saved, &path).unwrap();
         desk.channels.retry();
         assert!(!desk.provider_paused());
-        assert_eq!(ChannelBook::open(Some(&dir)).stored(), before);
+        assert_eq!(ChannelBook::open(Some(&dir)).stored(), saved_progress);
         assert!(take_recorded(channels, &tab, &ack, Some(&[6; 32]), now).is_err());
         take_recorded(channels, &tab, &ack, Some(&receipt.digest), now).unwrap();
         assert!(lock(&tab).pending.is_none());

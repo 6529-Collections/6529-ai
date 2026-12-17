@@ -306,6 +306,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
     // A request the requester's proof opened ends once a newer
     // authorization leaves its key out.
     let mut revoked = until_revoked(inner.clone(), proved);
+    let mut credit = CreditWait::default();
     let result: Result<(Option<Usage>, String), String>;
     loop {
         let sleep = async {
@@ -323,7 +324,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
             Some(f) = paid.recv() => {
                 // A voucher while the reply streams. Price 0 owes nothing,
                 // so the reply never waits for one.
-                take_voucher(&inner, &peer, f, tab.as_deref());
+                take_voucher(&inner, &peer, f, tab.as_deref(), &mut credit);
             }
             why = &mut revoked => {
                 log::info!("network: ending {peer}'s request: {why}");
@@ -397,17 +398,16 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
                 if streamed && !prices.is_free() {
                     if let Some(t) = &tab {
                         let deadline = tokio::time::Instant::now() + VOUCHER_WAIT;
-                        let mut starved = false;
                         while !lock(t).meter.may_send(n_in_bound, from + u64::from(pend.count) + 1) {
                             match tokio::time::timeout_at(deadline, paid.recv()).await {
-                                Ok(Some(f)) => take_voucher(&inner, &peer, f, Some(&**t)),
+                                Ok(Some(f)) => take_voucher(&inner, &peer, f, Some(&**t), &mut credit),
                                 _ => {
-                                    starved = true;
+                                    credit.starved = true;
                                     break;
                                 }
                             }
                         }
-                        if starved {
+                        if credit.starved {
                             result = Err("the requester's vouchers stopped covering the reply".into());
                             break;
                         }
@@ -505,7 +505,7 @@ pub(crate) async fn infer(inner: Arc<Inner>, peer: PeerId, stream: Stream, waiti
         Err(e) => {
             Counters::add(&inner.counters.failed);
             log::warn!("network: {} failed for {peer}: {e}", model.name);
-            let cancel = Frame::Cancel { reason: format!("the engine failed: {e}") };
+            let cancel = Frame::Cancel { reason: credit.reason(&e) };
             unless_gone(send(&mut wr, &cancel), &mut gone).await;
         }
     }
@@ -628,9 +628,41 @@ fn chain_tab(tab: &std::sync::Mutex<crate::tabs::ProviderTab>) -> bool {
 /// How long a priced stream waits for a voucher that covers its next token.
 const VOUCHER_WAIT: Duration = Duration::from_secs(10);
 
+// A refused voucher matters only if the work already covered runs out.
+// Another voucher can cover the reply once the provider saves the file.
+#[derive(Default)]
+struct CreditWait {
+    paused: bool,
+    starved: bool,
+}
+
+impl CreditWait {
+    fn observe(&mut self, taken: &Result<(), String>) {
+        match taken {
+            Ok(()) => self.paused = false,
+            Err(e) if e == crate::tabs::TRY_LATER => self.paused = true,
+            Err(_) => {}
+        }
+    }
+
+    fn reason(&self, error: &str) -> String {
+        if self.starved && self.paused {
+            crate::tabs::TRY_LATER.into()
+        } else {
+            format!("the engine failed: {error}")
+        }
+    }
+}
+
 /// Takes a frame that came while the reply streams: a voucher on the tab,
 /// kept at once for a chain channel.
-fn take_voucher(inner: &Inner, peer: &PeerId, f: Frame, tab: Option<&std::sync::Mutex<crate::tabs::ProviderTab>>) {
+fn take_voucher(
+    inner: &Inner,
+    peer: &PeerId,
+    f: Frame,
+    tab: Option<&std::sync::Mutex<crate::tabs::ProviderTab>>,
+    credit: &mut CreditWait,
+) {
     let taken = match (f, tab) {
         (Frame::Voucher { voucher }, Some(t)) => {
             let channels = inner.channels.read().unwrap_or_else(|p| p.into_inner()).clone();
@@ -638,6 +670,7 @@ fn take_voucher(inner: &Inner, peer: &PeerId, f: Frame, tab: Option<&std::sync::
         }
         _ => Err("a voucher with no tab, or an ack before the receipt".into()),
     };
+    credit.observe(&taken);
     match taken {
         Ok(()) => {
             Counters::add(&inner.receipts.counts.vouchers);
@@ -1048,6 +1081,19 @@ fn publish_once(
 mod tests {
     use super::*;
     use crate::transport::{Dialing, Transport};
+
+    #[test]
+    fn only_credit_lost_to_a_pause_gets_retry_advice() {
+        let mut credit = CreditWait::default();
+        credit.observe(&Err(crate::tabs::TRY_LATER.into()));
+        assert_eq!(credit.reason("stopped"), "the engine failed: stopped");
+        credit.starved = true;
+        assert_eq!(credit.reason("stopped"), crate::tabs::TRY_LATER);
+        credit.observe(&Ok(()));
+        assert_eq!(credit.reason("stopped"), "the engine failed: stopped");
+        credit.observe(&Err("wrong key".into()));
+        assert_eq!(credit.reason("stopped"), "the engine failed: stopped");
+    }
 
     const ONION: &str = "/onion3/2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid:4529";
     const TCP: &str = "/ip4/198.51.100.7/tcp/4529";

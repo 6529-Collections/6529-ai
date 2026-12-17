@@ -625,7 +625,7 @@ impl ProviderTabs {
         if let Some(tab) = held {
             let mut t = lock(&tab);
             if t.chain.is_some() != served.is_some() {
-                return Err(TRY_LATER.into());
+                return Err("the voucher and the saved tab disagree on whether this is a chain channel".into());
             }
             if t.key != key {
                 return Err("another pay key signs on this tab".into());
