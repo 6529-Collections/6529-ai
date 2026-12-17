@@ -664,6 +664,8 @@ async fn attempt(
     } else {
         INFER_PROTOCOL
     };
+    let session = || lock(&inner.peers).get(&cand.peer).map(|p| p.free_tabs.clone());
+    let before = session();
     let stream = match tokio::time::timeout(t.connect, inner.control().open_stream(cand.peer, protocol)).await {
         Ok(Ok(s)) => s,
         Ok(Err(e)) => return Outcome::Failed(format!("no stream: {e}")),
@@ -693,8 +695,14 @@ async fn attempt(
     let opened_ms = now_ms();
     let provider_word = ai_receipts::typed::address_word(&cand.account);
     let prices = cand.offer.prices().unwrap_or_default();
-    let mut tab: Option<TabUse<'_>> =
-        if v2 { inner.receipts.payer.use_priced(cand.key, provider_word, prices, payer) } else { None };
+    let mut tab: Option<TabUse<'_>> = if v2 {
+        // If the peer reconnected while opening the stream, neither
+        // session can safely reuse this stream's free tab.
+        let link = before.filter(|a| session().is_some_and(|b| Arc::ptr_eq(a, &b))).unwrap_or_default();
+        inner.receipts.payer.use_connected(cand.key, provider_word, prices, payer, link)
+    } else {
+        None
+    };
     let voucher = tab.as_mut().and_then(|u| u.tab()).and_then(|t| t.open(n_in_bound, opened_ms).ok());
     if voucher.is_none() {
         tab = None;
