@@ -422,6 +422,9 @@ impl Pinner {
     /// Drops a pin missing from the list in a Kubo repo this service owns.
     /// A pin or unpin may have started since the call to [`Pinner::drift`].
     pub async fn unpin_unlisted(&self, cid: &Cid) -> Result<(), PinError> {
+        if cid.to_string() == crate::rpc::INITIAL_DIR {
+            return Ok(());
+        }
         let _claim = {
             let mut s = self.lock();
             if s.list.holds(cid) || !s.busy.insert(*cid) {
@@ -441,7 +444,8 @@ impl Pinner {
         let pinned: HashSet<Cid> = self.client.pin_ls().await?.into_iter().collect();
         let listed: HashSet<Cid> = self.lock().list.cids().into_iter().collect();
         let mut missing: Vec<Cid> = listed.difference(&pinned).copied().collect();
-        let mut unlisted: Vec<Cid> = pinned.difference(&listed).copied().collect();
+        let initial = crate::rpc::INITIAL_DIR.parse::<Cid>().expect("Kubo's empty directory CID");
+        let mut unlisted: Vec<Cid> = pinned.difference(&listed).copied().filter(|cid| *cid != initial).collect();
         missing.sort();
         unlisted.sort();
         Ok(PinDrift { missing, unlisted })

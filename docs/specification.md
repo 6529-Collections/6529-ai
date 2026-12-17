@@ -996,14 +996,18 @@ anyone for anything, models' weights included (3.2).
     it starts an existing node, it checks that the repository belongs
     to this service and that it can read the saved pin list. If an
     older node has no list, the service creates one only after Kubo
-    reports no pins offline. Otherwise, restore the missing or damaged
-    `db/pins.json` from a backup before starting IPFS.
+    reports an empty store offline. Kubo pins an empty directory when
+    it creates the store. The service keeps that directory. Any other
+    content stops recovery of the missing list. Restore the
+    missing or damaged `db/pins.json` from a backup before starting IPFS.
+    Use the data folder itself as the configured path. If you moved it,
+    set the new path directly. The service refuses links to another store.
   - At each start the service compares Kubo's pins with the saved list.
-    It removes pins missing from the list, except those another task is
-    changing. It asks Kubo to collect unpinned blocks even if the lists
-    match. This finishes a collection interrupted by a stop. Collection
-    waits for any fetch through Kubo or add still in progress, including
-    a download of the Linux guest.
+    It removes pins missing from the list, except Kubo's initial
+    directory and pins another task is changing. It asks Kubo to collect
+    unpinned blocks even if the lists match. This finishes a collection
+    interrupted by a stop. Collection waits for any fetch through Kubo
+    or add still in progress, including a download of the Linux guest.
   - Proofs of holding answer a verifier on the network. On one computer
     nobody sends a challenge, so the page leaves them out;
     `POST /ai/v1/ipfs/prove` answers as before.

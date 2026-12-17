@@ -714,14 +714,33 @@ impl Kubo {
     /// restarting it with [`Backoff`] when it exits or stops answering, and
     /// reporting each change on `status`.
     pub async fn supervise(
+        self,
+        stop: watch::Receiver<bool>,
+        status: watch::Sender<KuboStatus>,
+    ) -> Result<(), KuboError> {
+        self.supervise_checked(stop, status, || Ok(())).await
+    }
+
+    /// Check the service's saved state before each start, including restarts.
+    pub async fn supervise_checked(
         mut self,
         mut stop: watch::Receiver<bool>,
         status: watch::Sender<KuboStatus>,
+        check: impl Fn() -> Result<(), KuboError>,
     ) -> Result<(), KuboError> {
         let mut backoff = Backoff::default();
         while !*stop.borrow() {
             status.send_replace(KuboStatus::Starting);
-            let reason = match self.start().await {
+            let ready = async {
+                check()?;
+                self.start().await?;
+                if let Err(e) = check() {
+                    self.stop().await?;
+                    return Err(e);
+                }
+                Ok(())
+            };
+            let reason = match ready.await {
                 Ok(()) => {
                     status.send_replace(KuboStatus::Running { peer_id: self.peer_id.clone() });
                     let started = Instant::now();
@@ -1279,7 +1298,7 @@ mod tests {
         let data = dir.path();
         let list = data.join("db/pins.json");
         drop(Kubo::prepare(s.clone()).await.unwrap());
-        for flag in ["has-pins", "direct", "api", "inventory-error"] {
+        for flag in ["has-pins", "direct", "api", "other-block", "bad-directory", "inventory-error", "unknown"] {
             let path = s.repo.join(flag);
             std::fs::write(&path, "").unwrap();
             assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
@@ -1379,6 +1398,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn supervised_start_waits_for_the_saved_list() {
+        let dir = TempDir::new("supervised-list");
+        let settings = fake_settings(&dir);
+        let kubo = Kubo::prepare_managed(settings.clone(), dir.path()).await.unwrap();
+        let list = dir.path().join("db/pins.json");
+        let pinner = crate::Pinner::open(kubo.client().clone(), 10_000, Some(list.clone())).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (status_tx, mut status_rx) = watch::channel(KuboStatus::Stopped);
+        let task = tokio::spawn(kubo.supervise_checked(stop_rx, status_tx, move || {
+            pinner.check_saved_list().map_err(|e| KuboError::Config(e.to_string()))
+        }));
+        tokio::time::timeout(Duration::from_secs(30), async {
+            status_rx.wait_for(|s| matches!(s, KuboStatus::Restarting { .. })).await.unwrap();
+            assert_eq!(starts(&settings.repo), 0);
+            crate::pins::PinList::default().save(&list).unwrap();
+            status_rx.wait_for(|s| matches!(s, KuboStatus::Running { .. })).await.unwrap();
+        })
+        .await
+        .unwrap();
+        stop_tx.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
     async fn another_node_on_the_api_port_is_noticed() {
         let other = crate::fake_kubo::FakeKubo::start().await;
         let dir = TempDir::new("fake-wrong-node");
@@ -1409,6 +1453,13 @@ mod tests {
         kubo.check_health().await.unwrap();
 
         let client = kubo.client().clone();
+        let initial = crate::rpc::INITIAL_DIR.parse().unwrap();
+        assert!(client.is_pinned(&initial).await.unwrap());
+        assert_eq!(client.block_get(&initial, true).await.unwrap(), [0x0a, 0x02, 0x08, 0x01]);
+        let pinner = crate::Pinner::open(client.clone(), 10_000, Some(list.clone())).unwrap();
+        assert!(pinner.drift().await.unwrap().unlisted.is_empty());
+        pinner.unpin_unlisted(&initial).await.unwrap();
+        assert!(client.is_pinned(&initial).await.unwrap());
         let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
         let added = client.add("test.bin", &data, true).await.unwrap();
         assert!(client.is_pinned(&added.cid).await.unwrap());

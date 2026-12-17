@@ -872,7 +872,10 @@ async fn run_ipfs(cfg: offer_config::IpfsOffer, data: PathBuf, offers: Arc<Offer
     offers.set_ipfs(Some(ipfs.clone()));
     let (status_tx, mut status) = watch::channel(KuboStatus::Stopped);
     let mut stopping = stop.clone();
-    let supervisor = tokio::spawn(kubo.supervise(stop, status_tx));
+    let inventory = ipfs.clone();
+    let supervisor = tokio::spawn(kubo.supervise_checked(stop, status_tx, move || {
+        inventory.pinner.check_saved_list().map_err(|e| ai_storage::KuboError::Config(e.to_string()))
+    }));
     let announcing = if cfg.announce { "announcing pins" } else { "announcing nothing" };
     // Each time Kubo starts, clean up interrupted work and share the
     // registry models on disk. The task ends with this run of Kubo.

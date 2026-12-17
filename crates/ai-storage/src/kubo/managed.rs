@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{authorize, find_ipfs, run, Kubo, KuboError, KuboSettings};
 use crate::pins::PinList;
+use crate::rpc::INITIAL_DIR;
 
 #[derive(Debug)]
 pub(super) struct Managed {
@@ -49,6 +50,8 @@ impl Managed {
         }
         for file in [
             "ipfs/config",
+            "ipfs/api",
+            "ipfs/gateway",
             "ipfs/config.6529-ai.tmp",
             "keys/kubo-api.6529-ai.tmp",
             "ipfs/datastore_spec",
@@ -110,6 +113,43 @@ fn list_error(_: io::Error) -> KuboError {
 }
 
 impl Kubo {
+    // Ask Kubo offline without starting a daemon or rewriting the config.
+    // Even with --offline, a CLI command can consult a running node's API.
+    async fn verify_empty(settings: &KuboSettings) -> Result<(), KuboError> {
+        let repo = &settings.repo;
+        if plain(&repo.join("api"), false)? {
+            return Err(invalid("cannot check pins while the IPFS repository has a running node"));
+        }
+        let binary = find_ipfs(settings.binary.as_deref())?;
+        let restore = || invalid("the IPFS pin list is missing. Restore db/pins.json before starting IPFS");
+        let roots = run(&binary, repo, &["--offline", "pin", "ls", "--type=recursive", "--quiet"])
+            .await
+            .map_err(|_| restore())?;
+        let roots = roots.trim();
+        if !roots.is_empty() && roots != INITIAL_DIR {
+            return Err(restore());
+        }
+        let direct =
+            run(&binary, repo, &["--offline", "pin", "ls", "--type=direct", "--quiet"]).await.map_err(|_| restore())?;
+        if !direct.trim().is_empty() {
+            return Err(restore());
+        }
+        let stats = run(&binary, repo, &["--offline", "repo", "stat", "--enc=json"]).await.map_err(|_| restore())?;
+        let stats: Value = serde_json::from_str(&stats).map_err(|_| restore())?;
+        match stats["NumObjects"].as_u64() {
+            Some(0) if roots.is_empty() => Ok(()),
+            Some(1) if roots == INITIAL_DIR => {
+                let block =
+                    run(&binary, repo, &["--offline", "block", "get", INITIAL_DIR]).await.map_err(|_| restore())?;
+                if block.as_bytes() != [0x0a, 0x02, 0x08, 0x01] {
+                    return Err(restore());
+                }
+                Ok(())
+            }
+            _ => Err(restore()),
+        }
+    }
+
     /// Checks the service's data before changing the node or starting cleanup.
     pub async fn prepare_managed(settings: KuboSettings, data: &Path) -> Result<Kubo, KuboError> {
         if settings.repo != data.join("ipfs") || settings.secret_file != data.join("keys/kubo-api.secret") {
@@ -138,23 +178,13 @@ impl Kubo {
             return Err(invalid("an existing IPFS folder has no configuration"));
         }
         let list = data.join("db/pins.json");
-        if plain(&list, false)? {
+        let missing = !plain(&list, false)?;
+        if !missing {
             PinList::read_existing(&list).map_err(list_error)?;
-        } else {
-            if existing {
-                // A node created before the first pin can legitimately lack
-                // a list. Only recover that case after a local inventory.
-                let binary = find_ipfs(settings.binary.as_deref())?;
-                if plain(&settings.repo.join("api"), false)? {
-                    return Err(invalid("cannot check pins while the IPFS repository has a running node"));
-                }
-                for kind in ["--type=recursive", "--type=direct"] {
-                    let pins = run(&binary, &settings.repo, &["--offline", "pin", "ls", kind, "--quiet"]).await;
-                    if !matches!(pins, Ok(ref text) if text.trim().is_empty()) {
-                        return Err(invalid("the IPFS pin list is missing. Restore db/pins.json before starting IPFS"));
-                    }
-                }
-            }
+        } else if existing {
+            Self::verify_empty(&settings).await?;
+        }
+        if missing {
             fs::create_dir_all(data.join("db")).map_err(list_error)?;
             PinList::default().save(&list).map_err(list_error)?;
         }

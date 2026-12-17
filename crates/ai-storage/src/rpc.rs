@@ -29,6 +29,9 @@ use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::proof::{BlockSource, SourceError, MAX_BLOCK_BYTES};
 
+/// Kubo 0.43.1 pins this empty UnixFS directory even with `init --empty-repo`.
+pub(crate) const INITIAL_DIR: &str = "QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn";
+
 /// Responses other than blocks and streamed lists are small JSON objects;
 /// a pin list of a few hundred thousand CIDs still fits.
 const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
@@ -721,13 +724,20 @@ impl KuboClient {
     /// out. Returns how many blocks went. Kubo streams one line per block,
     /// and an `Error` line for a block it could not remove.
     pub async fn repo_gc(&self, timeout: Duration) -> Result<u64, RpcError> {
-        let _exclusive = self.block_users.write().await;
         #[derive(Deserialize)]
         struct Line {
             #[serde(rename = "Error", default)]
             error: String,
         }
         let work = async {
+            // Waiting writers take priority over readers. Leave the queue
+            // open for another download until collection can run.
+            let _exclusive = loop {
+                if let Ok(guard) = self.block_users.try_write() {
+                    break guard;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            };
             let resp = self.send("repo/gc", &[("stream-errors", "true")], None).await?;
             let mut body = resp.into_body();
             let (mut removed, mut pending) = (0u64, Vec::new());

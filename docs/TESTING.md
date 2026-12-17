@@ -418,7 +418,9 @@ tested".
   for the second. A gateway supplies it, or the fetch fails without one.
   Startup checks that the repository belongs to the service. A second
   service cannot take it over. A damaged list stops startup. An older
-  repository without a list starts only if Kubo reports no pins. The
+  repository without a list starts only if Kubo reports nothing beyond
+  its initial empty directory. The test checks the CID and bytes of
+  that directory. Another download can start while collection waits. The
   test with a real Kubo checks both an empty repository and one with
   a pin. Collection waits for a guest download without a registry.
   At startup Kubo drops a pin missing from the list, keeps a listed pin

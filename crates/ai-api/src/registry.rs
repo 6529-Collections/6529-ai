@@ -1235,11 +1235,19 @@ impl Registry {
         // territory: the territory, or the rule, changed since they were
         // taken. One garbage collection serves both.
         dropped += self.withdraw_excluded_pins(&ipfs).await.1;
-        if starting || dropped > 0 {
-            if let Err(e) = self.collect_garbage(&ipfs).await {
-                log::warn!("{e}");
+        // A guest download can hold blocks for minutes. Models on disk
+        // can start sharing while collection waits for those blocks.
+        let collect = async {
+            if starting || dropped > 0 {
+                if let Err(e) = self.collect_garbage(&ipfs).await {
+                    log::warn!("{e}");
+                }
             }
-        }
+        };
+        tokio::join!(collect, self.restore_models(ipfs.clone()));
+    }
+
+    async fn restore_models(&self, ipfs: Arc<IpfsOffer>) {
         let index = match self.index(Some(&ipfs)).await {
             Ok(index) => index,
             Err(e) => {

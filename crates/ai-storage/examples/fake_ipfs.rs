@@ -42,6 +42,20 @@ fn main() {
             }
             if repo.join("has-pins").exists() || (args[3] == "--type=direct" && repo.join("direct").exists()) {
                 println!("held");
+            } else if args[3] == "--type=recursive" {
+                println!("QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn");
+            }
+        }
+        Some("--offline") if args[1..] == ["repo", "stat", "--enc=json"] => {
+            if repo.join("unknown").exists() {
+                println!("{}", json!({}));
+            } else {
+                println!("{}", json!({"NumObjects": if repo.join("other-block").exists() { 2 } else { 1 }}));
+            }
+        }
+        Some("--offline") if args[1..] == ["block", "get", "QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn"] => {
+            if !repo.join("bad-directory").exists() {
+                std::io::stdout().write_all(&[10, 2, 8, 1]).unwrap();
             }
         }
         other => {
