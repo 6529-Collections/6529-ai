@@ -553,8 +553,12 @@ impl Kubo {
     /// the settings and the RPC API's secret into its config, making the
     /// secret first if the data folder has none. Nothing runs yet.
     pub async fn prepare(settings: KuboSettings) -> Result<Kubo, KuboError> {
+        Self::prepare_in(settings, None).await
+    }
+
+    async fn prepare_in(settings: KuboSettings, mut guard: Option<&mut managed::Managed>) -> Result<Kubo, KuboError> {
         let binary = find_ipfs(settings.binary.as_deref())?;
-        let out = run(&binary, &settings.repo, &["version", "--number"]).await?;
+        let out = run(guard.as_deref_mut(), &binary, &settings.repo, &["version", "--number"]).await?;
         let version = KuboVersion::parse(&out)
             .ok_or_else(|| KuboError::Command { what: "version".into(), detail: format!("unreadable: {out:?}") })?;
 
@@ -562,7 +566,7 @@ impl Kubo {
         if !config_path.exists() {
             std::fs::create_dir_all(&settings.repo).map_err(io_err("creating the repository folder"))?;
             // No help files: the repository holds only what is pinned.
-            run(&binary, &settings.repo, &["init", "--empty-repo"]).await?;
+            run(guard, &binary, &settings.repo, &["init", "--empty-repo"]).await?;
         }
         let secret = api_secret(&settings.secret_file)?;
         let peer_id = write_config(&config_path, &settings, version, &secret)?;
@@ -628,11 +632,17 @@ impl Kubo {
             }
         }
         self.child = Some(cmd.spawn().map_err(io_err("starting the daemon"))?);
+        if let Some(g) = &mut self.managed {
+            g.started();
+        }
 
         let deadline = Instant::now() + self.settings.start_timeout;
         loop {
             if let Some(child) = self.child.as_mut() {
                 if let Ok(Some(status)) = child.try_wait() {
+                    if let Some(g) = &mut self.managed {
+                        g.reaped();
+                    }
                     self.child = None;
                     return Err(KuboError::Exited(format!("{status}; see the Kubo log")));
                 }
@@ -694,7 +704,12 @@ impl Kubo {
         if self.check_health().await.is_ok() {
             let _ = self.health.shutdown().await;
             if let Some(child) = self.child.as_mut() {
-                if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_ok() {
+                if let Ok(result) = tokio::time::timeout(STOP_GRACE, child.wait()).await {
+                    if result.is_ok() {
+                        if let Some(g) = &mut self.managed {
+                            g.reaped();
+                        }
+                    }
                     self.child = None;
                     return Ok(());
                 }
@@ -706,7 +721,11 @@ impl Kubo {
 
     async fn kill(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill().await;
+            if child.kill().await.is_ok() {
+                if let Some(g) = &mut self.managed {
+                    g.reaped();
+                }
+            }
         }
     }
 
@@ -784,7 +803,10 @@ impl Kubo {
             let event = tokio::select! {
                 _ = stop_requested(stop) => Event::Stop,
                 exit = child.wait() => Event::Exited(match exit {
-                    Ok(status) => status.to_string(),
+                    Ok(status) => {
+                        if let Some(g) = &mut self.managed { g.reaped(); }
+                        status.to_string()
+                    },
                     Err(e) => e.to_string(),
                 }),
                 _ = tokio::time::sleep(HEALTH_EVERY) => Event::Tick,
@@ -833,14 +855,25 @@ fn command(binary: &Path, repo: &Path) -> Command {
 }
 
 /// Runs a short `ipfs` command and returns its standard output.
-async fn run(binary: &Path, repo: &Path, args: &[&str]) -> Result<String, KuboError> {
+async fn run(
+    mut guard: Option<&mut managed::Managed>,
+    binary: &Path,
+    repo: &Path,
+    args: &[&str],
+) -> Result<String, KuboError> {
     let what = args.join(" ");
     let mut cmd = command(binary, repo);
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(g) = guard.as_deref_mut() {
+        g.started();
+    }
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
         .map_err(|_| KuboError::Command { what: what.clone(), detail: "timed out".into() })?
         .map_err(|e| KuboError::Command { what: what.clone(), detail: e.to_string() })?;
+    if let Some(g) = guard {
+        g.reaped();
+    }
     if !out.status.success() {
         let detail = format!("{}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
         return Err(KuboError::Command { what, detail });
@@ -1241,7 +1274,7 @@ mod tests {
         path
     }
 
-    fn fake_settings(dir: &TempDir) -> KuboSettings {
+    pub(super) fn fake_settings(dir: &TempDir) -> KuboSettings {
         KuboSettings {
             binary: Some(fake_ipfs()),
             api_port: free_port(),
@@ -1291,6 +1324,42 @@ mod tests {
         assert!(Kubo::prepare_managed(outside, data).await.is_err());
     }
 
+    const INVENTORIES: [&str; 7] =
+        ["has-pins", "direct", "api", "other-block", "bad-directory", "inventory-error", "unknown"];
+    const MISSING: &str = "the IPFS pin list is missing. Restore db/pins.json before starting IPFS";
+    const CORRUPT: &str = "cannot read the IPFS pin list. Restore db/pins.json before starting IPFS";
+    const BUSY: &str = "another service holds the IPFS data folder";
+
+    fn refused_inventory(flag: &str) -> &'static str {
+        if flag == "api" {
+            "cannot check pins while the IPFS repository has a running node"
+        } else {
+            MISSING
+        }
+    }
+
+    async fn expect_refusal(s: &KuboSettings, data: &Path, expected: &str) {
+        match Kubo::prepare_managed(s.clone(), data).await {
+            Err(KuboError::Config(reason)) => assert_eq!(reason, expected),
+            Err(other) => panic!("expected {expected}, got {other}"),
+            Ok(_) => panic!("expected {expected}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_lists_refuse_each_nonempty_or_unknown_inventory() {
+        for flag in INVENTORIES {
+            let dir = TempDir::new(flag);
+            let s = fake_settings(&dir);
+            drop(Kubo::prepare(s.clone()).await.unwrap());
+            std::fs::write(s.repo.join(flag), "").unwrap();
+            let reason = refused_inventory(flag);
+            expect_refusal(&s, dir.path(), reason).await;
+            assert!(!dir.path().join("db/pins.json").exists(), "{flag}");
+            assert_eq!(starts(&s.repo), 0);
+        }
+    }
+
     #[tokio::test]
     async fn only_an_empty_inventory_recovers_a_missing_list() {
         let dir = TempDir::new("old-pins");
@@ -1298,23 +1367,87 @@ mod tests {
         let data = dir.path();
         let list = data.join("db/pins.json");
         drop(Kubo::prepare(s.clone()).await.unwrap());
-        for flag in ["has-pins", "direct", "api", "other-block", "bad-directory", "inventory-error", "unknown"] {
-            let path = s.repo.join(flag);
-            std::fs::write(&path, "").unwrap();
-            assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
-            assert!(!list.exists());
-            std::fs::remove_file(path).unwrap();
-        }
         let mut node = Kubo::prepare_managed(s.clone(), data).await.unwrap();
         assert!(crate::pins::PinList::read_existing(&list).unwrap().records().is_empty());
         std::fs::write(&list, "{").unwrap();
-        assert!(node.start().await.is_err());
+        assert!(matches!(node.start().await, Err(KuboError::Config(reason)) if reason == CORRUPT));
+        assert_eq!(starts(&s.repo), 0);
         drop(node);
-        assert!(Kubo::prepare_managed(s.clone(), data).await.is_err());
+        expect_refusal(&s, data, CORRUPT).await;
         assert_eq!(std::fs::read_to_string(&list).unwrap(), "{");
         std::fs::remove_file(&list).unwrap();
         std::fs::create_dir(&list).unwrap();
-        assert!(Kubo::prepare_managed(s, data).await.is_err());
+        expect_refusal(&s, data, "the IPFS data folder contains a link or an unexpected file type").await;
+    }
+
+    /// Reopen the very same store after each refusal. Every attempt must
+    /// reach the inventory check, including the one just before recovery.
+    #[tokio::test]
+    async fn the_service_lock_releases_after_each_failed_inventory_and_each_owner() {
+        let dir = TempDir::new("reopen");
+        let s = fake_settings(&dir);
+        let data = dir.path();
+        drop(Kubo::prepare(s.clone()).await.unwrap());
+        for flag in INVENTORIES {
+            let path = s.repo.join(flag);
+            std::fs::write(&path, "").unwrap();
+            let reason = refused_inventory(flag);
+            expect_refusal(&s, data, reason).await;
+            assert!(!data.join("db/pins.json").exists());
+            std::fs::remove_file(path).unwrap();
+        }
+        for _ in 0..3 {
+            let node = Kubo::prepare_managed(s.clone(), data).await.unwrap();
+            expect_refusal(&s, data, BUSY).await;
+            drop(node);
+        }
+        assert_eq!(starts(&s.repo), 0);
+    }
+
+    /// The helper stays alive after exec. It must not keep the lock
+    /// when the owner's handle closes.
+    #[tokio::test]
+    async fn a_running_helper_does_not_hold_the_service_lock() {
+        let dir = TempDir::new("helper-lock");
+        let s = fake_settings(&dir);
+        let data = dir.path();
+        let node = Kubo::prepare_managed(s.clone(), data).await.unwrap();
+        let mut child = command(&node.binary, &s.repo).arg("wait-for-eof").stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take();
+        // Reap the helper before reporting any failure. Dropping the pipe
+        // also ends the helper if this test unwinds.
+        let probe = async {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !s.repo.join("waiting").exists() {
+                if child.try_wait()?.is_some() || Instant::now() >= deadline {
+                    return Err(std::io::Error::other("the lock helper did not start"));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let file = std::fs::File::options().read(true).write(true).open(data.join("ipfs-service.lock"))?;
+            if !matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+                return Err(std::io::Error::other("expected the live owner to hold the lock"));
+            }
+            drop(node);
+            file.try_lock().map_err(std::io::Error::from)?;
+            if child.try_wait()?.is_some() {
+                return Err(std::io::Error::other("the helper exited before the check"));
+            }
+            Ok(())
+        }
+        .await;
+        drop(stdin);
+        let status = match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
+            Ok(Ok(status)) => status,
+            _ => {
+                let _ = child.start_kill();
+                child.wait().await.unwrap();
+                panic!("the lock helper did not exit on EOF");
+            }
+        };
+        probe.unwrap();
+        assert!(status.success());
+        assert_eq!(starts(&s.repo), 0);
     }
 
     #[tokio::test]
