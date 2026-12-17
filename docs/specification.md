@@ -4974,7 +4974,19 @@ a channel of the chain (3.5):
   the channel's key, until `expiresAt`. The latest `issuedAt` it takes
   is 60 seconds past its view of the chain's time, or 60 real seconds
   on a fast chain clock. The provider keeps its best voucher and totals in
-  `chain/channels.json`. While its wallet is unlocked, it sends
+  `chain/channels.json`. If a write fails, it keeps the newest totals
+  and best voucher in memory and retries the write. Until it saves them
+  it refuses new paid requests as `payment` and takes no more vouchers
+  on chain channels, including those in `ack`. It can finish work
+  already covered by the credit it accepted. Receipt checks still apply.
+  A failed save leaves deposits and balances alone. A requester gets
+  advice to try again later, without details of the file. If the provider
+  cannot read an existing file at startup, it leaves the file intact and
+  pauses in the same way until the operator repairs the file and restarts
+  the service. Without a data folder it cannot take paid vouchers.
+  Free requests need no channel. A valid saved channel can
+  still pay when the chain allows no new openings.
+  While its wallet is unlocked, the provider sends
   CHANNEL_CLAIM once a minute has passed since the channel's last
   voucher, at most every 5 minutes, and within 2 hours of `settleAt`
   whatever the gap. It sends none before the chain's newest block has
