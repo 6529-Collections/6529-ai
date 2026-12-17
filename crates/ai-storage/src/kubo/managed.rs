@@ -194,3 +194,57 @@ impl Kubo {
         Ok(node)
     }
 }
+
+/// A process can briefly hold a copy of the file description before exec.
+/// Model the lifetime of that copy without relying on process timing.
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+
+    fn handle(dir: &crate::fake_kubo::TempDir) -> File {
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.path().join("ipfs-service.lock"))
+            .unwrap()
+    }
+
+    fn busy(file: &File) {
+        assert!(matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_keeps_the_lock_after_a_plain_close() {
+        let dir = crate::fake_kubo::TempDir::new("plain-close");
+        let owner = handle(&dir);
+        owner.try_lock().unwrap();
+        let copy = owner.try_clone().unwrap();
+        let next = handle(&dir);
+        busy(&next);
+        drop(owner);
+        busy(&next);
+        drop(copy);
+        next.try_lock().unwrap();
+    }
+
+    #[test]
+    fn unlocking_releases_only_the_current_owners_lock() {
+        let dir = crate::fake_kubo::TempDir::new("unlock");
+        let owner = handle(&dir);
+        owner.try_lock().unwrap();
+        let copy = owner.try_clone().unwrap();
+        let next = handle(&dir);
+        busy(&next);
+        owner.unlock().unwrap();
+        drop(owner);
+        next.try_lock().unwrap();
+        drop(copy);
+        let third = handle(&dir);
+        busy(&third);
+        next.unlock().unwrap();
+        third.try_lock().unwrap();
+    }
+}
