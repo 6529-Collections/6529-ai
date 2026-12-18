@@ -419,8 +419,27 @@ that the file carries 6529 Collection LLC's signature. It installs the release w
 no chat or other request in the last 5 minutes, and no model
 downloading or starting. Nothing installs from 23:00 to 01:30 UTC,
 when a 6529 validator votes. If the new release doesn't answer within 10
-minutes, or stops answering, or can't start a model the release before
-served, the updater goes back to the release before.
+minutes, stops answering or can't start a model the previous release
+served, the updater tries to restore that release. It needs a copy it
+can verify, and both the signed list and the updater must allow it.
+
+If you run `0.1.0-rc.11`, update as soon as `0.1.0-rc.12` is available.
+Choose **Update now** on the **Update** screen if your installation
+supports automatic updates. Support for `0.1.0-rc.11` ends seven days
+after 6529 publishes `0.1.0-rc.12`. Your copy keeps running after that.
+
+**If the update to `0.1.0-rc.12` fails, the updater can't restore
+`0.1.0-rc.11`.** Earlier releases accept a list with only one signature.
+From `0.1.0-rc.12` on, 6529 AI requires both signatures.
+
+To install `0.1.0-rc.12` by hand or repair a failed update to it, wait
+until [6529.io/ai](https://6529.io/ai) lists `0.1.0-rc.12` or a newer
+release. Install the newest release there over your existing copy.
+Keep your data folder, including your models and settings.
+
+If the updater detects that you installed the same release again by
+hand, it pauses automatic installs. When a newer release comes out,
+choose **Update now** or install that release by hand.
 
 - The page's **Settings** tab, **About**, has the two switches: **Check for
   new releases** and **Install updates automatically**. Turning one off
@@ -432,8 +451,8 @@ served, the updater goes back to the release before.
   for the list and its signature, through Tor, and this computer's file
   of each newer release. Nothing that names this computer.
 
-If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install `0.1.0-rc.11` by hand once,
-as above, over it; it updates itself from then on.
+If you run `0.1.0-rc.1` or `0.1.0-rc.2`, install the newest release
+by hand over your copy. Follow the steps above with that release's files.
 [updates.md](../updates.md) says how each part works and what it holds
 against.
 

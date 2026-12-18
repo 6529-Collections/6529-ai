@@ -596,8 +596,9 @@ The buttons have the standard's names:
 
 With automatic updates on, the service downloads a newer release by
 itself, and the updater installs it once 6529 AI is idle (section 7.2). If the
-new release doesn't run properly, the updater goes back to the one
-before.
+new release doesn't run properly, the updater tries to restore the
+previous release if it can (section 8.5). It can't restore `0.1.0-rc.11`
+after an update to `0.1.0-rc.12`.
 
 ### 6.1 The switches
 
@@ -996,19 +997,19 @@ needs a package the computer lacks isn't refused (section 8.3).
 - **The watch.** After the install the updater asks the service every 10
   seconds, for up to 10 minutes. It must answer as the new release for 2
   minutes in a row, from the same run (the same process ID). Otherwise the
-  updater goes back. The minutes are counted on a clock that never goes
+  updater tries to go back. The minutes are counted on a clock that never goes
   back. A service you stopped isn't watched: the result is "Updated to
   V.", and nothing goes back.
 - **The probation**, 24 hours after the watch:
   - Each run checks that the new release answers, asking three times over
-    about two minutes before it counts the run as silent. Two silent runs
-    in a row, while you didn't stop the service, send it back. A gap of
-    more than 40 minutes between two runs, or a restart of the computer,
-    starts the count again.
+    about two minutes before it counts the run as silent. After two silent
+    runs in a row, the updater tries to go back unless you stopped the
+    service. A gap of more than 40 minutes between two runs, or a restart
+    of the computer, starts the count again.
   - Each model the release before served, ready, when the install began
-    must be ready again within 30 minutes of the new release's start. One
-    whose engine failed, or isn't ready by then, sends it back. A model you
-    removed since doesn't count.
+    must be ready again within 30 minutes of the new release's start.
+    If an engine fails or a model isn't ready by then, the updater tries
+    to go back. A model you removed since doesn't count.
   - A newer release offered during the probation waits for it to end,
     unless it is urgent or the running version is listed unsafe.
   - Turning automatic updates off ends the probation, and so does an
