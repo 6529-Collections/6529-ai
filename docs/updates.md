@@ -1006,10 +1006,11 @@ needs a package the computer lacks isn't refused (section 8.3).
     runs in a row, the updater tries to go back unless you stopped the
     service. A gap of more than 40 minutes between two runs, or a restart
     of the computer, starts the count again.
-  - Each model the release before served, ready, when the install began
-    must be ready again within 30 minutes of the new release's start.
-    If an engine fails or a model isn't ready by then, the updater tries
-    to go back. A model you removed since doesn't count.
+  - The updater checks only models that were ready when the install
+    began. It skips any you removed. If one of those models reports
+    `failed`, the updater tries to go back. Starting 30 minutes after
+    the watch ends, it also tries to go back if one of those models
+    reports a state other than `ready` or `unhealthy`.
   - A newer release offered during the probation waits for it to end,
     unless it is urgent or the running version is listed unsafe.
   - Turning automatic updates off ends the probation, and so does an
@@ -1151,7 +1152,7 @@ SECURITY.md lists these limits.
 | Peers | Lists travel between validators | None | 6529 AI has no gossip of lists |
 | The bundle and the pair header | Two objects | One object, `feed/releases.bundle.json`, and `X-Release-List-Pair` | Two uploads can be read as a mixed pair; 6529 Desktop does the same |
 | When to install | After the day's vote | At a safe gap (section 7.2), at most 24 hours' wait, never in the vote window | 6529 AI's duty is the requests it answers |
-| Probation | Until the first day's vote is judged | 24 hours: silence, and the models served before must start again within 30 minutes | A model that no longer starts is 6529 AI's failed vote |
+| Probation | Until the first day's vote is judged | 24 hours after the watch ends. The updater checks for silence and checks the models that were ready when the install began (section 8.5). | A model that no longer starts is 6529 AI's failed vote |
 | Update now | Downloads; the app installs on Install | Downloads, and the updater installs at its next run, at once | 6529 AI has no app with an Install button on Windows and Linux |
 | Windows installer | `.msi` through `Setup.exe` | Inno Setup's `Setup.exe`; exit codes in section 8.2 | The installer 6529 AI ships |
 | Windows task | `\6529 Validator\Update` | `\6529 AI\Update`, beside `\6529 AI\Service` | A task folder can't share its name with a task |
