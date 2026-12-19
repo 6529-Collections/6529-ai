@@ -2823,7 +2823,7 @@ These have run only against stand-ins in the tests, or not at all:
 - Tor bridges and pluggable transports, for a network that blocks Tor:
   where Tor can't connect, a computer on `tor` reaches no peer. The
   validator's bridge ladder is not copied.
-- Tor's proof of work for onion services, which Arti 0.47 has as an
+- Tor's proof of work for onion services, which Arti 0.49 has as an
   experimental feature only.
 - Standing offers with limits and prices for the VM, hosting, IPFS and
   internet access offers. A provider document names those offers and

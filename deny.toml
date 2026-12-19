@@ -45,31 +45,11 @@ ignore = [
     # branch moved both to rsa 0.10 on 1 December 2026: drop this once a
     # release carries that. The validator ignores it for the same crates.
     { id = "RUSTSEC-2023-0071", reason = "no RSA private-key operation in ai-net's Tor client; no Arti release takes the fixed rsa 0.10 yet" },
-    # libsqlite3-sys 0.38.2 bundles SQLite 3.53.2, which can return stale
-    # memory when it opens a database beside a crafted -wal file. Arti's
-    # tor-dirmgr 0.47 takes rusqlite below 0.41 only, and two versions of
-    # libsqlite3-sys can't link into one program, so ai-store uses
-    # rusqlite 0.40.2 as well. Both open databases only in the data folder
-    # (ai-store's, and Arti's directory cache), and whoever can write
-    # files there can already change the serving key beside them. Drop it
-    # once an Arti release takes rusqlite 0.41 or later.
-    { id = "RUSTSEC-2026-0459", reason = "SQLite opens only the service's own files in the data folder; tor-dirmgr 0.47 needs rusqlite 0.40" },
     # humantime 2.4.0 (unmaintained, as chrono, which it wraps, now is): no
-    # known flaw. Arti 0.47 reads durations in its config with it, through
+    # known flaw. Arti 0.49 reads durations in its config with it, through
     # humantime-serde; ai-net builds that config in code. Drop it once an
     # Arti release moves off humantime.
-    { id = "RUSTSEC-2026-0542", reason = "unmaintained, no known flaw; Arti 0.47's config reads durations with it" },
-    # curve25519-dalek 4.1.3 (ed25519-dalek 2, under Arti's tor-llcrypto)
-    # and 5.0.0 (ed25519-dalek 3 and x25519-dalek 3, under libp2p-noise):
-    # the AVX-512 backend can get a scalar multiplication wrong. 4.1.3
-    # picks that backend only when built with a nightly compiler, and 5.0.0
-    # only with --cfg curve25519_dalek_backend="avx512" or the avx512ifma
-    # and avx512vl target features. Every 6529 AI build uses the stable
-    # toolchain rust-toolchain.toml pins, and sets no such cfg or feature
-    # (build.sh's RUSTFLAGS add crt-static on Windows alone), so the serial
-    # or AVX2 backend runs. ed25519-dalek 2 takes curve25519-dalek 4 alone,
-    # which has no fixed release.
-    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only: stable toolchain, no avx512 cfg or target feature in any build" },
+    { id = "RUSTSEC-2026-0542", reason = "unmaintained, no known flaw; Arti 0.49's config reads durations with it" },
 ]
 
 [licenses]

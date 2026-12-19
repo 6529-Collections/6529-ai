@@ -4209,10 +4209,10 @@ protocols, without the chain (4.6). What reads chain state is not built.
   validator's own behavior byte for byte as it is. 6529 AI never links
   `node-net`, so it never inherits the validator's bootstrap list or
   bridge ladder; it lifts the ladder into its own crate. Built: `ai-net`
-  runs a libp2p 0.57.0 host of its own and an Arti 0.47.0 client of its
-  own, the version the validator pins, with its state in `tor/` in the
-  data folder (4.2). `ai-net` copies the validator's Tor transport, onion
-  service and onion addresses, recorded in `crates/ai-net/copied.tsv`.
+  runs a libp2p 0.57.1 host of its own and an Arti 0.49.0 client.
+  Arti keeps its state in `tor/` in the data folder (4.2). `ai-net` copies
+  the validator's Tor transport, onion service and onion addresses,
+  recorded in `crates/ai-net/copied.tsv`.
   It runs no gossip, so it copies none of the validator's topics, and
   the gate, the per-peer limits that survive reconnects, the scoring and
   the bridge ladder are not copied either (4.5).
@@ -4555,7 +4555,7 @@ Partly built, without the chain: the third column says what runs.
 | Free quotas | Each provider's own quota per identity per UTC day, each token spent once | No |
 | Requests for bids | First-contact stamps; 10 a payer an hour; at most 20 sealed replies forwarded per request | No |
 | Offers | Only serving keys of ACTIVE providers, and only for offers the record lists; one update per model, or per offer type, every 5 minutes | Keys an account's authorization lists, for inference; one update per model and key every 5 minutes |
-| Onion services | Intro-point limits and Tor's onion-service proof of work where Arti supports it | Partly: 4 introductions a second, in bursts of 32, and 4 streams per rendezvous circuit. Arti 0.47 has the proof of work as an experimental feature only, and it is not built |
+| Onion services | Intro-point limits and Tor's onion-service proof of work where Arti supports it | Partly: 4 introductions a second, in bursts of 32, and 4 streams per rendezvous circuit. Arti 0.49 has the proof of work as an experimental feature only, and it is not built |
 | Content | Each provider publishes and applies its own policy, and is free to refuse anything | Allowlists and denylists of accounts and peers; no policy document |
 
 ### 4.6 The network without the chain

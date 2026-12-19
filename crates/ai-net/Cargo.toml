@@ -33,11 +33,9 @@ getrandom = "=0.4.3"
 # QUIC, and the Tor transport in src/tor/ over Arti. No gossip, DNS, relay
 # or Kademlia.
 libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "identify", "macros", "noise", "ping", "quic", "tcp", "tokio", "yamux"] }
-# Tor: Arti 2.7.0, the version the 6529 validator's p2p crate pins, with its
-# features less bridges and pluggable transports. rustls, so no OpenSSL;
-# SQLite, Arti's directory cache, compiled in. The workspace patches
-# saturating-time under it for Windows (the workspace's Cargo.toml).
-arti-client = { version = "=0.47.0", default-features = false, features = ["tokio", "rustls", "static-sqlite", "compression", "onion-service-client", "onion-service-service", "vanguards"] }
+# Arti 0.49 lets the directory cache use the same bundled SQLite as
+# ai-store. Keep the existing Tor features, with rustls for TLS.
+arti-client = { version = "=0.49.0", default-features = false, features = ["tokio", "rustls", "static-sqlite", "compression", "onion-service-client", "onion-service-service", "vanguards"] }
 # Arti's TLS needs a process-level crypto provider, and can't pick one once
 # libp2p's QUIC turns on rustls' ring: src/tor/mod.rs installs aws-lc-rs,
 # Arti's recommendation, when none is set.
@@ -58,14 +56,14 @@ zeroize = "=1.9.1"
 # What arti-client doesn't re-export: the cells an onion service answers a
 # stream with, its incoming stream requests, its introduction rate limit and
 # status, the runtime, and the full vanguard mode.
-tor-cell = "=0.47.0"
-tor-config = "=0.47.0"
-tor-guardmgr = { version = "=0.47.0", default-features = false, features = ["vanguards"] }
+tor-cell = "=0.49.0"
+tor-config = "=0.49.0"
+tor-guardmgr = { version = "=0.49.0", default-features = false, features = ["vanguards"] }
 # An onion address's checksum, for the address in a provider document.
-tor-hscrypto = "=0.47.0"
-tor-hsservice = "=0.47.0"
-tor-proto = "=0.47.0"
-tor-rtcompat = { version = "=0.47.0", default-features = false, features = ["rustls", "tokio"] }
+tor-hscrypto = "=0.49.0"
+tor-hsservice = "=0.49.0"
+tor-proto = "=0.49.0"
+tor-rtcompat = { version = "=0.49.0", default-features = false, features = ["rustls", "tokio"] }
 # Raw streams for the quote, docs and inference protocols, whose frames
 # this crate reads and writes itself.
 libp2p-stream = "=0.5.0-alpha"
@@ -81,8 +79,8 @@ tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sy
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-# tests/platform.rs checks that the workspace's patch of it is in effect.
-saturating-time = "=0.5.0"
+# The same release as tor-netdoc. tests/platform.rs checks its Windows fix.
+saturating-time = "=0.6.0"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 # tests/tor.rs prints this crate's log and Arti's onion-service events, as
 # the validator's Tor tests do with the same version.

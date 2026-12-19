@@ -5,12 +5,9 @@ use std::time::{Duration, SystemTime};
 
 use saturating_time::SaturatingTime;
 
-/// Arti's tor-netdoc computes `valid_after.saturating_sub(delay)` for every
-/// consensus. saturating-time 0.5.0 finds the earliest `SystemTime` by a
-/// search that never ended on Windows (100 ns clock resolution), so Arti
-/// could not parse a consensus there. The workspace patches it
-/// (`crates/ai-net/vendor/saturating-time`); this test fails, instead of
-/// hanging, if the patch is lost.
+/// Arti subtracts a delay from each consensus time. A previous release
+/// of saturating-time never finished the search for the earliest
+/// SystemTime on Windows, where the clock has 100 ns resolution.
 #[test]
 fn system_time_limits_are_found() {
     let (tx, rx) = mpsc::channel();
@@ -30,16 +27,13 @@ fn system_time_limits_are_found() {
     assert!(floor.checked_sub(Duration::from_secs(1)).is_none());
 }
 
-/// The same patch, seen from the lockfile: every build of this workspace
-/// takes saturating-time from `crates/ai-net/vendor/`, so the lockfile's
-/// entry for it has no registry source. A build without the patch hangs
-/// Arti on Windows at 100% CPU while it parses the consensus.
+/// Keep the regression test and Arti on the same upstream release.
 #[test]
-fn the_lockfile_takes_saturating_time_from_vendor() {
+fn the_lockfile_has_one_fixed_saturating_time() {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
-    let entry = lock
-        .split("[[package]]")
-        .find(|p| p.contains("name = \"saturating-time\""))
-        .expect("saturating-time in Cargo.lock");
-    assert!(!entry.contains("source = "), "saturating-time comes from a registry, not vendor/: {entry}");
+    let mut matches = lock.split("[[package]]").filter(|p| p.contains("name = \"saturating-time\""));
+    let entry = matches.next().expect("saturating-time in Cargo.lock");
+    assert!(matches.next().is_none(), "multiple copies of saturating-time");
+    assert!(entry.contains("version = \"0.6.0\""), "unexpected saturating-time version {entry}");
+    assert!(entry.contains("source = \"registry+"), "expected a registry release {entry}");
 }

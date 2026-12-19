@@ -551,9 +551,9 @@ tested".
   validator's p2p crate keeps the SHA-256 that `crates/ai-net/copied.tsv`
   records.
 - `crates/ai-net/tests/platform.rs`: the search for the earliest and
-  latest `SystemTime` ends within 20 seconds, which on Windows it does
-  only with the patched saturating-time under `crates/ai-net/vendor/`,
-  and `Cargo.lock` takes saturating-time from there.
+  latest `SystemTime` ends within 20 seconds, including on Windows.
+  The lockfile must select the same upstream `saturating-time` 0.6.0
+  release for this test and Arti.
 - Unit tests in `ai-net` cover the providers list and the transport
   without the Tor network. A contact holds 1 to 3 addresses of at most
   64 bytes, with one peer ID or none. Without a peer ID, a failed dial
