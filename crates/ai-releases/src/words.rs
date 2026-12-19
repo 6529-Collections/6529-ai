@@ -289,8 +289,8 @@ pub const NEEDS_CHECK: &str = "Updates can't install by themselves while Check f
 
 /// The switch's words, on.
 pub const AUTO_ON_WORDS: &str = "When 6529 releases an update, 6529 AI installs it by itself while it is idle, \
-                                 answering no request and loading no model, and goes back to this release if the new \
-                                 one doesn't start.";
+                                 answering no request and loading no model. If the new release doesn't start, you \
+                                 may need to reinstall 6529 AI by hand.";
 
 /// The switch's words, off.
 pub const AUTO_OFF_WORDS: &str = "You install each update yourself, with Update now or from 6529.io/ai.";

@@ -566,6 +566,8 @@ The look follows the release standard: U1, U3, U4, U6 to U10 and U13 are
 quiet; U11 and U14 are a warning. Red is only for U5 when you must act,
 U12, a passed deadline and U15. An urgent release that automatic updates
 install by themselves is a quiet note under the state's own sentence.
+The note includes the deadline in UTC if this computer runs a release
+below the minimum and the list gives a deadline.
 
 The buttons have the standard's names:
 
@@ -606,8 +608,8 @@ after an update to `0.1.0-rc.12`.
   hour for 6529's signed release list, through Tor." (or "directly").
 - "Install updates automatically", on by default, which needs the first:
   - on: "When 6529 releases an update, 6529 AI installs it by itself
-    while it is idle, answering no request and loading no model, and goes
-    back to this release if the new one doesn't start."
+    while it is idle, answering no request and loading no model. If the
+    new release doesn't start, you may need to reinstall 6529 AI by hand."
   - off: "You install each update yourself, with Update now or from
     6529.io/ai."
 - With the check off, the second switch shows off and can't be turned
