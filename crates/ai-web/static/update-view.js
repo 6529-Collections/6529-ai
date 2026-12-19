@@ -100,7 +100,7 @@ export function switchesOf(v) {
     // "Install updates automatically" needs the first switch.
     autoLocked: !v.check,
     autoWords: v.autoOn && v.check
-      ? "When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model, and goes back to this release if the new one doesn't start."
+      ? "When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model. If the new release doesn't start, you may need to reinstall 6529 AI by hand."
       : "You install each update yourself, with Update now or from 6529.io/ai.",
     notes,
   };

@@ -70,7 +70,8 @@ test("the second switch needs the first, and an install by hand shows none", () 
   const on = switchesOf(view({}));
   assert.equal(on?.auto, true);
   assert.equal(on?.autoLocked, false);
-  assert.match(on?.autoWords || "", /^When 6529 releases an update, 6529 AI installs it by itself/);
+  assert.equal(on?.autoWords,
+    "When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model. If the new release doesn't start, you may need to reinstall 6529 AI by hand.");
   const off = switchesOf(view({ check: false }));
   assert.equal(off?.auto, false);
   assert.equal(off?.autoLocked, true);

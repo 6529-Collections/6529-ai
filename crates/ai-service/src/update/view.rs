@@ -350,7 +350,7 @@ fn auto_lines(s: &Snapshot, a: &Assessment, l: &str, v: &mut UpdateView) {
     }
     if a.is_urgent() && a.unsafe_reason.is_none() {
         // Automatic updates install it: a quiet note, no red.
-        v.details.insert(0, words::urgent(l, v.reason.as_deref(), None));
+        v.details.insert(0, words::urgent(l, v.reason.as_deref(), a.deadline_unix));
     }
 }
 
@@ -693,6 +693,60 @@ pub(crate) mod tests {
         );
         assert_eq!((v.tone.as_str(), v.label.as_deref(), v.state.as_str()), ("red", Some("Needs you"), "URGENT"));
         assert_eq!(v.banner.as_deref(), Some(v.headline.as_str()));
+    }
+
+    #[test]
+    fn an_urgent_update_shows_the_support_deadline_only_below_the_minimum() {
+        let mut s = snap();
+        s.version = "0.1.0-rc.11".into();
+        let mut f = feed(&[("0.1.0-rc.12", "test"), ("0.1.0-rc.11", "test")]);
+        f.min_supported = Some("0.1.0-rc.12".into());
+        f.deadline = Some("2026-11-24T12:00:00Z".into());
+        f.releases[0].severity = Some("urgent".into());
+        f.releases[0].reason = Some("Checks both signatures.".into());
+        s.file_name = Some(f.releases[0].files[0].name.clone());
+        let deadline = f.published_unix() + 7 * 86_400;
+        s.feed = Some(f);
+        let line = "0.1.0-rc.12 is an urgent update. Checks both signatures. Install it before 24 Nov 2026, 12:00 UTC.";
+        let v = render(&s);
+        assert_eq!(v.deadline_unix, Some(deadline));
+        assert_eq!(v.details[0], line);
+        assert_eq!(v.tone, "quiet");
+        assert!(v.banner.is_none());
+        assert!(v.buttons.iter().any(|b| b == "Update now"));
+
+        s.auto = false;
+        let v = render(&s);
+        assert_eq!(v.banner.as_deref(), Some(line));
+        assert_eq!(v.tone, "red");
+        s.auto = true;
+        s.version = "0.1.0-rc.12".into();
+        let v = render(&s);
+        assert_eq!(v.deadline_unix, None);
+        assert!(v.banner.is_none());
+        assert!(!v.details.iter().any(|d| d.contains("24 Nov 2026")));
+    }
+
+    #[test]
+    fn reinstalling_rc12_by_hand_leaves_the_next_update_to_the_user() {
+        let mut s = snap();
+        s.version = "0.1.0-rc.12".into();
+        let f = feed(&[("0.1.0-rc.13", "test"), ("0.1.0-rc.12", "test"), ("0.1.0-rc.11", "test")]);
+        assert!(!ai_releases::may_go_back(&f, "0.1.0-rc.11", &s.version));
+        s.file_name = Some(f.releases[0].files[0].name.clone());
+        s.feed = Some(f);
+        s.status = Some(UpdaterStatus {
+            at_unix: s.now,
+            refused: Some(ai_releases::records::Refused {
+                version: s.version.clone(),
+                sha256: None,
+                outcome: Outcome::Reinstalled,
+            }),
+            ..Default::default()
+        });
+        let v = render(&s);
+        assert!(v.buttons.iter().any(|b| b == "Update now"));
+        assert_eq!(v.auto.unwrap().refused, Some(words::refused(Outcome::Reinstalled, "0.1.0-rc.13")));
     }
 
     #[test]
