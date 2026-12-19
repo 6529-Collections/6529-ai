@@ -1,18 +1,6 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# Patched copies of third-party crates ([patch.crates-io]); not members.
-exclude = ["crates/ai-net/vendor"]
-
-[patch.crates-io]
-# saturating-time 0.5.0 (MIT OR Apache-2.0, The Tor Project), which Arti's
-# tor-netdoc uses, with the 6529 validator's one fix: its search for the
-# earliest SystemTime never ended on Windows, where a step under 100 ns
-# doesn't move the clock, so Arti 0.47 hung parsing any consensus and never
-# connected to Tor there. crates/ai-net/copied.tsv records the change, and
-# ai-net's tests/platform.rs fails without it. Drop it once Arti moves to
-# saturating-time 0.6, which has the same fix.
-saturating-time = { path = "crates/ai-net/vendor/saturating-time" }
 
 [workspace.package]
 version = "0.1.0-rc.12"

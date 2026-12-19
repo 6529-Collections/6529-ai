@@ -896,7 +896,7 @@ MCP is off until the person turns it on in Settings
 - **An onion service takes 4 introductions a second, in bursts of 32,**
   and 4 streams per rendezvous circuit. Each introduction costs the
   provider a circuit before any of libp2p's limits runs. Tor's
-  proof of work for onion services is not built: Arti 0.47 has it as an
+  proof of work for onion services is not built: Arti 0.49 has it as an
   experimental feature only.
 - **The onion service's key is a plain file** in Arti's keystore, in
   `tor/state/` in the data folder. Whoever reads it can run the onion
@@ -1734,13 +1734,7 @@ docs/updates.md, section 10, says what each part holds against. In short:
 - **The CUDA packages carry NVIDIA's CUDA runtime and cuBLAS** as NVIDIA
   built them, checked against the SHA-256 NVIDIA publishes, which
   `pins/binaries.tsv` records.
-- **One third-party crate is patched in the repository.** saturating-time
-  0.5.0, under Arti, comes from `crates/ai-net/vendor/` with the 6529
-  validator's fix for Windows, and `crates/ai-net/copied.tsv` records the
-  change.
-- **The bundled SQLite has RUSTSEC-2026-0459.** Arti's directory cache
-  needs rusqlite 0.40, so `ai-store` uses it too, with SQLite 3.53.2,
-  which can return stale memory when it opens a database beside a
-  crafted `-wal` file. Both open only their own files in the data folder;
-  `deny.toml` explains the exception.
+- **Arti and the app share SQLite 3.54.1.** Both use the bundled
+  library through `rusqlite` 0.42.0. The directory cache and `ai-store`
+  open their own files in the data folder.
 - **The guard is off** unless the config turns it on.

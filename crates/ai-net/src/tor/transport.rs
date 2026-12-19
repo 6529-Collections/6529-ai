@@ -135,7 +135,7 @@ struct Listener {
 /// Whether an incoming stream to an onion service asks for its port: a
 /// peer, handed to libp2p. A stream to any other port is refused.
 fn for_peer(request: &IncomingStreamRequest, port: u16) -> bool {
-    matches!(request, IncomingStreamRequest::Begin(b) if b.port() == port)
+    matches!(request, IncomingStreamRequest::Begin(b) if b.port().get() == port)
 }
 
 /// libp2p transport over the embedded Tor client.
@@ -325,8 +325,12 @@ mod tests {
     /// A stream to the service's port is a peer's; any other is refused.
     #[test]
     fn incoming_streams_by_port() {
-        use tor_cell::relaycell::msg::Begin;
-        let begin = |port| IncomingStreamRequest::Begin(Begin::new("", port, 0).unwrap());
+        use std::num::NonZeroU16;
+        use tor_cell::relaycell::msg::{Begin, BeginAddr};
+        let begin = |port| {
+            let port = NonZeroU16::new(port).unwrap();
+            IncomingStreamRequest::Begin(Begin::new(BeginAddr::empty().encode(), port, 0))
+        };
         assert!(for_peer(&begin(4529), 4529));
         assert!(!for_peer(&begin(80), 4529));
     }
