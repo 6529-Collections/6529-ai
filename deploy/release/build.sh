@@ -403,7 +403,7 @@ install_vm() {
 # --- MLX, for chat models on Apple silicon, on macOS. -----------------------------
 # engines/mlx is a folder the service runs as one engine: the Python
 # runtime of pins/binaries.tsv's row python-darwin-arm64, the wheels of
-# pins/mlx.tsv installed into it by their files and SHA-256s, mlx-lm
+# pins/mlx.tsv installed by name, version and SHA-256, mlx-lm
 # copied from its source archive in pins/engines.tsv, and serve.py, which
 # puts the service's checks in front of mlx-lm's server. MLX comes as its
 # own wheels, mlx and mlx-metal: its Metal kernels build only with
@@ -440,7 +440,9 @@ EOF
     printf '%s==%s --hash=sha256:%s\n' "$name" "$ver" "$sha" >>"$req"
   done <"$REPO/pins/mlx.tsv"
   log "mlx: installing $(($(wc -l <"$REPO/pins/mlx.tsv") - 1)) wheels into $MLX_PY"
-  "$dest/bin/$MLX_PY" -I -m pip install --no-deps --require-hashes --no-index --find-links "$CACHE/mlx-wheels" --no-input --no-cache-dir \
+  # Ignore extra wheel sources from the environment and pip configuration files.
+  PIP_CONFIG_FILE=/dev/null "$dest/bin/$MLX_PY" -I -m pip --isolated install \
+    --no-deps --require-hashes --no-index --find-links "$CACHE/mlx-wheels" --no-input --no-cache-dir \
     --disable-pip-version-check --no-compile --quiet -r "$req" >"$WORK/mlx-pip.log" 2>&1 \
     || die "mlx: pip failed; see $WORK/mlx-pip.log"
   engine_source mlx-lm
