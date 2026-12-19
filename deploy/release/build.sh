@@ -437,10 +437,10 @@ EOF
     [ "$name" = name ] && continue
     f="$CACHE/mlx-wheels/$(basename "$url")"
     fetch "$f" "$sha" "$bytes" "$url"
-    printf '%s --hash=sha256:%s\n' "$f" "$sha" >>"$req"
+    printf '%s==%s --hash=sha256:%s\n' "$name" "$ver" "$sha" >>"$req"
   done <"$REPO/pins/mlx.tsv"
   log "mlx: installing $(($(wc -l <"$REPO/pins/mlx.tsv") - 1)) wheels into $MLX_PY"
-  "$dest/bin/$MLX_PY" -I -m pip install --no-deps --require-hashes --no-index --no-input --no-cache-dir \
+  "$dest/bin/$MLX_PY" -I -m pip install --no-deps --require-hashes --no-index --find-links "$CACHE/mlx-wheels" --no-input --no-cache-dir \
     --disable-pip-version-check --no-compile --quiet -r "$req" >"$WORK/mlx-pip.log" 2>&1 \
     || die "mlx: pip failed; see $WORK/mlx-pip.log"
   engine_source mlx-lm
