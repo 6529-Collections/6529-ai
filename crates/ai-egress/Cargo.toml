@@ -25,7 +25,7 @@ hyper-util = { version = "=0.1.21", features = ["tokio"] }
 # certificates it signs for each host, with ring as rustls uses it. The
 # tests also make their local HTTPS servers' certificates with it, so no
 # private key sits in the repository.
-rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring"] }
 # The operating system's roots, for the trust bundle a client under TLS
 # recording gets beside its session's certificate authority.
 rustls-native-certs = "=0.8.5"
