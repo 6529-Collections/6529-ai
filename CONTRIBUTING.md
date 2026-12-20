@@ -131,15 +131,12 @@ needs their own sign-off first.
   and the DCO app's check to pass on a branch that is up to date with
   `main`. It has no bypass, so nobody can merge before every check
   passes, maintainers and administrators included.
-- The second, `main: maintainer review and merge`, needs one approval from
-  a member of the `6529seize-maintainers` team and every review
-  conversation resolved. A push after the approval needs a new one. Only
-  maintainers merge, with a squash merge.
-- GitHub does not let the author of a pull request approve it, so the
-  maintainers team can bypass the second rule set when it merges a pull
-  request. Each such merge shows as a bypass in the rule history. The
-  bypass skips the review, never the checks. Pull requests from anyone
-  else need a maintainer's approval.
+- Only the `6529seize-maintainers` team can update `main`, through a
+  squash merge. One member can merge their own pull request. A maintainer
+  reviews contributions from others before merging them.
+- Resolve all review conversations before merging. GitHub records the
+  maintainer's permission to update the branch as a bypass. The checks
+  and conversation rules still apply to every merge.
 - For a question about a change, open an issue or comment on the pull
   request; the maintainers read both.
 - Only maintainers create release tags (`v*`), by the rule set `release
