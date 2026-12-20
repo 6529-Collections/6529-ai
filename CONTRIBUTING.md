@@ -133,7 +133,7 @@ needs their own sign-off first.
   passes, maintainers and administrators included. This rule set requires
   resolved conversations and a squash merge. It asks for zero approvals.
 - The second rule set, `main: maintainer merges through pull requests`,
-  limits updates to the `6529seize-maintainers` team. One member can merge
+  limits updates to the `6529-maintainers` team. One member can merge
   their own pull request. A maintainer
   reviews contributions from others before merging them.
 - Resolve all review conversations before merging. GitHub records the
