@@ -24,6 +24,25 @@ pub fn settings_path(data: &Path) -> PathBuf {
     data.join("update.json")
 }
 
+/// Defaults apply only when the person has never saved a choice.
+pub(super) fn read_settings(data: &Path) -> Result<ai_releases::records::Settings, &'static str> {
+    use ai_releases::records::{Settings, SETTINGS_ERROR, SETTINGS_LIMIT};
+    let path = settings_path(data);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && data.is_dir() => return Ok(Settings::default()),
+        Err(_) => return Err(SETTINGS_ERROR),
+    };
+    if !meta.is_file() || meta.len() > SETTINGS_LIMIT {
+        return Err(SETTINGS_ERROR);
+    }
+    let bytes = std::fs::read(path).map_err(|_| SETTINGS_ERROR)?;
+    if bytes.len() as u64 > SETTINGS_LIMIT {
+        return Err(SETTINGS_ERROR);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| SETTINGS_ERROR)
+}
+
 /// The automatic download's wait, kept on disk.
 pub fn auto_path(data: &Path) -> PathBuf {
     dir(data).join("auto.json")

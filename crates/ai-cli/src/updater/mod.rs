@@ -23,8 +23,8 @@ pub mod windows;
 use std::path::{Path, PathBuf};
 
 use ai_releases::records::{
-    self, DebPackage, Gap, Install, Outcome, Ready, Refused, Settings, UpdaterResult, UpdaterStatus, When,
-    RECORD_FORMAT,
+    self, DebPackage, Gap, Install, Outcome, Ready, Refused, Settings, UpdateConfig, UpdaterResult, UpdaterStatus,
+    When, RECORD_FORMAT,
 };
 use ai_releases::words::{self, BackWhy, NoBack};
 use ai_releases::{assess, Build, Feed, Held, Version};
@@ -58,6 +58,16 @@ pub enum RunEnd {
     DiskFull(String),
 }
 
+/// An unpacked app in the disposable copying folder. Cancellation drops
+/// the temporary copy even when a final check defers the install.
+pub struct StagedApp(PathBuf);
+
+impl Drop for StagedApp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// What differs from one system to another.
 pub trait Sys {
     /// The keys a list is checked with, its signature's and its
@@ -69,14 +79,16 @@ pub trait Sys {
     fn install(&self) -> (Install, Option<DebPackage>);
     /// The updater's own folder.
     fn dir(&self) -> &Path;
-    /// The config's `[update] check` and `auto`, as the config file says.
-    fn config_switches(&self) -> (bool, bool);
-    /// The config's `[update] channel`.
-    fn config_channel(&self) -> Option<String>;
+    /// The settings from the same config as the service.
+    fn config_update(&self) -> Result<UpdateConfig, String>;
+    /// The data folder for this installation.
+    fn data(&self) -> &Path;
     /// The installed release.
     fn installed(&self) -> Result<Installed, String>;
     /// Reads a file below the data folder with no link followed.
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String>;
+    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
+        fsx::read(self.data(), rel, max)
+    }
     /// Copies a file below the data folder into `to`, with no link
     /// followed.
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String>;
@@ -91,6 +103,10 @@ pub trait Sys {
     /// The relations in `depends` that nothing installed meets.
     fn unmet(&self, _depends: &str) -> Result<Vec<String>, String> {
         Ok(Vec::new())
+    }
+    /// Unpack a disk image before the last checks of work and preferences.
+    fn stage_package(&self, _file: &Path) -> Result<Option<StagedApp>, String> {
+        Ok(None)
     }
     /// Whether the person stopped the service.
     fn stopped(&self) -> bool;
@@ -424,14 +440,20 @@ fn older(a: &str, b: &str) -> bool {
     matches!((Version::parse(a), Version::parse(b)), (Ok(a), Ok(b)) if a < b)
 }
 
-fn switches(sys: &dyn Sys) -> (bool, bool) {
-    let page: Settings = sys
-        .read_data(Path::new("update.json"), 4096)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let (check, auto) = sys.config_switches();
-    records::in_force(check, auto, page)
+fn preferences(sys: &dyn Sys) -> Result<UpdateConfig, String> {
+    let mut cfg = sys.config_update()?;
+    let page: Settings = match fsx::read_optional(sys.data(), Path::new("update.json"), records::SETTINGS_LIMIT) {
+        Ok(None) => Settings::default(),
+        Ok(Some(b)) => serde_json::from_slice(&b).map_err(|_| records::SETTINGS_ERROR)?,
+        Err(_) => return Err(records::SETTINGS_ERROR.into()),
+    };
+    (cfg.check, cfg.auto) = records::in_force(cfg.check, cfg.auto, page);
+    Ok(cfg)
+}
+
+fn waiting_for_settings(status: &mut UpdaterStatus, why: String) -> Ran {
+    status.blocked = Some(why.clone());
+    Ran::Blocked(why)
 }
 
 fn read_ready(sys: &dyn Sys) -> Option<Ready> {
@@ -490,8 +512,9 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
         st.seen = Some(installed.clone());
     }
 
-    let (check, auto) = switches(sys);
-    if !(check && auto) || boot != st.last_boot || now.saturating_sub(st.last_run) > SILENT_GAP_SECS {
+    let config = preferences(sys);
+    let enabled = config.as_ref().is_ok_and(|c| c.check && c.auto);
+    if !enabled || boot != st.last_boot || now.saturating_sub(st.last_run) > SILENT_GAP_SECS {
         st.silent_since = None;
     }
 
@@ -515,35 +538,34 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
         ));
     }
 
-    let channel = sys.config_channel();
-    let a = assess(&held.feed, &Build { version: &installed.version, channel: channel.as_deref() });
-    match st.phase {
-        Phase::Installing | Phase::Restart => {
-            // A failed watch after one restart can begin a recovery
-            // which needs a second restart of its own.
-            st.last_boot = boot.to_string();
-            if let Some(why) = st.recovering.take() {
-                return Ok(check_recovery(sys, st, status, &why, &installed));
-            }
-            st.phase = Phase::Installing;
-            return resume(sys, st, status, &held.feed, &installed);
+    if matches!(st.phase, Phase::Installing | Phase::Restart) {
+        // Finish interrupted work before considering a new installation.
+        st.last_boot = boot.to_string();
+        if let Some(why) = st.recovering.take() {
+            return Ok(check_recovery(sys, st, status, &why, &installed));
         }
-        Phase::Probation => {
-            if !(check && auto) {
-                sys.log("automatic updates are off: the probation ends");
-                st.phase = Phase::Idle;
-            } else {
-                if !a.is_urgent() {
-                    return probation(sys, st, status, Some(&held.feed), now, boot);
-                }
-                sys.log("an urgent release or an unsafe running version cuts the probation short");
-                st.phase = Phase::Idle;
+        st.phase = Phase::Installing;
+        return resume(sys, st, status, &held.feed, &installed);
+    }
+    let config = match config {
+        Ok(cfg) => cfg,
+        Err(e) => return Ok(waiting_for_settings(status, e)),
+    };
+    let a = assess(&held.feed, &Build { version: &installed.version, channel: config.channel.as_deref() });
+    if st.phase == Phase::Probation {
+        if !enabled {
+            sys.log("automatic updates are off: the probation ends");
+            st.phase = Phase::Idle;
+        } else {
+            if !a.is_urgent() {
+                return probation(sys, st, status, Some(&held.feed), now, boot);
             }
+            sys.log("an urgent release or an unsafe running version cuts the probation short");
+            st.phase = Phase::Idle;
         }
-        Phase::Idle => {}
     }
 
-    if !(check && auto) {
+    if !enabled {
         return Ok(Ran::Nothing);
     }
     if let Some(why) = records::list_time_error(held.feed.published_unix(), now) {
@@ -616,7 +638,7 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
     if let Err(wait) = gap_for_install(sys, st, status, &ready, a.is_urgent()) {
         return Ok(wait);
     }
-    install(sys, st, status, &held, &installed, &ready, &file, a.is_urgent())
+    install(sys, st, status, &held, &installed, &ready, &file, a.is_urgent(), &config)
 }
 
 /// An install or a recovery can spend minutes checking files or watching
@@ -684,6 +706,7 @@ fn install(
     ready: &Ready,
     file: &ai_releases::ReleaseFile,
     urgent: bool,
+    config: &UpdateConfig,
 ) -> Result<Ran, String> {
     let to = ready.version.as_str();
     // The copy is what installs.
@@ -723,6 +746,14 @@ fn install(
     }
     // The way back: the release before's own package, checked as a new one.
     keep_way_back(sys, &held.feed, &installed.version);
+    let staged = match sys.stage_package(&copy) {
+        Ok(app) => app,
+        Err(e) if e.contains("No space") || e.contains("disk is full") => {
+            status.blocked = Some(words::DISK_FULL.into());
+            return Ok(Ran::Blocked(words::DISK_FULL.into()));
+        }
+        Err(e) => return Ok(Ran::Waiting(e)),
+    };
     // Copying and checking both packages can take long enough for the
     // person to change settings, install by hand or start more work.
     if let Err(wait) = still_current(sys, st, status, &held.feed) {
@@ -735,8 +766,17 @@ fn install(
         Ok(pair) => pair,
         Err(wait) => return Ok(wait),
     };
-    if switches(sys) != (true, true) {
-        return Ok(Ran::Nothing);
+    match preferences(sys) {
+        Ok(current) if !(current.check && current.auto) => return Ok(Ran::Nothing),
+        Ok(current) if &current != config => {
+            return Ok(Ran::Waiting("The update settings changed during the check.".into()))
+        }
+        Ok(_) => {}
+        Err(e) => return Ok(waiting_for_settings(status, e)),
+    }
+    match sys.keep_config(&kept(sys).join("config-before")) {
+        Ok(true) => st.config_kept = true,
+        Ok(false) | Err(_) => return Ok(waiting_for_settings(status, "Couldn't keep a copy of 6529-ai.toml.".into())),
     }
     if asked_now(ready, sys.now()) {
         st.refused.retain(|r| r.version != to && r.outcome != Outcome::Reinstalled);
@@ -747,10 +787,6 @@ fn install(
     if st.to != to || st.to_sha256 != file.sha256 {
         st.tries = 0;
     }
-    st.config_kept = sys.keep_config(&kept(sys).join("config-before")).unwrap_or_else(|e| {
-        sys.log(&format!("couldn't keep the config: {e}"));
-        false
-    });
     st.models = gap
         .as_ref()
         .map(|g| g.models.iter().filter(|m| m.state == "ready").map(|m| m.model.clone()).collect())
@@ -766,7 +802,9 @@ fn install(
     status.to = Some(to.to_string());
     let _ = write_json(&shown(sys).join("status.json"), &*status);
     sys.log(&format!("installing {to} over {}", installed.version));
-    let end = sys.install_package(&copy, to, stopped);
+    let package = staged.as_ref().map_or(copy.as_path(), |app| app.0.as_path());
+    let end = sys.install_package(package, to, stopped);
+    drop(staged);
     match end {
         RunEnd::Done | RunEnd::RestartNeeded => {
             // Kept for the next update's way back.
@@ -1008,7 +1046,11 @@ fn go_back(
     if kind != Install::Mac && pkg.is_none() {
         return Ok(recovery_failed(sys, st, NoBack::NoCopy(what_of(kind))));
     }
-    if switches(sys) != (true, true) || sys.stopped() {
+    let config = match preferences(sys) {
+        Ok(cfg) => cfg,
+        Err(e) => return Ok(waiting_for_settings(status, e)),
+    };
+    if !(config.check && config.auto) || sys.stopped() {
         st.phase = Phase::Idle;
         return Ok(Ran::Nothing);
     }
@@ -1109,7 +1151,7 @@ fn check_recovery(
         }
         return recovery_failed(sys, st, NoBack::NotBackUp);
     }
-    let settings_back = switches(sys) == (true, true) && restore_config_if_kept(sys, st);
+    let settings_back = preferences(sys).is_ok_and(|c| c.check && c.auto) && restore_config_if_kept(sys, st);
     let _ = std::fs::remove_file(kept(sys).join("config-after"));
     st.seen = Some(installed.clone());
     // Stop the restored service from fetching the same file during its watch.
@@ -1188,47 +1230,28 @@ fn probation(
     Ok(Ran::Probation)
 }
 
-/// The config's `[update]`, as far as the updater reads it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct ConfigUpdate {
-    #[serde(default = "yes")]
-    pub check: bool,
-    #[serde(default = "yes")]
-    pub auto: bool,
-    #[serde(default)]
-    pub channel: Option<String>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for ConfigUpdate {
-    fn default() -> Self {
-        ConfigUpdate { check: true, auto: true, channel: None }
-    }
-}
-
-/// `[update]` of a config's text; the defaults when it has none or can't
-/// be read. Keys the updater doesn't use are passed over.
-pub fn config_update(text: &str) -> ConfigUpdate {
+/// The installer writes the config before it enables the updater.
+fn read_config(path: &Path, default_data: &Path) -> Result<(PathBuf, UpdateConfig), String> {
     #[derive(Deserialize)]
     struct Whole {
         #[serde(default)]
-        update: Option<ConfigUpdate>,
-    }
-    toml::from_str::<Whole>(text).ok().and_then(|w| w.update).unwrap_or_default()
-}
-
-/// The config's `data_dir`, when it names one.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn config_data_dir(text: &str) -> Option<PathBuf> {
-    #[derive(Deserialize)]
-    struct Whole {
-        #[serde(default)]
+        update: UpdateConfig,
         data_dir: Option<PathBuf>,
     }
-    toml::from_str::<Whole>(text).ok().and_then(|w| w.data_dir).filter(|d| d.is_absolute())
+    let text = std::fs::read_to_string(path).map_err(|_| "Can't read 6529-ai.toml. Check its permissions.")?;
+    let cfg = toml::from_str::<Whole>(&text).map_err(|_| "Check the settings in 6529-ai.toml.")?;
+    cfg.update.check().map_err(|_| "Check the update settings in 6529-ai.toml.")?;
+    let data =
+        cfg.data_dir.map_or_else(|| default_data.to_path_buf(), |p| path.parent().unwrap_or(Path::new(".")).join(p));
+    Ok((data, cfg.update))
+}
+
+fn current_config(path: &Path, default_data: &Path, data: &Path) -> Result<UpdateConfig, String> {
+    let (current, update) = read_config(path, default_data)?;
+    if current != data {
+        return Err("The data folder changed during the check.".into());
+    }
+    Ok(update)
 }
 
 fn matches_release(path: &Path, file: &ai_releases::ReleaseFile) -> std::io::Result<bool> {

@@ -114,8 +114,7 @@ impl Deb {
         if meta.uid() != 0 || !meta.is_dir() || meta.mode() & 0o022 != 0 {
             return Err(format!("{DIR} must be a folder of root's that no other account may change"));
         }
-        let data = super::config_data_dir(&std::fs::read_to_string(CONFIG).unwrap_or_default())
-            .unwrap_or_else(|| PathBuf::from(DATA));
+        let (data, _) = super::read_config(Path::new(CONFIG), Path::new(DATA))?;
         let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("updater.log")).ok();
         Ok(Deb { dir, data, package, start: Instant::now(), log: Mutex::new(log) })
     }
@@ -138,12 +137,11 @@ impl Sys for Deb {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        let u = super::config_update(&std::fs::read_to_string(CONFIG).unwrap_or_default());
-        (u.check, u.auto)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        super::current_config(Path::new(CONFIG), Path::new(DATA), &self.data)
     }
-    fn config_channel(&self) -> Option<String> {
-        super::config_update(&std::fs::read_to_string(CONFIG).unwrap_or_default()).channel
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
         if DebPackage::installed(Path::new("/var/lib/dpkg/info"), std::env::consts::ARCH) != Some(self.package) {
@@ -156,9 +154,6 @@ impl Sys for Deb {
             .ok_or_else(|| format!("{} --version names no release", exe.display()))?;
         let m = std::fs::metadata(&exe).map_err(|e| e.to_string())?;
         Ok(Installed { version, file_id: format!("{}:{}:{}", m.len(), m.mtime(), m.ino()) })
-    }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         fsx::copy(&self.data, rel, to, max)

@@ -22,63 +22,13 @@ use std::time::Instant;
 use ai_api::update::{DeskFuture, UpdateDesk, UpdateView};
 use ai_releases::records::{self, Gap, GapKind, ModelState, Ready, Settings, UpdaterResult, UpdaterStatus};
 use ai_releases::{assess, words, Build, Held, PqCheck};
-use serde::Deserialize;
 use tokio::sync::Notify;
 
 use download::{Dl, Purpose, Target};
 use install::Here;
 use store::{AutoRecord, SeenRecord};
 
-/// `[update]` in the config.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateConfig {
-    /// Fetch the list.
-    #[serde(default = "yes")]
-    pub check: bool,
-    /// Download and install newer releases by themselves.
-    #[serde(default = "yes")]
-    pub auto: bool,
-    /// Where the list is.
-    #[serde(default = "default_url")]
-    pub url: String,
-    /// The channel this computer follows, in place of the build's.
-    #[serde(default)]
-    pub channel: Option<String>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-fn default_url() -> String {
-    ai_releases::DEFAULT_URL.to_string()
-}
-
-impl Default for UpdateConfig {
-    fn default() -> Self {
-        UpdateConfig { check: true, auto: true, url: default_url(), channel: None }
-    }
-}
-
-impl UpdateConfig {
-    /// The config's rules.
-    ///
-    /// # Errors
-    ///
-    /// The first one broken, in a line for the log.
-    pub fn check(&self) -> Result<(), String> {
-        if !ai_releases::feed_url_ok(&self.url) {
-            return Err(format!("[update] url {:?} must be an https:// address", self.url));
-        }
-        if let Some(c) = &self.channel {
-            if c.is_empty() || c.len() > 16 || !c.bytes().all(|b| b.is_ascii_lowercase()) {
-                return Err(format!("[update] channel {c:?} must be a short lowercase word, such as test or stable"));
-            }
-        }
-        Ok(())
-    }
-}
+pub use ai_releases::records::UpdateConfig;
 
 /// Unix seconds now.
 pub fn now_unix() -> u64 {
@@ -135,7 +85,7 @@ pub(crate) struct State {
     pub error: Option<String>,
     pub failures: u32,
     pub next_check: u64,
-    pub settings: Settings,
+    pub settings: Result<Settings, &'static str>,
     pub auto: Option<AutoRecord>,
     pub dl: Dl,
     pub way_back: Dl,
@@ -181,7 +131,7 @@ impl Updates {
         offers: Arc<ai_api::Offers>,
     ) -> Result<Arc<Updates>, String> {
         let now = now_unix();
-        let settings: Settings = store::read_json(&store::settings_path(&data)).unwrap_or_default();
+        let settings = store::read_settings(&data);
         let auto: Option<AutoRecord> = store::read_json(&store::auto_path(&data));
         let mut seen: SeenRecord = store::read_json(&store::seen_path(&data)).unwrap_or_default();
         let version = env!("CARGO_PKG_VERSION").to_string();
@@ -235,7 +185,7 @@ impl Updates {
 
     /// Check and auto, in force.
     pub(crate) fn switches(&self) -> (bool, bool) {
-        records::in_force(self.cfg.check, self.cfg.auto, self.lock().settings)
+        self.lock().settings.map_or((false, false), |s| records::in_force(self.cfg.check, self.cfg.auto, s))
     }
 
     /// Seconds the service has run.
@@ -736,7 +686,12 @@ impl UpdateDesk for Updates {
     fn set(&self, check: Option<bool>, auto: Option<bool>) -> Result<UpdateView, String> {
         {
             let mut st = self.lock();
-            let mut s = st.settings;
+            let mut s = st.settings?;
+            let disk = store::read_settings(&self.data);
+            if disk != st.settings {
+                st.settings = Err(records::SETTINGS_ERROR);
+                return Err(records::SETTINGS_ERROR.into());
+            }
             if let Some(c) = check {
                 s.check = Some(c);
             }
@@ -744,12 +699,12 @@ impl UpdateDesk for Updates {
                 s.auto = Some(a);
             }
             let enabled = |settings| records::in_force(self.cfg.check, self.cfg.auto, settings) == (true, true);
-            if enabled(s) && !enabled(st.settings) {
+            if enabled(s) && !enabled(st.settings?) {
                 self.cancel_now()?;
             }
             store::write_json(&store::settings_path(&self.data), &s)
                 .map_err(|e| format!("couldn't keep the setting in update.json: {e}"))?;
-            st.settings = s;
+            st.settings = Ok(s);
             if !enabled(s) {
                 st.now_asked = None;
                 if let Err(e) = self.cancel_now() {
@@ -792,7 +747,7 @@ impl UpdateDesk for Updates {
         }
         {
             let mut st = self.lock();
-            let (check, auto) = records::in_force(self.cfg.check, self.cfg.auto, st.settings);
+            let (check, auto) = records::in_force(self.cfg.check, self.cfg.auto, st.settings?);
             if !check {
                 return Err(words::CHECK_OFF.into());
             }

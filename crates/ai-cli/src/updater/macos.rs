@@ -165,16 +165,14 @@ impl Mac {
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
         let team = team_of(&app)
             .ok_or("the app in place carries no Developer ID team, so nothing can be checked against it")?;
-        let data = super::config_data_dir(
-            &std::fs::read_to_string(home.join("Library/Application Support/6529-ai/6529-ai.toml")).unwrap_or_default(),
-        )
-        .unwrap_or_else(|| home.join("Library/Application Support/6529-ai"));
+        let folder = home.join("Library/Application Support/6529-ai");
+        let (data, _) = super::read_config(&folder.join("6529-ai.toml"), &folder)?;
         let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("updater.log")).ok();
         Ok(Mac { dir, data, app, update: base.join("update"), home, team, start: Instant::now(), log: Mutex::new(log) })
     }
 
     fn config(&self) -> PathBuf {
-        self.data.join("6529-ai.toml")
+        self.home.join("Library/Application Support/6529-ai/6529-ai.toml")
     }
 
     fn agent_plist(&self) -> PathBuf {
@@ -273,12 +271,11 @@ impl Sys for Mac {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        let u = super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default());
-        (u.check, u.auto)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        super::current_config(&self.config(), &self.home.join("Library/Application Support/6529-ai"), &self.data)
     }
-    fn config_channel(&self) -> Option<String> {
-        super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default()).channel
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
         let exe = self.app.join("Contents/Resources/6529-ai/bin/6529-ai");
@@ -286,9 +283,6 @@ impl Sys for Mac {
         let version = version_of(&out).ok_or_else(|| format!("{} --version names no release", exe.display()))?;
         let m = std::fs::metadata(&exe).map_err(|e| e.to_string())?;
         Ok(Installed { version, file_id: format!("{}:{}:{}", m.len(), m.mtime(), m.ino()) })
-    }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         fsx::copy(&self.data, rel, to, max)
@@ -299,36 +293,42 @@ impl Sys for Mac {
     fn stopped(&self) -> bool {
         self.loaded() == Ok(false)
     }
-    fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd {
+    fn stage_package(&self, file: &Path) -> Result<Option<super::StagedApp>, String> {
         let mnt = self.dir.join("work/mnt");
         let new_dir = self.update.join("copying");
         if let Err(e) = std::fs::remove_dir_all(&new_dir) {
             if e.kind() != std::io::ErrorKind::NotFound {
-                return RunEnd::Failed(format!("couldn't clear the temporary copy: {e}"));
+                return Err(format!("couldn't clear the temporary copy: {e}"));
             }
         }
         if let Err(e) = std::fs::create_dir_all(&new_dir).and_then(|_| std::fs::create_dir_all(&mnt)) {
-            return RunEnd::Failed(format!("couldn't make {}: {e}", new_dir.display()));
+            return Err(format!("couldn't make {}: {e}", new_dir.display()));
         }
         let (code, _, err) = run(Command::new("/usr/bin/hdiutil")
             .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
             .arg(&mnt)
             .arg(file));
         if code != Some(0) {
-            return RunEnd::Failed(format!("couldn't open the disk image: {}", err.trim()));
+            return Err(format!("couldn't open the disk image: {}", err.trim()));
         }
         let new_app = new_dir.join("6529 AI.app");
         let (code, _, err) = run(Command::new("/usr/bin/ditto").arg(mnt.join("6529 AI.app")).arg(&new_app));
-        let _ = run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mnt));
+        let (detached, _, detach_err) = run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mnt));
         if code != Some(0) {
             let _ = std::fs::remove_dir_all(&new_dir);
             if err.contains("No space") {
-                return RunEnd::DiskFull(format!("this computer's disk is full ({})", err.trim()));
+                return Err(format!("this computer's disk is full ({})", err.trim()));
             }
-            return RunEnd::Failed(format!("couldn't copy the app out of the disk image: {}", err.trim()));
+            return Err(format!("couldn't copy the app out of the disk image: {}", err.trim()));
         }
-        if let Err(e) = self.check_app(&new_app, version) {
-            let _ = std::fs::remove_dir_all(&new_dir);
+        let staged = super::StagedApp(new_app);
+        if detached != Some(0) {
+            return Err(format!("couldn't detach the disk image: {}", detach_err.trim()));
+        }
+        Ok(Some(staged))
+    }
+    fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd {
+        if let Err(e) = self.check_app(file, version) {
             return RunEnd::Failed(format!("the new app fails its check: {e}"));
         }
         let previous = self.update.join("previous");
@@ -336,11 +336,7 @@ impl Sys for Mac {
         if let Err(e) = std::fs::create_dir_all(&previous) {
             return RunEnd::Failed(format!("couldn't prepare the recovery folder: {e}"));
         }
-        let result = self.swap(&slot, Some(&new_app), keep_stopped);
-        if result == RunEnd::Done {
-            let _ = std::fs::remove_dir_all(&new_dir);
-        }
-        result
+        self.swap(&slot, Some(file), keep_stopped)
     }
     fn go_back(&self, _kept: Option<&Path>, version: &str, keep_stopped: bool) -> RunEnd {
         match kept_app(&self.update, |app| self.check_app(app, version)) {

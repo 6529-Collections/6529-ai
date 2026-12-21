@@ -133,12 +133,11 @@ impl Sys for Win {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        let u = super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default());
-        (u.check, u.auto)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        super::current_config(&self.config(), &self.data, &self.data)
     }
-    fn config_channel(&self) -> Option<String> {
-        super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default()).channel
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
         let exe = self.app.join("bin").join("6529-ai.exe");
@@ -148,9 +147,6 @@ impl Sys for Win {
             .ok_or_else(|| format!("{} --version names no release", exe.display()))?;
         let m = std::fs::metadata(&exe).map_err(|e| e.to_string())?;
         Ok(Installed { version, file_id: format!("{}:{}:{}", m.len(), m.last_write_time(), m.creation_time()) })
-    }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         fsx::copy(&self.data, rel, to, max)

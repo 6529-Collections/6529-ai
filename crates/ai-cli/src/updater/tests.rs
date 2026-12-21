@@ -87,6 +87,7 @@ struct Fake {
     outcome: RefCell<RunEnd>,
     back_outcome: RefCell<RunEnd>,
     on_copy: Cell<Option<fn(&Fake)>>,
+    on_stage: Cell<Option<fn(&Fake)>>,
     miss_restored_version: Cell<bool>,
     boot: Cell<&'static str>,
     channel: Cell<Option<&'static str>>,
@@ -129,6 +130,7 @@ impl Fake {
             outcome: RefCell::new(RunEnd::Done),
             back_outcome: RefCell::new(RunEnd::Done),
             on_copy: Cell::new(None),
+            on_stage: Cell::new(None),
             miss_restored_version: Cell::new(false),
             boot: Cell::new("boot"),
             channel: Cell::new(None),
@@ -319,11 +321,11 @@ impl Sys for Fake {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        (true, true)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        Ok(UpdateConfig { channel: self.channel.get().map(String::from), ..UpdateConfig::default() })
     }
-    fn config_channel(&self) -> Option<String> {
-        self.channel.get().map(String::from)
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
         if self.installs.get() > 0
@@ -333,9 +335,6 @@ impl Sys for Fake {
             return Err("the restored program isn't readable yet".into());
         }
         Ok(self.installed.borrow().clone())
-    }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         let n = fsx::copy(&self.data, rel, to, max)?;
@@ -363,6 +362,14 @@ impl Sys for Fake {
         }
         let lacks = self.lacks.borrow();
         Ok(depends.split(',').map(str::trim).filter(|g| lacks.iter().any(|l| l == g)).map(str::to_string).collect())
+    }
+    fn stage_package(&self, _file: &Path) -> Result<Option<StagedApp>, String> {
+        let Some(change) = self.on_stage.take() else { return Ok(None) };
+        let app = self.dir.join("copying/6529 AI.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("version"), "candidate").unwrap();
+        change(self);
+        Ok(Some(StagedApp(app)))
     }
     fn stopped(&self) -> bool {
         self.stopped.get()
@@ -1019,6 +1026,34 @@ fn the_gap_decides_and_update_now_goes_at_once() {
 }
 
 #[test]
+fn a_cancelled_disk_image_leaves_the_recovery_copies_in_place() {
+    let f = Fake::new("cancel-staging");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    for folder in ["previous", "new", "back"] {
+        let app = f.dir.join(folder).join("6529 AI.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("version"), folder).unwrap();
+    }
+    f.on_stage.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("idle")));
+    assert!(!f.dir.join("copying/6529 AI.app").exists());
+    f.gap.set(GapKind::Safe);
+    f.on_stage.set(Some(|f| {
+        std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    }));
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert!(f.on_stage.get().is_none());
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    assert!(!f.dir.join("copying/6529 AI.app").exists());
+    for folder in ["previous", "new", "back"] {
+        let saved = f.dir.join(folder).join("6529 AI.app/version");
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), folder);
+    }
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
 fn the_updater_asks_again_after_copying_the_package() {
     let f = Fake::new("gap-after-copy");
     f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
@@ -1075,6 +1110,70 @@ fn an_expired_or_future_request_cannot_interrupt_work() {
     f.on_copy.set(Some(|f| f.sleep(1)));
     assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
     assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn the_installed_config_must_be_readable_before_using_its_defaults() {
+    let f = Fake::new("settings-config");
+    std::fs::create_dir_all(&f.dir).unwrap();
+    let path = f.dir.join("6529-ai.toml");
+    assert!(read_config(&path, &f.data).is_err());
+    std::fs::create_dir(&path).unwrap();
+    assert!(read_config(&path, &f.data).is_err());
+    std::fs::remove_dir(&path).unwrap();
+    for bad in [
+        "[update",
+        "[update]\nauto = 'false'",
+        "[update]\nchannel = 'X'",
+        "[update]\ncheck = false\nauto = 2",
+        "[update]\nurl = 'not a URL'",
+        "data_dir = 10",
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(read_config(&path, &f.data).is_err(), "{bad}");
+    }
+    std::fs::write(&path, "mode = 'alone'").unwrap();
+    assert_eq!(read_config(&path, &f.data).unwrap(), (f.data.clone(), UpdateConfig::default()));
+    std::fs::write(&path, "data_dir = 'new'\n[update]\nauto = false\nchannel = 'test'").unwrap();
+    let (data, cfg) = read_config(&path, &f.data).unwrap();
+    assert_eq!(data, f.dir.join("new"));
+    assert!(cfg.check && !cfg.auto);
+    assert_eq!(cfg.channel.as_deref(), Some("test"));
+    assert!(current_config(&path, &f.data, &f.data).is_err());
+}
+
+#[test]
+fn a_bad_page_setting_blocks_the_package_until_repaired() {
+    let f = Fake::new("settings-bad");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.update_now();
+    let path = f.data.join("update.json");
+    std::fs::create_dir(&path).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("update.json")));
+    std::fs::remove_dir(&path).unwrap();
+    for bad in ["{", r#"{"auto":null}"#, r#"{"check":"false"}"#, r#"{"aut":true}"#] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("update.json")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+    }
+    std::fs::write(&path, format!("{{}}{}", " ".repeat(4096))).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    std::fs::write(&path, r#"{"check":true}"#).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn settings_are_checked_again_after_copying_the_package() {
+    let f = Fake::new("settings-copy");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.on_copy.set(Some(|f| std::fs::write(f.data.join("update.json"), "{").unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_copy.set(Some(|f| f.channel.set(Some("beta"))));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
 }
 
 #[test]
@@ -1191,6 +1290,15 @@ fn installs_by_hand_are_noticed() {
     let ran = run(&f).unwrap();
     assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("You went back from 0.1.0-rc.3.1")), "{ran:?}");
     assert_eq!(f.installs.get(), 1);
+    // A failed backup must leave the manual refusal in place.
+    let backup = kept(&f).join("config-before");
+    std::fs::remove_file(&backup).unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    f.update_now();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("6529-ai.toml")));
+    assert_eq!(f.installs.get(), 1);
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::ByHand);
+    std::fs::remove_dir(backup).unwrap();
     // Update now installs it.
     f.update_now();
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));

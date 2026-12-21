@@ -485,6 +485,16 @@ and in `/etc` on Linux, where the service can't write, so the service
 keeps them in `update.json` in the data folder. That file wins over the
 config, as `network.json` does for the network.
 
+With no `update.json`, the config applies. A switch missing from both
+files takes its default. The updater pauses new installs if it can't
+read the config or the saved choices. It checks both again after staging
+the package. If the service can't read `update.json` at startup, it turns
+both switches off and leaves the file alone. Check the file's permissions
+and contents, or restore a known copy, then restart 6529 AI. The file is
+a JSON object with up to two switches, for example
+`{"check":true,"auto":false}`. Each value must be `true` or `false`.
+The file can occupy up to 4,096 bytes.
+
 ### 4.3 What it refuses, quietly
 
 The newest list the service verified is kept in
@@ -937,9 +947,13 @@ needs a package the computer lacks isn't refused (section 8.3).
 - The `.deb` ships `6529-ai-update.service` (a one-shot run of the updater
   as root), `6529-ai-update.timer` (5 minutes after boot, then every 15
   minutes) and `6529-ai-update.path` (Update now). Its postinst turns the
-  timer and the path unit on the first time, and keeps a mark in
-  `/var/lib/6529-ai-updater` that it did, so a timer you turned off stays
-  off when the `.deb` is upgraded. Removing the package turns both off and
+  timer and the path unit on the first time and checks that both are enabled and
+  active. The mark `/var/lib/6529-ai-updater/turned-on-once` reads
+  `incomplete` until both checks pass. If setup fails, check
+  `systemctl status 6529-ai-update.timer 6529-ai-update.path`. To enable
+  both, run `sudo systemctl enable --now 6529-ai-update.timer 6529-ai-update.path`.
+  An upgrade checks incomplete setup again without turning anything on.
+  This preserves a timer you turned off. Removing the package turns both off and
   removes the mark. Its scripts never stop the updater's unit on an
   upgrade, since it runs dpkg. A `.tar.gz` install has none of these, and
   updates by hand.

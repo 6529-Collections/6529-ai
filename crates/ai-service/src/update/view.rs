@@ -63,7 +63,7 @@ pub fn snapshot(u: &Updates) -> Snapshot {
         version: u.version.clone(),
         channel: u.cfg.channel.clone(),
         checked: st.checked,
-        error: st.error.clone(),
+        error: st.settings.err().map(String::from).or_else(|| st.error.clone()),
         check,
         auto,
         transport: u.client.route().name().to_string(),

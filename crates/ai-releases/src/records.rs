@@ -176,15 +176,77 @@ pub struct WayBack {
     pub sha256: String,
 }
 
+/// `[update]` in the config.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConfig {
+    /// Fetch the list.
+    #[serde(default = "yes")]
+    pub check: bool,
+    /// Download and install newer releases by themselves.
+    #[serde(default = "yes")]
+    pub auto: bool,
+    /// Where the list is.
+    #[serde(default = "default_url")]
+    pub url: String,
+    /// The channel this computer follows, in place of the build's.
+    #[serde(default)]
+    pub channel: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_url() -> String {
+    crate::DEFAULT_URL.to_string()
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        UpdateConfig { check: true, auto: true, url: default_url(), channel: None }
+    }
+}
+
+impl UpdateConfig {
+    /// The config's rules.
+    ///
+    /// # Errors
+    ///
+    /// The first one broken, in a line for the log.
+    pub fn check(&self) -> Result<(), String> {
+        if !crate::feed_url_ok(&self.url) {
+            return Err(format!("[update] url {:?} must be an https:// address", self.url));
+        }
+        if let Some(c) = &self.channel {
+            if c.is_empty() || c.len() > 16 || !c.bytes().all(|b| b.is_ascii_lowercase()) {
+                return Err(format!("[update] channel {c:?} must be a short lowercase word, such as test or stable"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Largest settings file accepted by both the service and the updater.
+pub const SETTINGS_LIMIT: u64 = 4096;
+
+/// Shown when the service or updater cannot read the saved settings.
+pub const SETTINGS_ERROR: &str = "Updates paused. Check update.json in the data folder and restart 6529 AI.";
+
+fn saved_switch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
+}
+
 /// `update.json` in the data folder: the page's switches, which win over
 /// the config's `[update]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     /// Check for new releases.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "saved_switch", skip_serializing_if = "Option::is_none")]
     pub check: Option<bool>,
     /// Install updates automatically.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "saved_switch", skip_serializing_if = "Option::is_none")]
     pub auto: Option<bool>,
 }
 

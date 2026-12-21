@@ -250,7 +250,7 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
             error: None,
             failures: 0,
             next_check: 0,
-            settings: Settings::default(),
+            settings: store::read_settings(dir),
             auto: None,
             dl: Dl::Idle,
             way_back: Dl::Idle,
@@ -786,6 +786,29 @@ async fn update_now_applies_only_to_the_chosen_file_while_both_switches_are_on()
     old.published = ai_releases::time::format_utc(now_unix() - records::FRESH_SECS - 1);
     u.take(verified(&old.canonical())).unwrap();
     assert_eq!(u.update_now().unwrap_err(), words::LIST_TOO_OLD);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn unreadable_choices_pause_checks_and_remain_intact() {
+    let dir = tmp("bad-settings");
+    let path = store::settings_path(&dir);
+    std::fs::write(&path, "{").unwrap();
+    let u = updates(1, &dir, Here::default());
+    assert_eq!(u.switches(), (false, false));
+    let page = view::compose(&u);
+    assert_eq!(page.error.as_deref(), Some(records::SETTINGS_ERROR));
+    assert!(u.set(Some(true), Some(true)).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    std::fs::write(&path, r#"{"auto":false}"#).unwrap();
+    let restored = updates(1, &dir, Here::default());
+    assert_eq!(restored.switches(), (true, false));
+    restored.set(None, Some(true)).unwrap();
+    assert_eq!(restored.switches(), (true, true));
+    std::fs::write(&path, r#"{"check":"bad"}"#).unwrap();
+    assert!(restored.set(None, Some(false)).is_err());
+    assert_eq!(restored.switches(), (false, false));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"check":"bad"}"#);
     let _ = std::fs::remove_dir_all(dir);
 }
 

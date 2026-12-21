@@ -1,4 +1,4 @@
-use super::{agent_loaded, exchange, kept_app, replace_app, stop_for_swap};
+use super::{agent_loaded, exchange, kept_app, replace_app, stop_for_swap, Mac, Sys};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -95,6 +95,37 @@ fn version(app: &Path, expected: &str) {
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("6529-ai {expected}"));
 }
 
+fn cancelled_stage(root: &Path, live: &Path) {
+    let mac = Mac {
+        dir: root.join("updater"),
+        update: root.join("update"),
+        app: live.into(),
+        data: root.join("synthetic data"),
+        home: root.into(),
+        team: "test".into(),
+        start: std::time::Instant::now(),
+        log: std::sync::Mutex::new(None),
+    };
+    let image = root.join("0.0.902/dist/6529-ai-0.0.902-macos-arm64.dmg");
+    for folder in ["previous", "new", "back"] {
+        bundle(&mac.update, folder, folder);
+    }
+    bundle(&mac.update, "copying", "stale");
+    for _ in 0..2 {
+        let staged = mac.stage_package(&image).unwrap().unwrap();
+        assert_eq!(staged.0, mac.update.join("copying/6529 AI.app"));
+        assert!(staged.0.join("Contents/Resources/6529-ai/bin/6529-ai").is_file());
+        assert!(mac.check_app(&staged.0, "0.0.902").is_err());
+        drop(staged);
+        assert!(!mac.update.join("copying/6529 AI.app").exists());
+        for folder in ["previous", "new", "back"] {
+            assert_eq!(label(&mac.update.join(folder).join("6529 AI.app")), folder);
+        }
+        version(live, "0.0.901");
+    }
+    println!("Two cancelled copies preserved the installed app and all three recovery locations.");
+}
+
 #[test]
 #[ignore = "requires the disposable disk images from deploy/release/qualify_macos.py"]
 fn packages() {
@@ -104,6 +135,7 @@ fn packages() {
     let slot = fixture("previous");
     std::fs::create_dir(slot.parent().unwrap()).unwrap();
     version(&live, "0.0.901");
+    cancelled_stage(&root, &live);
     let mut from = "0.0.901";
     for next in ["0.0.902", "0.0.905"] {
         let candidate = fixture(next);
