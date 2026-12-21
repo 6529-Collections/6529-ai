@@ -1025,6 +1025,22 @@ fn the_gap_decides_and_update_now_goes_at_once() {
     assert!(matches!(run(&f3).unwrap(), Ran::Result(Outcome::Updated, _)));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_duplicate_descriptor_does_not_prolong_the_updater_lock() {
+    let f = Fake::new("inherited-lock");
+    std::fs::create_dir_all(f.dir()).unwrap();
+    let active = lock_run(f.dir()).unwrap().unwrap();
+    let duplicate = active.0.try_clone().unwrap();
+    assert!(lock_run(f.dir()).unwrap().is_none());
+    drop(active);
+    let next = lock_run(f.dir()).unwrap().unwrap();
+    drop(duplicate);
+    assert!(lock_run(f.dir()).unwrap().is_none());
+    drop(next);
+    assert!(lock_run(f.dir()).unwrap().is_some());
+}
+
 #[test]
 fn a_second_updater_leaves_the_active_run_alone() {
     let f = Fake::new("parallel-updater");

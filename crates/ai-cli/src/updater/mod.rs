@@ -343,13 +343,23 @@ pub enum Ran {
     Probation,
 }
 
+struct RunLock(std::fs::File);
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        // A process forked by another thread can still hold a copy of the
+        // descriptor. Release the lock as soon as this run finishes.
+        let _ = self.0.unlock();
+    }
+}
+
 /// A second updater must leave the first one's state and staged files alone.
 /// The OS drops this lock on process exit. Keep the file so the next process
 /// always locks the same file, including after an interrupted install.
-fn lock_run(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+fn lock_run(dir: &Path) -> std::io::Result<Option<RunLock>> {
     let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("run.lock"))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(RunLock(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }

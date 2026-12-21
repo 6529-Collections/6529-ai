@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Verify the hosted runner and fetch locked dependencies
         run: |
@@ -42,6 +43,12 @@ jobs:
           rustc -vV | grep -x 'host: aarch64-unknown-linux-gnu'
           python3 -IB crates/updater-6529/verify.py
           cargo fetch --locked --target aarch64-unknown-linux-gnu
+          # Rebuild the public v0.1.0-rc.9 tag from the recorded commit.
+          old=c3d3c53a8b6adbdab21f4bc41a9098ac5fc1f182
+          test "$(git rev-parse 'v0.1.0-rc.9^{commit}')" = "$old"
+          mkdir -m 700 "$RUNNER_TEMP/arm64-rc9"
+          git archive "$old" | tar -x -C "$RUNNER_TEMP/arm64-rc9"
+          (cd "$RUNNER_TEMP/arm64-rc9" && cargo fetch --locked --target aarch64-unknown-linux-gnu)
 
       - name: Run Rust updater tests and build rehearsal packages offline
         run: |
