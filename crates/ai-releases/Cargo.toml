@@ -25,6 +25,7 @@ test-feed = []
 # network: the service, the command line and the updater hand it bytes and
 # the time.
 [dependencies]
+updater-6529 = { path = "../updater-6529", version = "=0.1.0" }
 # secp256k1 and keccak-256: the signature's check and the key's address.
 ai-keys = { path = "../ai-keys" }
 serde.workspace = true

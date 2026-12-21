@@ -108,15 +108,16 @@ impl DebPackage {
     ///
     /// What the file is instead.
     pub fn check_control(self, fields: &str, version: &str) -> Result<(), String> {
-        let field =
-            |k: &str| fields.lines().find_map(|l| l.strip_prefix(&format!("{k}: "))).unwrap_or("").trim().to_string();
+        use updater_6529::Debian;
+        let actual = Debian::parse(fields).ok_or("The package needs one name, version and architecture.")?;
         let want = version.replacen('-', "~", 1);
-        if field("Package") != self.package() || field("Architecture") != self.arch() || field("Version") != want {
+        let expected = Debian { package: self.package(), architecture: self.arch(), version: &want };
+        if actual != expected {
             return Err(format!(
                 "it is {} {} for {}, not {} {want} for {}",
-                field("Package"),
-                field("Version"),
-                field("Architecture"),
+                actual.package,
+                actual.version,
+                actual.architecture,
                 self.package(),
                 self.arch()
             ));
@@ -479,6 +480,7 @@ mod tests {
                     assert!(e.contains(&format!("not {} 0.1.0~rc.4 for {}", mine.package(), mine.arch())), "{e}");
                 }
             }
+            assert!(mine.check_control(&control(mine).repeat(2), v).is_err());
             assert!(mine.check_control(&control(mine).replace("0.1.0~rc.4", "0.1.0~rc.3"), v).is_err());
         }
         let _ = std::fs::remove_dir_all(&root);

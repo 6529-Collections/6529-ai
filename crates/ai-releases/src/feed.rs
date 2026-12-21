@@ -125,7 +125,7 @@ impl Release {
 
     /// The file named `name`.
     pub fn file(&self, name: &str) -> Option<&ReleaseFile> {
-        self.files.iter().find(|f| f.name == name)
+        updater_6529::unique(&self.files, |f| f.name == name)
     }
 }
 

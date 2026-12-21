@@ -629,8 +629,7 @@ fn install(
         }
         Err(e) => return Ok(Ran::Waiting(e)),
     }
-    let sum = sha256_file(&copy).map_err(|e| format!("couldn't read {}: {e}", copy.display()))?;
-    if sum != file.sha256 {
+    if !matches_release(&copy, file).map_err(|e| format!("couldn't read {}: {e}", copy.display()))? {
         let _ = std::fs::remove_file(&copy);
         return Ok(Ran::Waiting(format!("the service's file of {to} doesn't match the list's SHA-256")));
     }
@@ -788,7 +787,7 @@ fn keep_way_back(sys: &dyn Sys, feed: &Feed, version: &str) {
     let _ = std::fs::create_dir_all(&dir);
     let to = dir.join(&name);
     let mine = kept(sys).join("installed").join(&name);
-    let ok = |p: &Path| sha256_file(p).is_ok_and(|s| s == f.sha256) && sys.system_check(p, version).is_ok();
+    let ok = |p: &Path| matches_release(p, &f).unwrap_or(false) && sys.system_check(p, version).is_ok();
     if mine.is_file() && std::fs::copy(&mine, &to).is_ok() && ok(&to) {
         return;
     }
@@ -813,7 +812,7 @@ fn way_back_file(sys: &dyn Sys, feed: &Feed, version: &str) -> Option<PathBuf> {
     let name = records::file_name(kind, deb, version)?;
     let f = feed.release(version)?.file(&name)?.clone();
     let p = kept(sys).join("way-back").join(&name);
-    (sha256_file(&p).ok()? == f.sha256 && sys.system_check(&p, version).is_ok()).then_some(p)
+    (matches_release(&p, &f).ok()? && sys.system_check(&p, version).is_ok()).then_some(p)
 }
 
 /// Watches the service: it must answer as `version` for `need` seconds in
@@ -1058,21 +1057,9 @@ pub fn config_data_dir(text: &str) -> Option<PathBuf> {
     toml::from_str::<Whole>(text).ok().and_then(|w| w.data_dir).filter(|d| d.is_absolute())
 }
 
-/// The SHA-256 of a file, in lowercase hex.
-pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    use sha2::Digest;
-    use std::io::Read;
-    let mut f = std::fs::File::open(path)?;
-    let mut h = sha2::Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(ai_releases::hex(&h.finalize()))
+fn matches_release(path: &Path, file: &ai_releases::ReleaseFile) -> std::io::Result<bool> {
+    let record = updater_6529::Artifact { size: file.size, sha256: &file.sha256 };
+    record.matches(std::fs::File::open(path)?)
 }
 
 /// The version a `6529-ai --version` line names.

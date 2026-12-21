@@ -1062,7 +1062,16 @@ fn a_package_s_sha256_is_the_known_answer() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("package");
     let bytes: Vec<u8> = (0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8).collect();
-    std::fs::write(&file, bytes).unwrap();
-    assert_eq!(sha256_file(&file).unwrap(), "f578a61853ca2f4272dba551bd868420e22302fbb6d6dfc0cc80da1d2c7b779f");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut record = ai_releases::ReleaseFile {
+        name: "package".into(),
+        size: bytes.len() as u64,
+        sha256: "f578a61853ca2f4272dba551bd868420e22302fbb6d6dfc0cc80da1d2c7b779f".into(),
+    };
+    assert!(matches_release(&file, &record).unwrap());
+    record.size -= 1;
+    assert!(!matches_release(&file, &record).unwrap());
+    record.size += 2;
+    assert!(!matches_release(&file, &record).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
 }
