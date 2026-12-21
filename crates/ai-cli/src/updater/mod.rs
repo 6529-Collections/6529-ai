@@ -139,6 +139,9 @@ pub struct State {
     pub format: u32,
     #[serde(default)]
     pub phase: Phase,
+    /// A recovery is in progress. The restored release still has to answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovering: Option<BackWhy>,
     /// The release before, while installing or watching.
     #[serde(default)]
     pub from: String,
@@ -169,6 +172,9 @@ pub struct State {
     /// Silent runs in a row on probation.
     #[serde(default)]
     pub silent: u32,
+    /// A failed probation check deferred recovery before the installer ran.
+    #[serde(default)]
+    pub retry_health_check: bool,
     /// The last run, Unix seconds, and its boot.
     #[serde(default)]
     pub last_run: u64,
@@ -180,6 +186,9 @@ pub struct State {
     pub ready_version: String,
     #[serde(default)]
     pub ready_since: u64,
+    /// First unanswered probe in this run of missed probes.
+    #[serde(default)]
+    pub silent_since: Option<u64>,
     /// The highest list sequence verified.
     #[serde(default)]
     pub floor: u64,
@@ -337,6 +346,7 @@ pub fn run(sys: &dyn Sys) -> Result<Ran, String> {
         phase: "idle".into(),
         ..Default::default()
     };
+    let awaiting_restart = st.phase == Phase::Restart && !st.last_boot.is_empty();
     let ran = step(sys, &mut st, &mut status, now, &boot);
     // The release in place as the run ends: an install or a way back
     // changed it.
@@ -344,9 +354,14 @@ pub fn run(sys: &dyn Sys) -> Result<Ran, String> {
         status.installed = Some(i.version);
     }
     st.last_run = now;
-    st.last_boot = boot;
+    // Keep the original boot if a run after the restart must wait for a list.
+    if !awaiting_restart || st.phase != Phase::Restart {
+        st.last_boot = boot;
+    }
     status.list_sequence = st.floor;
-    status.refused = st.refused.last().cloned();
+    if st.recovering.is_none() {
+        status.refused = st.refused.last().cloned();
+    }
     // The phase the run ends in; the ones it passed through, such as a way
     // back, were written as they began.
     status.phase = match st.phase {
@@ -356,7 +371,7 @@ pub fn run(sys: &dyn Sys) -> Result<Ran, String> {
         Phase::Probation => "probation",
     }
     .into();
-    status.to = (st.phase != Phase::Idle).then(|| st.to.clone());
+    status.to = (st.phase != Phase::Idle).then(|| pending_version(&st).to_string());
     if st.phase == Phase::Probation {
         status.probation_until = Some(st.probation_until);
     }
@@ -409,7 +424,43 @@ fn older(a: &str, b: &str) -> bool {
     matches!((Version::parse(a), Version::parse(b)), (Ok(a), Ok(b)) if a < b)
 }
 
+fn switches(sys: &dyn Sys) -> (bool, bool) {
+    let page: Settings = sys
+        .read_data(Path::new("update.json"), 4096)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let (check, auto) = sys.config_switches();
+    records::in_force(check, auto, page)
+}
+
+fn read_ready(sys: &dyn Sys) -> Option<Ready> {
+    let bytes = sys.read_data(Path::new("update/ready.json"), 4096).ok()?;
+    serde_json::from_slice::<Ready>(&bytes).ok().filter(|r| r.format == RECORD_FORMAT)
+}
+
+fn asked_now(ready: &Ready, now: u64) -> bool {
+    ready.now && now.checked_sub(ready.now_at).is_some_and(|age| age < 3600)
+}
+
+fn pending_version(st: &State) -> &str {
+    if st.recovering.is_some() {
+        &st.from
+    } else {
+        &st.to
+    }
+}
+
+fn restart_needed(st: &State, status: &mut UpdaterStatus) -> Ran {
+    let line = words::restart_windows(pending_version(st));
+    status.needs = Some(line.clone());
+    Ran::Blocked(line)
+}
+
 fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boot: &str) -> Result<Ran, String> {
+    if st.phase == Phase::Restart && (boot.is_empty() || st.last_boot.is_empty() || boot == st.last_boot) {
+        return Ok(restart_needed(st, status));
+    }
     let installed = sys.installed()?;
     status.installed = Some(installed.version.clone());
     // A release put back or installed again by hand.
@@ -427,22 +478,22 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
                 sys.log(&format!("{} was installed again by hand", installed.version));
                 refuse(st, &installed.version, None, Outcome::Reinstalled);
                 st.phase = Phase::Idle;
-            } else if installed.version != seen.version && st.phase == Phase::Idle {
+            } else if installed.version != seen.version {
                 // Another release installed by hand: the refusal of
                 // releases over one installed again ends.
                 st.refused.retain(|r| r.outcome != Outcome::Reinstalled);
+                st.phase = Phase::Idle;
             }
         }
     }
-    st.seen = Some(installed.clone());
+    if st.recovering.is_none() {
+        st.seen = Some(installed.clone());
+    }
 
-    let page: Settings = sys
-        .read_data(Path::new("update.json"), 4096)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let (cfg_check, cfg_auto) = sys.config_switches();
-    let (check, auto) = records::in_force(cfg_check, cfg_auto, page);
+    let (check, auto) = switches(sys);
+    if !(check && auto) || boot != st.last_boot || now.saturating_sub(st.last_run) > SILENT_GAP_SECS {
+        st.silent_since = None;
+    }
 
     let floor_before = st.floor;
     let held = match newest_list(sys, st) {
@@ -464,30 +515,24 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
         ));
     }
 
+    let channel = sys.config_channel();
+    let a = assess(&held.feed, &Build { version: &installed.version, channel: channel.as_deref() });
     match st.phase {
-        Phase::Installing => return resume(sys, st, status, &held.feed, &installed),
-        Phase::Restart => {
-            if installed.version == st.to {
-                sys.log(&format!("{} is installed after Windows' restart", st.to));
-                st.phase = Phase::Installing;
-                return resume(sys, st, status, &held.feed, &installed);
+        Phase::Installing | Phase::Restart => {
+            // A failed watch after one restart can begin a recovery
+            // which needs a second restart of its own.
+            st.last_boot = boot.to_string();
+            if let Some(why) = st.recovering.take() {
+                return Ok(check_recovery(sys, st, status, &why, &installed));
             }
-            if boot != st.last_boot {
-                // Windows started again and the release before still runs.
-                st.phase = Phase::Idle;
-                st.tries += 1;
-                sys.log(&format!("{} didn't finish installing at Windows' restart", st.to));
-            } else {
-                status.needs = Some(words::restart_windows(&st.to));
-                return Ok(Ran::Blocked(words::restart_windows(&st.to)));
-            }
+            st.phase = Phase::Installing;
+            return resume(sys, st, status, &held.feed, &installed);
         }
         Phase::Probation => {
             if !(check && auto) {
                 sys.log("automatic updates are off: the probation ends");
                 st.phase = Phase::Idle;
             } else {
-                let a = assess(&held.feed, &Build { version: &installed.version, channel: None });
                 if !a.is_urgent() {
                     return probation(sys, st, status, Some(&held.feed), now, boot);
                 }
@@ -509,8 +554,6 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
         status.blocked = Some(words::DISK_FULL.into());
         return Ok(Ran::Blocked(words::DISK_FULL.into()));
     }
-    let channel = sys.config_channel();
-    let a = assess(&held.feed, &Build { version: &installed.version, channel: channel.as_deref() });
     let Some(latest) = a.latest.clone().filter(|_| a.newer) else { return Ok(Ran::Nothing) };
     if !ai_releases::may_install(&held.feed, &latest.version) {
         return Ok(Ran::Waiting(words::not_by_itself(&latest.version)));
@@ -521,22 +564,19 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
         return Ok(Ran::Waiting(words::no_file(&latest.version)));
     };
     // What the service downloaded, as a pointer.
-    let ready: Option<Ready> =
-        sys.read_data(Path::new("update/ready.json"), 4096).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let Some(ready) = ready.filter(|r| r.version == latest.version) else {
+    let Some(ready) = read_ready(sys).filter(|r| r.version == latest.version) else {
         return Ok(Ran::Waiting(format!("the service hasn't downloaded {} yet", latest.version)));
     };
     if ready.name != file.name || ready.size != file.size || ready.sha256 != file.sha256 {
         return Ok(Ran::Waiting(format!("the service's download of {} isn't the file the list names", latest.version)));
     }
     // Update now asked within the last hour.
-    let now_asked = ready.now && now.saturating_sub(ready.now_at) < 3600;
+    let now_asked = asked_now(&ready, now);
     if let Some(o) = is_refused(st, &latest.version, &file.sha256) {
         let by_hand = matches!(o, Outcome::ByHand | Outcome::Reinstalled);
         if !(by_hand && now_asked) {
             return Ok(Ran::Waiting(words::refused(o, &latest.version)));
         }
-        st.refused.retain(|r| r.version != latest.version && r.outcome != Outcome::Reinstalled);
     }
     if st.refused.iter().any(|r| r.outcome == Outcome::Reinstalled) && !now_asked {
         return Ok(Ran::Waiting(words::refused(Outcome::Reinstalled, &latest.version)));
@@ -571,38 +611,67 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
     if st.ready_version != latest.version {
         st.ready_version = latest.version.clone();
         st.ready_since = now;
+        st.silent_since = None;
     }
-    // The gap.
+    if let Err(wait) = gap_for_install(sys, st, status, &ready, a.is_urgent()) {
+        return Ok(wait);
+    }
+    install(sys, st, status, &held, &installed, &ready, &file, a.is_urgent())
+}
+
+/// An install or a recovery can spend minutes checking files or watching
+/// the service. Check the list again before changing anything.
+fn still_current(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, feed: &Feed) -> Result<(), Ran> {
+    if newest_list(sys, st).map_err(Ran::Waiting)?.feed != *feed {
+        return Err(Ran::Waiting("The release list changed during the check.".into()));
+    }
+    if let Some(why) = records::list_time_error(feed.published_unix(), sys.now()) {
+        status.blocked = Some(why.into());
+        return Err(Ran::Blocked(why.into()));
+    }
+    Ok(())
+}
+
+/// Ask before copying a large installer and again before running it.
+fn gap_for_install(
+    sys: &dyn Sys,
+    st: &mut State,
+    status: &mut UpdaterStatus,
+    ready: &Ready,
+    urgent: bool,
+) -> Result<(bool, Option<Gap>), Ran> {
     let stopped = sys.stopped();
     let gap = sys.ask();
-    if !stopped && !now_asked {
-        match &gap {
-            Some(g) => match records::when_to_install(g.gap, a.is_urgent(), false, st.ready_since, now) {
-                When::Now => {}
-                When::VoteWindow => {
-                    let w = "It installs once 6529 AI is idle, after 01:30 UTC.".to_string();
-                    status.waiting_for = Some(w.clone());
-                    return Ok(Ran::Waiting(w));
-                }
-                When::Wait => {
-                    let w = "It installs once 6529 AI is idle.".to_string();
-                    status.waiting_for = Some(w.clone());
-                    return Ok(Ran::Waiting(w));
-                }
-            },
-            None => {
-                if records::in_vote_window(now) {
-                    return Ok(Ran::Waiting("the validator's vote window".into()));
-                }
-                // A service that doesn't answer has no request to protect,
-                // once it has been silent an hour.
-                if now.saturating_sub(st.ready_since) < 3600 {
-                    return Ok(Ran::Waiting("6529 AI doesn't answer; the updater waits an hour".into()));
-                }
-            }
-        }
+    let now = sys.now();
+    if gap.is_some() || stopped {
+        st.silent_since = None;
     }
-    install(sys, st, status, &held, &installed, &latest.version, &file, gap.as_ref(), stopped)
+    let kind = gap.as_ref().map_or(records::GapKind::Safe, |g| g.gap);
+    let asked = asked_now(ready, now);
+    let why = match records::when_to_install(kind, urgent, asked, st.ready_since, now) {
+        When::VoteWindow => "It installs once 6529 AI is idle, after 01:30 UTC.",
+        When::Wait => "It installs once 6529 AI is idle.",
+        When::Now
+            if !asked
+                && !stopped
+                && gap.is_none()
+                && now.saturating_sub(*st.silent_since.get_or_insert(now)) < 3600 =>
+        {
+            "6529 AI doesn't answer. The updater waits an hour."
+        }
+        When::Now => return Ok((stopped, gap)),
+    };
+    status.waiting_for = Some(why.into());
+    Err(Ran::Waiting(why.into()))
+}
+
+/// A check that defers or fails must leave room for the next download.
+struct WorkCopy<'a>(&'a Path);
+
+impl Drop for WorkCopy<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -612,14 +681,15 @@ fn install(
     status: &mut UpdaterStatus,
     held: &Held,
     installed: &Installed,
-    to: &str,
+    ready: &Ready,
     file: &ai_releases::ReleaseFile,
-    gap: Option<&Gap>,
-    stopped: bool,
+    urgent: bool,
 ) -> Result<Ran, String> {
+    let to = ready.version.as_str();
     // The copy is what installs.
     let copy = work(sys).join(&file.name);
     let _ = std::fs::remove_file(&copy);
+    let _cleanup = WorkCopy(&copy);
     match sys.copy_data(&Path::new("update/download").join(&file.name), &copy, file.size) {
         Ok(n) if n == file.size => {}
         Ok(n) => return Ok(Ran::Waiting(format!("the service's file of {to} has {n} bytes, not {}", file.size))),
@@ -630,14 +700,12 @@ fn install(
         Err(e) => return Ok(Ran::Waiting(e)),
     }
     if !matches_release(&copy, file).map_err(|e| format!("couldn't read {}: {e}", copy.display()))? {
-        let _ = std::fs::remove_file(&copy);
         return Ok(Ran::Waiting(format!("the service's file of {to} doesn't match the list's SHA-256")));
     }
     if let Err(e) = sys.system_check(&copy, to) {
-        let _ = std::fs::remove_file(&copy);
         sys.log(&format!("{to}'s package fails the system's check: {e}"));
         refuse(st, to, Some(file.sha256.clone()), Outcome::Failed);
-        let line = words::failed(to, &e, &installed.version, stopped, None);
+        let line = words::failed(to, &e, &installed.version, sys.stopped(), None);
         return Ok(result(sys, st, Outcome::Failed, line, &installed.version, to));
     }
     // dpkg -i doesn't fetch what a package needs, and leaves one that
@@ -647,21 +715,44 @@ fn install(
     match sys.depends(&copy).and_then(|d| sys.unmet(&d)) {
         Ok(left) if left.is_empty() => st.lacking = None,
         Ok(left) => {
-            let _ = std::fs::remove_file(&copy);
-            return Ok(lacking(sys, st, status, installed, to, &file.sha256, left, stopped));
+            return Ok(lacking(sys, st, status, installed, to, &file.sha256, left, sys.stopped()));
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&copy);
             return Ok(Ran::Waiting(format!("couldn't check what {to} needs: {e}")));
         }
     }
     // The way back: the release before's own package, checked as a new one.
     keep_way_back(sys, &held.feed, &installed.version);
+    // Copying and checking both packages can take long enough for the
+    // person to change settings, install by hand or start more work.
+    if let Err(wait) = still_current(sys, st, status, &held.feed) {
+        return Ok(wait);
+    }
+    if sys.installed()? != *installed || read_ready(sys).as_ref() != Some(ready) {
+        return Ok(Ran::Waiting("The install or its download changed during the check.".into()));
+    }
+    let (stopped, gap) = match gap_for_install(sys, st, status, ready, urgent) {
+        Ok(pair) => pair,
+        Err(wait) => return Ok(wait),
+    };
+    if switches(sys) != (true, true) {
+        return Ok(Ran::Nothing);
+    }
+    if asked_now(ready, sys.now()) {
+        st.refused.retain(|r| r.version != to && r.outcome != Outcome::Reinstalled);
+    } else if st.refused.iter().any(|r| r.outcome == Outcome::Reinstalled) || is_refused(st, to, &file.sha256).is_some()
+    {
+        return Ok(Ran::Waiting("Update now expired during the check.".into()));
+    }
+    if st.to != to || st.to_sha256 != file.sha256 {
+        st.tries = 0;
+    }
     st.config_kept = sys.keep_config(&kept(sys).join("config-before")).unwrap_or_else(|e| {
         sys.log(&format!("couldn't keep the config: {e}"));
         false
     });
     st.models = gap
+        .as_ref()
         .map(|g| g.models.iter().filter(|m| m.state == "ready").map(|m| m.model.clone()).collect())
         .unwrap_or_default();
     st.phase = Phase::Installing;
@@ -675,20 +766,23 @@ fn install(
     status.to = Some(to.to_string());
     let _ = write_json(&shown(sys).join("status.json"), &*status);
     sys.log(&format!("installing {to} over {}", installed.version));
-    match sys.install_package(&copy, to, stopped) {
-        RunEnd::Done => {
+    let end = sys.install_package(&copy, to, stopped);
+    match end {
+        RunEnd::Done | RunEnd::RestartNeeded => {
             // Kept for the next update's way back.
             let _ = std::fs::remove_dir_all(kept(sys).join("installed"));
             let _ = std::fs::create_dir_all(kept(sys).join("installed"));
-            let _ = std::fs::copy(&copy, kept(sys).join("installed").join(&file.name));
-            let now_installed = sys.installed().unwrap_or_else(|_| installed.clone());
-            st.seen = Some(now_installed);
-            resume(sys, st, status, &held.feed, &sys.installed()?)
-        }
-        RunEnd::RestartNeeded => {
-            st.phase = Phase::Restart;
-            status.needs = Some(words::restart_windows(to));
-            Ok(Ran::Blocked(words::restart_windows(to)))
+            let dest = kept(sys).join("installed").join(&file.name);
+            if std::fs::rename(&copy, &dest).is_err() {
+                let _ = std::fs::copy(&copy, dest);
+            }
+            if end == RunEnd::RestartNeeded {
+                st.phase = Phase::Restart;
+                return Ok(restart_needed(st, status));
+            }
+            let now_installed = sys.installed()?;
+            st.seen = Some(now_installed.clone());
+            resume(sys, st, status, &held.feed, &now_installed)
         }
         RunEnd::Later(why) => {
             st.phase = Phase::Idle;
@@ -880,6 +974,7 @@ fn resume(
         st.started_at = now;
         st.probation_until = now + PROBATION_SECS;
         st.silent = 0;
+        st.retry_health_check = false;
         status.phase = "probation".into();
         return Ok(result(sys, st, Outcome::Updated, words::updated(&to), &from, &to));
     }
@@ -893,68 +988,145 @@ fn go_back(
     feed: &Feed,
     why: BackWhy,
 ) -> Result<Ran, String> {
-    // The list can expire during the watch, a restart or probation.
-    // Keep the pending recovery until a fresh list authorizes it.
-    if let Some(why) = records::list_time_error(feed.published_unix(), sys.now()) {
-        status.blocked = Some(why.into());
-        return Ok(Ran::Blocked(why.into()));
-    }
+    st.retry_health_check = st.phase == Phase::Probation;
     let (from, to) = (st.from.clone(), st.to.clone());
-    st.phase = Phase::Idle;
-    refuse(st, &to, Some(st.to_sha256.clone()), Outcome::RolledBack);
-    // Said at once, so the release before, once it runs, doesn't fetch
-    // the refused one again while its watch lasts.
-    status.phase = "installing".into();
-    status.to = Some(from.clone());
-    status.refused = st.refused.last().cloned();
-    let _ = write_json(&shown(sys).join("status.json"), &*status);
     if !ai_releases::assess::adjacent(feed, &from, &to) {
-        refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
-        return Ok(result(sys, st, Outcome::Failed, words::no_back(&to, &from, &NoBack::Between), &from, &to));
+        return Ok(recovery_failed(sys, st, NoBack::Between));
     }
-    if !ai_releases::may_go_back(feed, &from, &to) || sys.installed()?.version != to {
-        refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
-        return Ok(result(sys, st, Outcome::Failed, words::no_back(&to, &from, &NoBack::NotAllowed), &from, &to));
+    if !ai_releases::may_go_back(feed, &from, &to) {
+        return Ok(recovery_failed(sys, st, NoBack::NotAllowed));
     }
     let (kind, _) = sys.install();
     let pkg = if kind == Install::Mac { None } else { way_back_file(sys, feed, &from) };
-    if kind != Install::Mac && pkg.is_none() {
-        refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
-        let line = words::no_back(&to, &from, &NoBack::NoCopy(what_of(kind)));
-        return Ok(result(sys, st, Outcome::Failed, line, &from, &to));
+    if let Err(wait) = still_current(sys, st, status, feed) {
+        return Ok(wait);
     }
-    let settings_back = restore_config_if_kept(sys, st);
+    let current = sys.installed()?;
+    if current.version != to || st.seen.as_ref().is_some_and(|seen| seen != &current) {
+        return Ok(recovery_failed(sys, st, NoBack::NotAllowed));
+    }
+    if kind != Install::Mac && pkg.is_none() {
+        return Ok(recovery_failed(sys, st, NoBack::NoCopy(what_of(kind))));
+    }
+    if switches(sys) != (true, true) || sys.stopped() {
+        st.phase = Phase::Idle;
+        return Ok(Ran::Nothing);
+    }
+    let busy = sys.ask().is_some_and(|g| {
+        // A stalled model cannot veto its own recovery. Protect any
+        // other model, request or hosted session still running.
+        let stalled = matches!(&why, BackWhy::Model(name)
+            if g.why.as_deref() == Some(records::MODEL_STARTING)
+                && !g.models.iter().any(|m| &m.model != name
+                    && matches!(m.state.as_str(), "preparing" | "starting" | "restarting")));
+        g.gap == records::GapKind::Busy && !stalled
+    });
+    if busy || records::in_vote_window(sys.now()) {
+        let wait = "Going back waits until work finishes and the vote window ends.";
+        status.waiting_for = Some(wait.into());
+        return Ok(Ran::Waiting(wait.into()));
+    }
+    // Keep the current settings too. If the installer can't start, the
+    // release that stays must have the settings it was running with.
+    let saved = if st.config_kept {
+        let after = kept(sys).join("config-after");
+        if after.exists() {
+            std::fs::remove_file(&after).map_err(|e| format!("couldn't replace the saved settings: {e}"))?;
+        }
+        sys.keep_config(&after)?
+    } else {
+        false
+    };
+    // Persist the refusal before the installer runs. Even an older
+    // updater that knows nothing about recovery must leave this file
+    // alone after an interruption or a restart.
+    let prior_phase = std::mem::replace(&mut st.phase, Phase::Installing);
+    let prior_refused = st.refused.clone();
+    st.recovering = Some(why.clone());
+    refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
+    write_json(&sys.dir().join(STATE_FILE), &*st)?;
+    if saved {
+        restore_config_if_kept(sys, st);
+    }
+    status.phase = "going_back".into();
+    status.to = Some(from.clone());
+    let _ = write_json(&shown(sys).join("status.json"), &*status);
     sys.log(&format!("going back from {to} to {from}"));
     match sys.go_back(pkg.as_deref(), &from, st.stopped) {
-        RunEnd::Done => {
-            restore_config_if_kept(sys, st);
-            if let Ok(i) = sys.installed() {
-                st.seen = Some(i);
-            }
-            if !st.stopped && !watch(sys, &from, HEALTHY_SECS) {
-                return Ok(result(
-                    sys,
-                    st,
-                    Outcome::Failed,
-                    words::no_back(&to, &from, &NoBack::NotBackUp),
-                    &from,
-                    &to,
-                ));
-            }
-            let mut line = words::rolled_back(&to, &from, &why);
-            if settings_back {
-                line = format!("{line} {}", words::settings_back(&to));
-            }
-            Ok(result(sys, st, Outcome::RolledBack, line, &from, &to))
-        }
+        RunEnd::Done => Ok(check_recovery(sys, st, status, &why, &sys.installed()?)),
         RunEnd::RestartNeeded => {
-            let line = format!("{} {}", words::rolled_back(&to, &from, &why), words::restart_windows(&from));
-            Ok(result(sys, st, Outcome::RolledBack, line, &from, &to))
+            st.phase = Phase::Restart;
+            Ok(restart_needed(st, status))
         }
-        RunEnd::Later(e) | RunEnd::Failed(e) | RunEnd::DiskFull(e) => {
-            Ok(result(sys, st, Outcome::Failed, words::no_back(&to, &from, &NoBack::Failed(e)), &from, &to))
+        RunEnd::Later(e) => {
+            undo_config_restore(sys, st)?;
+            st.phase = prior_phase;
+            st.refused = prior_refused;
+            st.recovering = None;
+            Ok(Ran::Waiting(e))
+        }
+        RunEnd::Failed(e) | RunEnd::DiskFull(e) => {
+            if sys.installed().is_ok_and(|i| i == current) {
+                undo_config_restore(sys, st)?;
+            }
+            Ok(recovery_failed(sys, st, NoBack::Failed(e)))
         }
     }
+}
+
+fn undo_config_restore(sys: &dyn Sys, st: &State) -> Result<(), String> {
+    let after = kept(sys).join("config-after");
+    if st.config_kept && after.is_file() {
+        sys.restore_config(&after)?;
+        let _ = std::fs::remove_file(after);
+    }
+    Ok(())
+}
+
+fn recovery_failed(sys: &dyn Sys, st: &mut State, why: NoBack) -> Ran {
+    st.phase = Phase::Idle;
+    st.recovering = None;
+    let to = st.to.clone();
+    refuse(st, &to, Some(st.to_sha256.clone()), Outcome::Failed);
+    result(sys, st, Outcome::Failed, words::no_back(&to, &st.from, &why), &st.from, &to)
+}
+
+fn check_recovery(
+    sys: &dyn Sys,
+    st: &mut State,
+    status: &mut UpdaterStatus,
+    why: &BackWhy,
+    installed: &Installed,
+) -> Ran {
+    let (from, to) = (st.from.clone(), st.to.clone());
+    st.phase = Phase::Idle;
+    st.recovering = None;
+    if installed.version != from {
+        if installed.version == to && st.seen.as_ref() == Some(installed) {
+            if let Err(e) = undo_config_restore(sys, st) {
+                sys.log(&e);
+            }
+        }
+        return recovery_failed(sys, st, NoBack::NotBackUp);
+    }
+    let settings_back = switches(sys) == (true, true) && restore_config_if_kept(sys, st);
+    let _ = std::fs::remove_file(kept(sys).join("config-after"));
+    st.seen = Some(installed.clone());
+    // Stop the restored service from fetching the same file during its watch.
+    refuse(st, &to, Some(st.to_sha256.clone()), Outcome::RolledBack);
+    status.phase = "going_back".into();
+    status.to = Some(from.clone());
+    status.installed = Some(from.clone());
+    status.refused = st.refused.last().cloned();
+    let _ = write_json(&shown(sys).join("status.json"), &*status);
+    if !watch(sys, &from, HEALTHY_SECS) {
+        return recovery_failed(sys, st, NoBack::NotBackUp);
+    }
+    let mut line = words::rolled_back(&to, &from, why);
+    if settings_back {
+        line = format!("{line} {}", words::settings_back(&to));
+    }
+    result(sys, st, Outcome::RolledBack, line, &from, &to)
 }
 
 /// One run on probation: the release must answer, and the models served
@@ -967,7 +1139,7 @@ fn probation(
     now: u64,
     boot: &str,
 ) -> Result<Ran, String> {
-    if now >= st.probation_until {
+    if now >= st.probation_until && !st.retry_health_check {
         sys.log(&format!("{} passed its probation", st.to));
         st.phase = Phase::Idle;
         return Ok(Ran::Nothing);
@@ -975,6 +1147,7 @@ fn probation(
     status.phase = "probation".into();
     if sys.stopped() {
         st.silent = 0;
+        st.retry_health_check = false;
         return Ok(Ran::Probation);
     }
     if now.saturating_sub(st.last_run) > SILENT_GAP_SECS || boot != st.last_boot {
@@ -1011,6 +1184,7 @@ fn probation(
             return go_back(sys, st, status, feed, BackWhy::Model(m.clone()));
         }
     }
+    st.retry_health_check = false;
     Ok(Ran::Probation)
 }
 

@@ -519,7 +519,14 @@ async fn start_updates(
             None => "; this install updates by hand".to_string(),
         }
     );
-    match update::Updates::new(data.to_path_buf(), cfg.update.clone(), here, route, engines.clone()) {
+    match update::Updates::new(
+        data.to_path_buf(),
+        cfg.update.clone(),
+        here,
+        route,
+        engines.clone(),
+        state.offers.clone(),
+    ) {
         Ok(u) => {
             state.set_update_desk(Some(u.clone()));
             u.spawn();

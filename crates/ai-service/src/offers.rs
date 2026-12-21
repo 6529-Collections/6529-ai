@@ -1568,7 +1568,20 @@ pub(crate) mod tests {
             max_sessions: 4,
             helper: Some(client.clone()),
         };
-        let host = HostOffer::new(BTreeMap::from([(Offer::Vm, vm)]), dir.join("checkpoints"), range, proxy);
+        let host = Arc::new(HostOffer::new(BTreeMap::from([(Offer::Vm, vm)]), dir.join("checkpoints"), range, proxy));
+        let offers = Offers::new();
+        offers.set_host(Some(host.clone()));
+        let updates = crate::update::Updates::new(
+            dir.clone(),
+            Default::default(),
+            Default::default(),
+            crate::update::http::Route::LocalPlain,
+            Engines::new(SupervisorOptions::default()).unwrap(),
+            offers,
+        )
+        .unwrap();
+        use ai_releases::records::GapKind;
+        assert_eq!(updates.gap_now().gap, GapKind::Safe);
         let create = |id: &str| -> ai_api::offers::CreateSession {
             serde_json::from_value(serde_json::json!({
                 "id": id,
@@ -1579,6 +1592,7 @@ pub(crate) mod tests {
             .unwrap()
         };
         host.create(create("before"), None, None).await.unwrap();
+        assert_eq!(updates.gap_now().gap, GapKind::Busy);
 
         *swap.0.lock().unwrap() = sandbox_helper(&dir);
         let after = client.hello().await.unwrap().instance;
@@ -1589,6 +1603,7 @@ pub(crate) mod tests {
         let ids: Vec<String> = host.list().await.into_iter().map(|v| v.id.to_string()).collect();
         assert!(ids.is_empty(), "{ids:?}");
         assert!(!host.has("before"), "its ID is free");
+        assert_eq!(updates.gap_now().gap, GapKind::Safe);
 
         // The network is up in the new helper, and a session starts.
         host.create(create("later"), None, None).await.unwrap();

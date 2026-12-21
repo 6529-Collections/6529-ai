@@ -83,6 +83,15 @@ export function buttonsOf(v) {
 }
 
 /**
+ * A retry can check the list or start an installation.
+ * @param {string} name
+ * @param {UpdateView | null} v
+ */
+export function installsNow(name, v) {
+  return name === "Install now" || name === "Update now" || (name === "Try again" && !!v && v.sequence !== null && v.newer);
+}
+
+/**
  * The two switches of Settings › About (R43), or null where this install
  * updates by hand and shows no switch (R50).
  * @param {UpdateView | null} v
@@ -101,7 +110,7 @@ export function switchesOf(v) {
     autoLocked: !v.check,
     autoWords: v.autoOn && v.check
       ? "When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model. If the new release doesn't start, you may need to reinstall 6529 AI by hand."
-      : "You install each update yourself, with Update now or from 6529.io/ai.",
+      : "Download each update from 6529.io/ai and install it yourself.",
     notes,
   };
 }

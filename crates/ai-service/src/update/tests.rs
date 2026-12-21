@@ -240,6 +240,7 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
         here,
         client: http::Client::new(http::Route::LocalPlain).unwrap(),
         engines,
+        offers: ai_api::Offers::new(),
         keys: test_trust(),
         started: now_unix(),
         started_mono: Instant::now(),
@@ -255,7 +256,7 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
             way_back: Dl::Idle,
             seen: SeenRecord::default(),
             notes: BTreeMap::new(),
-            now_asked: false,
+            now_asked: None,
             stop_gen: 0,
         }),
         wake: Notify::new(),
@@ -637,15 +638,39 @@ async fn a_download_of_another_file_is_not_ready() {
         now_at: 0,
     };
     // Kept from a list that named another file for 9.9.9.
+    u.lock().dl = Dl::Ready { version: ready.version.clone() };
     store::write_json(&store::ready_path(&dir), &ready).unwrap();
     let v = view::compose(&u);
     assert!(!v.headline.contains("ready to install"), "{}", v.headline);
+    assert_ne!(v.auto.unwrap().state, "READY");
     // The file the list names: ready.
+    std::fs::create_dir_all(store::download_dir(&dir)).unwrap();
+    std::fs::write(store::download_dir(&dir).join(name), b"signed").unwrap();
     ready.size = 6;
     ready.sha256 = ai_releases::sha256_hex(b"signed");
     store::write_json(&store::ready_path(&dir), &ready).unwrap();
     let v = view::compose(&u);
     assert!(v.headline.starts_with("9.9.9 is ready to install."), "{}", v.headline);
+    assert_eq!(v.auto.unwrap().state, "READY");
+    std::fs::remove_file(store::download_dir(&dir).join(name)).unwrap();
+    let v = view::compose(&u);
+    assert!(!v.headline.contains("ready to install"));
+    assert_ne!(v.auto.unwrap().state, "READY");
+    // A file for a different platform is still in the list, on disk,
+    // and recorded as complete, but this computer cannot install it.
+    let mut list = feed(801, "9.9.9", (name, b"signed"));
+    ready.name = "6529-ai_9.9.9_amd64.deb".into();
+    list.releases[0].files.push(ReleaseFile {
+        name: ready.name.clone(),
+        size: ready.size,
+        sha256: ready.sha256.clone(),
+    });
+    u.take(verified(&list.canonical())).unwrap();
+    std::fs::write(store::download_dir(&dir).join(&ready.name), b"signed").unwrap();
+    store::write_json(&store::ready_path(&dir), &ready).unwrap();
+    let v = view::compose(&u);
+    assert!(!v.headline.contains("ready to install"));
+    assert_ne!(v.auto.unwrap().state, "READY");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -694,6 +719,74 @@ async fn the_gap_follows_the_requests_in_flight() {
     let _ = a.begin_at(now_unix() - 301);
     assert_eq!(u.gap_now().gap, GapKind::Idle, "the latest start counts");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn update_now_applies_only_to_the_chosen_file_while_both_switches_are_on() {
+    use ai_releases::records::{DebPackage, Install};
+    let dir = tmp("update-now");
+    let here = Here { install: Some(Install::Deb), deb: Some(DebPackage::CudaArm64), ..Default::default() };
+    let server = Server::default();
+    let u = updates(server.start().await, &dir, here);
+    let name = "6529-ai-cuda_9.9.9_arm64.deb";
+    let hold = |seq, bytes: &[u8]| u.take(verified(&feed(seq, "9.9.9", (name, bytes)).canonical())).unwrap();
+    hold(1, b"first");
+    u.set(None, Some(false)).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::AUTO_OFF);
+    u.set(Some(false), Some(true)).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::CHECK_OFF);
+    assert!(u.lock().now_asked.is_none());
+    u.set(Some(true), Some(true)).unwrap();
+    u.update_now().unwrap();
+    assert!(u.lock().now_asked.is_some());
+    hold(2, b"other");
+    u.auto_tick();
+    assert!(u.lock().now_asked.is_none());
+    assert_eq!(u.dl_view(), Dl::Idle);
+    assert!(!store::now_mark(&dir).exists());
+
+    let t = u.target().unwrap().0;
+    std::fs::create_dir_all(store::download_dir(&dir)).unwrap();
+    std::fs::write(store::download_dir(&dir).join(name), b"other").unwrap();
+    let r = Ready {
+        format: records::RECORD_FORMAT,
+        version: t.version,
+        name: t.name,
+        size: t.size,
+        sha256: t.sha256,
+        now: false,
+        now_at: 0,
+    };
+    store::write_json(&store::ready_path(&dir), &r).unwrap();
+    server.set(&format!("/ai/download/9.9.9/{name}"), vec![ok(b"other", None)]);
+    for damaged in [false, true] {
+        if damaged {
+            std::fs::remove_file(store::now_mark(&dir)).unwrap();
+            std::fs::write(store::download_dir(&dir).join(name), b"wrong").unwrap();
+        }
+        u.update_now().unwrap();
+        u.auto_tick();
+        for _ in 0..200 {
+            if store::now_mark(&dir).exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(u.lock().now_asked.is_none());
+        assert!(store::now_mark(&dir).exists());
+        assert!(store::read_json::<Ready>(&store::ready_path(&dir)).unwrap().now);
+        assert_eq!(std::fs::read(store::download_dir(&dir).join(name)).unwrap(), b"other");
+        assert_eq!(server.hits.load(Ordering::SeqCst), usize::from(damaged));
+    }
+    u.set(None, Some(false)).unwrap();
+    u.set(None, Some(true)).unwrap();
+    let r = store::read_json::<Ready>(&store::ready_path(&dir)).unwrap();
+    assert_eq!((r.now, r.now_at), (false, 0));
+    let mut old = feed(3, "9.9.9", (name, b"other"));
+    old.published = ai_releases::time::format_utc(now_unix() - records::FRESH_SECS - 1);
+    u.take(verified(&old.canonical())).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::LIST_TOO_OLD);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]

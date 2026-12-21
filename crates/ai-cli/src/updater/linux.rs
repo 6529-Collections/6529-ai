@@ -98,9 +98,8 @@ impl Deb {
         }
         // The package of this program's own architecture: its file alone
         // is what this install updates from.
-        let Some(package) = DebPackage::installed(Path::new("/var/lib/dpkg/info"), cfg!(target_arch = "aarch64"))
-        else {
-            return Err("no .deb of 6529 AI is installed here; a .tar.gz install updates by hand".into());
+        let Some(package) = DebPackage::installed(Path::new("/var/lib/dpkg/info"), std::env::consts::ARCH) else {
+            return Err("dpkg must list one package that owns the 6529 AI service. Update this install by hand.".into());
         };
         let dir = PathBuf::from(DIR);
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {DIR}: {e}"))?;
@@ -147,6 +146,9 @@ impl Sys for Deb {
         super::config_update(&std::fs::read_to_string(CONFIG).unwrap_or_default()).channel
     }
     fn installed(&self) -> Result<Installed, String> {
+        if DebPackage::installed(Path::new("/var/lib/dpkg/info"), std::env::consts::ARCH) != Some(self.package) {
+            return Err("The installed 6529 AI package changed during the check.".into());
+        }
         let exe = Path::new(PROGRAMS).join("bin/6529-ai");
         let out =
             Command::new(&exe).arg("--version").output().map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
@@ -329,6 +331,23 @@ mod tests {
         assert_eq!(Dpkg::SYSTEM.unmet(&depends).unwrap(), ["ai-updater-no-such-package (>= 1) | ai-updater-nor-this"]);
         assert!(Dpkg::SYSTEM.unmet("dpkg (>= 1.0), libc6 (>= 2.0)").unwrap().is_empty());
         assert_eq!(Dpkg::SYSTEM.unmet("dpkg (>= 999)").unwrap(), ["dpkg (>= 999)"]);
+        for flavor in DebPackage::ALL {
+            let control = format!(
+                "Package: {}\nVersion: 0.1.0~rc.12\nArchitecture: {}\nMaintainer: Tests\nDescription: a test package\n",
+                flavor.package(),
+                flavor.arch()
+            );
+            std::fs::write(d.join("pkg/DEBIAN/control"), control).unwrap();
+            let (code, _, err) =
+                run(Command::new("dpkg-deb").args(["--root-owner-group", "--build"]).arg(d.join("pkg")).arg(&deb));
+            assert_eq!(code, Some(0), "{err}");
+            let (code, fields, err) =
+                run(Command::new("dpkg-deb").arg("-f").arg(&deb).args(["Package", "Version", "Architecture"]));
+            assert_eq!(code, Some(0), "{err}");
+            for installed in DebPackage::ALL {
+                assert_eq!(installed.check_control(&fields, "0.1.0-rc.12").is_ok(), installed == flavor, "{fields}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -1113,6 +1113,16 @@ impl HostOffer {
         lock(&self.sessions).values().filter(|(o, _)| *o == offer).count()
     }
 
+    /// A service restart would interrupt a running session, a new one
+    /// starting, or one waking from a checkpoint.
+    pub fn has_active_sessions(&self) -> bool {
+        // Keep the same lock order as create and wake. A reservation
+        // stays in place until the new session appears in sessions.
+        let sessions = lock(&self.sessions);
+        let reserved = lock(&self.reserved);
+        !sessions.is_empty() || !reserved.is_empty()
+    }
+
     fn backend(&self, offer: Offer) -> Option<HostBackend> {
         self.backends.read().unwrap_or_else(|e| e.into_inner()).get(&offer).cloned()
     }
@@ -3045,5 +3055,27 @@ pub fn api_name(offer: Offer) -> &'static str {
     match offer {
         Offer::InternetAccess => "internet-access",
         other => name(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reservation_alone_keeps_the_host_busy() {
+        let dir = std::env::temp_dir().join(format!("ai-reservation-{}", hex(&ai_store::random_bytes(12))));
+        let range = SessionRange::DEFAULT;
+        let host = HostOffer::new(BTreeMap::new(), dir.join("checkpoints"), range, range.proxy());
+        assert!(!host.has_active_sessions());
+        for offer in [Offer::Vm, Offer::Hosting] {
+            let id = SessionId::new("starting").unwrap();
+            lock(&host.reserved).insert(id.clone(), offer);
+            assert_eq!(host.sessions_of(offer), 0);
+            assert!(host.has_active_sessions());
+            lock(&host.reserved).remove(&id);
+            assert!(!host.has_active_sessions());
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

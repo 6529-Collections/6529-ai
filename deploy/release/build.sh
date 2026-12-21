@@ -615,6 +615,7 @@ stage_configs() {
 }
 
 main() {
+  (cd "$REPO" && "$PY" -IB crates/updater-6529/verify.py) || die "the shared updater source check failed"
   log "$TARGET: 6529 AI $VERSION, staging in $STAGE"
   rm -rf "$STAGE"
   mkdir -p "$STAGE" "$WORK" "$CACHE"

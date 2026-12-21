@@ -85,6 +85,12 @@ pub fn now_unix() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// After an hour without a report, let the updater check the block again.
+pub(crate) fn blocked_reason(status: &UpdaterStatus, now: u64) -> Option<&str> {
+    now.checked_sub(status.at_unix).filter(|age| *age < 3600)?;
+    status.blocked.as_deref()
+}
+
 /// A random number from the operating system.
 pub fn random_u64() -> u64 {
     let mut b = [0u8; 8];
@@ -135,7 +141,8 @@ pub(crate) struct State {
     pub way_back: Dl,
     pub seen: SeenRecord,
     pub notes: BTreeMap<String, String>,
-    pub now_asked: bool,
+    /// Update now applies only to the file the person chose.
+    pub now_asked: Option<Target>,
     pub stop_gen: u64,
 }
 
@@ -148,6 +155,7 @@ pub struct Updates {
     pub(crate) here: Here,
     pub(crate) client: http::Client,
     pub(crate) engines: ai_engines::Engines,
+    offers: Arc<ai_api::Offers>,
     /// The keys a list is checked with: [`ai_releases::TRUSTED`].
     pub(crate) keys: ai_releases::Trust<'static>,
     started: u64,
@@ -170,6 +178,7 @@ impl Updates {
         here: Here,
         route: http::Route,
         engines: ai_engines::Engines,
+        offers: Arc<ai_api::Offers>,
     ) -> Result<Arc<Updates>, String> {
         let now = now_unix();
         let settings: Settings = store::read_json(&store::settings_path(&data)).unwrap_or_default();
@@ -193,6 +202,7 @@ impl Updates {
             cfg,
             here,
             engines,
+            offers,
             keys: ai_releases::TRUSTED,
             started: now,
             started_mono: Instant::now(),
@@ -208,7 +218,7 @@ impl Updates {
                 way_back: Dl::Idle,
                 seen,
                 notes: BTreeMap::new(),
-                now_asked: false,
+                now_asked: None,
                 stop_gen: 0,
             }),
             wake: Notify::new(),
@@ -478,7 +488,10 @@ impl Updates {
 
     /// The release this install would update to by itself now, if any.
     pub(crate) fn target(&self) -> Option<(Target, bool)> {
-        let st = self.lock();
+        self.target_for(&self.lock())
+    }
+
+    fn target_for(&self, st: &State) -> Option<(Target, bool)> {
         let held = st.held.as_ref()?;
         let a = assess(&held.feed, &self.build());
         let latest = a.latest.as_ref().filter(|_| a.newer)?;
@@ -526,13 +539,19 @@ impl Updates {
     fn auto_tick(self: &Arc<Self>) {
         let now = now_unix();
         let (check, auto) = self.switches();
-        let now_asked = self.lock().now_asked;
         let by_itself = check && auto && self.here.install.is_some() && self.here.blocked.is_none();
-        if !by_itself && !now_asked {
+        if !by_itself {
             self.stop_downloads("automatic updates are off");
             return;
         }
-        let target = self.target();
+        let (target, now_asked) = {
+            let mut st = self.lock();
+            let target = self.target_for(&st);
+            if st.now_asked.as_ref() != target.as_ref().map(|(t, _)| t) {
+                st.now_asked = None;
+            }
+            (target, st.now_asked.is_some())
+        };
         match target {
             Some((t, urgent)) if now_asked || !self.refused_by_updater(&t) => {
                 let rec = {
@@ -667,8 +686,10 @@ impl Updates {
         let last = activity.last_start();
         let (gap, why) = if in_flight > 0 {
             (GapKind::Busy, Some(format!("{in_flight} request(s) in flight")))
+        } else if self.offers.host().is_some_and(|host| host.has_active_sessions()) {
+            (GapKind::Busy, Some("a VM or hosting session is starting or running".into()))
         } else if starting {
-            (GapKind::Busy, Some("a model is downloading or starting".to_string()))
+            (GapKind::Busy, Some(records::MODEL_STARTING.into()))
         } else if last > 0 && now.saturating_sub(last) < records::QUIET_SECS {
             (GapKind::Idle, Some("a request started within the last 5 minutes".to_string()))
         } else {
@@ -722,11 +743,18 @@ impl UpdateDesk for Updates {
             if let Some(a) = auto {
                 s.auto = Some(a);
             }
+            let enabled = |settings| records::in_force(self.cfg.check, self.cfg.auto, settings) == (true, true);
+            if enabled(s) && !enabled(st.settings) {
+                self.cancel_now()?;
+            }
             store::write_json(&store::settings_path(&self.data), &s)
                 .map_err(|e| format!("couldn't keep the setting in update.json: {e}"))?;
             st.settings = s;
-            if auto == Some(false) || check == Some(false) {
-                st.now_asked = false;
+            if !enabled(s) {
+                st.now_asked = None;
+                if let Err(e) = self.cancel_now() {
+                    log::warn!("update: {e}");
+                }
             }
         }
         log::info!("update: settings: check {:?}, auto {:?}", check, auto);
@@ -752,19 +780,34 @@ impl UpdateDesk for Updates {
         if let Some(b) = &self.here.blocked {
             return Err(ai_releases::words::cant_install(b));
         }
+        let now = now_unix();
+        if let Some(why) = self.updater_files().0.as_ref().and_then(|s| blocked_reason(s, now)) {
+            return Err(words::cant_install(why));
+        }
         let Some((t, _)) = self.target() else {
             return Err("No newer release to install here.".into());
         };
         if self.refused_by_updater(&t) {
             return Err(ai_releases::words::refused(records::Outcome::Failed, &t.version));
         }
-        self.lock().now_asked = true;
-        let ready: Option<Ready> = store::read_json(&store::ready_path(&self.data));
-        if ready.as_ref().is_some_and(|r| r.version == t.version && r.sha256 == t.sha256) {
-            download::mark_now(&self.data, now_unix());
-            if let Err(e) = install::kick_updater(&self.here, &self.data) {
-                log::info!("update: couldn't start the updater now ({e}); it runs within 15 minutes");
+        {
+            let mut st = self.lock();
+            let (check, auto) = records::in_force(self.cfg.check, self.cfg.auto, st.settings);
+            if !check {
+                return Err(words::CHECK_OFF.into());
             }
+            if !auto {
+                return Err(words::AUTO_OFF.into());
+            }
+            if let Some(why) = st.held.as_ref().and_then(|h| records::list_time_error(h.feed.published_unix(), now)) {
+                return Err(why.into());
+            }
+            if self.target_for(&st).as_ref().map(|(target, _)| target) != Some(&t) {
+                return Err("The update changed. Check again before installing it.".into());
+            }
+            // Recheck a cached file in the download worker. A damaged
+            // file can still have the size and name in ready.json.
+            st.now_asked = Some(t.clone());
         }
         log::info!("update: Update now for {}", t.version);
         self.wake.notify_one();

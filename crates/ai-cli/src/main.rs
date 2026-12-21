@@ -122,8 +122,8 @@ Commands:
                                needs no service
   update auto [on|off]         whether updates install by themselves, and
                                turn that on or off
-  update now                   Update now: download the newest release and
-                               install it as soon as it is checked
+  update now                   download and install the newest release now
+                               when checks and automatic updates are on
   update install-ready         one run of the updater, as the system runs it:
                                as SYSTEM on Windows, root on Linux, you on a
                                Mac

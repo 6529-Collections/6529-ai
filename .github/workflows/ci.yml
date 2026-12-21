@@ -95,14 +95,14 @@ jobs:
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup show active-toolchain
 
+      - name: Check the shared updater source
+        if: runner.os == 'Linux'
+        run: python3 -IB crates/updater-6529/verify.py
+
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
 
-      - name: Verify the shared updater
-        if: runner.os == 'Linux'
-        working-directory: crates/updater-6529
-        run: sha256sum -c SOURCE.sha256
       - name: Lints
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 

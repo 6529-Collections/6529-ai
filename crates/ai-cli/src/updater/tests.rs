@@ -86,9 +86,14 @@ struct Fake {
     stopped: Cell<bool>,
     outcome: RefCell<RunEnd>,
     back_outcome: RefCell<RunEnd>,
+    on_copy: Cell<Option<fn(&Fake)>>,
+    miss_restored_version: Cell<bool>,
+    boot: Cell<&'static str>,
+    channel: Cell<Option<&'static str>>,
     /// Versions that answer when they run.
     healthy: RefCell<Vec<String>>,
     gap: Cell<GapKind>,
+    gap_why: Cell<Option<&'static str>>,
     models: RefCell<Vec<ModelState>>,
     now: Cell<u64>,
     mono: Cell<u64>,
@@ -123,8 +128,13 @@ impl Fake {
             stopped: Cell::new(false),
             outcome: RefCell::new(RunEnd::Done),
             back_outcome: RefCell::new(RunEnd::Done),
+            on_copy: Cell::new(None),
+            miss_restored_version: Cell::new(false),
+            boot: Cell::new("boot"),
+            channel: Cell::new(None),
             healthy: RefCell::new(vec!["0.1.0-rc.3".into(), "0.1.0-rc.3.1".into()]),
             gap: Cell::new(GapKind::Safe),
+            gap_why: Cell::new(None),
             models: RefCell::new(vec![]),
             now: Cell::new(T0),
             mono: Cell::new(0),
@@ -313,16 +323,26 @@ impl Sys for Fake {
         (true, true)
     }
     fn config_channel(&self) -> Option<String> {
-        None
+        self.channel.get().map(String::from)
     }
     fn installed(&self) -> Result<Installed, String> {
+        if self.installs.get() > 0
+            && self.installed.borrow().version == self.previous
+            && self.miss_restored_version.replace(false)
+        {
+            return Err("the restored program isn't readable yet".into());
+        }
         Ok(self.installed.borrow().clone())
     }
     fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
         fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
-        fsx::copy(&self.data, rel, to, max)
+        let n = fsx::copy(&self.data, rel, to, max)?;
+        if let Some(change) = self.on_copy.take() {
+            change(self);
+        }
+        Ok(n)
     }
     fn system_check(&self, _file: &Path, _version: &str) -> Result<(), String> {
         match self.check_fails.borrow().clone() {
@@ -375,7 +395,7 @@ impl Sys for Fake {
             version: v,
             pid: 7,
             gap: self.gap.get(),
-            why: None,
+            why: self.gap_why.get().map(String::from),
             models: self.models.borrow().clone(),
             now_unix: self.now.get(),
             started_unix: 0,
@@ -400,7 +420,7 @@ impl Sys for Fake {
         self.now.set(self.now.get() + secs);
     }
     fn boot_id(&self) -> String {
-        "boot".into()
+        self.boot.get().into()
     }
     fn log(&self, line: &str) {
         self.lines.borrow_mut().push(line.to_string());
@@ -793,6 +813,128 @@ fn a_release_that_doesnt_answer_goes_back_and_isnt_tried_again() {
 }
 
 #[test]
+fn a_busy_recovery_preserves_settings_and_tries_again() {
+    let f = Fake::enforcing("recovery-busy");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    *f.back_outcome.borrow_mut() = RunEnd::Later("busy".into());
+    assert_eq!(run(&f).unwrap(), Ran::Waiting("busy".into()));
+    assert_eq!(*f.config.borrow(), "after");
+    assert_eq!(f.state().phase, Phase::Installing);
+    assert!(f.result().is_none());
+    *f.back_outcome.borrow_mut() = RunEnd::Done;
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(*f.config.borrow(), "before");
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn a_windows_restart_waits_for_both_the_boot_and_the_watch() {
+    let f = Fake::enforcing("install-restart");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    *f.outcome.borrow_mut() = RunEnd::RestartNeeded;
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    f.set_installed("0.1.0-rc.12.1");
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    assert!(f.result().is_none());
+    f.boot.set("next");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(f.mono() >= HEALTHY_SECS);
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn an_interrupted_recovery_resumes_the_watch_without_reinstalling() {
+    let f = Fake::enforcing("interrupted-back");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    f.miss_restored_version.set(true);
+    assert!(run(&f).unwrap_err().contains("restored program"));
+    assert_eq!(f.state().recovering, Some(BackWhy::Watch));
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+    let before = f.mono();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert!(f.mono() >= before + HEALTHY_SECS);
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn a_recovery_that_also_needs_a_windows_restart_waits_for_the_second_boot() {
+    let f = Fake::enforcing("restart-twice");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    *f.outcome.borrow_mut() = RunEnd::RestartNeeded;
+    *f.back_outcome.borrow_mut() = RunEnd::RestartNeeded;
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    f.set_installed("0.1.0-rc.12.2");
+    f.boot.set("second");
+    let pending = Ran::Blocked(words::restart_windows(f.previous));
+    assert_eq!(run(&f).unwrap(), pending);
+    assert_eq!(f.state().last_boot, "second");
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+    f.set_installed(f.previous);
+    assert_eq!(run(&f).unwrap(), pending);
+    assert!(f.result().is_none());
+    f.boot.set("third");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn recovery_after_restart_checks_the_installed_version_and_service() {
+    for restored in [false, true] {
+        let f = Fake::enforcing(if restored { "restart-back" } else { "restart-failed" });
+        f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+        *f.back_outcome.borrow_mut() = RunEnd::RestartNeeded;
+        let pending = Ran::Blocked(words::restart_windows(f.previous));
+        assert_eq!(run(&f).unwrap(), pending);
+        if restored {
+            f.set_installed(f.previous);
+        }
+        assert_eq!(run(&f).unwrap(), pending);
+        assert!(f.result().is_none());
+        assert_eq!(f.state().phase, Phase::Restart);
+        f.boot.set("next");
+        let before = f.mono();
+        let ran = run(&f).unwrap();
+        if restored {
+            assert!(matches!(ran, Ran::Result(Outcome::RolledBack, _)));
+            assert!(f.mono() >= before + HEALTHY_SECS);
+            assert_eq!(*f.config.borrow(), "before");
+        } else {
+            assert!(matches!(ran, Ran::Result(Outcome::Failed, _)));
+            assert_eq!(*f.config.borrow(), "after");
+        }
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
+#[test]
+fn recovery_checks_the_kept_copy_against_the_newest_list() {
+    let f = Fake::enforcing("recovery-size");
+    let mut list = f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(way_back_file(&f, &list, f.previous).is_some());
+    list.sequence += 1;
+    list.releases[1].files[0].size += 1;
+    f.list(&cosign(&list.canonical()), &SECRET);
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.1");
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, w) if w.contains("no installer")));
+    assert_eq!(*f.config.borrow(), "after");
+}
+
+#[test]
+fn recovery_waits_through_the_vote_window_even_when_the_watch_started_before_it() {
+    let f = Fake::enforcing("recovery-vote");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    f.sleep(11 * 3600 - 30);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("vote window")));
+    assert_eq!(*f.config.borrow(), "after");
+    f.sleep(3 * 3600);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
 fn each_check_refuses_what_fails_it() {
     // A list signed by another key: nothing installs.
     let f = Fake::new("key");
@@ -858,6 +1000,7 @@ fn the_gap_decides_and_update_now_goes_at_once() {
     assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)), "a normal release waits for a safe gap");
     // After 24 hours, an idle moment will do.
     f.now.set(f.now.get() + 24 * 3600 + 60);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
     let f2 = Fake::new("gap-now");
     f2.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     f2.gap.set(GapKind::Busy);
@@ -868,7 +1011,70 @@ fn the_gap_decides_and_update_now_goes_at_once() {
     f3.now.set(T0 - T0 % 86_400 + 23 * 3600 + 600);
     f3.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     assert!(matches!(run(&f3).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    f3.stopped.set(true);
+    assert!(matches!(run(&f3).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
     assert_eq!(f3.installs.get(), 0);
+    f3.update_now();
+    assert!(matches!(run(&f3).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn the_updater_asks_again_after_copying_the_package() {
+    let f = Fake::new("gap-after-copy");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.on_copy.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("idle")));
+    assert_eq!(std::fs::read_dir(work(&f)).unwrap().count(), 0);
+    f.gap.set(GapKind::Safe);
+    f.on_copy.set(Some(|f| f.sleep(11 * 3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    f.now.set(T0 + 86_400);
+    f.on_copy.set(Some(|f| {
+        std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    }));
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_copy.set(Some(|f| {
+        f.offer(11, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("release list changed")));
+    assert_eq!(f.state().floor, 11);
+    f.on_copy.set(Some(|f| f.set_installed("0.1.0-rc.4")));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    assert_eq!(*f.config.borrow(), "before");
+}
+
+#[test]
+fn one_missed_probe_after_a_busy_hour_is_not_an_hour_of_silence() {
+    let f = Fake::new("busy-hour");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.gap.set(GapKind::Busy);
+    for _ in 0..5 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        f.sleep(900);
+    }
+    f.healthy.borrow_mut().retain(|v| v != f.previous);
+    for _ in 0..4 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("an hour")));
+        f.sleep(900);
+    }
+    assert_eq!(f.installs.get(), 0);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn an_expired_or_future_request_cannot_interrupt_work() {
+    let f = Fake::new("expired-request");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.gap.set(GapKind::Busy);
+    f.update_now();
+    f.now.set(T0 - 1);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    f.now.set(T0 + 3599);
+    f.on_copy.set(Some(|f| f.sleep(1)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 0);
 }
 
 #[test]
@@ -876,6 +1082,9 @@ fn turning_automatic_updates_off_stops_it() {
     let f = Fake::new("off");
     f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    f.update_now();
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    std::fs::write(f.data.join("update.json"), br#"{"check":false}"#).unwrap();
     assert_eq!(run(&f).unwrap(), Ran::Nothing);
     assert_eq!(f.installs.get(), 0);
 }
@@ -915,11 +1124,61 @@ fn a_model_the_release_before_served_must_start() {
     f.sleep(900);
     assert_eq!(run(&f).unwrap(), Ran::Probation, "it has 30 minutes");
     f.sleep(31 * 60);
+    f.gap.set(GapKind::Busy);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(*f.config.borrow(), "after");
+    f.gap_why.set(Some(records::MODEL_STARTING));
+    f.models.borrow_mut().push(ModelState { model: "other".into(), state: "preparing".into() });
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    f.models.borrow_mut().pop();
     let ran = run(&f).unwrap();
     assert_eq!(
         ran,
         Ran::Result(Outcome::RolledBack, "0.1.0-rc.12.1 couldn't start qwen3-4b, which 0.1.0-rc.12 served, so 6529 AI went back to 0.1.0-rc.12. Settings changed since 0.1.0-rc.12.1 was installed are back as they were.".into())
     );
+}
+
+#[test]
+fn only_an_urgent_release_on_the_configured_channel_cuts_probation_short() {
+    let f = Fake::enforcing("probation-channel");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    f.channel.set(Some("beta"));
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    let mut list = f.offer(11, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    list.releases[0].severity = Some("urgent".into());
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    list.sequence += 1;
+    list.releases[0].channel = "beta".into();
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.2");
+}
+
+#[test]
+fn a_deferred_probation_failure_is_checked_again_after_the_deadline() {
+    for recovered in [true, false] {
+        let f = Fake::enforcing(if recovered { "model-late" } else { "model-failed" });
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.models.borrow_mut().push(ModelState { model: "qwen3-4b".into(), state: "ready".into() });
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        f.sleep(PROBATION_SECS - 60);
+        f.models.borrow_mut()[0].state = "failed".into();
+        f.gap.set(GapKind::Busy);
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        f.sleep(900);
+        f.gap.set(GapKind::Safe);
+        if recovered {
+            f.models.borrow_mut()[0].state = "ready".into();
+            assert_eq!(run(&f).unwrap(), Ran::Probation);
+            assert_eq!(run(&f).unwrap(), Ran::Nothing);
+            assert_eq!(*f.config.borrow(), "after");
+        } else {
+            assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+            assert_eq!(*f.config.borrow(), "before");
+        }
+    }
 }
 
 #[test]
@@ -972,6 +1231,9 @@ fn a_failed_install_counts_and_a_busy_installer_doesnt() {
     assert_eq!(f.installs.get() - before, 3);
     assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("didn't install here")));
     assert_eq!(f.installs.get() - before, 3);
+    f.offer(11, "0.1.0-rc.3.1", b"rc31 fixed", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(f.state().tries, 1);
 }
 
 #[test]

@@ -556,9 +556,10 @@ Times are in UTC.
 | U15 Needs you | Needs you | "Restart this computer to install it.", on a Mac "Log in again or restart this Mac to install it.", or "Restart Windows to finish installing 0.1.0-rc.4." |
 
 U12's step is "6529 AI installs V by itself." while automatic updates
-bring the newer release, "Install V with Update now." or "Install V from
-6529.io/ai." otherwise, and "A fixed release isn't out yet. Check
-6529.io/ai for it." with nothing newer. U8's second sentence is
+bring the newer release. Use Update now only when both switches are on
+and the release is eligible. Otherwise use the download at 6529.io/ai.
+With no newer release, the page says "A fixed release isn't out yet. Check
+6529.io/ai for it." U8's second sentence is
 "It installs once 6529 AI is idle, after 01:30 UTC." in the
 validator's vote window (section 7.3).
 
@@ -572,8 +573,8 @@ below the minimum and the list gives a deadline.
 The buttons have the standard's names:
 
 - Check now;
-- Update now, which downloads the newest release and has the updater
-  install it at its next run;
+- Update now, when both switches are on and the release is eligible.
+  This downloads the newest release and asks the updater to install it.
 - Install now, once the download is ready, which does the same at once;
 - Try again, after a failed check or download;
 - Update, in Settings, which opens the Update screen.
@@ -610,8 +611,7 @@ after an update to `0.1.0-rc.12`.
   - on: "When 6529 releases an update, 6529 AI installs it by itself
     while it is idle, answering no request and loading no model. If the
     new release doesn't start, you may need to reinstall 6529 AI by hand."
-  - off: "You install each update yourself, with Update now or from
-    6529.io/ai."
+  - off: "Download each update from 6529.io/ai and install it yourself."
 - With the check off, the second switch shows off and can't be turned
   on, and "Updates can't install by themselves while Check for new
   releases is off." sits under it.
@@ -748,6 +748,12 @@ to the releases bucket. At most the listed size is read.
   then has no way back, unless the updater installed it and kept its
   copy (section 8.5).
 
+An archive installation updates by hand. If a Debian package owns the
+service, use the matching CPU or CUDA package for updates. The archive
+scripts stop before changing the service when dpkg owns it. To change
+formats, back up the configuration and data first and remove the old
+package without purging its data.
+
 ### 7.2 The safe gap
 
 `GET /ai/v1/update/gap` answers whether a restart now costs nothing. The
@@ -756,9 +762,9 @@ nothing else of the service's status:
 
 | `gap` | When |
 | --- | --- |
-| `safe` | No inference request in flight, none started in the last 5 minutes, and no model downloading or starting |
-| `idle` | Nothing in flight and nothing downloading or starting, but a request started within the last 5 minutes |
-| `busy` | A request in flight, or a model downloading or starting |
+| `safe` | No inference request in flight, none started in the last 5 minutes, and no model download, startup or active VM or hosting session |
+| `idle` | No active request, model download, startup, VM or hosting session, but a request started within the last 5 minutes |
+| `busy` | A request in flight, a model downloading or starting, or a VM or hosting session |
 
 An inference request counts from when the API takes it until its reply's
 last byte, streamed replies included (`ai_engines::Activity`). That holds
@@ -776,14 +782,20 @@ its engine is preparing, starting or restarting.
 - An urgent release, or a running version listed unsafe: at the first
   `idle` or `safe` gap.
 - Update now: at once, whatever the gap.
-- A service that doesn't answer has no request to protect: the updater
-  installs once it has been silent for an hour, or at once when you
-  stopped it.
+- The updater measures silence from the first missed answer. If the
+  service stays silent for an hour, it can install the update. If you
+  stopped the service yourself, it can install at once.
 
 The updater runs about every 15 minutes, so an install begins within 15
 minutes of the gap it takes, or at once after Update now (section 7.4).
 
 ### 7.4 Update now
+
+Turn on both switches before you use Update now. It can interrupt a
+request, model download, VM or hosting session and can run during the
+validator's vote window. The request applies only to the selected file.
+The updater checks the settings and the selected release again after it
+copies the file. With either switch off, install by hand from 6529.io/ai.
 
 On `POST /ai/v1/update/now`, Update now or Install now on the Update
 screen, or `6529-ai-cli update now`, the service downloads this
@@ -1018,6 +1030,9 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Turning automatic updates off ends the probation, and so does an
     install by hand.
 - **Going back.**
+  - If Windows needs a restart to finish restoring the previous version,
+    the updater waits for it. It checks the running service before it
+    reports that recovery succeeded.
   - Only to the release before, and only when no release in the list, nor
     a version it names unsafe, lies between the two, and the list allows
     it: listed, not unsafe, not below `min_supported`.

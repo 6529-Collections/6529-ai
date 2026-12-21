@@ -83,20 +83,21 @@ impl DebPackage {
     /// (`/var/lib/dpkg/info`) name its package, for a program built for
     /// arm64 or x86_64. dpkg names a package's record `NAME.list`, or
     /// `NAME:ARCH.list` once more than one architecture is configured.
-    /// `None` when no `.deb` of 6529 AI is installed: an install from the
-    /// `.tar.gz`, which updates by hand.
-    pub fn installed(info: &std::path::Path, arm64: bool) -> Option<DebPackage> {
-        let arch = if arm64 { "arm64" } else { "amd64" };
-        let has = |name: &str| {
-            info.join(format!("{name}.list")).is_file() || info.join(format!("{name}:{arch}.list")).is_file()
+    /// A removed package can leave a list behind when the person switches
+    /// between CPU and CUDA. Exactly one package must own the service.
+    pub fn installed(info: &std::path::Path, architecture: &str) -> Option<DebPackage> {
+        let arm64 = match architecture {
+            "x86_64" => false,
+            "aarch64" => true,
+            _ => return None,
         };
-        if has("6529-ai-cuda") {
-            Some(DebPackage::of(true, arm64))
-        } else if has("6529-ai") {
-            Some(DebPackage::of(false, arm64))
-        } else {
-            None
-        }
+        updater_6529::unique([Self::of(false, arm64), Self::of(true, arm64)], |p| {
+            let name = p.package();
+            [format!("{name}.list"), format!("{name}:{}.list", p.arch())].iter().any(|file| {
+                std::fs::read_to_string(info.join(file))
+                    .is_ok_and(|list| list.lines().any(|line| line == "/opt/6529-ai/bin/6529-ai"))
+            })
+        })
     }
 
     /// Checks a `.deb`'s control fields, as `dpkg-deb -f FILE Package
@@ -320,9 +321,12 @@ pub enum GapKind {
     Safe,
     /// Nothing in flight, but a request started within the last 5 minutes.
     Idle,
-    /// A request in flight, or a model downloading or starting.
+    /// A request in flight, a model downloading or starting, or a live session.
     Busy,
 }
+
+/// A model start alone can be the reason to go back on probation.
+pub const MODEL_STARTING: &str = "a model is downloading or starting";
 
 /// How long a request keeps the gap from being safe after it starts.
 pub const QUIET_SECS: u64 = 5 * 60;
@@ -458,13 +462,21 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ai-releases-deb-{}", std::process::id()));
         for mine in DebPackage::ALL {
             let arm64 = mine.arch() == "arm64";
+            let arch = if arm64 { "aarch64" } else { "x86_64" };
             for record in [format!("{}.list", mine.package()), format!("{}:{}.list", mine.package(), mine.arch())] {
                 let info = root.join("info");
                 let _ = std::fs::remove_dir_all(&info);
                 std::fs::create_dir_all(&info).unwrap();
-                assert_eq!(DebPackage::installed(&info, arm64), None, "no record: a .tar.gz install");
-                std::fs::write(info.join(&record), "").unwrap();
-                assert_eq!(DebPackage::installed(&info, arm64), Some(mine), "{record}");
+                assert_eq!(DebPackage::installed(&info, arch), None, "no record: a .tar.gz install");
+                let owner = "/opt/6529-ai/bin/6529-ai\n";
+                let other = info.join(format!("{}.list", DebPackage::of(mine.package() == "6529-ai", arm64).package()));
+                std::fs::write(&other, "/opt/6529-ai/bin/6529-ai-cli\n").unwrap();
+                assert_eq!(DebPackage::installed(&info, arch), None);
+                std::fs::write(info.join(&record), owner).unwrap();
+                assert_eq!(DebPackage::installed(&info, arch), Some(mine), "{record}");
+                assert_eq!(DebPackage::installed(&info, "riscv64"), None);
+                std::fs::write(&other, owner).unwrap();
+                assert_eq!(DebPackage::installed(&info, arch), None, "both packages claim the service");
             }
             assert_eq!(DebPackage::of(mine.package() == "6529-ai-cuda", arm64), mine);
             let my_file = file_name(Install::Deb, Some(mine), v).unwrap();

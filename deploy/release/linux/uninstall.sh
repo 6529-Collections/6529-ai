@@ -13,9 +13,14 @@
 set -eu
 
 [ "$(id -u)" = 0 ] || { echo "error: run it as root: sudo $0 $*" >&2; exit 1; }
-if dpkg-query -W -f '${Status}' 6529-ai 2>/dev/null | grep -q 'install ok'; then
-  echo "error: the .deb installed 6529 AI; remove it with: sudo apt remove 6529-ai (or apt purge)" >&2
-  exit 1
+if command -v dpkg-query >/dev/null; then
+  if dpkg-query -S /opt/6529-ai/bin/6529-ai >/dev/null 2>&1; then
+    echo "A Debian package owns 6529 AI. Use apt to remove 6529-ai or 6529-ai-cuda." >&2
+    exit 1
+  elif [ "$?" -ne 1 ]; then
+    echo "Could not check which Debian package owns 6529 AI. Check dpkg before you try again." >&2
+    exit 1
+  fi
 fi
 systemctl disable --now 6529-ai.service >/dev/null 2>&1 || true
 # The helper ends every session as it stops.

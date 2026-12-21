@@ -144,7 +144,7 @@ pub fn probation(v: &str, until: u64, now: u64) -> String {
 }
 
 /// Why the updater went back from a release it installed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BackWhy {
     /// It didn't answer in the watch.
     Watch,
@@ -293,7 +293,7 @@ pub const AUTO_ON_WORDS: &str = "When 6529 releases an update, 6529 AI installs 
                                  may need to reinstall 6529 AI by hand.";
 
 /// The switch's words, off.
-pub const AUTO_OFF_WORDS: &str = "You install each update yourself, with Update now or from 6529.io/ai.";
+pub const AUTO_OFF_WORDS: &str = "Download each update from 6529.io/ai and install it yourself.";
 
 /// U14: what stops automatic updates, and what to do.
 pub fn cant_install(why: &str) -> String {
