@@ -1,0 +1,44 @@
+name: Windows AI updater
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-updater.yml'
+      - 'crates/**'
+      - 'deploy/release/**'
+      - 'rust-toolchain.toml'
+      - 'Cargo.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      AWS_LC_SYS_CMAKE_BUILDER: '0'
+      AWS_LC_SYS_USE_SYSTEM: '0'
+    steps:
+      - name: Require a disposable Windows runner
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a disposable GitHub runner' }
+          git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the shared source and Windows updater tests
+        shell: bash
+        run: |
+          set -eu
+          python -IB crates/updater-6529/verify.py
+          cargo test --locked -p ai-cli updater::
+          cargo test --locked -p ai-releases --features test-feed
+      - name: Use the Inno Setup version in the release instructions
+        run: choco install innosetup --version 6.7.1 --allow-downgrade --yes --no-progress
+      - name: Check manual replacements and scheduled detection of a rollback
+        run: ./deploy/release/windows/qualify.ps1
