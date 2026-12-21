@@ -991,20 +991,23 @@ needs a package the computer lacks isn't refused (section 8.3).
   disk image in `DMG`, runs it with `DEVELOPER_DIR` naming no folder and
   the network denied.
 - **Installing.** The updater attaches the checked disk image read-only,
-  copies the app out with `ditto` to `~/Library/Application Support/6529
-  AI/update/new`, and detaches it. It checks the app (section 8.1, step
-  6), then stops the service's agent. It trades the new app and the app
-  in place in one step (`renameatx_np` with `RENAME_SWAP`, through rustix),
-  so the app's path is never empty. The app it replaced moves to
-  `~/Library/Application Support/6529 AI/update/previous`, and the agent
-  starts on the new program. A service you stopped (its agent not loaded)
-  stays stopped. The menu bar icon, when it runs, starts again on the new
-  app's program (`launchctl kickstart -k`); an icon you quit stays quit.
+  copies the app with `ditto` to `~/Library/Application Support/6529 AI/update/copying`
+  and detaches the image. It checks the app (section 8.1, step 6). If the
+  service was running, the updater asks launchd to stop it. If launchd
+  cannot confirm the stop within a minute, the updater defers the install.
+  A service you stopped stays stopped.
+- The updater puts the checked app in `update/previous` and exchanges it
+  with the installed app in one step (`renameatx_np` with `RENAME_SWAP`).
+  The installed path stays in place and `update/previous` holds the old app
+  as soon as the exchange finishes. The updater restarts the service and
+  menu bar icon if they were running.
 - A Mac account that can't replace the app, such as a standard account
   with the app in Applications, installs nothing by itself, and the
   Update screen says so (section 6.2).
-- **Going back** trades the apps again, with the kept app checked as a new
-  one is.
+- **Going back.** The updater checks the kept app before exchanging the
+  apps again. An interrupted update from an older release can leave a
+  copy in `update/back` or `update/new`. The updater checks those copies
+  if `update/previous` has no valid copy of the required release.
 
 ### 8.5 Healthy, or back
 

@@ -1,0 +1,50 @@
+name: macOS updater
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-updater.yml
+      - crates/updater-6529/**
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - deploy/release/**
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-updater-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: AI disk images and rollback (arm64)
+    runs-on: macos-15
+    timeout-minutes: 85
+    env:
+      AWS_LC_SYS_CMAKE_BUILDER: "0"
+      AWS_LC_SYS_USE_SYSTEM: "0"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      EXPECTED_ARCH: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the runner and the shared updater
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          rustup show active-toolchain
+          python3 -IB crates/updater-6529/verify.py
+      - name: Run Mac updater tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p ai-cli updater::macos:: | tee "$RUNNER_TEMP/mac-tests"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/mac-tests"
+      - name: Package three CLI and service builds and exercise recovery
+        run: python3 -IB deploy/release/qualify_macos.py

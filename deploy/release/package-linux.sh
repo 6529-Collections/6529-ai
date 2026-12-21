@@ -38,6 +38,9 @@ command -v dpkg-deb >/dev/null || die "dpkg-deb is missing: apt-get install dpkg
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
+# Package files must also work under the unprivileged service account.
+# Leave the builder's stage and output directories at their original modes.
+umask 022
 
 # --- The tree both packages install under /opt/6529-ai. ----------------------------
 tree="$WORK/tree"
@@ -53,6 +56,9 @@ case "$TARGET" in
     install -m 644 "$REPO/pins/vllm.tsv" "$tree/share/"
     ;;
 esac
+
+# The stage may have been built under a different umask.
+chmod -R u=rwX,go=rX "$tree"
 
 # --- The .tar.gz. --------------------------------------------------------------------
 name="6529-ai-$VERSION-$TARGET"

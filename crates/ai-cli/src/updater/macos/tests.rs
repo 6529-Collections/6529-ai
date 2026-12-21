@@ -1,0 +1,122 @@
+use super::{agent_loaded, exchange, kept_app, replace_app, stop_for_swap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let output = Command::new("/usr/bin/mktemp").args(["-d", "-t", "ai-updater"]).output().unwrap();
+        assert!(output.status.success());
+        Self(String::from_utf8(output.stdout).unwrap().trim().into())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn bundle(root: &Path, name: &str, label: &str) -> PathBuf {
+    let app = root.join(name).join("6529 AI.app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("label"), label).unwrap();
+    app
+}
+
+fn label(app: &Path) -> String {
+    std::fs::read_to_string(app.join("label")).unwrap()
+}
+
+#[test]
+fn only_a_confirmed_stop_allows_an_exchange() {
+    assert_eq!(agent_loaded(Some(113)), Ok(false));
+    assert_eq!(agent_loaded(Some(0)), Ok(true));
+    assert!(agent_loaded(Some(1)).is_err());
+    assert!(agent_loaded(None).is_err());
+    let mut waits = 0;
+    assert!(stop_for_swap(false, || Ok(true), || {}, || waits += 1).is_err());
+    assert_eq!(waits, 60);
+    for stopped in [false, true] {
+        assert!(stop_for_swap(stopped, || Ok(stopped), || panic!(), || panic!()).is_err());
+    }
+    assert!(stop_for_swap(true, || Ok(false), || panic!(), || panic!()).is_ok());
+    let mut states = [Some(0), Some(0), Some(113)].into_iter();
+    stop_for_swap(false, || agent_loaded(states.next().unwrap()), || {}, || {}).unwrap();
+    let mut states = [Some(0), None].into_iter();
+    assert!(stop_for_swap(false, || agent_loaded(states.next().unwrap()), || {}, || panic!()).is_err());
+}
+
+#[test]
+fn the_exchange_leaves_a_usable_previous_app() {
+    let scratch = Scratch::new();
+    let live = bundle(&scratch.0, "installed", "old");
+    let next = bundle(&scratch.0, "copying", "next");
+    let slot = bundle(&scratch.0, "previous", "older");
+    replace_app(&live, &next, &slot).unwrap();
+    assert_eq!(label(&live), "next");
+    assert_eq!(label(&slot), "old");
+    assert_eq!(label(&next), "older");
+    exchange(&slot, &live).unwrap();
+    assert_eq!(label(&live), "old");
+    assert_eq!(label(&slot), "next");
+    assert!(replace_app(&scratch.0.join("missing"), &next, &slot).is_err());
+    assert_eq!(label(&slot), "next");
+    assert_eq!(label(&next), "older");
+    assert!(replace_app(&live, &next, &scratch.0.join("missing/app")).is_err());
+    assert_eq!(label(&live), "old");
+}
+
+#[test]
+fn an_interrupted_legacy_update_checks_each_copy_before_recovery() {
+    for name in ["new", "back"] {
+        let scratch = Scratch::new();
+        bundle(&scratch.0, "previous", "wrong");
+        let legacy = bundle(&scratch.0, name, "old");
+        for _ in 0..2 {
+            let found =
+                kept_app(&scratch.0, |app| if label(app) == "old" { Ok(()) } else { Err("wrong version".into()) });
+            assert_eq!(found.unwrap(), legacy);
+        }
+        assert!(kept_app(&scratch.0, |_| Err("refused".into())).is_err());
+    }
+}
+
+fn version(app: &Path, expected: &str) {
+    assert!(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--deep", "--strict"])
+        .arg(app)
+        .status()
+        .unwrap()
+        .success());
+    let output = Command::new(app.join("Contents/Resources/6529-ai/bin/6529-ai")).arg("--version").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("6529-ai {expected}"));
+}
+
+#[test]
+#[ignore = "requires the disposable disk images from deploy/release/qualify_macos.py"]
+fn packages() {
+    let root = PathBuf::from(std::env::var_os("AI_TEST_BUNDLES").unwrap());
+    let fixture = |name: &str| root.join(name).join("6529 AI.app");
+    let live = fixture("0.0.901");
+    let slot = fixture("previous");
+    std::fs::create_dir(slot.parent().unwrap()).unwrap();
+    version(&live, "0.0.901");
+    let mut from = "0.0.901";
+    for next in ["0.0.902", "0.0.905"] {
+        let candidate = fixture(next);
+        version(&candidate, next);
+        replace_app(&live, &candidate, &slot).unwrap();
+        version(&live, next);
+        version(&slot, from);
+        exchange(&slot, &live).unwrap();
+        version(&live, from);
+        version(&slot, next);
+        exchange(&slot, &live).unwrap();
+        version(&live, next);
+        println!("Restored {from} and launched the service binary for {next} again.");
+        from = next;
+    }
+}
