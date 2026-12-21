@@ -95,8 +95,8 @@ fn version(app: &Path, expected: &str) {
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("6529-ai {expected}"));
 }
 
-fn cancelled_stage(root: &Path, live: &Path) {
-    let mac = Mac {
+fn test_mac(root: &Path, live: &Path) -> Mac {
+    Mac {
         dir: root.join("updater"),
         update: root.join("update"),
         app: live.into(),
@@ -105,7 +105,30 @@ fn cancelled_stage(root: &Path, live: &Path) {
         team: "test".into(),
         start: std::time::Instant::now(),
         log: std::sync::Mutex::new(None),
-    };
+    }
+}
+
+#[test]
+fn restoring_the_config_leaves_a_custom_data_folder_untouched() {
+    let scratch = Scratch::new();
+    let mac = test_mac(&scratch.0, &scratch.0.join("installed.app"));
+    std::fs::create_dir_all(mac.config().parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&mac.data).unwrap();
+    let original = format!("data_dir = {:?}\n[update]\nauto = false\n", mac.data);
+    std::fs::write(mac.config(), &original).unwrap();
+    assert!(!mac.config_update().unwrap().auto);
+    let user_backup = mac.data.join("6529-ai.toml.back");
+    std::fs::write(&user_backup, "keep").unwrap();
+    let saved = scratch.0.join("saved");
+    assert!(mac.keep_config(&saved).unwrap());
+    std::fs::write(mac.config(), "changed").unwrap();
+    mac.restore_config(&saved).unwrap();
+    assert_eq!(std::fs::read_to_string(mac.config()).unwrap(), original);
+    assert_eq!(std::fs::read_to_string(user_backup).unwrap(), "keep");
+}
+
+fn cancelled_stage(root: &Path, live: &Path) {
+    let mac = test_mac(root, live);
     let image = root.join("0.0.902/dist/6529-ai-0.0.902-macos-arm64.dmg");
     for folder in ["previous", "new", "back"] {
         bundle(&mac.update, folder, folder);

@@ -1026,6 +1026,24 @@ fn the_gap_decides_and_update_now_goes_at_once() {
 }
 
 #[test]
+fn a_second_updater_leaves_the_active_run_alone() {
+    let f = Fake::new("parallel-updater");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    std::fs::create_dir_all(work(&f)).unwrap();
+    let active = lock_run(f.dir()).unwrap().unwrap();
+    let file = work(&f).join("active.part");
+    std::fs::write(&file, "partial").unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("already running")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!f.dir().join(STATE_FILE).exists());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "partial");
+    drop(active);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installs.get(), 1);
+    assert!(lock_run(f.dir()).unwrap().is_some());
+}
+
+#[test]
 fn a_cancelled_disk_image_leaves_the_recovery_copies_in_place() {
     let f = Fake::new("cancel-staging");
     f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);

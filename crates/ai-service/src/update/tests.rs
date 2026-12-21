@@ -794,14 +794,25 @@ async fn unreadable_choices_pause_checks_and_remain_intact() {
     let dir = tmp("bad-settings");
     let path = store::settings_path(&dir);
     std::fs::write(&path, "{").unwrap();
-    let u = updates(1, &dir, Here::default());
+    let start = || {
+        Updates::new(
+            dir.clone(),
+            UpdateConfig::default(),
+            Here::default(),
+            http::Route::LocalPlain,
+            ai_engines::Engines::new(ai_engines::SupervisorOptions::default()).unwrap(),
+            ai_api::Offers::new(),
+        )
+        .unwrap()
+    };
+    let u = start();
     assert_eq!(u.switches(), (false, false));
     let page = view::compose(&u);
     assert_eq!(page.error.as_deref(), Some(records::SETTINGS_ERROR));
     assert!(u.set(Some(true), Some(true)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
     std::fs::write(&path, r#"{"auto":false}"#).unwrap();
-    let restored = updates(1, &dir, Here::default());
+    let restored = start();
     assert_eq!(restored.switches(), (true, false));
     restored.set(None, Some(true)).unwrap();
     assert_eq!(restored.switches(), (true, true));

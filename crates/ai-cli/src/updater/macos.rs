@@ -294,26 +294,35 @@ impl Sys for Mac {
         self.loaded() == Ok(false)
     }
     fn stage_package(&self, file: &Path) -> Result<Option<super::StagedApp>, String> {
-        let mnt = self.dir.join("work/mnt");
+        // A killed updater can leave a mounted image behind. Each attempt
+        // owns a fresh mountpoint and never detaches an earlier mount.
+        let work = self.dir.join("work");
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let mnt = work.join(format!("mount-{}-{}", std::process::id(), stamp.as_nanos()));
         let new_dir = self.update.join("copying");
         if let Err(e) = std::fs::remove_dir_all(&new_dir) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 return Err(format!("couldn't clear the temporary copy: {e}"));
             }
         }
-        if let Err(e) = std::fs::create_dir_all(&new_dir).and_then(|_| std::fs::create_dir_all(&mnt)) {
+        if let Err(e) = std::fs::create_dir_all(&new_dir) {
             return Err(format!("couldn't make {}: {e}", new_dir.display()));
         }
+        std::fs::create_dir(&mnt).map_err(|e| format!("couldn't create a disk image mountpoint: {e}"))?;
         let (code, _, err) = run(Command::new("/usr/bin/hdiutil")
             .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
             .arg(&mnt)
             .arg(file));
         if code != Some(0) {
+            let _ = std::fs::remove_dir(&mnt);
             return Err(format!("couldn't open the disk image: {}", err.trim()));
         }
         let new_app = new_dir.join("6529 AI.app");
         let (code, _, err) = run(Command::new("/usr/bin/ditto").arg(mnt.join("6529 AI.app")).arg(&new_app));
         let (detached, _, detach_err) = run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mnt));
+        if detached == Some(0) {
+            let _ = std::fs::remove_dir(&mnt);
+        }
         if code != Some(0) {
             let _ = std::fs::remove_dir_all(&new_dir);
             if err.contains("No space") {
@@ -355,9 +364,26 @@ impl Sys for Mac {
         Ok(true)
     }
     fn restore_config(&self, from: &Path) -> Result<(), String> {
-        let tmp = self.data.join("6529-ai.toml.back");
-        std::fs::copy(from, &tmp).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, self.config()).map_err(|e| format!("couldn't put the config back: {e}"))
+        use std::os::unix::fs::OpenOptionsExt;
+        // A custom data folder can live on another volume. Keep the final
+        // rename in the config's own folder and never overwrite a backup.
+        let config = self.config();
+        let tmp = config.with_extension(format!("toml.{}.{}.tmp", std::process::id(), self.now()));
+        let mut source = std::fs::File::open(from).map_err(|e| format!("couldn't open the saved config: {e}"))?;
+        let mut dest = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| format!("couldn't create a temporary config: {e}"))?;
+        let result = std::io::copy(&mut source, &mut dest)
+            .and_then(|_| dest.sync_all())
+            .and_then(|()| std::fs::rename(&tmp, &config));
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(tmp);
+            return Err(format!("couldn't put the config back: {e}"));
+        }
+        Ok(())
     }
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)

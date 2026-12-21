@@ -76,9 +76,24 @@ def main():
         base = re.search(r'(?m)^version = "([^"]+)"', Path("Cargo.toml").read_text())[1]
         for version in ("0.0.901", "0.0.902", "0.0.905"):
             package(repo, root / "target", root / version, version, base)
-        result = run("cargo", "test", "-p", "ai-cli", "--locked", "--bin", "6529-ai-cli",
-                     "--", "--ignored", "--exact", "updater::macos::tests::packages", "--nocapture",
-                     env={**os.environ, "AI_TEST_BUNDLES": tmp}, text=True, stdout=subprocess.PIPE)
+        # A previous run could have left another image at the old mountpoint.
+        prior = root / "updater/work/mnt"
+        prior.mkdir(parents=True)
+        image = root / "0.0.901/dist/6529-ai-0.0.901-macos-arm64.dmg"
+        run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", prior, image)
+        device = prior.stat().st_dev
+        try:
+            result = run("cargo", "test", "-p", "ai-cli", "--locked", "--bin", "6529-ai-cli",
+                         "--", "--ignored", "--exact", "updater::macos::tests::packages", "--nocapture",
+                         env={**os.environ, "AI_TEST_BUNDLES": tmp}, text=True, stdout=subprocess.PIPE)
+            if prior.stat().st_dev != device or not (prior / "6529 AI.app").exists():
+                sys.exit("The updater disturbed the previously mounted image.")
+            if list(prior.parent.glob("mount-*")):
+                sys.exit("The updater left its own mountpoint behind.")
+            print("The original image remained mounted throughout both attempts.")
+        finally:
+            if prior.exists() and prior.stat().st_dev == device and device != prior.parent.stat().st_dev:
+                run("/usr/bin/hdiutil", "detach", prior)
         print(result.stdout, flush=True)
         if "test result: ok. 1 passed;" not in result.stdout:
             sys.exit("The packaged test did not run.")

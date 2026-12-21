@@ -343,13 +343,29 @@ pub enum Ran {
     Probation,
 }
 
+/// A second updater must leave the first one's state and staged files alone.
+/// The OS drops this lock on process exit. Keep the file so the next process
+/// always locks the same file, including after an interrupted install.
+fn lock_run(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("run.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// One run of the updater.
 ///
 /// # Errors
 ///
 /// What stopped the run before it could write its status.
 pub fn run(sys: &dyn Sys) -> Result<Ran, String> {
-    for d in [sys.dir().to_path_buf(), kept(sys), work(sys), shown(sys)] {
+    std::fs::create_dir_all(sys.dir()).map_err(|e| format!("couldn't make the updater folder: {e}"))?;
+    let Some(_lock) = lock_run(sys.dir()).map_err(|e| format!("couldn't lock the updater folder: {e}"))? else {
+        return Ok(Ran::Waiting("Another updater is already running.".into()));
+    };
+    for d in [kept(sys), work(sys), shown(sys)] {
         std::fs::create_dir_all(&d).map_err(|e| format!("couldn't make {}: {e}", d.display()))?;
     }
     let mut st = load_state(sys);
