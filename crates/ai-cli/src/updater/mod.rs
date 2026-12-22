@@ -257,12 +257,30 @@ fn shown(sys: &dyn Sys) -> PathBuf {
     sys.dir().join("shown")
 }
 
+/// On Linux, rename alone doesn't make a file or its directory entry durable.
+fn sync_linux(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = path;
+    Ok(())
+}
+
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    sync_linux(tmp)?;
+    std::fs::rename(tmp, path)?;
+    if let Some(parent) = path.parent() {
+        sync_linux(parent)?;
+    }
+    Ok(())
+}
+
 fn write_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
     let mut bytes = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     let tmp = path.with_extension("new");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("couldn't write {}: {e}", path.display()))
+    replace_file(&tmp, path).map_err(|e| format!("couldn't write {}: {e}", path.display()))
 }
 
 fn load_state(sys: &dyn Sys) -> State {
@@ -311,7 +329,7 @@ fn newest_list(sys: &dyn Sys, st: &mut State) -> Result<Held, String> {
             let path = kept(sys).join(LIST_FILE);
             let tmp = path.with_extension("new");
             std::fs::write(&tmp, h.envelope())
-                .and_then(|()| std::fs::rename(&tmp, &path))
+                .and_then(|()| replace_file(&tmp, &path))
                 .map_err(|e| format!("couldn't keep the release list: {e}"))?;
             st.floor = h.feed.sequence;
             Ok(h)
@@ -574,6 +592,12 @@ fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boo
             return Ok(check_recovery(sys, st, status, &why, &installed));
         }
         st.phase = Phase::Installing;
+        if installed.version == st.to && sys.install().0 == Install::Deb {
+            if let Err(e) = recover_installed_deb(sys, st, &held.feed) {
+                // A missing future rollback file must not skip this release's health check.
+                sys.log(&format!("couldn't recover the installed package for {}: {e}", st.to));
+            }
+        }
         return resume(sys, st, status, &held.feed, &installed);
     }
     let config = match config {
@@ -774,7 +798,15 @@ fn install(
         }
     }
     // The way back: the release before's own package, checked as a new one.
-    keep_way_back(sys, &held.feed, &installed.version);
+    let saved = keep_way_back(sys, &held.feed, &installed.version)
+        .map_err(|e| format!("couldn't save the previous package: {e}"))?;
+    if sys.install().0 == Install::Deb {
+        // Leave a durable, checked copy for recovery even if dpkg finishes
+        // immediately before a shutdown, before we move the file into kept/.
+        sync_linux(&copy)
+            .and_then(|()| sync_linux(&work(sys)))
+            .map_err(|e| format!("couldn't save the package before installing: {e}"))?;
+    }
     let staged = match sys.stage_package(&copy) {
         Ok(app) => app,
         Err(e) if e.contains("No space") || e.contains("disk is full") => {
@@ -807,7 +839,29 @@ fn install(
         Ok(true) => st.config_kept = true,
         Ok(false) | Err(_) => return Ok(waiting_for_settings(status, "Couldn't keep a copy of 6529-ai.toml.".into())),
     }
-    if asked_now(ready, sys.now()) {
+    if sys.install().0 == Install::Deb {
+        sync_linux(&kept(sys).join("config-before"))
+            .and_then(|()| sync_linux(&kept(sys)))
+            .map_err(|e| format!("couldn't save the settings before installing: {e}"))?;
+    }
+    let requested = asked_now(ready, sys.now());
+    // A normal skip also has no automatic rollback, even with a saved
+    // package. Do not insist on a forbidden fallback for an urgent move
+    // or to get off a release the signed list no longer permits.
+    if sys.install().0 == Install::Deb && !requested {
+        let allowed = ai_releases::may_go_back(&held.feed, &installed.version, to);
+        let intervention = urgent || !ai_releases::may_install(&held.feed, &installed.version);
+        if (allowed && !saved) || (!allowed && !intervention) {
+            let line = format!(
+                "6529 AI cannot automatically go back to {}. Before updating, back up your settings and data. \
+                 Then choose Update now or install the matching Debian package by hand.",
+                installed.version
+            );
+            status.needs = Some(line.clone());
+            return Ok(Ran::Blocked(line));
+        }
+    }
+    if requested {
         st.refused.retain(|r| r.version != to && r.outcome != Outcome::Reinstalled);
     } else if st.refused.iter().any(|r| r.outcome == Outcome::Reinstalled) || is_refused(st, to, &file.sha256).is_some()
     {
@@ -852,11 +906,8 @@ fn install(
         }
         RunEnd::Done | RunEnd::RestartNeeded => {
             // Kept for the next update's way back.
-            let _ = std::fs::remove_dir_all(kept(sys).join("installed"));
-            let _ = std::fs::create_dir_all(kept(sys).join("installed"));
-            let dest = kept(sys).join("installed").join(&file.name);
-            if std::fs::rename(&copy, &dest).is_err() {
-                let _ = std::fs::copy(&copy, dest);
+            if let Err(e) = keep_installed(sys, &copy, &file.name) {
+                sys.log(&format!("couldn't keep the installed package for {to}: {e}"));
             }
             if end == RunEnd::RestartNeeded {
                 st.phase = Phase::Restart;
@@ -945,33 +996,86 @@ fn restore_config_if_kept(sys: &dyn Sys, st: &State) -> bool {
     }
 }
 
+fn keep_installed(sys: &dyn Sys, copy: &Path, name: &str) -> std::io::Result<()> {
+    let dir = kept(sys).join("installed");
+    if dir.try_exists()? {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    let dest = dir.join(name);
+    if std::fs::rename(copy, &dest).is_err() {
+        std::fs::copy(copy, &dest)?;
+    }
+    sync_linux(&dest)?;
+    sync_linux(&dir)?;
+    sync_linux(&kept(sys))
+}
+
+/// RC12 can lose its post-dpkg copy when power is cut during the watch.
+/// Check the exact signed file and install identity before rebuilding it.
+fn recover_installed_deb(sys: &dyn Sys, st: &State, feed: &Feed) -> Result<(), String> {
+    let (kind, deb) = sys.install();
+    let name = records::file_name(kind, deb, &st.to).ok_or("unknown package")?;
+    let file = feed.release(&st.to).and_then(|r| r.file(&name)).ok_or("package no longer listed")?;
+    if file.sha256 != st.to_sha256 {
+        return Err("the signed package has changed".into());
+    }
+    let valid = |path: &Path| matches_release(path, file).unwrap_or(false) && sys.system_check(path, &st.to).is_ok();
+    let copy = work(sys).join(&name);
+    let _cleanup = WorkCopy(&copy);
+    if valid(&kept(sys).join("installed").join(&name)) {
+        return Ok(());
+    }
+    if !valid(&copy) {
+        let _ = std::fs::remove_file(&copy);
+        sys.copy_data(&Path::new("update/download").join(&name), &copy, file.size)?;
+        if !valid(&copy) {
+            return Err("no checked copy remains".into());
+        }
+    }
+    keep_installed(sys, &copy, &name).map_err(|e| e.to_string())
+}
+
 /// Keeps the release before's package for going back: the service's
 /// way-back download or the copy the updater installed last time, checked
 /// against the list and the system's check.
-fn keep_way_back(sys: &dyn Sys, feed: &Feed, version: &str) {
+fn keep_way_back(sys: &dyn Sys, feed: &Feed, version: &str) -> std::io::Result<bool> {
     let (kind, deb) = sys.install();
     if kind == Install::Mac {
-        return;
+        return Ok(false);
     }
-    let Some(name) = records::file_name(kind, deb, version) else { return };
+    let Some(name) = records::file_name(kind, deb, version) else { return Ok(false) };
     let Some(f) = feed.release(version).and_then(|r| r.file(&name)).cloned() else {
         sys.log(&format!("the list names no file of {version} for this computer: no way back"));
-        return;
+        return Ok(false);
     };
     let dir = kept(sys).join("way-back");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
     let to = dir.join(&name);
     let mine = kept(sys).join("installed").join(&name);
     let ok = |p: &Path| matches_release(p, &f).unwrap_or(false) && sys.system_check(p, version).is_ok();
-    if mine.is_file() && std::fs::copy(&mine, &to).is_ok() && ok(&to) {
-        return;
+    // Following a rollback this may already be the only checked copy.
+    if !ok(&to) {
+        if dir.try_exists()? {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        std::fs::create_dir_all(&dir)?;
+        let copied = mine.is_file() && std::fs::copy(&mine, &to).is_ok() && ok(&to);
+        if !copied {
+            let _ = std::fs::remove_file(&to);
+            if sys.copy_data(&Path::new("update/way-back").join(&name), &to, f.size).is_err() || !ok(&to) {
+                let _ = std::fs::remove_file(&to);
+                sys.log(&format!(
+                    "no way back to {version}: no {} of {version} is kept on this computer",
+                    what_of(kind)
+                ));
+                return Ok(false);
+            }
+        }
     }
-    if sys.copy_data(&Path::new("update/way-back").join(&name), &to, f.size).is_ok() && ok(&to) {
-        return;
-    }
-    let _ = std::fs::remove_file(&to);
-    sys.log(&format!("no way back to {version}: no {} of {version} is kept on this computer", what_of(kind)));
+    sync_linux(&to)?;
+    sync_linux(&dir)?;
+    sync_linux(&kept(sys))?;
+    Ok(true)
 }
 
 /// What a release's file for going back is called on this system.

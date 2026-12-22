@@ -149,6 +149,45 @@ fn cancelled_stage(root: &Path, live: &Path) {
     println!("Two cancelled copies preserved the installed app and all three recovery locations.");
 }
 
+// Only the disposable CI runner has this plist. It prints the version
+// from the installed service, then stays alive until launchctl stops it.
+fn check_launch_agent(root: &Path, live: &Path, expected: &str) {
+    use rustix::process::{test_kill_process, Pid};
+    use std::time::{Duration, Instant};
+
+    assert_eq!(std::env::var("RUNNER_ENVIRONMENT").unwrap(), "github-hosted");
+    let id = std::env::var("AI_TEST_AGENT_ID").unwrap();
+    assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    let label = format!("io.6529.ai.qualification.{id}");
+    let mac = test_mac(root, live);
+    let output = root.join("agent-output");
+    assert!(!output.exists());
+    super::stop_agent(&label, true).unwrap();
+    mac.start_agent(&label);
+    let until = Instant::now() + Duration::from_secs(20);
+    let pid = loop {
+        let text = std::fs::read_to_string(&output).unwrap_or_default();
+        if let [version, pid] = text.lines().collect::<Vec<_>>()[..] {
+            assert_eq!(version, format!("6529-ai {expected}"));
+            break Pid::from_raw(pid.parse().unwrap()).unwrap();
+        }
+        assert!(Instant::now() < until, "no response from LaunchAgent running {expected}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    test_kill_process(pid).unwrap();
+    assert!(super::stop_agent(&label, true).is_err());
+    test_kill_process(pid).unwrap();
+    super::stop_agent(&label, false).unwrap();
+    assert_eq!(super::service_loaded(&label), Ok(false));
+    let until = Instant::now() + Duration::from_secs(10);
+    while test_kill_process(pid) != Err(rustix::io::Errno::SRCH) {
+        assert!(Instant::now() < until, "the LaunchAgent process survived bootout");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::fs::remove_file(output).unwrap();
+    println!("The isolated LaunchAgent ran {expected} and stopped.");
+}
+
 #[test]
 #[ignore = "requires the disposable disk images from deploy/release/qualify_macos.py"]
 fn packages() {
@@ -159,6 +198,7 @@ fn packages() {
     std::fs::create_dir(slot.parent().unwrap()).unwrap();
     version(&live, "0.0.901");
     cancelled_stage(&root, &live);
+    check_launch_agent(&root, &live, "0.0.901");
     let mut from = "0.0.901";
     for next in ["0.0.902", "0.0.905"] {
         let candidate = fixture(next);
@@ -171,6 +211,7 @@ fn packages() {
         version(&slot, next);
         exchange(&slot, &live).unwrap();
         version(&live, next);
+        check_launch_agent(&root, &live, next);
         println!("Restored {from} and launched the service binary for {next} again.");
         from = next;
     }

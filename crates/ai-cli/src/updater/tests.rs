@@ -202,7 +202,7 @@ impl Fake {
     /// A list whose releases each carry the four `.deb` flavors' files,
     /// co-signed and signed with the test keys, and the service's download
     /// of `ready`'s file of `version`, as if the service had picked that one.
-    fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) {
+    fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) -> Feed {
         let body = |p: DebPackage, v: &str| format!("{} {} {v}", p.package(), p.arch()).into_bytes();
         let rel = |v: &str| Release {
             version: v.into(),
@@ -235,7 +235,7 @@ impl Fake {
             deadline: None,
             deadline_reason: None,
             unsafe_versions: vec![],
-            releases: vec![rel(version), rel("0.1.0-rc.3")],
+            releases: vec![rel(version), rel(self.previous)],
         };
         self.list(&cosign(&f.canonical()), &SECRET);
         let name = records::file_name(Install::Deb, Some(ready), version).unwrap();
@@ -251,6 +251,11 @@ impl Fake {
             now_at: 0,
         };
         std::fs::write(self.data.join("update/ready.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+        let previous = records::file_name(Install::Deb, Some(ready), self.previous).unwrap();
+        let old = self.data.join("update/way-back");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(previous), body(ready, self.previous)).unwrap();
+        f
     }
 
     fn update_now(&self) {
@@ -695,18 +700,23 @@ fn a_list_that_expires_during_the_watch_cannot_authorize_recovery() {
 fn a_deb_install_takes_its_own_flavor_alone() {
     for mine in DebPackage::ALL {
         for offered in DebPackage::ALL {
-            let f =
-                Fake::new(&format!("deb-{}-{}-{}-{}", mine.package(), mine.arch(), offered.package(), offered.arch()));
+            let f = Fake::enforcing(&format!(
+                "deb-{}-{}-{}-{}",
+                mine.package(),
+                mine.arch(),
+                offered.package(),
+                offered.arch()
+            ));
             f.deb.set(Some(mine));
-            f.offer_debs(10, "0.1.0-rc.3.1", offered);
+            f.offer_debs(10, "0.1.0-rc.12.1", offered);
             let ran = run(&f).unwrap();
             if offered == mine {
-                assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()), "{mine:?}");
+                assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()), "{mine:?}");
                 assert_eq!(f.installs.get(), 1, "{mine:?}");
                 let kept = f
                     .dir
                     .join("kept/installed")
-                    .join(records::file_name(Install::Deb, Some(mine), "0.1.0-rc.3.1").unwrap());
+                    .join(records::file_name(Install::Deb, Some(mine), "0.1.0-rc.12.1").unwrap());
                 assert!(kept.is_file(), "{mine:?} keeps its own package for the next way back");
             } else {
                 assert!(
@@ -720,26 +730,150 @@ fn a_deb_install_takes_its_own_flavor_alone() {
     }
 }
 
+#[test]
+fn an_existing_way_back_survives_a_retry_after_rollback() {
+    let f = Fake::enforcing("deb-retry");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    let previous = "0.1.0-rc.12";
+    let name = records::file_name(Install::Deb, Some(pkg), previous).unwrap();
+    let bytes = format!("{} {} {previous}", pkg.package(), pkg.arch()).into_bytes();
+    let downloaded = f.data.join("update/way-back").join(&name);
+    assert_eq!(std::fs::read(&downloaded).unwrap(), bytes);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let feed = kept_list(&f).unwrap().feed;
+    let rollback = way_back_file(&f, &feed, previous).unwrap();
+    std::fs::remove_file(downloaded).unwrap();
+    keep_way_back(&f, &feed, previous).unwrap();
+    assert_eq!(std::fs::read(rollback).unwrap(), bytes);
+}
+
+#[test]
+fn a_deb_requires_a_checked_way_back_unless_the_list_forbids_it_and_intervention_is_urgent() {
+    for (case, should_install) in [
+        ("absent", false),
+        ("bad", false),
+        ("expired", false),
+        ("urgent", false),
+        ("skip", false),
+        ("urgent-skip", true),
+        ("unsafe", true),
+        ("minimum", true),
+    ] {
+        let f = Fake::enforcing(&format!("deb-guard-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let mut feed = f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+        let old = records::file_name(Install::Deb, Some(pkg), f.previous).unwrap();
+        let downloaded = f.data.join("update/way-back").join(old);
+        if case == "bad" {
+            let n = std::fs::read(&downloaded).unwrap().len();
+            std::fs::write(&downloaded, vec![0; n]).unwrap();
+        } else {
+            std::fs::remove_file(&downloaded).unwrap();
+        }
+        if case == "expired" {
+            f.update_now();
+            f.on_copy.set(Some(|f| f.sleep(3601)));
+        }
+        if case.starts_with("urgent") {
+            feed.releases[0].severity = Some("urgent".into());
+            feed.releases[0].reason = Some("Prepare for an urgent change.".into());
+        }
+        if case.ends_with("skip") || case == "unsafe" {
+            feed.unsafe_versions.push(ai_releases::UnsafeVersion {
+                version: if case == "unsafe" { f.previous.into() } else { "0.1.0-rc.12.0".into() },
+                reason: "Do not run this version.".into(),
+            });
+        }
+        if case == "minimum" {
+            feed.min_supported = Some("0.1.0-rc.12.1".into());
+        }
+        f.list(&cosign(&feed.canonical()), &SECRET);
+        let ran = run(&f).unwrap();
+        if should_install {
+            assert!(matches!(ran, Ran::Result(Outcome::Updated, _)), "{case}: {ran:?}");
+        } else {
+            assert!(matches!(&ran, Ran::Blocked(why) if why.contains("Update now")), "{case}: {ran:?}");
+            let status: UpdaterStatus =
+                serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+            assert!(status.needs.unwrap().contains("back up"));
+            assert_eq!(f.installs.get(), 0);
+            assert_eq!(f.state().phase, Phase::Idle);
+            f.update_now();
+            assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)), "{case}");
+        }
+        assert_eq!(f.installs.get(), 1);
+        assert!(way_back_file(&f, &feed, f.previous).is_none());
+    }
+}
+
+/// A hard shutdown after dpkg completes can lose an older updater's
+/// post-install copy. Restoring the cache never runs the installer again.
+#[test]
+fn a_deb_watch_recovers_only_verified_installer_bytes() {
+    for (case, expected) in [("work", true), ("download", true), ("bad", false), ("changed", false)] {
+        let f = Fake::enforcing(&format!("deb-resume-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let version = "0.1.0-rc.12.1";
+        f.offer_debs(10, version, pkg);
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let name = records::file_name(Install::Deb, Some(pkg), version).unwrap();
+        let destination = kept(&f).join("installed").join(&name);
+        let staged = work(&f).join(&name);
+        let download = f.data.join("update/download").join(&name);
+        let bytes = std::fs::read(&destination).unwrap();
+        std::fs::rename(&destination, &staged).unwrap();
+        let mut interrupted = f.state();
+        interrupted.phase = Phase::Installing;
+        if case == "changed" {
+            interrupted.to_sha256 = "f".repeat(64);
+        }
+        if case == "work" {
+            std::fs::remove_file(&download).unwrap();
+        } else {
+            std::fs::write(&staged, b"partial").unwrap();
+        }
+        if case == "bad" {
+            std::fs::write(&download, vec![0; bytes.len()]).unwrap();
+        }
+        write_json(&f.dir.join(STATE_FILE), &interrupted).unwrap();
+        f.boot.set("restarted");
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        if expected {
+            assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+            assert!(!staged.exists());
+        } else {
+            assert!(!destination.exists());
+            assert!(f.lines.borrow().iter().any(|line| line.contains("couldn't recover the installed package")));
+        }
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
 /// A `.deb` that needs a package the system lacks: nothing installs, the
 /// running release stays, and the result says what to install. It isn't
 /// refused: once the package is there, the next run installs it.
 #[test]
 fn a_deb_that_needs_a_missing_package_waits_for_it() {
-    let f = Fake::new("deb-lacks");
+    let f = Fake::enforcing("deb-lacks");
     let mine = DebPackage::ALL[0];
     f.deb.set(Some(mine));
-    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    f.offer_debs(10, "0.1.0-rc.12.1", mine);
     *f.lacks.borrow_mut() = vec!["acl".into(), "debconf (>= 0.5) | debconf-2.0".into()];
     let line =
-        "0.1.0-rc.3.1 needs the packages debconf and acl: run sudo apt install debconf acl, then Update now. 6529 AI \
-                still runs 0.1.0-rc.3 until then.";
+        "0.1.0-rc.12.1 needs the packages debconf and acl: run sudo apt install debconf acl, then Update now. 6529 AI \
+                still runs 0.1.0-rc.12 until then.";
     assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, line.into()));
     assert_eq!(f.installs.get(), 0);
-    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3");
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12");
     let st = f.state();
     assert_eq!((st.phase, st.refused.len(), st.tries), (Phase::Idle, 0, 0));
     let r = f.result().unwrap();
-    assert_eq!((r.outcome, r.line.as_str(), r.from.as_str()), (Outcome::Failed, line, "0.1.0-rc.3"));
+    assert_eq!((r.outcome, r.line.as_str(), r.from.as_str()), (Outcome::Failed, line, "0.1.0-rc.12"));
     let status: UpdaterStatus =
         serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
     assert_eq!((status.needs.as_deref(), status.refused), (Some(line), None));
@@ -760,15 +894,15 @@ fn a_deb_that_needs_a_missing_package_waits_for_it() {
     // One of the two added: the result names the other.
     f.sleep(900);
     *f.lacks.borrow_mut() = vec!["acl".into()];
-    let one = "0.1.0-rc.3.1 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs \
-               0.1.0-rc.3 until then.";
+    let one = "0.1.0-rc.12.1 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs \
+               0.1.0-rc.12 until then.";
     assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, one.into()));
 
     // Added: Update now installs it.
     f.sleep(900);
     f.lacks.borrow_mut().clear();
     f.update_now();
-    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()));
     assert_eq!(f.installs.get(), 1);
     assert_eq!(f.state().lacking, None);
 }
@@ -776,17 +910,17 @@ fn a_deb_that_needs_a_missing_package_waits_for_it() {
 /// A dependency check that can't run installs nothing, and refuses nothing.
 #[test]
 fn a_deb_whose_needs_cant_be_checked_waits() {
-    let f = Fake::new("deb-deps-fail");
+    let f = Fake::enforcing("deb-deps-fail");
     let mine = DebPackage::ALL[0];
     f.deb.set(Some(mine));
-    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    f.offer_debs(10, "0.1.0-rc.12.1", mine);
     *f.deps_fail.borrow_mut() = Some("dpkg-query failed: the database is locked".into());
     let ran = run(&f).unwrap();
-    assert!(matches!(&ran, Ran::Waiting(w) if w.contains("couldn't check what 0.1.0-rc.3.1 needs")), "{ran:?}");
+    assert!(matches!(&ran, Ran::Waiting(w) if w.contains("couldn't check what 0.1.0-rc.12.1 needs")), "{ran:?}");
     assert_eq!((f.installs.get(), f.state().refused.len()), (0, 0));
     *f.deps_fail.borrow_mut() = None;
     f.sleep(900);
-    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()));
 }
 
 #[test]

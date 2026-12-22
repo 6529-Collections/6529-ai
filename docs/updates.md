@@ -756,7 +756,8 @@ to the releases bucket. At most the listed size is read.
   build takes 5 minutes in place of 6 hours. When a newer release is
   listed before then, the file never comes: an update from this release
   then has no way back, unless the updater installed it and kept its
-  copy (section 8.5).
+  copy (section 8.5). On Linux this can require a manual decision before
+  replacing the package (section 8.3).
 
 An archive installation updates by hand. If a Debian package owns the
 service, use the matching CPU or CUDA package for updates. The archive
@@ -973,6 +974,35 @@ needs a package the computer lacks isn't refused (section 8.3).
   dpkg's lock, nothing installs until the next run, and the try doesn't
   count. A failed `dpkg -i` is a failed try, three in all; a full disk
   waits an hour before the next.
+- **A way back.** Before an unattended update the Linux updater requires
+  the previous package to pass the signed file, package identity and
+  architecture checks. If a copy is missing or fails verification, or a
+  normal update skips an intermediate release, the updater leaves the
+  current installation in place and shows **Needs you**. Back up the
+  configuration, models and application data. Then choose **Update now**
+  for the offered package or use the matching verified Debian installer
+  by hand. A fresh request for that exact file authorizes proceeding
+  without automatic rollback. It never authorizes an unsafe target.
+  An urgent update can proceed without a rollback if the signed list
+  forbids going back, as can an update away from an unsafe or unsupported
+  version. Where rollback is allowed, even an urgent unattended update
+  still needs the checked previous package. A skip never permits going
+  back across the skipped versions.
+
+  RC12's own updater controls the first migration from RC12. It lacks
+  this safeguard. Before offering the next release, allow the preparatory
+  download while RC12 is still current. If its package was not retained,
+  back up the data and keep a verified recovery installer before updating
+  by hand. The new behavior starts with the upgraded updater.
+- **Interruptions.** Before starting dpkg, the Linux updater syncs the
+  checked installer, the available rollback file, the saved configuration
+  and its update record to disk. When it resumes an interrupted installation
+  and dpkg reports the new version, it checks the package kept for a future
+  rollback. An interruption during an upgrade from RC12 can leave this
+  file missing. The updater checks the staged copy or service download
+  against the signed list and saved hash before keeping it. A missing
+  copy is logged. The health check still runs. Following a rollback a valid
+  retained package can serve as the way back again on the next update.
 - **What the package needs.** `dpkg -i` doesn't install the packages a
   `.deb` depends on: it unpacks the new release, can't configure it, and
   leaves it unpacked, with the service down. So before `dpkg -i` the
@@ -1067,7 +1097,8 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Linux: the release before's `.deb`, the same way, with `dpkg -i`.
   - With neither, as after the first install by hand when a newer
     release came out before the service's download, the updater can't go
-    back. The install goes on. If the new release doesn't run properly,
+    back. On Linux section 8.3 limits when an install can proceed without
+    that copy. If the new release doesn't run properly,
     the result is the validator's line for a way back that failed: "V
     didn't run properly, and going back to P failed: no installer of P is
     kept on this computer, and 6529 AI hasn't downloaded it." On Linux it

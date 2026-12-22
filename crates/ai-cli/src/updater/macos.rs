@@ -103,6 +103,21 @@ fn stop_for_swap(
     Err("the service didn't stop within a minute".into())
 }
 
+fn service_loaded(label: &str) -> Result<bool, String> {
+    agent_loaded(run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{label}", uid())])).0)
+}
+
+fn stop_agent(label: &str, keep_stopped: bool) -> Result<(), String> {
+    stop_for_swap(
+        keep_stopped,
+        || service_loaded(label),
+        || {
+            let _ = run(Command::new("/bin/launchctl").args(["bootout", &format!("gui/{}/{label}", uid())]));
+        },
+        || std::thread::sleep(std::time::Duration::from_secs(1)),
+    )
+}
+
 fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(Into::into)
@@ -175,8 +190,8 @@ impl Mac {
         self.home.join("Library/Application Support/6529-ai/6529-ai.toml")
     }
 
-    fn agent_plist(&self) -> PathBuf {
-        self.home.join(format!("Library/LaunchAgents/{AGENT}.plist"))
+    fn agent_plist(&self, label: &str) -> PathBuf {
+        self.home.join(format!("Library/LaunchAgents/{label}.plist"))
     }
 
     /// The checks an app passes before it runs: its signature, bundle ID,
@@ -210,12 +225,14 @@ impl Mac {
         }
     }
 
-    fn start_agent(&self) {
-        let (code, _, err) =
-            run(Command::new("/bin/launchctl").arg("bootstrap").arg(format!("gui/{}", uid())).arg(self.agent_plist()));
+    fn start_agent(&self, label: &str) {
+        let (code, _, err) = run(Command::new("/bin/launchctl")
+            .arg("bootstrap")
+            .arg(format!("gui/{}", uid()))
+            .arg(self.agent_plist(label)));
         if code != Some(0) {
             self.log(&format!("launchctl bootstrap: {}", err.trim()));
-            let _ = run(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("gui/{}/{AGENT}", uid())]));
+            let _ = run(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("gui/{}/{label}", uid())]));
         }
     }
 
@@ -233,20 +250,8 @@ impl Mac {
         }
     }
 
-    fn loaded(&self) -> Result<bool, String> {
-        agent_loaded(run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{AGENT}", uid())])).0)
-    }
-
     fn swap(&self, slot: &Path, candidate: Option<&Path>, keep_stopped: bool) -> RunEnd {
-        let stopped = stop_for_swap(
-            keep_stopped,
-            || self.loaded(),
-            || {
-                let _ = run(Command::new("/bin/launchctl").args(["bootout", &format!("gui/{}/{AGENT}", uid())]));
-            },
-            || std::thread::sleep(std::time::Duration::from_secs(1)),
-        );
-        if let Err(why) = stopped {
+        if let Err(why) = stop_agent(AGENT, keep_stopped) {
             return RunEnd::Later(why);
         }
         let swapped = match candidate {
@@ -254,7 +259,7 @@ impl Mac {
             None => exchange(slot, &self.app),
         };
         if !keep_stopped {
-            self.start_agent();
+            self.start_agent(AGENT);
         }
         if let Err(e) = swapped {
             return RunEnd::Failed(format!("couldn't trade the apps in place: {e}"));
@@ -291,7 +296,7 @@ impl Sys for Mac {
         disk_image_check(file)
     }
     fn stopped(&self) -> bool {
-        self.loaded() == Ok(false)
+        service_loaded(AGENT) == Ok(false)
     }
     fn stage_package(&self, file: &Path) -> Result<Option<super::StagedApp>, String> {
         // A killed updater can leave a mounted image behind. Each attempt

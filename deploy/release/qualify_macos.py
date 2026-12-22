@@ -2,11 +2,13 @@
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 
 def run(*args, **kwargs):
@@ -63,9 +65,46 @@ def package(repo, target, out, version, base):
     print(f"Packaged {version}. Gatekeeper and Developer ID checks rejected the test release.", flush=True)
 
 
+def packages(root):
+    # The domain must exist and the throwaway label must be unused. Keep the
+    # plist under the synthetic home, outside the runner's LaunchAgents.
+    token = uuid.uuid4().hex
+    label = "io.6529.ai.qualification." + token
+    job = f"gui/{os.getuid()}/{label}"
+    run("/bin/launchctl", "print", f"gui/{os.getuid()}", stdout=subprocess.DEVNULL)
+
+    def unloaded():
+        code = subprocess.run(["/bin/launchctl", "print", job], capture_output=True, timeout=15).returncode
+        if code not in (0, 113):
+            sys.exit(f"Unexpected launchctl print status {code}.")
+        return code == 113
+
+    if not unloaded():
+        sys.exit("Cannot confirm the temporary LaunchAgent label is free.")
+    plist = root / "Library/LaunchAgents" / (label + ".plist")
+    plist.parent.mkdir(parents=True)
+    program = root / "0.0.901/6529 AI.app/Contents/Resources/6529-ai/bin/6529-ai"
+    plist.write_bytes(plistlib.dumps({
+        "Label": label, "RunAtLoad": True, "EnvironmentVariables": {"HOME": str(root)},
+        "ProgramArguments": ["/bin/sh", "-ec", '"$1" --version; echo "$$"; exec /bin/sleep 90',
+                             "qualification", str(program)],
+        "StandardOutPath": str(root / "agent-output"),
+    }))
+    try:
+        return run("cargo", "test", "-p", "ai-cli", "--locked", "--bin", "6529-ai-cli",
+                   "--", "--ignored", "--exact", "updater::macos::tests::packages", "--nocapture",
+                   env={**os.environ, "AI_TEST_BUNDLES": str(root), "AI_TEST_AGENT_ID": token},
+                   text=True, stdout=subprocess.PIPE)
+    finally:
+        if not unloaded():
+            run("/bin/launchctl", "bootout", job)
+            if sys.exc_info()[0] is None:
+                sys.exit("The test left a LaunchAgent loaded.")
+
+
 def main():
-    if sys.platform != "darwin" or platform.machine() != "arm64":
-        sys.exit("This test needs an Apple silicon Mac.")
+    if sys.platform != "darwin" or platform.machine() != "arm64" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        sys.exit("Use a disposable GitHub-hosted Apple silicon Mac.")
     with tempfile.TemporaryDirectory(prefix="AI α ") as tmp:
         root = Path(tmp)
         repo = root / "source"
@@ -83,9 +122,7 @@ def main():
         run("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", prior, image)
         device = prior.stat().st_dev
         try:
-            result = run("cargo", "test", "-p", "ai-cli", "--locked", "--bin", "6529-ai-cli",
-                         "--", "--ignored", "--exact", "updater::macos::tests::packages", "--nocapture",
-                         env={**os.environ, "AI_TEST_BUNDLES": tmp}, text=True, stdout=subprocess.PIPE)
+            result = packages(root)
             if prior.stat().st_dev != device or not (prior / "6529 AI.app").exists():
                 sys.exit("The updater disturbed the previously mounted image.")
             if list(prior.parent.glob("mount-*")):
