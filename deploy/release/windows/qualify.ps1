@@ -38,11 +38,6 @@ foreach ($dir in 'engines','licenses','kubo','build-info') {
   Set-Content "$stage/$dir/fixture.txt" 'No runtime payload in this test'
 }
 Copy-Item "$PSScriptRoot/service.ps1","$PSScriptRoot/sessions.ps1" "$stage/share/"
-# Capture the service setup result in this run only. Setup can exit with
-# success even when PowerShell fails to register the updater.
-$recipe = Get-Content "$PSScriptRoot/6529-ai.iss" -Raw
-$recipe.Replace('Flags: runhidden waituntilterminated','Flags: runhidden waituntilterminated logoutput') |
-  Set-Content "$lab/test.iss" -Encoding utf8
 $settings = @'
 [update]
 check = false
@@ -67,7 +62,7 @@ foreach ($n in 1..2) {
   if ($LASTEXITCODE -or $identity[0] -cne "6529-ai $version" -or $identity[1] -notmatch 'TEST-FEED') {
     throw 'Expected a test build with a distinct version'
   }
-  & $compiler /Q "/DVERSION=$version" "/DSRC=$stage" "/DOUT=$lab" "/DICONS=$PSScriptRoot/../icons" "$lab/test.iss"
+  & $compiler /Q "/DVERSION=$version" "/DSRC=$stage" "/DOUT=$lab" "/DICONS=$PSScriptRoot/../icons" "$PSScriptRoot/6529-ai.iss"
   if ($LASTEXITCODE) { throw 'Installer build failed' }
 }
 if ($hashes['1/6529-ai'] -eq $hashes['2/6529-ai']) { throw 'Reused an old service binary' }
@@ -75,7 +70,14 @@ if ($hashes['1/6529-ai'] -eq $hashes['2/6529-ai']) { throw 'Reused an old servic
 function Invoke-Installer([string]$file, [string]$extra, [int]$want) {
   $a = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /SP- /LOG=""$lab\install.log"" $extra"
   $p = Start-Process -FilePath $file -ArgumentList $a -PassThru -WindowStyle Hidden
-  if (!$p.WaitForExit(180000) -or $p.ExitCode -ne $want) { throw "Expected exit $want, got $($p.ExitCode)" }
+  if (!$p.WaitForExit(180000)) { throw 'Installer timed out' }
+  if ($p.ExitCode -ne $want) {
+    Get-Content "$lab/install.log" | Select-String -Pattern 'service.ps1 -Action install ended|ScheduledTask|WARNING|failed|CategoryInfo|Exception|denied|ErrorId' | Select-Object -Last 20 |
+      ForEach-Object {
+        $_.Line.Replace($env:USERNAME,'<user>').Replace($env:COMPUTERNAME,'<host>') -replace 'S-1-5-21-[0-9-]+','<sid>'
+      }
+    throw "Expected exit $want, got $($p.ExitCode)"
+  }
 }
 
 function Test-Installed([int]$n, [bool]$rollback) {
@@ -84,15 +86,6 @@ function Test-Installed([int]$n, [bool]$rollback) {
     if ((Get-FileHash "$install/bin/$name.exe").Hash -ne $hashes["$n/$name"]) { throw "Wrong $name" }
   }
   $program = Join-Path $updater '6529-ai-updater.exe'
-  if (!(Test-Path -LiteralPath $program)) {
-    $flags = @("$install/6529-ai.toml", $records, $updater) | ForEach-Object { Test-Path -LiteralPath $_ }
-    Write-Host "Config, private records and updater folder present: $flags"
-    Get-Content "$lab/install.log" | Select-String -Pattern 'Output:|Exit code|\[Run\]|Error:|ScheduledTask|WARNING|failed|CategoryInfo|Exception|denied|ErrorId|wrote |registered ' | Select-Object -Last 30 |
-      ForEach-Object {
-        $_.Line.Replace($env:USERNAME,'<user>').Replace($env:COMPUTERNAME,'<host>') -replace 'S-1-5-21-[0-9-]+','<sid>'
-      }
-    throw 'Setup installed the programs but the scheduled updater is missing'
-  }
   if ((Get-FileHash -LiteralPath $program).Hash -ne $hashes["$n/6529-ai-cli"]) { throw 'Wrong updater copy' }
   $record = Get-Content "$records/install.json" -Raw | ConvertFrom-Json
   if ($record.data_dir -ne $data) { throw 'Wrong profile in install.json' }
@@ -130,6 +123,13 @@ $options = '/PLACEMENT=alone /ENGINES=cpu /NOSTART=1'
 Invoke-Installer $one "$options /DIR=""$lab\unsuitable""" 7
 if (Test-Path "$lab/unsuitable/bin/6529-ai.exe") { throw 'Refused location received a service' }
 $config = Join-Path $install '6529-ai.toml'
+# Only cpu-alone.toml was packaged. Missing service configuration must
+# fail after the programs were copied and be repairable on the next run.
+Invoke-Installer $one '/PLACEMENT=validator /ENGINES=cpu /NOSTART=1' 20
+if ((Test-Path $config) -or !(Test-Path "$install/bin/6529-ai.exe") -or
+    !(Select-String -Quiet -Path "$lab/install.log" -Pattern 'service.ps1 -Action install ended with [1-9]')) {
+  throw 'The fixture did not fail during service registration'
+}
 $first = $true
 foreach ($n in 1,2,1,2) {
   Invoke-Installer "$lab/6529-ai-0.0.900-rc.$n-windows-x64-setup.exe" $options 0

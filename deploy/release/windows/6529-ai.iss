@@ -116,11 +116,8 @@ Name: "{autoprograms}\6529 AI"; Filename: "{app}\bin\6529-ai-tray.exe"; Paramete
 Name: "sessions"; Description: "Turn on Windows Hypervisor Platform, so 6529 AI can run sessions, each in a Linux VM of its own. Windows restarts to finish."; Flags: unchecked
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
-  Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{code:SetupScript}"" -Action install -App ""{app}"" -Placement {code:Placement} -Engines {code:Engines} -NoStart {param:NOSTART|0} -ForSid ""{code:ForSid}"" -ForData ""{code:ForData}"""; \
-  StatusMsg: "Starting the 6529 AI service..."; Flags: runhidden waituntilterminated
 Filename: "{app}\bin\6529-ai-cli.exe"; Parameters: "open"; Description: "Open the 6529 AI page"; \
-  Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
+  Check: ServiceConfigured; Flags: postinstall nowait runasoriginaluser runminimized skipifsilent
 
 ; The uninstaller has no copy of its own: it runs the install folder's,
 ; in a folder that passed the check when it was installed.
@@ -137,6 +134,7 @@ var
   PlacementPage: TInputOptionWizardPage;
   EnginePage: TInputOptionWizardPage;
   SessionsRestart: Boolean;
+  RegistrationComplete: Boolean;
   OriginalUser: TArrayOfString;
   OriginalUserAsked: Boolean;
   UninstallData: String;
@@ -286,14 +284,6 @@ begin
     SuppressibleMsgBox('Windows Hypervisor Platform couldn''t be turned on, so sessions can''t run on this ' +
       'computer. It needs a processor with hardware virtualization, turned on in the firmware settings. ' +
       'Everything else in 6529 AI works.', mbError, MB_OK, IDOK);
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if CurStep = ssInstall then
-    if ((not WizardSilent) and WizardIsTaskSelected('sessions')) or
-       (ExpandConstant('{param:SESSIONS|0}') = '1') then
-      TurnOnSessions;
 end;
 
 function NeedRestart(): Boolean;
@@ -462,6 +452,55 @@ end;
 function Engines(Param: String): String;
 begin
   if EnginePage.SelectedValueIndex = 1 then Result := 'cpu' else Result := 'vulkan';
+end;
+
+// Inno's [Run] waits for a process but does not fail Setup on a nonzero
+// result. A failed registration needs repair even when all files copied.
+function ServiceConfigured: Boolean;
+begin
+  Result := RegistrationComplete;
+end;
+
+procedure InstallService;
+var
+  Args, NoStart: String;
+  Code: Integer;
+begin
+  WizardForm.StatusLabel.Caption := 'Setting up the 6529 AI service...';
+  NoStart := ExpandConstant('{param:NOSTART|0}');
+  if NoStart <> '0' then NoStart := '1';
+  Args := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + Quoted(SetupScript('')) +
+    ' -Action install -App ' + Quoted(ExpandConstant('{app}')) +
+    ' -Placement ' + Placement('') + ' -Engines ' + Engines('') + ' -NoStart ' + NoStart +
+    ' -ForSid ' + Quoted(ForSid('')) + ' -ForData ' + Quoted(ForData(''));
+  if not ExecAndLogOutput(PowerShell, Args, '', SW_HIDE, ewWaitUntilTerminated, Code, nil) then
+    Log(Format('Could not run service.ps1 (Windows error %d)', [Code]))
+  else
+  begin
+    Log(Format('service.ps1 -Action install ended with %d', [Code]));
+    RegistrationComplete := Code = 0;
+  end;
+  if not RegistrationComplete then
+    SuppressibleMsgBox('Setup copied the files but could not register the service or updater. ' +
+      'Check Task Scheduler and run Setup again as an administrator. Use /LOG for details.',
+      mbError, MB_OK, IDOK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+  begin
+    if ((not WizardSilent) and WizardIsTaskSelected('sessions')) or
+       (ExpandConstant('{param:SESSIONS|0}') = '1') then
+      TurnOnSessions;
+  end
+  else if CurStep = ssPostInstall then
+    InstallService;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if RegistrationComplete then Result := 0 else Result := 20;
 end;
 
 // The answers of the install before this one, for an upgrade.

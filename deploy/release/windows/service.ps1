@@ -186,11 +186,15 @@ function Stop-6529([switch]$ServiceOnly) {
 # allowed entry for anyone else that carries a right to write, delete or
 # change permissions.
 function Test-Ours([string]$p) {
-    $a = Get-Acl -LiteralPath $p
+    # Setup runs Windows PowerShell even if its caller uses another
+    # PowerShell version. Read the directory ACL as Get-Opening does so
+    # the caller's module search path cannot select an incompatible cmdlet.
+    $a = [IO.Directory]::GetAccessControl($p)
     $o = $a.GetOwner([Security.Principal.SecurityIdentifier]).Value
     if ($o -ne $System -and $o -ne $Admins) { return $false }
-    $bad = @($a.Access | Where-Object { $_.AccessControlType -eq 'Allow' -and (([int]$_.FileSystemRights) -band 0x000D0156) } |
-        ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } |
+    $rules = $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $bad = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and (([int]$_.FileSystemRights) -band 0x000D0156) } |
+        ForEach-Object { $_.IdentityReference.Value } |
         Where-Object { $_ -ne $System -and $_ -ne $Admins })
     return $bad.Count -eq 0
 }
@@ -541,7 +545,9 @@ switch ($Action) {
         if (Get-ScheduledTask -TaskPath $Folder -TaskName 'Tray' -ErrorAction SilentlyContinue) {
             try { Grant-Task 'Tray' } catch { Write-Warning "$User can't start the tray icon's task: $_" }
         }
-        try { Install-Updater } catch { Write-Warning "the updater isn't set up: $_" }
+        # An unsupported path selects manual updates inside Install-Updater.
+        # A registration failure in Program Files must fail Setup.
+        Install-Updater
         try { Set-KuboRule } catch { Write-Warning "Windows Defender Firewall keeps IPFS peers from connecting to Kubo: $_" }
         # The icon now, in the user's session, when they are signed in; it
         # ended with the programs that Stop-6529 ended above.
