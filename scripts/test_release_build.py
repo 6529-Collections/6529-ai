@@ -49,6 +49,23 @@ class ReleaseBuild(unittest.TestCase):
             self.assertEqual(old.read_bytes(), b"keep")
             self.assertFalse((out / "work").exists())
 
+    @unittest.skipUnless(platform.system() == "Linux", "The CUDA release build runs on Linux.")
+    def test_cuda_build_excludes_host_nccl(self):
+        script = (ROOT / "deploy/release/build.sh").read_text(encoding="utf-8")
+        start = script.index("common_flags() {")
+        flags = script[start:script.index("\n}", start) + 2]
+        for arch in ("x86_64", "arm64"):
+            for flavor in ("cpu", "cuda"):
+                target = f"linux-{arch}-{flavor}"
+                with self.subTest(target=target):
+                    result = subprocess.run(
+                        ["bash", "-eu", "-c", flags + "\ncommon_flags"],
+                        env={**os.environ, "TARGET": target},
+                        capture_output=True, check=True, text=True, timeout=5,
+                    )
+                    nccl = [f for f in result.stdout.splitlines() if f.startswith("-DGGML_CUDA_NCCL=")]
+                    self.assertEqual(nccl, ["-DGGML_CUDA_NCCL=OFF"] if flavor == "cuda" else [])
+
     @unittest.skipUnless(platform.system() == "Linux", "The archive runs on Linux.")
     def test_archive_leaves_debian_installs_alone(self):
         # Exercise only the ownership check, before the first system change.
