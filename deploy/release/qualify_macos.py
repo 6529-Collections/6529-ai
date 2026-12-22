@@ -10,6 +10,8 @@ import sys
 import tempfile
 import uuid
 
+RC9 = "c3d3c53a8b6adbdab21f4bc41a9098ac5fc1f182"
+
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, timeout=300, **kwargs)
@@ -22,9 +24,17 @@ def reject(cli, reason, home, *args):
         sys.exit(f"Unexpected decision from update {args[0]}: {output.stderr}")
 
 
-def package(repo, target, out, version, base):
+def package(root, revision, version):
+    repo = root / ("source-" + version)
+    target = root / "target"
+    out = root / version
+    repo.mkdir()
+    archive = root / "source.tar"
+    run("git", "archive", "--format=tar", "-o", archive, revision)
+    run("tar", "-xf", archive, "-C", repo)
+    base = re.search(r'(?m)^version = "([^"]+)"', (repo / "Cargo.toml").read_text())[1]
     for name in ("Cargo.toml", "Cargo.lock"):
-        contents = Path(name).read_text()
+        contents = (repo / name).read_text()
         if name == "Cargo.toml":
             contents = contents.replace(f'version = "{base}"', f'version = "{version}"', 1)
         else:
@@ -107,14 +117,13 @@ def main():
         sys.exit("Use a disposable GitHub-hosted Apple silicon Mac.")
     with tempfile.TemporaryDirectory(prefix="AI α ") as tmp:
         root = Path(tmp)
-        repo = root / "source"
-        repo.mkdir()
-        archive = root / "source.tar"
-        run("git", "archive", "--format=tar", "-o", archive, "HEAD")
-        run("tar", "-xf", archive, "-C", repo)
-        base = re.search(r'(?m)^version = "([^"]+)"', Path("Cargo.toml").read_text())[1]
-        for version in ("0.0.901", "0.0.902", "0.0.905"):
-            package(repo, root / "target", root / version, version, base)
+        tag = run("git", "rev-parse", "v0.1.0-rc.9^{commit}", text=True, capture_output=True).stdout.strip()
+        if tag != RC9:
+            sys.exit("The recorded AI RC9 commit does not match its tag.")
+        print(f"Building the first test app from AI RC9 at {RC9}.", flush=True)
+        package(root, RC9, "0.0.901")
+        package(root, "HEAD", "0.0.902")
+        package(root, "HEAD", "0.0.905")
         # A previous run could have left another image at the old mountpoint.
         prior = root / "updater/work/mnt"
         prior.mkdir(parents=True)
