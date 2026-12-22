@@ -449,6 +449,7 @@ impl Sys for Fake {
         Some(self.config.borrow().as_bytes().to_vec())
     }
     fn restore_config(&self, from: &Path) -> Result<(), String> {
+        assert!(self.deb.get().is_none(), "the Debian updater must not replace the settings file");
         *self.config.borrow_mut() = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -1605,6 +1606,119 @@ fn deb_recovery_keeps_live_settings_after_a_legacy_power_cut() {
         );
         assert_eq!(f.installed.borrow().version, f.previous);
     }
+}
+
+#[test]
+fn deb_settings_snapshot_matches_the_install_and_survives_a_cancelled_attempt() {
+    let mut f = Fake::enforcing("deb-settings-check");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    let before = kept(&f).join("config-before");
+    let staged = before.with_extension("new");
+    f.on_install.set(Some(|f| {
+        let state = f.state();
+        assert_eq!(state.phase, Phase::Installing);
+        assert!(!state.config_kept);
+        assert_eq!(state.config_before_sha256, Some(ai_releases::sha256_hex(b"before")));
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(std::fs::read(&before).unwrap(), b"before");
+    f.sleep(PROBATION_SECS + 1);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    f.previous = "0.1.0-rc.12.1";
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    f.offer_debs(11, "0.1.0-rc.12.2", pkg);
+    f.on_drain.set(Some(|f| *f.config.borrow_mut() = "edited".into()));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    f.on_drain.set(Some(|f| std::fs::write(kept(f).join("config-before.new"), b"damage").unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    assert_eq!(f.installs.get(), 1);
+    assert_eq!(std::fs::read(&before).unwrap(), b"before");
+    assert!(!staged.exists());
+    assert_eq!(f.state().config_before_sha256, Some(ai_releases::sha256_hex(b"before")));
+    std::fs::write(&before, b"").unwrap();
+    std::fs::write(&staged, b"unfinished").unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(std::fs::read(&before).unwrap(), b"edited");
+    assert_eq!(f.state().config_before_sha256, Some(ai_releases::sha256_hex(b"edited")));
+    assert!(!staged.exists());
+}
+
+#[test]
+fn deb_recovery_keeps_operator_edits_when_a_model_fails() {
+    for case in ["session-defaults", "operator", "failed", "busy", "interrupted", "opt-out"] {
+        let f = Fake::enforcing(&format!("deb-settings-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+        f.models.borrow_mut().push(ModelState { model: "qwen3-4b".into(), state: "ready".into() });
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let live = if case == "session-defaults" { "before\n[offers.vm]\n[offers.hosting]\n" } else { "# edited\n" };
+        *f.config.borrow_mut() = live.into();
+        f.models.borrow_mut()[0].state = "failed".into();
+        let undo = kept(&f).join("config-after");
+        std::fs::write(&undo, "stale").unwrap();
+        match case {
+            "failed" => *f.back_outcome.borrow_mut() = RunEnd::Failed("dpkg failed".into()),
+            "busy" => *f.back_outcome.borrow_mut() = RunEnd::Later("dpkg busy".into()),
+            "interrupted" => f.miss_restored_version.set(true),
+            "opt-out" => std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap(),
+            "operator" => std::fs::write(kept(&f).join("config-before"), b"damage").unwrap(),
+            _ => {}
+        }
+        let ran = run(&f);
+        assert_eq!(*f.config.borrow(), live);
+        assert_eq!(std::fs::read(&undo).unwrap(), b"stale");
+        match case {
+            "failed" => assert!(matches!(ran.unwrap(), Ran::Result(Outcome::Failed, _))),
+            "busy" => assert!(matches!(ran.unwrap(), Ran::Waiting(_))),
+            "opt-out" => assert_eq!(ran.unwrap(), Ran::Nothing),
+            "interrupted" => {
+                assert!(ran.unwrap_err().contains("restored program"));
+                *f.config.borrow_mut() = "# edited after restart".into();
+                assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+                assert_eq!(*f.config.borrow(), "# edited after restart");
+            }
+            _ => assert!(matches!(ran.unwrap(), Ran::Result(Outcome::RolledBack, line)
+                if !line.contains("Settings changed"))),
+        }
+    }
+}
+
+#[test]
+fn deb_interrupted_legacy_recovery_does_not_replay_an_undo_copy() {
+    let f = Fake::enforcing("deb-legacy-undo");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let mut state = f.state();
+    state.phase = Phase::Installing;
+    state.recovering = Some(BackWhy::Watch);
+    state.config_kept = true;
+    state.config_before_sha256 = None;
+    write_json(&f.dir.join(STATE_FILE), &state).unwrap();
+    let undo = kept(&f).join("config-after");
+    std::fs::write(&undo, "").unwrap();
+    *f.config.borrow_mut() = "edited".into();
+    f.boot.set("restarted");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(*f.config.borrow(), "edited");
+    assert!(!f.state().config_kept);
+    assert!(undo.exists());
+}
+
+#[test]
+fn deb_failure_leaves_changes_made_during_the_install_in_place() {
+    let f = Fake::enforcing("deb-forward-failure");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    f.on_install.set(Some(|f| *f.config.borrow_mut() = "edited".into()));
+    *f.outcome.borrow_mut() = RunEnd::Failed("dpkg error".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(*f.config.borrow(), "edited");
 }
 
 #[test]
