@@ -88,6 +88,7 @@ struct Fake {
     back_outcome: RefCell<RunEnd>,
     on_copy: Cell<Option<fn(&Fake)>>,
     on_stage: Cell<Option<fn(&Fake)>>,
+    on_install: Cell<Option<fn(&Fake)>>,
     miss_restored_version: Cell<bool>,
     boot: Cell<&'static str>,
     channel: Cell<Option<&'static str>>,
@@ -131,6 +132,7 @@ impl Fake {
             back_outcome: RefCell::new(RunEnd::Done),
             on_copy: Cell::new(None),
             on_stage: Cell::new(None),
+            on_install: Cell::new(None),
             miss_restored_version: Cell::new(false),
             boot: Cell::new("boot"),
             channel: Cell::new(None),
@@ -377,16 +379,19 @@ impl Sys for Fake {
     fn install_package(&self, _file: &Path, version: &str, _keep_stopped: bool) -> RunEnd {
         self.installs.set(self.installs.get() + 1);
         let o = self.outcome.borrow().clone();
-        if o == RunEnd::Done {
+        if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
             self.set_installed(version);
             *self.config.borrow_mut() = "after".into();
+        }
+        if let Some(change) = self.on_install.take() {
+            change(self);
         }
         o
     }
     fn go_back(&self, kept: Option<&Path>, version: &str, _keep_stopped: bool) -> RunEnd {
         assert!(kept.is_some_and(|k| std::fs::read(k).unwrap() == b"rc3"), "the way back is the checked package");
         let o = self.back_outcome.borrow().clone();
-        if o == RunEnd::Done {
+        if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
             self.set_installed(version);
         }
         o
@@ -832,6 +837,62 @@ fn a_busy_recovery_preserves_settings_and_tries_again() {
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
     assert_eq!(*f.config.borrow(), "before");
     assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn windows_registration_failure_recovers_the_previous_release() {
+    let f = Fake::enforcing("registration");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    *f.outcome.borrow_mut() = inno_outcome(Some(20));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installed.borrow().version, f.previous);
+    assert_eq!(f.state().phase, Phase::Idle);
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::RolledBack);
+    assert_eq!(*f.config.borrow(), "before");
+    assert!(f.mono() >= HEALTHY_SECS);
+    let _ = run(&f).unwrap();
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn windows_registration_failure_never_reports_a_stopped_or_half_restored_service_as_healthy() {
+    for (label, stopped) in [("registration-stopped", true), ("registration-back", false)] {
+        let f = Fake::enforcing(label);
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.stopped.set(stopped);
+        *f.outcome.borrow_mut() = inno_outcome(Some(20));
+        *f.back_outcome.borrow_mut() = inno_outcome(Some(20));
+        let ran = run(&f).unwrap();
+        assert!(matches!(&ran, Ran::Result(Outcome::Failed, line) if line.contains("Task Scheduler")), "{ran:?}");
+        let expected = if stopped { "0.1.0-rc.12.1" } else { f.previous };
+        assert_eq!(f.installed.borrow().version, expected);
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert!(f.state().recovering.is_none());
+        assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+        let _ = run(&f).unwrap();
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
+#[test]
+fn failed_registration_respects_work_and_intervening_manual_changes() {
+    for label in ["registration-busy", "registration-manual", "registration-settings"] {
+        let f = Fake::enforcing(label);
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        *f.outcome.borrow_mut() = inno_outcome(Some(20));
+        f.on_install.set(Some(match label {
+            "registration-busy" => |f| f.gap.set(GapKind::Busy),
+            "registration-manual" => |f| f.set_installed("0.1.0-rc.13"),
+            _ => |f| std::fs::write(f.data.join("update.json"), b"{").unwrap(),
+        }));
+        let ran = run(&f).unwrap();
+        assert!(matches!(&ran, Ran::Result(Outcome::Failed, line) if line.contains("Task Scheduler")), "{ran:?}");
+        let expected = if label == "registration-manual" { "0.1.0-rc.13" } else { "0.1.0-rc.12.1" };
+        assert_eq!(f.installed.borrow().version, expected);
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+        assert_eq!(*f.config.borrow(), "after");
+    }
 }
 
 #[test]
@@ -1395,6 +1456,7 @@ fn going_back_needs_an_adjacent_release_and_a_checked_copy() {
 fn installers_and_versions_read_right() {
     assert_eq!(inno_outcome(Some(0)), RunEnd::Done);
     assert_eq!(inno_outcome(Some(3010)), RunEnd::RestartNeeded);
+    assert_eq!(inno_outcome(Some(20)), RunEnd::RegistrationFailed);
     assert!(matches!(inno_outcome(Some(7)), RunEnd::Later(_)));
     assert!(matches!(inno_outcome(Some(5)), RunEnd::Failed(_)));
     assert!(matches!(inno_outcome(Some(4)), RunEnd::Failed(_)));

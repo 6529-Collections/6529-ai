@@ -931,6 +931,12 @@ needs a package the computer lacks isn't refused (section 8.3).
   - 7, Setup's Preparing to Install page couldn't go on, as when another
     program holds a file: the next run tries again, and the try doesn't
     count.
+  - 20 means Setup copied the files but failed to register the service
+    or updater. The updater refuses that file and attempts a checked
+    rollback when the service was running and recovery is allowed.
+    A stopped service stays stopped. If Setup needs repair, check Task
+    Scheduler and run the installer again as an administrator. Add
+    `/LOG` to record the registration error.
   - 2 and 5, stopped before it finished, and any other code: a failed
     try. After the third failed try of one release, it isn't tried again.
   - A file the system's check refuses: no try; refused at once.

@@ -147,8 +147,26 @@ foreach ($n in 1,2,1,2) {
     throw 'Changed config or data'
   }
 }
-Invoke-Installer "$install/unins000.exe" '' 0
+# The uninstaller relaunches itself. On Windows Server its first process
+# can report -1 even after a clean removal (deploy/release/README.md).
+# For either exit code, require a fresh completion record and verify
+# every installed component independently. Never accept -1 from Setup.
+$uninstallLog = Join-Path $lab 'uninstall.log'
+$remove = Start-Process -FilePath "$install/unins000.exe" -PassThru -WindowStyle Hidden -ArgumentList (
+  "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=""$uninstallLog"""
+)
+if (!$remove.WaitForExit(180000) -or $remove.ExitCode -notin 0,-1) { throw 'Uninstaller failed or timed out' }
+$registry = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F1C2B74-6529-4A1E-9C3D-6529A1000001}_is1'
+$deadline = (Get-Date).AddSeconds(90)
+do {
+  Start-Sleep -Milliseconds 250
+  $completed = (Test-Path $uninstallLog) -and (Select-String -Quiet -LiteralPath $uninstallLog -SimpleMatch 'Uninstallation process succeeded')
+} while ((Get-Date) -lt $deadline -and (!$completed -or (Test-Path $install) -or (Test-Path $registry)))
+Write-Host "Uninstaller process exit $($remove.ExitCode), completion recorded $completed"
+if (!$completed -or (Test-Path $install) -or (Test-Path $registry)) { throw 'Incomplete uninstall' }
 if ((Get-ScheduledTask -TaskPath $tasks -ErrorAction SilentlyContinue) -or (Test-Path $records) -or
-    (Test-Path $updater) -or (Test-Path "$install/bin/6529-ai.exe")) { throw 'Uninstall left tasks or binaries' }
+    (Test-Path $updater) -or (Get-NetFirewallRule -Group '6529 AI' -ErrorAction SilentlyContinue)) {
+  throw 'Uninstall left tasks, updater files or firewall rules'
+}
 if ((Get-FileHash "$data/models/fixture.bin").Hash -ne $modelHash) { throw 'Silent uninstall removed data' }
 Write-Host 'Manual Inno Setup upgrades and rollback passed. No signed automatic install or model workload ran.'

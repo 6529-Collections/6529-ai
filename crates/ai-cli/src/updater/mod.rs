@@ -48,6 +48,9 @@ pub enum RunEnd {
     /// Installed, and the system needs a restart to finish.
     #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     RestartNeeded,
+    /// Windows copied the files but could not set up the service or updater.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    RegistrationFailed,
     /// Not installed, for a passing reason that doesn't count as a try:
     /// another install held the system's installer.
     Later(String),
@@ -832,6 +835,21 @@ fn install(
     let end = sys.install_package(package, to, stopped);
     drop(staged);
     match end {
+        RunEnd::RegistrationFailed => {
+            // The old program may already be gone. Do not use the ordinary
+            // retry path or let a stopped service count as a healthy install.
+            st.phase = Phase::Idle;
+            refuse(st, to, Some(file.sha256.clone()), Outcome::Failed);
+            st.seen = sys.installed().ok();
+            write_json(&sys.dir().join(STATE_FILE), &*st)?;
+            if !stopped && st.seen.as_ref().is_some_and(|i| i.version == to) {
+                let recovery = go_back(sys, st, status, &held.feed, BackWhy::Watch)?;
+                if matches!(&recovery, Ran::Result(..)) || st.phase == Phase::Restart {
+                    return Ok(recovery);
+                }
+            }
+            Ok(registration_failed(sys, st, status))
+        }
         RunEnd::Done | RunEnd::RestartNeeded => {
             // Kept for the next update's way back.
             let _ = std::fs::remove_dir_all(kept(sys).join("installed"));
@@ -1121,6 +1139,7 @@ fn go_back(
     let _ = write_json(&shown(sys).join("status.json"), &*status);
     sys.log(&format!("going back from {to} to {from}"));
     match sys.go_back(pkg.as_deref(), &from, st.stopped) {
+        RunEnd::RegistrationFailed => Ok(registration_failed(sys, st, status)),
         RunEnd::Done => Ok(check_recovery(sys, st, status, &why, &sys.installed()?)),
         RunEnd::RestartNeeded => {
             st.phase = Phase::Restart;
@@ -1140,6 +1159,17 @@ fn go_back(
             Ok(recovery_failed(sys, st, NoBack::Failed(e)))
         }
     }
+}
+
+fn registration_failed(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus) -> Ran {
+    st.phase = Phase::Idle;
+    st.recovering = None;
+    st.seen = sys.installed().ok();
+    status.waiting_for = None;
+    let line = "Setup copied files but couldn't register the 6529 AI service or updater. \
+                Check Task Scheduler and run Setup again as an administrator.";
+    status.needs = Some(line.into());
+    result(sys, st, Outcome::Failed, line.into(), &st.from, &st.to)
 }
 
 fn undo_config_restore(sys: &dyn Sys, st: &State) -> Result<(), String> {
@@ -1299,6 +1329,7 @@ pub fn inno_outcome(code: Option<i32>) -> RunEnd {
     match code {
         Some(0) => RunEnd::Done,
         Some(3010) => RunEnd::RestartNeeded,
+        Some(20) => RunEnd::RegistrationFailed,
         Some(7) => RunEnd::Later("Setup couldn't prepare to install, as when another program holds a file".into()),
         Some(2 | 5) => RunEnd::Failed(format!("Setup stopped before it finished (code {})", code.unwrap_or(0))),
         Some(c) => RunEnd::Failed(format!("Setup ended with code {c}")),
