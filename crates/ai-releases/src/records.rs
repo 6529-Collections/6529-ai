@@ -342,6 +342,9 @@ pub struct UpdaterResult {
     pub list_sequence: u64,
 }
 
+/// The service opens this file in the updater's read-only `shown` folder.
+pub const ADMISSION_LOCK: &str = "admission.lock";
+
 /// `GET /ai/v1/update/gap`: whether a restart now is safe, and the little
 /// else the updater reads of the running service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +353,10 @@ pub struct Gap {
     pub version: String,
     /// The service's process ID.
     pub pid: u32,
+    /// This service saw the updater's lock and has stopped taking new work.
+    /// Earlier services report only their activity.
+    #[serde(default)]
+    pub draining: bool,
     /// `safe`, `idle` or `busy` ([`GapKind`]).
     pub gap: GapKind,
     /// What holds it, in a few words, when not safe.
@@ -630,6 +637,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(g.gap, GapKind::Idle);
+        assert!(!g.draining, "a legacy reply never acknowledges the lock");
         assert_eq!(serde_json::to_string(&Outcome::RolledBack).unwrap(), "\"ROLLED_BACK\"");
     }
 }

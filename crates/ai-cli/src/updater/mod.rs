@@ -113,6 +113,9 @@ pub trait Sys {
     }
     /// Whether the person stopped the service.
     fn stopped(&self) -> bool;
+    /// The system confirms that the service failed and no process runs.
+    /// A missing or unreadable gap reply alone doesn't establish this.
+    fn crashed(&self) -> bool;
     /// Installs a package; `keep_stopped` keeps the service stopped.
     fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd;
     /// Goes back to `version` with its kept package (Windows, Linux) or
@@ -378,12 +381,44 @@ impl Drop for RunLock {
 /// The OS drops this lock on process exit. Keep the file so the next process
 /// always locks the same file, including after an interrupted install.
 fn lock_run(dir: &Path) -> std::io::Result<Option<RunLock>> {
-    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join("run.lock"))?;
+    lock_file(&dir.join("run.lock"))
+}
+
+fn lock_file(path: &Path) -> std::io::Result<Option<RunLock>> {
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(RunLock(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// The final gap probe closes admission until the installer returns.
+/// Only the updater writes here. The service needs read access alone.
+fn close_admission(sys: &dyn Sys) -> Result<RunLock, String> {
+    let path = shown(sys).join(records::ADMISSION_LOCK);
+    // Only this empty file must be readable under a restrictive umask.
+    // Leave the other files and the service's write permissions alone.
+    #[cfg(target_os = "linux")]
+    match std::fs::File::create_new(&path) {
+        Ok(file) => {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o644))
+                .map_err(|e| format!("couldn't let the service read the admission lock: {e}"))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("couldn't create the admission lock: {e}")),
+    }
+    lock_file(&path)
+        .map_err(|e| format!("couldn't lock admission for the update: {e}"))?
+        .ok_or_else(|| "Another update holds the admission lock.".to_string())
+}
+
+/// Older services answer the activity check but cannot stop taking new work.
+fn waiting_for_drain(status: &mut UpdaterStatus) -> Ran {
+    let line = "6529 AI couldn't pause new requests. Stop the service or choose Update now to interrupt work.";
+    status.needs = Some(line.into());
+    Ran::Waiting(line.into())
 }
 
 /// One run of the updater.
@@ -820,21 +855,6 @@ fn install(
     if let Err(wait) = still_current(sys, st, status, &held.feed) {
         return Ok(wait);
     }
-    if sys.installed()? != *installed || read_ready(sys).as_ref() != Some(ready) {
-        return Ok(Ran::Waiting("The install or its download changed during the check.".into()));
-    }
-    let (stopped, gap) = match gap_for_install(sys, st, status, ready, urgent) {
-        Ok(pair) => pair,
-        Err(wait) => return Ok(wait),
-    };
-    match preferences(sys) {
-        Ok(current) if !(current.check && current.auto) => return Ok(Ran::Nothing),
-        Ok(current) if &current != config => {
-            return Ok(Ran::Waiting("The update settings changed during the check.".into()))
-        }
-        Ok(_) => {}
-        Err(e) => return Ok(waiting_for_settings(status, e)),
-    }
     match sys.keep_config(&kept(sys).join("config-before")) {
         Ok(true) => st.config_kept = true,
         Ok(false) | Err(_) => return Ok(waiting_for_settings(status, "Couldn't keep a copy of 6529-ai.toml.".into())),
@@ -844,7 +864,43 @@ fn install(
             .and_then(|()| sync_linux(&kept(sys)))
             .map_err(|e| format!("couldn't save the settings before installing: {e}"))?;
     }
-    let requested = asked_now(ready, sys.now());
+    let admission = close_admission(sys)?;
+    let asked_before = asked_now(ready, sys.now());
+    let (stopped, gap) = match gap_for_install(sys, st, status, ready, urgent) {
+        Ok(pair) => pair,
+        Err(wait) => return Ok(wait),
+    };
+    if sys.installed()? != *installed || read_ready(sys).as_ref() != Some(ready) || sys.stopped() != stopped {
+        return Ok(Ran::Waiting("The install or its download changed during the check.".into()));
+    }
+    match preferences(sys) {
+        Ok(current) if !(current.check && current.auto) => return Ok(Ran::Nothing),
+        Ok(current) if &current != config => {
+            return Ok(Ran::Waiting("The update settings changed during the check.".into()))
+        }
+        Ok(_) => {}
+        Err(e) => return Ok(waiting_for_settings(status, e)),
+    }
+    let cleared = match &gap {
+        Some(g) if g.version != installed.version => return Ok(waiting_for_drain(status)),
+        Some(g) => g.draining,
+        None => stopped || sys.crashed(),
+    };
+    let now = sys.now();
+    let requested = asked_now(ready, now);
+    if asked_before && !requested {
+        return Ok(Ran::Waiting("Update now expired during the check.".into()));
+    }
+    if !requested && !cleared {
+        return Ok(waiting_for_drain(status));
+    }
+    if !requested && records::in_vote_window(now) {
+        return Ok(Ran::Waiting("It installs once 6529 AI is idle, after 01:30 UTC.".into()));
+    }
+    if let Some(why) = records::list_time_error(held.feed.published_unix(), now) {
+        status.blocked = Some(why.into());
+        return Ok(Ran::Blocked(why.into()));
+    }
     // A normal skip also has no automatic rollback, even with a saved
     // package. Do not insist on a forbidden fallback for an urgent move
     // or to get off a release the signed list no longer permits.
@@ -887,6 +943,7 @@ fn install(
     sys.log(&format!("installing {to} over {}", installed.version));
     let package = staged.as_ref().map_or(copy.as_path(), |app| app.0.as_path());
     let end = sys.install_package(package, to, stopped);
+    drop(admission);
     drop(staged);
     match end {
         RunEnd::RegistrationFailed => {
@@ -1194,6 +1251,19 @@ fn go_back(
     if kind != Install::Mac && pkg.is_none() {
         return Ok(recovery_failed(sys, st, NoBack::NoCopy(what_of(kind))));
     }
+    let admission = close_admission(sys)?;
+    let busy = sys.ask().map_or_else(
+        || !sys.crashed(),
+        |g| {
+            // A stalled model cannot veto its own recovery. Protect any
+            // other model, request or hosted session still running.
+            let stalled = matches!(&why, BackWhy::Model(name)
+            if g.why.as_deref() == Some(records::MODEL_STARTING)
+                && !g.models.iter().any(|m| &m.model != name
+                    && matches!(m.state.as_str(), "preparing" | "starting" | "restarting")));
+            !g.draining || g.version != to || (g.gap == records::GapKind::Busy && !stalled)
+        },
+    );
     let config = match preferences(sys) {
         Ok(cfg) => cfg,
         Err(e) => return Ok(waiting_for_settings(status, e)),
@@ -1202,15 +1272,6 @@ fn go_back(
         st.phase = Phase::Idle;
         return Ok(Ran::Nothing);
     }
-    let busy = sys.ask().is_some_and(|g| {
-        // A stalled model cannot veto its own recovery. Protect any
-        // other model, request or hosted session still running.
-        let stalled = matches!(&why, BackWhy::Model(name)
-            if g.why.as_deref() == Some(records::MODEL_STARTING)
-                && !g.models.iter().any(|m| &m.model != name
-                    && matches!(m.state.as_str(), "preparing" | "starting" | "restarting")));
-        g.gap == records::GapKind::Busy && !stalled
-    });
     if busy || records::in_vote_window(sys.now()) {
         let wait = "Going back waits until work finishes and the vote window ends.";
         status.waiting_for = Some(wait.into());
@@ -1242,7 +1303,9 @@ fn go_back(
     status.to = Some(from.clone());
     let _ = write_json(&shown(sys).join("status.json"), &*status);
     sys.log(&format!("going back from {to} to {from}"));
-    match sys.go_back(pkg.as_deref(), &from, st.stopped) {
+    let end = sys.go_back(pkg.as_deref(), &from, st.stopped);
+    drop(admission);
+    match end {
         RunEnd::RegistrationFailed => Ok(registration_failed(sys, st, status)),
         RunEnd::Done => Ok(check_recovery(sys, st, status, &why, &sys.installed()?)),
         RunEnd::RestartNeeded => {

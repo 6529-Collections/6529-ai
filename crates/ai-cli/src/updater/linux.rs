@@ -179,6 +179,13 @@ impl Sys for Deb {
         // "failed" is a crash, not a stop.
         out.trim() == "inactive"
     }
+    fn crashed(&self) -> bool {
+        let (code, out, _) =
+            run(Command::new("systemctl").args(["show", "6529-ai.service", "--property=ActiveState,SubState,MainPID"]));
+        code == Some(0)
+            && out.lines().any(|line| line == "MainPID=0")
+            && out.lines().any(|line| matches!(line, "ActiveState=failed" | "SubState=auto-restart"))
+    }
     fn install_package(&self, file: &Path, _version: &str, keep_stopped: bool) -> RunEnd {
         self.dpkg_i(file, keep_stopped)
     }

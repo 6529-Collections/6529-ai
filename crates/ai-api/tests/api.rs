@@ -352,6 +352,45 @@ async fn read_stream(fake: &Fake, mut r: reqwest::Response) -> String {
 }
 
 #[tokio::test]
+async fn admission_during_an_update_keeps_streams_and_refuses_new_requests() {
+    let env = setup().await;
+    let gateway = serve_gateway(env.state.clone(), "127.0.0.1:0".parse().unwrap()).await.unwrap();
+    let key = env.app_key(None);
+    let path = "/v1/chat/completions";
+    let mut body = json!({"model": "llama", "stream": true, "messages": [{"role": "user", "content": "hi"}]});
+    let stream = env.post(path, &key, body.clone()).send().await.unwrap();
+    let activity = env.state.engines.activity();
+    assert_eq!(activity.in_flight(), 1);
+
+    let lock = std::env::temp_dir().join(format!("ai-api-admission-{}", std::process::id()));
+    let file = std::fs::File::create(&lock).unwrap();
+    file.try_lock().unwrap();
+    activity.drain_for_update(&lock, false);
+    body["stream"] = false.into();
+    let unauthorized = env.post(path, "unknown", body.clone()).send().await.unwrap();
+    assert_eq!(unauthorized.status(), 401);
+    let gateway_url = format!("http://127.0.0.1:{}{path}", gateway.port);
+    for request in [env.post(path, &key, body.clone()), env.client.post(gateway_url).bearer_auth(&key).json(&body)] {
+        let reply = request.timeout(Duration::from_secs(5)).send().await.unwrap();
+        assert_eq!(error_code(reply).await, (503, "updating".into()));
+    }
+    let local = ai_api::network::LocalEngines::new(env.state.engines.clone()).unwrap();
+    let mut pieces = ai_net::Engine::run(&local, "llama", ai_net::Call::chat(body.clone()));
+    let reply = std::future::poll_fn(|cx| pieces.as_mut().poll_next(cx)).await;
+    assert!(matches!(reply, Some(Err(why)) if why.contains("updating")));
+    assert_eq!(env.engine.requests(path).len(), 1, "only the original request reached the engine");
+    assert_eq!(activity.in_flight(), 1);
+    assert_eq!(read_stream(&env.engine, stream).await, format!("{CHUNK1}{CHUNK2}{DONE}"));
+    drop(file);
+    let reply = env.post(path, &key, body).send().await.unwrap();
+    assert_eq!(reply.status(), 200);
+    assert_eq!(env.engine.requests(path).len(), 2);
+    gateway.stop().await;
+    env.running.stop().await;
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[tokio::test]
 async fn streams_pass_through_event_by_event() {
     let env = setup().await;
     let body = json!({"model": "llama", "stream": true, "messages": [{"role": "user", "content": "hi"}]});

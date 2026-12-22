@@ -706,12 +706,39 @@ async fn a_download_no_longer_to_install_is_removed() {
 }
 
 #[tokio::test]
+async fn admission_acknowledges_the_lock_before_reporting_active_requests() {
+    let dir = tmp("drain");
+    let path = dir.join("shown").join(records::ADMISSION_LOCK);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let u = updates(1, &dir, Here { updater_dir: Some(dir.clone()), ..Default::default() });
+    let activity = u.engines.activity();
+    let work = activity.try_begin().unwrap();
+    assert!(!u.gap().draining, "no file");
+    let owner = std::fs::File::create(&path).unwrap();
+    assert!(!u.gap().draining, "an unlocked file cannot pause requests");
+    owner.try_lock().unwrap();
+    assert!(!u.gap_now().draining, "rendering a view cannot request a pause");
+    let reply = u.gap();
+    assert!(reply.draining);
+    assert_eq!(reply.gap, GapKind::Busy);
+    drop(work);
+    assert!(activity.try_begin().is_none());
+    assert_eq!(activity.in_flight(), 0);
+    assert_eq!(u.gap().gap, GapKind::Idle);
+    assert!(u.gap().draining);
+    drop(owner);
+    assert!(activity.try_begin().is_some(), "no further updater call is required");
+    assert!(!u.gap().draining);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn the_gap_follows_the_requests_in_flight() {
     let dir = tmp("gap");
     let u = updates(1, &dir, Here::default());
     assert_eq!(u.gap_now().gap, GapKind::Safe);
     let a = u.engines.activity();
-    let g = a.begin();
+    let g = a.try_begin().unwrap();
     let gap = u.gap_now();
     assert_eq!((gap.gap, gap.version.as_str()), (GapKind::Busy, env!("CARGO_PKG_VERSION")));
     drop(g);

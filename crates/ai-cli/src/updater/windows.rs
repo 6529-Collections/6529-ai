@@ -191,6 +191,15 @@ impl Sys for Win {
         // 267014 (0x41306): the task was ended, by its End or Stop.
         state == "Disabled" || (state == "Ready" && last == "267014")
     }
+    fn crashed(&self) -> bool {
+        ps(
+            "$t = Get-ScheduledTask -TaskPath '\\6529 AI\\' -TaskName 'Service' -ErrorAction Stop; \
+             $i = $t | Get-ScheduledTaskInfo -ErrorAction Stop; \
+             if ($t.State -eq 'Ready' -and $i.LastTaskResult -ne 0 -and $i.LastTaskResult -ne 267014) { 'failed' }",
+            "",
+        )
+        .is_ok_and(|s| s == "failed")
+    }
     fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd {
         self.setup(file, keep_stopped, version)
     }

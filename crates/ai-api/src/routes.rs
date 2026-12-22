@@ -150,7 +150,7 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
             return Err(error(StatusCode::UNAUTHORIZED, "invalid_api_key", "no live chat grant"));
         }
         let key = Secret::new(token);
-        return held(busy(ctx), chat_grants::run(req, ctx, tag, key).await);
+        return held(busy(ctx)?, chat_grants::run(req, ctx, tag, key).await);
     }
     let (caller, session) = authenticate(&req, ctx, session)?;
     if !origin_ok(req.headers(), &caller) {
@@ -185,19 +185,19 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, tag: &crate::metric
         (&Method::GET, "/v1/models") => Ok(list_models(ctx, &caller)),
         (&Method::GET, p) if p.starts_with("/v1/models/") => one_model(ctx, &caller, &p["/v1/models/".len()..]),
         (&Method::POST, "/v1/chat/completions") => {
-            held(busy(ctx), json_route(req, ctx, &caller, Route::Chat, tag).await)
+            held(busy(ctx)?, json_route(req, ctx, &caller, Route::Chat, tag).await)
         }
         (&Method::POST, "/v1/completions") => {
-            held(busy(ctx), json_route(req, ctx, &caller, Route::Completions, tag).await)
+            held(busy(ctx)?, json_route(req, ctx, &caller, Route::Completions, tag).await)
         }
         (&Method::POST, "/v1/embeddings") => {
-            held(busy(ctx), json_route(req, ctx, &caller, Route::Embeddings, tag).await)
+            held(busy(ctx)?, json_route(req, ctx, &caller, Route::Embeddings, tag).await)
         }
         (&Method::POST, "/v1/images/generations") => {
-            held(busy(ctx), json_route(req, ctx, &caller, Route::Images, tag).await)
+            held(busy(ctx)?, json_route(req, ctx, &caller, Route::Images, tag).await)
         }
-        (&Method::POST, "/v1/audio/transcriptions") => held(busy(ctx), transcription(req, ctx, &caller, tag).await),
-        (&Method::POST, "/v1/audio/speech") => held(busy(ctx), speech_route(req, ctx, &caller, tag).await),
+        (&Method::POST, "/v1/audio/transcriptions") => held(busy(ctx)?, transcription(req, ctx, &caller, tag).await),
+        (&Method::POST, "/v1/audio/speech") => held(busy(ctx)?, speech_route(req, ctx, &caller, tag).await),
         (&Method::GET, "/ai/v1/status") => status(ctx).await,
         (_, p) if p == "/ai/v1/update" || p.starts_with("/ai/v1/update/") => {
             let rest = p["/ai/v1/update".len()..].to_string();
@@ -652,9 +652,11 @@ async fn unless_gpu_fault(
 
 /// An inference request in flight, for automatic updates' safe gap
 /// (`docs/updates.md`, section 7.2).
-fn busy(ctx: &Ctx) -> ai_engines::ActivityGuard {
-    ctx.state.engines.activity().begin()
+fn busy(ctx: &Ctx) -> Result<ai_engines::ActivityGuard, Response<Body>> {
+    ctx.state.engines.activity().try_begin().ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "updating", UPDATING))
 }
+
+pub(crate) const UPDATING: &str = "6529 AI is updating. Try again in a moment.";
 
 /// The reply, holding `guard` until its body's last byte or until the
 /// client goes: a streamed reply counts as in flight while it streams.

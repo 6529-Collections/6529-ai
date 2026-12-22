@@ -618,6 +618,7 @@ impl Inner {
             }
         };
         let host = HostOffer::new(BTreeMap::new(), checkpoints, range, proxy)
+            .with_activity(self.inference.engines.activity())
             .with_owner_key(owner_key)
             .with_gpu_room(Arc::new(FitHolds(self.inference.fit())));
         self.offers.set_host(Some(Arc::new(host)));

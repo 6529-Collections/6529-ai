@@ -89,12 +89,15 @@ struct Fake {
     on_copy: Cell<Option<fn(&Fake)>>,
     on_stage: Cell<Option<fn(&Fake)>>,
     on_install: Cell<Option<fn(&Fake)>>,
+    on_drain: Cell<Option<fn(&Fake)>>,
     miss_restored_version: Cell<bool>,
     boot: Cell<&'static str>,
     channel: Cell<Option<&'static str>>,
     /// Versions that answer when they run.
     healthy: RefCell<Vec<String>>,
     gap: Cell<GapKind>,
+    legacy: Cell<bool>,
+    unreadable: Cell<bool>,
     gap_why: Cell<Option<&'static str>>,
     models: RefCell<Vec<ModelState>>,
     now: Cell<u64>,
@@ -133,11 +136,14 @@ impl Fake {
             on_copy: Cell::new(None),
             on_stage: Cell::new(None),
             on_install: Cell::new(None),
+            on_drain: Cell::new(None),
             miss_restored_version: Cell::new(false),
             boot: Cell::new("boot"),
             channel: Cell::new(None),
             healthy: RefCell::new(vec!["0.1.0-rc.3".into(), "0.1.0-rc.3.1".into()]),
             gap: Cell::new(GapKind::Safe),
+            legacy: Cell::new(false),
+            unreadable: Cell::new(false),
             gap_why: Cell::new(None),
             models: RefCell::new(vec![]),
             now: Cell::new(T0),
@@ -381,6 +387,9 @@ impl Sys for Fake {
     fn stopped(&self) -> bool {
         self.stopped.get()
     }
+    fn crashed(&self) -> bool {
+        !self.healthy.borrow().contains(&self.installed.borrow().version)
+    }
     fn install_package(&self, _file: &Path, version: &str, _keep_stopped: bool) -> RunEnd {
         self.installs.set(self.installs.get() + 1);
         let o = self.outcome.borrow().clone();
@@ -394,6 +403,7 @@ impl Sys for Fake {
         o
     }
     fn go_back(&self, kept: Option<&Path>, version: &str, _keep_stopped: bool) -> RunEnd {
+        assert!(draining(self), "admission stays closed during recovery");
         assert!(kept.is_some_and(|k| std::fs::read(k).unwrap() == b"rc3"), "the way back is the checked package");
         let o = self.back_outcome.borrow().clone();
         if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
@@ -402,15 +412,21 @@ impl Sys for Fake {
         o
     }
     fn ask(&self) -> Option<Gap> {
+        if draining(self) {
+            if let Some(change) = self.on_drain.take() {
+                change(self);
+            }
+        }
         let v = self.installed.borrow().version.clone();
         *self.status_seen.borrow_mut() =
             std::fs::read(self.dir.join("shown/status.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        if self.stopped.get() || !self.healthy.borrow().contains(&v) {
+        if self.stopped.get() || self.unreadable.get() || !self.healthy.borrow().contains(&v) {
             return None;
         }
         Some(Gap {
             version: v,
             pid: 7,
+            draining: !self.legacy.get() && draining(self),
             gap: self.gap.get(),
             why: self.gap_why.get().map(String::from),
             models: self.models.borrow().clone(),
@@ -442,6 +458,104 @@ impl Sys for Fake {
     fn log(&self, line: &str) {
         self.lines.borrow_mut().push(line.to_string());
     }
+}
+
+#[test]
+fn admission_closes_before_the_installer_and_reopens_when_it_returns() {
+    let f = Fake::enforcing("activation-lock");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_install.set(Some(|f| assert!(draining(f), "the installer can race a new request")));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(!draining(&f));
+}
+
+fn draining(f: &Fake) -> bool {
+    std::fs::File::open(shown(f).join("admission.lock"))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+#[test]
+fn admission_requires_a_response_from_a_live_service_even_after_an_hour() {
+    let f = Fake::enforcing("drain-no-reply");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.unreadable.set(true);
+    for _ in 0..5 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        assert!(!draining(&f));
+        f.sleep(900);
+    }
+    assert_eq!(f.installs.get(), 0);
+    f.unreadable.set(false);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn admission_with_an_older_service_requires_a_stop_or_an_explicit_request() {
+    for stopped in [true, false] {
+        let f = Fake::enforcing(if stopped { "older-stop" } else { "older-request" });
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.legacy.set(true);
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(s) if s.contains("pause new requests")));
+        assert_eq!(f.installs.get(), 0);
+        assert!(!draining(&f));
+        if stopped {
+            f.stopped.set(true);
+        } else {
+            f.update_now();
+        }
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        assert_eq!(f.state().stopped, stopped);
+        assert!(!draining(&f));
+    }
+}
+
+#[test]
+fn admission_reopens_when_a_probe_or_installer_cancels() {
+    let f = Fake::enforcing("drain-cancel");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_drain.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert!(!draining(&f));
+    f.gap.set(GapKind::Safe);
+    f.on_drain.set(Some(|f| f.sleep(11 * 3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+    f.sleep(3 * 3600);
+    *f.outcome.borrow_mut() = RunEnd::Later("another installer is busy".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 1);
+    assert!(!draining(&f));
+}
+
+#[test]
+fn admission_lock_contention_never_unlocks_a_peer() {
+    let f = Fake::enforcing("drain-peer");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    std::fs::create_dir_all(shown(&f)).unwrap();
+    let peer = close_admission(&f).unwrap();
+    assert!(run(&f).unwrap_err().contains("holds the admission lock"));
+    assert!(draining(&f));
+    assert_eq!(f.installs.get(), 0);
+    drop(peer);
+    assert!(!draining(&f));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[cfg(unix)]
+#[test]
+fn admission_lock_is_released_while_a_duplicate_descriptor_survives() {
+    let f = Fake::new("drain-inheritance");
+    std::fs::create_dir_all(shown(&f)).unwrap();
+    let guard = close_admission(&f).unwrap();
+    let duplicate = guard.0.try_clone().unwrap();
+    assert!(draining(&f));
+    drop(guard);
+    assert!(!draining(&f));
+    let next = close_admission(&f).unwrap();
+    drop(duplicate);
+    assert!(draining(&f));
+    drop(next);
 }
 
 #[test]

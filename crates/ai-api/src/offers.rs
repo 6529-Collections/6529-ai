@@ -752,6 +752,7 @@ pub struct HostOffer {
     sessions: Mutex<BTreeMap<SessionId, (Offer, Shared)>>,
     /// IDs being set up, so two requests can't take one ID.
     reserved: Mutex<BTreeMap<SessionId, Offer>>,
+    activity: Option<Arc<ai_engines::Activity>>,
     proxy: std::net::SocketAddrV4,
     /// The GPUs the offers give sessions, and who holds each.
     gpus: Gpus,
@@ -829,10 +830,24 @@ impl HostOffer {
             pool: Mutex::new(pool),
             sessions: Mutex::new(BTreeMap::new()),
             reserved: Mutex::new(BTreeMap::new()),
+            activity: None,
             proxy,
             gpus: Gpus::default(),
             pulls: Puller::new(oci_dir, PullSetup::default()),
         }
+    }
+
+    /// Check the same update lock as inference before reserving a session.
+    pub fn with_activity(mut self, activity: Arc<ai_engines::Activity>) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
+    fn check_admission(&self) -> Result<(), HostFail> {
+        if self.activity.as_ref().is_some_and(|a| a.draining()) {
+            return Err(HostFail::Full(crate::routes::UPDATING.into()));
+        }
+        Ok(())
     }
 
     /// Pulls container images as `setup` says: tests let a stand-in
@@ -1583,6 +1598,7 @@ impl HostOffer {
         {
             let sessions = lock(&self.sessions);
             let mut reserved = lock(&self.reserved);
+            self.check_admission()?;
             if let Some(k) = sessions.keys().chain(reserved.keys()).find(|k| k.same_folder(&id)) {
                 return Err(if *k == id {
                     HostFail::Invalid(format!("a session {id} already runs"))
@@ -2315,6 +2331,7 @@ impl HostOffer {
         {
             let sessions = lock(&self.sessions);
             let mut reserved = lock(&self.reserved);
+            self.check_admission()?;
             if sessions.contains_key(id) || reserved.contains_key(id) {
                 return Err(HostFail::Woken(format!("session {id} is waking already")));
             }
@@ -3061,6 +3078,25 @@ pub fn api_name(offer: Offer) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission_closes_before_a_session_can_reserve_a_slot() {
+        let dir = std::env::temp_dir().join(format!("ai-session-admission-{}", hex(&ai_store::random_bytes(12))));
+        let range = SessionRange::DEFAULT;
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("admission.lock");
+        let file = std::fs::File::create(&path).unwrap();
+        let activity = Arc::new(ai_engines::Activity::default());
+        let host = HostOffer::new(BTreeMap::new(), dir.join("checkpoints"), range, range.proxy())
+            .with_activity(activity.clone());
+        assert!(host.check_admission().is_ok());
+        file.try_lock().unwrap();
+        activity.drain_for_update(&path, false);
+        assert!(matches!(host.check_admission(), Err(HostFail::Full(_))));
+        drop(file);
+        assert!(host.check_admission().is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_reservation_alone_keeps_the_host_busy() {

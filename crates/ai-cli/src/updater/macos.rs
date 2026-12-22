@@ -298,6 +298,14 @@ impl Sys for Mac {
     fn stopped(&self) -> bool {
         service_loaded(AGENT) == Ok(false)
     }
+    fn crashed(&self) -> bool {
+        let (code, out, _) = run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{AGENT}", uid())]));
+        code == Some(0)
+            && !out.lines().any(|l| l.trim().starts_with("pid = "))
+            && out.lines().any(|l| {
+                l.trim().strip_prefix("last exit code = ").and_then(|c| c.parse::<i32>().ok()).is_some_and(|c| c != 0)
+            })
+    }
     fn stage_package(&self, file: &Path) -> Result<Option<super::StagedApp>, String> {
         // A killed updater can leave a mounted image behind. Each attempt
         // owns a fresh mountpoint and never detaches an earlier mount.

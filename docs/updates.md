@@ -767,9 +767,9 @@ package without purging its data.
 
 ### 7.2 The safe gap
 
-`GET /ai/v1/update/gap` answers whether a restart now costs nothing. The
-updater reads this, the version that runs and the models' states, and
-nothing else of the service's status:
+`GET /ai/v1/update/gap` tells the updater whether a restart would
+interrupt work. The reply includes the running version, each model's
+state and whether the service has paused new work.
 
 | `gap` | When |
 | --- | --- |
@@ -783,6 +783,19 @@ on the local API and the gateway, and for the network's requests this
 computer serves and those it sends on. A model counts as downloading or starting while
 its engine is preparing, starting or restarting.
 
+After checking the packages, the updater locks `shown/admission.lock`
+and asks for the gap again. The service pauses new work before it counts
+requests and sessions, including sessions it has reserved but has yet
+to start. It reports `draining: true`. If work is still running, an
+automatic update waits and the service takes new work again.
+
+During the pause, the local API and gateway return HTTP 503 with the
+error code `updating` for new inference requests. Try again after the
+install. A service that starts during the install checks the same lock
+before it opens the API. The updater releases the lock when the installer
+returns, before it checks the new service. The operating system releases
+it if the updater exits early. The empty file can stay in place.
+
 ### 7.3 When the updater installs
 
 - Nothing installs in the validator's vote window, 23:00 to 01:30 UTC,
@@ -793,9 +806,13 @@ its engine is preparing, starting or restarting.
 - An urgent release, or a running version listed unsafe: at the first
   `idle` or `safe` gap.
 - Update now: at once, whatever the gap.
-- The updater measures silence from the first missed answer. If the
-  service stays silent for an hour, it can install the update. If you
-  stopped the service yourself, it can install at once.
+- If you stopped the service yourself, the updater can install at once
+  outside the vote window. After an hour without a reply, it can also
+  install if the operating system confirms that the service crashed.
+  Silence alone leaves the update waiting.
+- If a running service predates the pause, this updater waits for you
+  to stop the service or choose Update now. An older updater still
+  follows the rules it shipped with.
 
 The updater runs about every 15 minutes, so an install begins within 15
 minutes of the gap it takes, or at once after Update now (section 7.4).
@@ -880,7 +897,7 @@ wrote but as a pointer.
      must name the installed package, its architecture and the version.
      Then each relation of its `Pre-Depends` and `Depends` must be met by
      a package dpkg has installed (section 8.3).
-7. The gap (section 7.3).
+7. Pause new work and check the gap again (sections 7.2 and 7.3).
 
 A check that fails installs nothing, and the updater's status says why.
 A file that fails the system's check is refused for good, with the
@@ -1083,6 +1100,8 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Turning automatic updates off ends the probation, and so does an
     install by hand.
 - **Going back.**
+  - The updater pauses new work for recovery too. It waits for a running
+    service to confirm the pause and for the vote window to end.
   - If Windows needs a restart to finish restoring the previous version,
     the updater waits for it. It checks the running service before it
     reports that recovery succeeded.

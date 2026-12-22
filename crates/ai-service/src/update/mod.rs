@@ -619,6 +619,7 @@ impl Updates {
     pub fn gap_now(&self) -> Gap {
         let now = now_unix();
         let activity = self.engines.activity();
+        let draining = activity.draining();
         let handles = self.engines.handles();
         let models: Vec<ModelState> = handles
             .iter()
@@ -648,6 +649,7 @@ impl Updates {
         Gap {
             version: self.version.clone(),
             pid: std::process::id(),
+            draining,
             gap,
             why,
             models,
@@ -782,6 +784,11 @@ impl UpdateDesk for Updates {
     }
 
     fn gap(&self) -> Gap {
+        // Only the authenticated gap probe can request a drain. Close
+        // admission before reading the activity counters and reservations.
+        if let Some(dir) = &self.here.updater_dir {
+            self.engines.activity().drain_for_update(&dir.join("shown").join(records::ADMISSION_LOCK), false);
+        }
         self.gap_now()
     }
 }
