@@ -39,16 +39,20 @@ pub struct Win {
     log: Mutex<Option<std::fs::File>>,
 }
 
-fn powershell() -> PathBuf {
+fn powershell_dir() -> PathBuf {
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+    root.join(r"System32\WindowsPowerShell\v1.0")
 }
 
 /// Runs a PowerShell script, with `arg` in the environment variable
 /// `AI6529_ARG` so no path is quoted into the script.
 fn ps(script: &str, arg: &str) -> Result<String, String> {
-    let out = Command::new(powershell())
+    let dir = powershell_dir();
+    let out = Command::new(dir.join("powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        // PowerShell 7 can pass an incompatible Microsoft.PowerShell.Security
+        // module to Windows PowerShell. Use the system modules for this child.
+        .env("PSModulePath", dir.join("Modules"))
         .env("AI6529_ARG", arg)
         .output()
         .map_err(|e| format!("couldn't run PowerShell: {e}"))?;
@@ -56,6 +60,16 @@ fn ps(script: &str, arg: &str) -> Result<String, String> {
         return Err(format!("PowerShell ended with {}: {}", out.status, String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[test]
+fn windows_powershell_loads_the_system_checks() {
+    let commands = ps(
+        "$ErrorActionPreference = 'Stop'; \
+         (Get-Command Get-Acl,Get-AuthenticodeSignature,Get-ScheduledTask,Get-CimInstance).Count",
+        "",
+    );
+    assert_eq!(commands.as_deref(), Ok("4"));
 }
 
 /// Whether only SYSTEM and the administrators own and may change `dir`.
