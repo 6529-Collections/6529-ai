@@ -529,6 +529,40 @@ fn admission_reopens_when_a_probe_or_installer_cancels() {
 }
 
 #[test]
+fn admission_rechecks_the_users_choice_after_the_service_replies() {
+    let f = Fake::enforcing("drain-settings");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_drain.set(Some(|f| std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Nothing));
+    assert!(!draining(&f));
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_drain.set(Some(Fake::update_now));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("changed")));
+    assert!(!draining(&f));
+    f.on_drain.set(Some(|f| f.sleep(3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("expired")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+}
+
+#[test]
+fn admission_rechecks_a_stopped_service_that_starts_during_the_probe() {
+    let f = Fake::enforcing("drain-stopped");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.stopped.set(true);
+    f.on_drain.set(Some(|f| {
+        f.stopped.set(false);
+        f.unreadable.set(true);
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+    f.unreadable.set(false);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(!f.state().stopped);
+}
+
+#[test]
 fn admission_lock_contention_never_unlocks_a_peer() {
     let f = Fake::enforcing("drain-peer");
     f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
