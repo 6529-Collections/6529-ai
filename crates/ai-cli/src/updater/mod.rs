@@ -127,6 +127,10 @@ pub trait Sys {
     /// Copies the config before an install, for going back. None when
     /// there is none.
     fn keep_config(&self, to: &Path) -> Result<bool, String>;
+    /// The live Debian settings, for checking the saved bytes before dpkg runs.
+    fn deb_config(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// Puts the kept config back.
     fn restore_config(&self, from: &Path) -> Result<(), String>;
     /// Unix seconds.
@@ -179,9 +183,12 @@ pub struct State {
     /// The service was stopped by the person when the install began.
     #[serde(default)]
     pub stopped: bool,
-    /// The config was kept before the install.
+    /// The updater can put this copy back automatically.
     #[serde(default)]
     pub config_kept: bool,
+    /// Debian keeps a private copy for the operator to check by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_before_sha256: Option<String>,
     /// When the probation ends, Unix seconds.
     #[serde(default)]
     pub probation_until: u64,
@@ -562,6 +569,11 @@ fn restart_needed(st: &State, status: &mut UpdaterStatus) -> Ran {
 }
 
 fn step(sys: &dyn Sys, st: &mut State, status: &mut UpdaterStatus, now: u64, boot: &str) -> Result<Ran, String> {
+    if sys.install().0 == Install::Deb {
+        // An older updater could record a copy before its bytes reached
+        // disk. Never replay it or its undo file over the live settings.
+        st.config_kept = false;
+    }
     if st.phase == Phase::Restart && (boot.is_empty() || st.last_boot.is_empty() || boot == st.last_boot) {
         return Ok(restart_needed(st, status));
     }
@@ -855,14 +867,15 @@ fn install(
     if let Err(wait) = still_current(sys, st, status, &held.feed) {
         return Ok(wait);
     }
-    match sys.keep_config(&kept(sys).join("config-before")) {
-        Ok(true) => st.config_kept = true,
-        Ok(false) | Err(_) => return Ok(waiting_for_settings(status, "Couldn't keep a copy of 6529-ai.toml.".into())),
+    let before = kept(sys).join("config-before");
+    let deb = sys.install().0 == Install::Deb;
+    let staged_config = before.with_extension("new");
+    let _config_cleanup = if deb { Some(WorkCopy(&staged_config)) } else { None };
+    if deb {
+        let _ = std::fs::remove_file(&staged_config);
     }
-    if sys.install().0 == Install::Deb {
-        sync_linux(&kept(sys).join("config-before"))
-            .and_then(|()| sync_linux(&kept(sys)))
-            .map_err(|e| format!("couldn't save the settings before installing: {e}"))?;
+    if !matches!(sys.keep_config(if deb { &staged_config } else { &before }), Ok(true)) {
+        return Ok(waiting_for_settings(status, "Couldn't keep a copy of 6529-ai.toml.".into()));
     }
     let admission = close_admission(sys)?;
     let asked_before = asked_now(ready, sys.now());
@@ -917,11 +930,28 @@ fn install(
             return Ok(Ran::Blocked(line));
         }
     }
-    if requested {
-        st.refused.retain(|r| r.version != to && r.outcome != Outcome::Reinstalled);
-    } else if st.refused.iter().any(|r| r.outcome == Outcome::Reinstalled) || is_refused(st, to, &file.sha256).is_some()
+    if !requested
+        && (st.refused.iter().any(|r| r.outcome == Outcome::Reinstalled) || is_refused(st, to, &file.sha256).is_some())
     {
         return Ok(Ran::Waiting("Update now expired during the check.".into()));
+    }
+    // Publish the snapshot only for the install about to run. The .deb
+    // keeps existing settings and can append session defaults. We cannot
+    // attribute a later change to the installer or to the operator.
+    st.config_before_sha256 = if deb {
+        let bytes = std::fs::read(&staged_config).map_err(|e| format!("couldn't read the saved settings: {e}"))?;
+        if bytes.is_empty() || sys.deb_config().as_deref() != Some(bytes.as_slice()) {
+            return Ok(Ran::Waiting("The settings changed during the check.".into()));
+        }
+        replace_file(&staged_config, &before)
+            .map_err(|e| format!("couldn't save the settings before installing: {e}"))?;
+        Some(ai_releases::sha256_hex(&bytes))
+    } else {
+        None
+    };
+    st.config_kept = !deb;
+    if requested {
+        st.refused.retain(|r| r.version != to && r.outcome != Outcome::Reinstalled);
     }
     if st.to != to || st.to_sha256 != file.sha256 {
         st.tries = 0;
@@ -1375,7 +1405,9 @@ fn check_recovery(
         return recovery_failed(sys, st, NoBack::NotBackUp);
     }
     let settings_back = preferences(sys).is_ok_and(|c| c.check && c.auto) && restore_config_if_kept(sys, st);
-    let _ = std::fs::remove_file(kept(sys).join("config-after"));
+    if st.config_kept {
+        let _ = std::fs::remove_file(kept(sys).join("config-after"));
+    }
     st.seen = Some(installed.clone());
     // Stop the restored service from fetching the same file during its watch.
     refuse(st, &to, Some(st.to_sha256.clone()), Outcome::RolledBack);

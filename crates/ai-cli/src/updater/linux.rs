@@ -4,7 +4,7 @@
 //! keeps its state in `/var/lib/6529-ai-updater`.
 
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -199,17 +199,21 @@ impl Sys for Deb {
         super::ask::ask(&|rel, max| fsx::read(&self.data, rel, max))
     }
     fn keep_config(&self, to: &Path) -> Result<bool, String> {
-        if !Path::new(CONFIG).is_file() {
-            return Ok(false);
-        }
-        std::fs::copy(CONFIG, to).map_err(|e| format!("couldn't copy the config: {e}"))?;
+        let Some(bytes) = self.deb_config() else { return Ok(false) };
+        let mut copy = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(to)
+            .map_err(|e| format!("couldn't create a copy of the config: {e}"))?;
+        copy.write_all(&bytes).map_err(|e| format!("couldn't copy the config: {e}"))?;
         Ok(true)
     }
-    fn restore_config(&self, from: &Path) -> Result<(), String> {
-        let tmp = format!("{CONFIG}.back");
-        std::fs::copy(from, &tmp).map_err(|e| format!("couldn't write {tmp}: {e}"))?;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
-        std::fs::rename(&tmp, CONFIG).map_err(|e| format!("couldn't put the config back: {e}"))
+    fn deb_config(&self) -> Option<Vec<u8>> {
+        std::fs::read(CONFIG).ok()
+    }
+    fn restore_config(&self, _from: &Path) -> Result<(), String> {
+        Err("The Debian updater leaves the current settings in place.".into())
     }
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)

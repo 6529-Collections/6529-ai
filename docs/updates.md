@@ -1123,10 +1123,20 @@ needs a package the computer lacks isn't refused (section 8.3).
     kept on this computer, and 6529 AI hasn't downloaded it." On Linux it
     says "package".
   - macOS: the kept app, checked.
-  - The config is put back as it was before the install, before the way
-    back and again after it. On Windows and Linux it comes from the
-    updater's copy of `6529-ai.toml`, and on the Mac from the copy of the
-    data folder's config. With no copy, the config stays as it is.
+  - On Windows and the Mac the updater puts the saved `6529-ai.toml` back
+    before and after the return to the previous release. With no copy,
+    the config stays as it is.
+  - On Debian the updater leaves `/etc/6529-ai/6529-ai.toml` in place.
+    This keeps your changes, the file owner and its permissions. Setup
+    can add defaults for sessions. If the previous release cannot use
+    newer settings, check the service log and review the settings for
+    your models before restarting it.
+  - For a manual comparison, the Debian updater checks the copy it saves
+    in `/var/lib/6529-ai-updater/kept/config-before` against the live file
+    before installing. Check its SHA-256 against `config_before_sha256`
+    in the updater's `state.json`. A power cut can leave an older
+    updater's copy empty or incomplete. If the digest is missing or
+    differs, leave that copy alone.
 - **Checked after going back.** The release before must answer again, for
   2 minutes within 10, before the line says 6529 AI went back to it.
 - **No second try.** A release that failed or went back isn't tried again

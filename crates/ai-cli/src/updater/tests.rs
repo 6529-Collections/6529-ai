@@ -404,7 +404,14 @@ impl Sys for Fake {
     }
     fn go_back(&self, kept: Option<&Path>, version: &str, _keep_stopped: bool) -> RunEnd {
         assert!(draining(self), "admission stays closed during recovery");
-        assert!(kept.is_some_and(|k| std::fs::read(k).unwrap() == b"rc3"), "the way back is the checked package");
+        let expected = self
+            .deb
+            .get()
+            .map_or_else(|| "rc3".to_owned(), |pkg| format!("{} {} {version}", pkg.package(), pkg.arch()));
+        assert!(
+            kept.is_some_and(|k| std::fs::read(k).unwrap() == expected.as_bytes()),
+            "the way back is the checked package"
+        );
         let o = self.back_outcome.borrow().clone();
         if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
             self.set_installed(version);
@@ -437,6 +444,9 @@ impl Sys for Fake {
     fn keep_config(&self, to: &Path) -> Result<bool, String> {
         std::fs::write(to, self.config.borrow().as_bytes()).map_err(|e| e.to_string())?;
         Ok(true)
+    }
+    fn deb_config(&self) -> Option<Vec<u8>> {
+        Some(self.config.borrow().as_bytes().to_vec())
     }
     fn restore_config(&self, from: &Path) -> Result<(), String> {
         *self.config.borrow_mut() = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
@@ -1563,6 +1573,38 @@ fn turning_automatic_updates_off_stops_it() {
     std::fs::write(f.data.join("update.json"), br#"{"check":false}"#).unwrap();
     assert_eq!(run(&f).unwrap(), Ran::Nothing);
     assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn deb_recovery_keeps_live_settings_after_a_legacy_power_cut() {
+    for backup in ["", "stale"] {
+        let f = Fake::enforcing(&format!("deb-power-cut-{backup}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let version = "0.1.0-rc.12.1";
+        f.offer_debs(10, version, pkg);
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let mut state = serde_json::to_value(f.state()).unwrap();
+        state["phase"] = "installing".into();
+        state["config_kept"] = true.into();
+        state.as_object_mut().unwrap().remove("config_before_sha256");
+        write_json(&f.dir.join(STATE_FILE), &state).unwrap();
+        std::fs::write(kept(&f).join("config-before"), backup).unwrap();
+        f.boot.set("restarted");
+        let live = "# operator settings\n".repeat(10);
+        *f.config.borrow_mut() = live.clone();
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        f.healthy.borrow_mut().retain(|v| v != version);
+        f.sleep(900);
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+        f.sleep(900);
+        let result = run(&f).unwrap();
+        assert_eq!(*f.config.borrow(), live);
+        assert!(
+            matches!(result, Ran::Result(Outcome::RolledBack, line) if !line.contains(&words::settings_back(version)))
+        );
+        assert_eq!(f.installed.borrow().version, f.previous);
+    }
 }
 
 #[test]
