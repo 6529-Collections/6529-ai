@@ -72,7 +72,10 @@ impl ai_net::Engine for LocalEngines {
         let model = model.to_string();
         // A request served for the network counts for the safe gap, as a
         // local one does.
-        let busy = engines.activity().begin();
+        let Some(busy) = engines.activity().try_begin() else {
+            let _ = tx.try_send(Err(crate::routes::UPDATING.into()));
+            return ai_net::pieces_from(rx);
+        };
         tokio::spawn(async move {
             let _busy = busy;
             if let Err(e) = run_engine(&engines, &local, &upstream, &model, call, &tx).await {

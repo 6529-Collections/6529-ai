@@ -485,6 +485,16 @@ and in `/etc` on Linux, where the service can't write, so the service
 keeps them in `update.json` in the data folder. That file wins over the
 config, as `network.json` does for the network.
 
+With no `update.json`, the config applies. A switch missing from both
+files takes its default. The updater pauses new installs if it can't
+read the config or the saved choices. It checks both again after staging
+the package. If the service can't read `update.json` at startup, it turns
+both switches off and leaves the file alone. Check the file's permissions
+and contents, or restore a known copy, then restart 6529 AI. The file is
+a JSON object with up to two switches, for example
+`{"check":true,"auto":false}`. Each value must be `true` or `false`.
+The file can occupy up to 4,096 bytes.
+
 ### 4.3 What it refuses, quietly
 
 The newest list the service verified is kept in
@@ -556,9 +566,10 @@ Times are in UTC.
 | U15 Needs you | Needs you | "Restart this computer to install it.", on a Mac "Log in again or restart this Mac to install it.", or "Restart Windows to finish installing 0.1.0-rc.4." |
 
 U12's step is "6529 AI installs V by itself." while automatic updates
-bring the newer release, "Install V with Update now." or "Install V from
-6529.io/ai." otherwise, and "A fixed release isn't out yet. Check
-6529.io/ai for it." with nothing newer. U8's second sentence is
+bring the newer release. Use Update now only when both switches are on
+and the release is eligible. Otherwise use the download at 6529.io/ai.
+With no newer release, the page says "A fixed release isn't out yet. Check
+6529.io/ai for it." U8's second sentence is
 "It installs once 6529 AI is idle, after 01:30 UTC." in the
 validator's vote window (section 7.3).
 
@@ -572,8 +583,8 @@ below the minimum and the list gives a deadline.
 The buttons have the standard's names:
 
 - Check now;
-- Update now, which downloads the newest release and has the updater
-  install it at its next run;
+- Update now, when both switches are on and the release is eligible.
+  This downloads the newest release and asks the updater to install it.
 - Install now, once the download is ready, which does the same at once;
 - Try again, after a failed check or download;
 - Update, in Settings, which opens the Update screen.
@@ -610,8 +621,7 @@ after an update to `0.1.0-rc.12`.
   - on: "When 6529 releases an update, 6529 AI installs it by itself
     while it is idle, answering no request and loading no model. If the
     new release doesn't start, you may need to reinstall 6529 AI by hand."
-  - off: "You install each update yourself, with Update now or from
-    6529.io/ai."
+  - off: "Download each update from 6529.io/ai and install it yourself."
 - With the check off, the second switch shows off and can't be turned
   on, and "Updates can't install by themselves while Check for new
   releases is off." sits under it.
@@ -746,25 +756,45 @@ to the releases bucket. At most the listed size is read.
   build takes 5 minutes in place of 6 hours. When a newer release is
   listed before then, the file never comes: an update from this release
   then has no way back, unless the updater installed it and kept its
-  copy (section 8.5).
+  copy (section 8.5). On Linux this can require a manual decision before
+  replacing the package (section 8.3).
+
+An archive installation updates by hand. If a Debian package owns the
+service, use the matching CPU or CUDA package for updates. The archive
+scripts stop before changing the service when dpkg owns it. To change
+formats, back up the configuration and data first and remove the old
+package without purging its data.
 
 ### 7.2 The safe gap
 
-`GET /ai/v1/update/gap` answers whether a restart now costs nothing. The
-updater reads this, the version that runs and the models' states, and
-nothing else of the service's status:
+`GET /ai/v1/update/gap` tells the updater whether a restart would
+interrupt work. The reply includes the running version, each model's
+state and whether the service has paused new work.
 
 | `gap` | When |
 | --- | --- |
-| `safe` | No inference request in flight, none started in the last 5 minutes, and no model downloading or starting |
-| `idle` | Nothing in flight and nothing downloading or starting, but a request started within the last 5 minutes |
-| `busy` | A request in flight, or a model downloading or starting |
+| `safe` | No inference request in flight, none started in the last 5 minutes, and no model download, startup or active VM or hosting session |
+| `idle` | No active request, model download, startup, VM or hosting session, but a request started within the last 5 minutes |
+| `busy` | A request in flight, a model downloading or starting, or a VM or hosting session |
 
 An inference request counts from when the API takes it until its reply's
 last byte, streamed replies included (`ai_engines::Activity`). That holds
 on the local API and the gateway, and for the network's requests this
 computer serves and those it sends on. A model counts as downloading or starting while
 its engine is preparing, starting or restarting.
+
+After checking the packages, the updater locks `shown/admission.lock`
+and asks for the gap again. The service pauses new work before it counts
+requests and sessions, including sessions it has reserved but has yet
+to start. It reports `draining: true`. If work is still running, an
+automatic update waits and the service takes new work again.
+
+During the pause, the local API and gateway return HTTP 503 with the
+error code `updating` for new inference requests. Try again after the
+install. A service that starts during the install checks the same lock
+before it opens the API. The updater releases the lock when the installer
+returns, before it checks the new service. The operating system releases
+it if the updater exits early. The empty file can stay in place.
 
 ### 7.3 When the updater installs
 
@@ -776,14 +806,24 @@ its engine is preparing, starting or restarting.
 - An urgent release, or a running version listed unsafe: at the first
   `idle` or `safe` gap.
 - Update now: at once, whatever the gap.
-- A service that doesn't answer has no request to protect: the updater
-  installs once it has been silent for an hour, or at once when you
-  stopped it.
+- If you stopped the service yourself, the updater can install at once
+  outside the vote window. After an hour without a reply, it can also
+  install if the operating system confirms that the service crashed.
+  Silence alone leaves the update waiting.
+- If a running service predates the pause, this updater waits for you
+  to stop the service or choose Update now. An older updater still
+  follows the rules it shipped with.
 
 The updater runs about every 15 minutes, so an install begins within 15
 minutes of the gap it takes, or at once after Update now (section 7.4).
 
 ### 7.4 Update now
+
+Turn on both switches before you use Update now. It can interrupt a
+request, model download, VM or hosting session and can run during the
+validator's vote window. The request applies only to the selected file.
+The updater checks the settings and the selected release again after it
+copies the file. With either switch off, install by hand from 6529.io/ai.
 
 On `POST /ai/v1/update/now`, Update now or Install now on the Update
 screen, or `6529-ai-cli update now`, the service downloads this
@@ -857,7 +897,7 @@ wrote but as a pointer.
      must name the installed package, its architecture and the version.
      Then each relation of its `Pre-Depends` and `Depends` must be met by
      a package dpkg has installed (section 8.3).
-7. The gap (section 7.3).
+7. Pause new work and check the gap again (sections 7.2 and 7.3).
 
 A check that fails installs nothing, and the updater's status says why.
 A file that fails the system's check is refused for good, with the
@@ -909,6 +949,12 @@ needs a package the computer lacks isn't refused (section 8.3).
   - 7, Setup's Preparing to Install page couldn't go on, as when another
     program holds a file: the next run tries again, and the try doesn't
     count.
+  - 20 means Setup copied the files but failed to register the service
+    or updater. The updater refuses that file and attempts a checked
+    rollback when the service was running and recovery is allowed.
+    A stopped service stays stopped. If Setup needs repair, check Task
+    Scheduler and run the installer again as an administrator. Add
+    `/LOG` to record the registration error.
   - 2 and 5, stopped before it finished, and any other code: a failed
     try. After the third failed try of one release, it isn't tried again.
   - A file the system's check refuses: no try; refused at once.
@@ -925,9 +971,13 @@ needs a package the computer lacks isn't refused (section 8.3).
 - The `.deb` ships `6529-ai-update.service` (a one-shot run of the updater
   as root), `6529-ai-update.timer` (5 minutes after boot, then every 15
   minutes) and `6529-ai-update.path` (Update now). Its postinst turns the
-  timer and the path unit on the first time, and keeps a mark in
-  `/var/lib/6529-ai-updater` that it did, so a timer you turned off stays
-  off when the `.deb` is upgraded. Removing the package turns both off and
+  timer and the path unit on the first time and checks that both are enabled and
+  active. The mark `/var/lib/6529-ai-updater/turned-on-once` reads
+  `incomplete` until both checks pass. If setup fails, check
+  `systemctl status 6529-ai-update.timer 6529-ai-update.path`. To enable
+  both, run `sudo systemctl enable --now 6529-ai-update.timer 6529-ai-update.path`.
+  An upgrade checks incomplete setup again without turning anything on.
+  This preserves a timer you turned off. Removing the package turns both off and
   removes the mark. Its scripts never stop the updater's unit on an
   upgrade, since it runs dpkg. A `.tar.gz` install has none of these, and
   updates by hand.
@@ -941,6 +991,35 @@ needs a package the computer lacks isn't refused (section 8.3).
   dpkg's lock, nothing installs until the next run, and the try doesn't
   count. A failed `dpkg -i` is a failed try, three in all; a full disk
   waits an hour before the next.
+- **A way back.** Before an unattended update the Linux updater requires
+  the previous package to pass the signed file, package identity and
+  architecture checks. If a copy is missing or fails verification, or a
+  normal update skips an intermediate release, the updater leaves the
+  current installation in place and shows **Needs you**. Back up the
+  configuration, models and application data. Then choose **Update now**
+  for the offered package or use the matching verified Debian installer
+  by hand. A fresh request for that exact file authorizes proceeding
+  without automatic rollback. It never authorizes an unsafe target.
+  An urgent update can proceed without a rollback if the signed list
+  forbids going back, as can an update away from an unsafe or unsupported
+  version. Where rollback is allowed, even an urgent unattended update
+  still needs the checked previous package. A skip never permits going
+  back across the skipped versions.
+
+  RC12's own updater controls the first migration from RC12. It lacks
+  this safeguard. Before offering the next release, allow the preparatory
+  download while RC12 is still current. If its package was not retained,
+  back up the data and keep a verified recovery installer before updating
+  by hand. The new behavior starts with the upgraded updater.
+- **Interruptions.** Before starting dpkg, the Linux updater syncs the
+  checked installer, the available rollback file, the saved configuration
+  and its update record to disk. When it resumes an interrupted installation
+  and dpkg reports the new version, it checks the package kept for a future
+  rollback. An interruption during an upgrade from RC12 can leave this
+  file missing. The updater checks the staged copy or service download
+  against the signed list and saved hash before keeping it. A missing
+  copy is logged. The health check still runs. Following a rollback a valid
+  retained package can serve as the way back again on the next update.
 - **What the package needs.** `dpkg -i` doesn't install the packages a
   `.deb` depends on: it unpacks the new release, can't configure it, and
   leaves it unpacked, with the service down. So before `dpkg -i` the
@@ -979,20 +1058,23 @@ needs a package the computer lacks isn't refused (section 8.3).
   disk image in `DMG`, runs it with `DEVELOPER_DIR` naming no folder and
   the network denied.
 - **Installing.** The updater attaches the checked disk image read-only,
-  copies the app out with `ditto` to `~/Library/Application Support/6529
-  AI/update/new`, and detaches it. It checks the app (section 8.1, step
-  6), then stops the service's agent. It trades the new app and the app
-  in place in one step (`renameatx_np` with `RENAME_SWAP`, through rustix),
-  so the app's path is never empty. The app it replaced moves to
-  `~/Library/Application Support/6529 AI/update/previous`, and the agent
-  starts on the new program. A service you stopped (its agent not loaded)
-  stays stopped. The menu bar icon, when it runs, starts again on the new
-  app's program (`launchctl kickstart -k`); an icon you quit stays quit.
+  copies the app with `ditto` to `~/Library/Application Support/6529 AI/update/copying`
+  and detaches the image. It checks the app (section 8.1, step 6). If the
+  service was running, the updater asks launchd to stop it. If launchd
+  cannot confirm the stop within a minute, the updater defers the install.
+  A service you stopped stays stopped.
+- The updater puts the checked app in `update/previous` and exchanges it
+  with the installed app in one step (`renameatx_np` with `RENAME_SWAP`).
+  The installed path stays in place and `update/previous` holds the old app
+  as soon as the exchange finishes. The updater restarts the service and
+  menu bar icon if they were running.
 - A Mac account that can't replace the app, such as a standard account
   with the app in Applications, installs nothing by itself, and the
   Update screen says so (section 6.2).
-- **Going back** trades the apps again, with the kept app checked as a new
-  one is.
+- **Going back.** The updater checks the kept app before exchanging the
+  apps again. An interrupted update from an older release can leave a
+  copy in `update/back` or `update/new`. The updater checks those copies
+  if `update/previous` has no valid copy of the required release.
 
 ### 8.5 Healthy, or back
 
@@ -1018,6 +1100,11 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Turning automatic updates off ends the probation, and so does an
     install by hand.
 - **Going back.**
+  - The updater pauses new work for recovery too. It waits for a running
+    service to confirm the pause and for the vote window to end.
+  - If Windows needs a restart to finish restoring the previous version,
+    the updater waits for it. It checks the running service before it
+    reports that recovery succeeded.
   - Only to the release before, and only when no release in the list, nor
     a version it names unsafe, lies between the two, and the list allows
     it: listed, not unsafe, not below `min_supported`.
@@ -1029,16 +1116,27 @@ needs a package the computer lacks isn't refused (section 8.3).
   - Linux: the release before's `.deb`, the same way, with `dpkg -i`.
   - With neither, as after the first install by hand when a newer
     release came out before the service's download, the updater can't go
-    back. The install goes on. If the new release doesn't run properly,
+    back. On Linux section 8.3 limits when an install can proceed without
+    that copy. If the new release doesn't run properly,
     the result is the validator's line for a way back that failed: "V
     didn't run properly, and going back to P failed: no installer of P is
     kept on this computer, and 6529 AI hasn't downloaded it." On Linux it
     says "package".
   - macOS: the kept app, checked.
-  - The config is put back as it was before the install, before the way
-    back and again after it. On Windows and Linux it comes from the
-    updater's copy of `6529-ai.toml`, and on the Mac from the copy of the
-    data folder's config. With no copy, the config stays as it is.
+  - On Windows and the Mac the updater puts the saved `6529-ai.toml` back
+    before and after the return to the previous release. With no copy,
+    the config stays as it is.
+  - On Debian the updater leaves `/etc/6529-ai/6529-ai.toml` in place.
+    This keeps your changes, the file owner and its permissions. Setup
+    can add defaults for sessions. If the previous release cannot use
+    newer settings, check the service log and review the settings for
+    your models before restarting it.
+  - For a manual comparison, the Debian updater checks the copy it saves
+    in `/var/lib/6529-ai-updater/kept/config-before` against the live file
+    before installing. Check its SHA-256 against `config_before_sha256`
+    in the updater's `state.json`. A power cut can leave an older
+    updater's copy empty or incomplete. If the digest is missing or
+    differs, leave that copy alone.
 - **Checked after going back.** The release before must answer again, for
   2 minutes within 10, before the line says 6529 AI went back to it.
 - **No second try.** A release that failed or went back isn't tried again

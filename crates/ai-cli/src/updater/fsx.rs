@@ -20,13 +20,18 @@ use std::path::{Component, Path};
 /// A link or junction on the way, a file larger than `max`, or the read's
 /// own error.
 pub fn read(base: &Path, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-    let mut f = open(base, rel)?;
+    read_optional(base, rel, max)?.ok_or_else(|| format!("{} is missing", rel.display()))
+}
+
+/// Only a missing file in an open folder may supply a default.
+pub(super) fn read_optional(base: &Path, rel: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let Some(mut f) = open(base, rel)? else { return Ok(None) };
     let mut out = Vec::new();
     (&mut f.0).take(max + 1).read_to_end(&mut out).map_err(|e| format!("couldn't read {}: {e}", rel.display()))?;
     if out.len() as u64 > max {
         return Err(format!("{} is larger than {max} bytes", rel.display()));
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Copies `rel` below `base` to `to`, a file in the updater's own folder,
@@ -36,7 +41,7 @@ pub fn read(base: &Path, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
 ///
 /// As [`read`], and the write's.
 pub fn copy(base: &Path, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
-    let mut f = open(base, rel)?;
+    let mut f = open(base, rel)?.ok_or_else(|| format!("{} is missing", rel.display()))?;
     let mut out = std::fs::File::create(to).map_err(|e| format!("couldn't write {}: {e}", to.display()))?;
     let n = std::io::copy(&mut (&mut f.0).take(max + 1), &mut out)
         .map_err(|e| format!("couldn't copy {}: {e}", rel.display()))?;
@@ -67,7 +72,7 @@ fn parts(rel: &Path) -> Result<Vec<&std::ffi::OsStr>, String> {
 }
 
 #[cfg(windows)]
-fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
+fn open(base: &Path, rel: &Path) -> Result<Option<Opened>, String> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -78,13 +83,17 @@ fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
     let names = parts(rel)?;
     let mut held = Vec::new();
     let mut path = base.to_path_buf();
-    let open_one = |p: &Path, dir: bool| -> Result<std::fs::File, String> {
-        let f = std::fs::OpenOptions::new()
+    let open_one = |p: &Path, dir: bool| -> Result<Option<std::fs::File>, String> {
+        let f = match std::fs::OpenOptions::new()
             .read(true)
             .share_mode(SHARE_READ_WRITE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | if dir { FILE_FLAG_BACKUP_SEMANTICS } else { 0 })
             .open(p)
-            .map_err(|e| format!("couldn't open {}: {e}", p.display()))?;
+        {
+            Ok(f) => f,
+            Err(e) if !dir && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("couldn't open {}: {e}", p.display())),
+        };
         let attrs = f.metadata().map_err(|e| format!("couldn't read {}: {e}", p.display()))?.file_attributes();
         if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(format!("{} is a link or a junction, which the updater doesn't follow", p.display()));
@@ -92,15 +101,15 @@ fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
         if (attrs & FILE_ATTRIBUTE_DIRECTORY != 0) != dir {
             return Err(format!("{} is not a {}", p.display(), if dir { "folder" } else { "file" }));
         }
-        Ok(f)
+        Ok(Some(f))
     };
-    held.push(open_one(&path, true)?);
+    held.push(open_one(&path, true)?.ok_or("missing data folder")?);
     for (i, n) in names.iter().enumerate() {
         path.push(n);
         let last = i + 1 == names.len();
-        let f = open_one(&path, !last)?;
+        let Some(f) = open_one(&path, !last)? else { return Ok(None) };
         if last {
-            return Ok(Opened(f, held));
+            return Ok(Some(Opened(f, held)));
         }
         held.push(f);
     }
@@ -108,7 +117,7 @@ fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
 }
 
 #[cfg(unix)]
-fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
+fn open(base: &Path, rel: &Path) -> Result<Option<Opened>, String> {
     use rustix::fs::{openat, Mode, OFlags, CWD};
     let names = parts(rel)?;
     let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -119,8 +128,11 @@ fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
         let last = i + 1 == names.len();
         let flags =
             if last { OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK } else { dir_flags };
-        let fd = openat(&dir, *n, flags, Mode::empty())
-            .map_err(|e| format!("couldn't open {} without following a link: {e}", rel.display()))?;
+        let fd = match openat(&dir, *n, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(rustix::io::Errno::NOENT) if last => return Ok(None),
+            Err(e) => return Err(format!("couldn't open {} without following a link: {e}", rel.display())),
+        };
         if last {
             let f = std::fs::File::from(fd);
             let meta = f.metadata().map_err(|e| format!("couldn't read {}: {e}", rel.display()))?;
@@ -128,7 +140,7 @@ fn open(base: &Path, rel: &Path) -> Result<Opened, String> {
                 return Err(format!("{} is not a file", rel.display()));
             }
             held.push(std::fs::File::from(dir));
-            return Ok(Opened(f, held));
+            return Ok(Some(Opened(f, held)));
         }
         held.push(std::fs::File::from(std::mem::replace(&mut dir, fd)));
     }

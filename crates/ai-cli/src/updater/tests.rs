@@ -86,9 +86,19 @@ struct Fake {
     stopped: Cell<bool>,
     outcome: RefCell<RunEnd>,
     back_outcome: RefCell<RunEnd>,
+    on_copy: Cell<Option<fn(&Fake)>>,
+    on_stage: Cell<Option<fn(&Fake)>>,
+    on_install: Cell<Option<fn(&Fake)>>,
+    on_drain: Cell<Option<fn(&Fake)>>,
+    miss_restored_version: Cell<bool>,
+    boot: Cell<&'static str>,
+    channel: Cell<Option<&'static str>>,
     /// Versions that answer when they run.
     healthy: RefCell<Vec<String>>,
     gap: Cell<GapKind>,
+    legacy: Cell<bool>,
+    unreadable: Cell<bool>,
+    gap_why: Cell<Option<&'static str>>,
     models: RefCell<Vec<ModelState>>,
     now: Cell<u64>,
     mono: Cell<u64>,
@@ -123,8 +133,18 @@ impl Fake {
             stopped: Cell::new(false),
             outcome: RefCell::new(RunEnd::Done),
             back_outcome: RefCell::new(RunEnd::Done),
+            on_copy: Cell::new(None),
+            on_stage: Cell::new(None),
+            on_install: Cell::new(None),
+            on_drain: Cell::new(None),
+            miss_restored_version: Cell::new(false),
+            boot: Cell::new("boot"),
+            channel: Cell::new(None),
             healthy: RefCell::new(vec!["0.1.0-rc.3".into(), "0.1.0-rc.3.1".into()]),
             gap: Cell::new(GapKind::Safe),
+            legacy: Cell::new(false),
+            unreadable: Cell::new(false),
+            gap_why: Cell::new(None),
             models: RefCell::new(vec![]),
             now: Cell::new(T0),
             mono: Cell::new(0),
@@ -188,7 +208,7 @@ impl Fake {
     /// A list whose releases each carry the four `.deb` flavors' files,
     /// co-signed and signed with the test keys, and the service's download
     /// of `ready`'s file of `version`, as if the service had picked that one.
-    fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) {
+    fn offer_debs(&self, seq: u64, version: &str, ready: DebPackage) -> Feed {
         let body = |p: DebPackage, v: &str| format!("{} {} {v}", p.package(), p.arch()).into_bytes();
         let rel = |v: &str| Release {
             version: v.into(),
@@ -221,7 +241,7 @@ impl Fake {
             deadline: None,
             deadline_reason: None,
             unsafe_versions: vec![],
-            releases: vec![rel(version), rel("0.1.0-rc.3")],
+            releases: vec![rel(version), rel(self.previous)],
         };
         self.list(&cosign(&f.canonical()), &SECRET);
         let name = records::file_name(Install::Deb, Some(ready), version).unwrap();
@@ -237,6 +257,11 @@ impl Fake {
             now_at: 0,
         };
         std::fs::write(self.data.join("update/ready.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+        let previous = records::file_name(Install::Deb, Some(ready), self.previous).unwrap();
+        let old = self.data.join("update/way-back");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(previous), body(ready, self.previous)).unwrap();
+        f
     }
 
     fn update_now(&self) {
@@ -309,20 +334,27 @@ impl Sys for Fake {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        (true, true)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        Ok(UpdateConfig { channel: self.channel.get().map(String::from), ..UpdateConfig::default() })
     }
-    fn config_channel(&self) -> Option<String> {
-        None
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
+        if self.installs.get() > 0
+            && self.installed.borrow().version == self.previous
+            && self.miss_restored_version.replace(false)
+        {
+            return Err("the restored program isn't readable yet".into());
+        }
         Ok(self.installed.borrow().clone())
     }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
-    }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
-        fsx::copy(&self.data, rel, to, max)
+        let n = fsx::copy(&self.data, rel, to, max)?;
+        if let Some(change) = self.on_copy.take() {
+            change(self);
+        }
+        Ok(n)
     }
     fn system_check(&self, _file: &Path, _version: &str) -> Result<(), String> {
         match self.check_fails.borrow().clone() {
@@ -344,38 +376,66 @@ impl Sys for Fake {
         let lacks = self.lacks.borrow();
         Ok(depends.split(',').map(str::trim).filter(|g| lacks.iter().any(|l| l == g)).map(str::to_string).collect())
     }
+    fn stage_package(&self, _file: &Path) -> Result<Option<StagedApp>, String> {
+        let Some(change) = self.on_stage.take() else { return Ok(None) };
+        let app = self.dir.join("copying/6529 AI.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("version"), "candidate").unwrap();
+        change(self);
+        Ok(Some(StagedApp(app)))
+    }
     fn stopped(&self) -> bool {
         self.stopped.get()
+    }
+    fn crashed(&self) -> bool {
+        !self.healthy.borrow().contains(&self.installed.borrow().version)
     }
     fn install_package(&self, _file: &Path, version: &str, _keep_stopped: bool) -> RunEnd {
         self.installs.set(self.installs.get() + 1);
         let o = self.outcome.borrow().clone();
-        if o == RunEnd::Done {
+        if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
             self.set_installed(version);
             *self.config.borrow_mut() = "after".into();
+        }
+        if let Some(change) = self.on_install.take() {
+            change(self);
         }
         o
     }
     fn go_back(&self, kept: Option<&Path>, version: &str, _keep_stopped: bool) -> RunEnd {
-        assert!(kept.is_some_and(|k| std::fs::read(k).unwrap() == b"rc3"), "the way back is the checked package");
+        assert!(draining(self), "admission stays closed during recovery");
+        let expected = self
+            .deb
+            .get()
+            .map_or_else(|| "rc3".to_owned(), |pkg| format!("{} {} {version}", pkg.package(), pkg.arch()));
+        assert!(
+            kept.is_some_and(|k| std::fs::read(k).unwrap() == expected.as_bytes()),
+            "the way back is the checked package"
+        );
         let o = self.back_outcome.borrow().clone();
-        if o == RunEnd::Done {
+        if matches!(o, RunEnd::Done | RunEnd::RegistrationFailed) {
             self.set_installed(version);
         }
         o
     }
     fn ask(&self) -> Option<Gap> {
+        if draining(self) {
+            if let Some(change) = self.on_drain.take() {
+                change(self);
+            }
+        }
         let v = self.installed.borrow().version.clone();
         *self.status_seen.borrow_mut() =
             std::fs::read(self.dir.join("shown/status.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        if self.stopped.get() || !self.healthy.borrow().contains(&v) {
+        if self.stopped.get() || self.unreadable.get() || !self.healthy.borrow().contains(&v) {
             return None;
         }
         Some(Gap {
             version: v,
             pid: 7,
+            draining: !self.legacy.get() && draining(self),
             gap: self.gap.get(),
-            why: None,
+            why: self.gap_why.get().map(String::from),
             models: self.models.borrow().clone(),
             now_unix: self.now.get(),
             started_unix: 0,
@@ -385,7 +445,11 @@ impl Sys for Fake {
         std::fs::write(to, self.config.borrow().as_bytes()).map_err(|e| e.to_string())?;
         Ok(true)
     }
+    fn deb_config(&self) -> Option<Vec<u8>> {
+        Some(self.config.borrow().as_bytes().to_vec())
+    }
     fn restore_config(&self, from: &Path) -> Result<(), String> {
+        assert!(self.deb.get().is_none(), "the Debian updater must not replace the settings file");
         *self.config.borrow_mut() = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -400,11 +464,143 @@ impl Sys for Fake {
         self.now.set(self.now.get() + secs);
     }
     fn boot_id(&self) -> String {
-        "boot".into()
+        self.boot.get().into()
     }
     fn log(&self, line: &str) {
         self.lines.borrow_mut().push(line.to_string());
     }
+}
+
+#[test]
+fn admission_closes_before_the_installer_and_reopens_when_it_returns() {
+    let f = Fake::enforcing("activation-lock");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_install.set(Some(|f| assert!(draining(f), "the installer can race a new request")));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(!draining(&f));
+}
+
+fn draining(f: &Fake) -> bool {
+    std::fs::File::open(shown(f).join("admission.lock"))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+#[test]
+fn admission_requires_a_response_from_a_live_service_even_after_an_hour() {
+    let f = Fake::enforcing("drain-no-reply");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.unreadable.set(true);
+    for _ in 0..5 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        assert!(!draining(&f));
+        f.sleep(900);
+    }
+    assert_eq!(f.installs.get(), 0);
+    f.unreadable.set(false);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn admission_with_an_older_service_requires_a_stop_or_an_explicit_request() {
+    for stopped in [true, false] {
+        let f = Fake::enforcing(if stopped { "older-stop" } else { "older-request" });
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.legacy.set(true);
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(s) if s.contains("pause new requests")));
+        assert_eq!(f.installs.get(), 0);
+        assert!(!draining(&f));
+        if stopped {
+            f.stopped.set(true);
+        } else {
+            f.update_now();
+        }
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        assert_eq!(f.state().stopped, stopped);
+        assert!(!draining(&f));
+    }
+}
+
+#[test]
+fn admission_reopens_when_a_probe_or_installer_cancels() {
+    let f = Fake::enforcing("drain-cancel");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_drain.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert!(!draining(&f));
+    f.gap.set(GapKind::Safe);
+    f.on_drain.set(Some(|f| f.sleep(11 * 3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+    f.sleep(3 * 3600);
+    *f.outcome.borrow_mut() = RunEnd::Later("another installer is busy".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 1);
+    assert!(!draining(&f));
+}
+
+#[test]
+fn admission_rechecks_the_users_choice_after_the_service_replies() {
+    let f = Fake::enforcing("drain-settings");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.on_drain.set(Some(|f| std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Nothing));
+    assert!(!draining(&f));
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_drain.set(Some(Fake::update_now));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("changed")));
+    assert!(!draining(&f));
+    f.on_drain.set(Some(|f| f.sleep(3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("expired")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+}
+
+#[test]
+fn admission_rechecks_a_stopped_service_that_starts_during_the_probe() {
+    let f = Fake::enforcing("drain-stopped");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    f.stopped.set(true);
+    f.on_drain.set(Some(|f| {
+        f.stopped.set(false);
+        f.unreadable.set(true);
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!draining(&f));
+    f.unreadable.set(false);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(!f.state().stopped);
+}
+
+#[test]
+fn admission_lock_contention_never_unlocks_a_peer() {
+    let f = Fake::enforcing("drain-peer");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    std::fs::create_dir_all(shown(&f)).unwrap();
+    let peer = close_admission(&f).unwrap();
+    assert!(run(&f).unwrap_err().contains("holds the admission lock"));
+    assert!(draining(&f));
+    assert_eq!(f.installs.get(), 0);
+    drop(peer);
+    assert!(!draining(&f));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[cfg(unix)]
+#[test]
+fn admission_lock_is_released_while_a_duplicate_descriptor_survives() {
+    let f = Fake::new("drain-inheritance");
+    std::fs::create_dir_all(shown(&f)).unwrap();
+    let guard = close_admission(&f).unwrap();
+    let duplicate = guard.0.try_clone().unwrap();
+    assert!(draining(&f));
+    drop(guard);
+    assert!(!draining(&f));
+    let next = close_admission(&f).unwrap();
+    drop(duplicate);
+    assert!(draining(&f));
+    drop(next);
 }
 
 #[test]
@@ -663,18 +859,23 @@ fn a_list_that_expires_during_the_watch_cannot_authorize_recovery() {
 fn a_deb_install_takes_its_own_flavor_alone() {
     for mine in DebPackage::ALL {
         for offered in DebPackage::ALL {
-            let f =
-                Fake::new(&format!("deb-{}-{}-{}-{}", mine.package(), mine.arch(), offered.package(), offered.arch()));
+            let f = Fake::enforcing(&format!(
+                "deb-{}-{}-{}-{}",
+                mine.package(),
+                mine.arch(),
+                offered.package(),
+                offered.arch()
+            ));
             f.deb.set(Some(mine));
-            f.offer_debs(10, "0.1.0-rc.3.1", offered);
+            f.offer_debs(10, "0.1.0-rc.12.1", offered);
             let ran = run(&f).unwrap();
             if offered == mine {
-                assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()), "{mine:?}");
+                assert_eq!(ran, Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()), "{mine:?}");
                 assert_eq!(f.installs.get(), 1, "{mine:?}");
                 let kept = f
                     .dir
                     .join("kept/installed")
-                    .join(records::file_name(Install::Deb, Some(mine), "0.1.0-rc.3.1").unwrap());
+                    .join(records::file_name(Install::Deb, Some(mine), "0.1.0-rc.12.1").unwrap());
                 assert!(kept.is_file(), "{mine:?} keeps its own package for the next way back");
             } else {
                 assert!(
@@ -688,26 +889,150 @@ fn a_deb_install_takes_its_own_flavor_alone() {
     }
 }
 
+#[test]
+fn an_existing_way_back_survives_a_retry_after_rollback() {
+    let f = Fake::enforcing("deb-retry");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    let previous = "0.1.0-rc.12";
+    let name = records::file_name(Install::Deb, Some(pkg), previous).unwrap();
+    let bytes = format!("{} {} {previous}", pkg.package(), pkg.arch()).into_bytes();
+    let downloaded = f.data.join("update/way-back").join(&name);
+    assert_eq!(std::fs::read(&downloaded).unwrap(), bytes);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let feed = kept_list(&f).unwrap().feed;
+    let rollback = way_back_file(&f, &feed, previous).unwrap();
+    std::fs::remove_file(downloaded).unwrap();
+    keep_way_back(&f, &feed, previous).unwrap();
+    assert_eq!(std::fs::read(rollback).unwrap(), bytes);
+}
+
+#[test]
+fn a_deb_requires_a_checked_way_back_unless_the_list_forbids_it_and_intervention_is_urgent() {
+    for (case, should_install) in [
+        ("absent", false),
+        ("bad", false),
+        ("expired", false),
+        ("urgent", false),
+        ("skip", false),
+        ("urgent-skip", true),
+        ("unsafe", true),
+        ("minimum", true),
+    ] {
+        let f = Fake::enforcing(&format!("deb-guard-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let mut feed = f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+        let old = records::file_name(Install::Deb, Some(pkg), f.previous).unwrap();
+        let downloaded = f.data.join("update/way-back").join(old);
+        if case == "bad" {
+            let n = std::fs::read(&downloaded).unwrap().len();
+            std::fs::write(&downloaded, vec![0; n]).unwrap();
+        } else {
+            std::fs::remove_file(&downloaded).unwrap();
+        }
+        if case == "expired" {
+            f.update_now();
+            f.on_copy.set(Some(|f| f.sleep(3601)));
+        }
+        if case.starts_with("urgent") {
+            feed.releases[0].severity = Some("urgent".into());
+            feed.releases[0].reason = Some("Prepare for an urgent change.".into());
+        }
+        if case.ends_with("skip") || case == "unsafe" {
+            feed.unsafe_versions.push(ai_releases::UnsafeVersion {
+                version: if case == "unsafe" { f.previous.into() } else { "0.1.0-rc.12.0".into() },
+                reason: "Do not run this version.".into(),
+            });
+        }
+        if case == "minimum" {
+            feed.min_supported = Some("0.1.0-rc.12.1".into());
+        }
+        f.list(&cosign(&feed.canonical()), &SECRET);
+        let ran = run(&f).unwrap();
+        if should_install {
+            assert!(matches!(ran, Ran::Result(Outcome::Updated, _)), "{case}: {ran:?}");
+        } else {
+            assert!(matches!(&ran, Ran::Blocked(why) if why.contains("Update now")), "{case}: {ran:?}");
+            let status: UpdaterStatus =
+                serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
+            assert!(status.needs.unwrap().contains("back up"));
+            assert_eq!(f.installs.get(), 0);
+            assert_eq!(f.state().phase, Phase::Idle);
+            f.update_now();
+            assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)), "{case}");
+        }
+        assert_eq!(f.installs.get(), 1);
+        assert!(way_back_file(&f, &feed, f.previous).is_none());
+    }
+}
+
+/// A hard shutdown after dpkg completes can lose an older updater's
+/// post-install copy. Restoring the cache never runs the installer again.
+#[test]
+fn a_deb_watch_recovers_only_verified_installer_bytes() {
+    for (case, expected) in [("work", true), ("download", true), ("bad", false), ("changed", false)] {
+        let f = Fake::enforcing(&format!("deb-resume-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let version = "0.1.0-rc.12.1";
+        f.offer_debs(10, version, pkg);
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let name = records::file_name(Install::Deb, Some(pkg), version).unwrap();
+        let destination = kept(&f).join("installed").join(&name);
+        let staged = work(&f).join(&name);
+        let download = f.data.join("update/download").join(&name);
+        let bytes = std::fs::read(&destination).unwrap();
+        std::fs::rename(&destination, &staged).unwrap();
+        let mut interrupted = f.state();
+        interrupted.phase = Phase::Installing;
+        if case == "changed" {
+            interrupted.to_sha256 = "f".repeat(64);
+        }
+        if case == "work" {
+            std::fs::remove_file(&download).unwrap();
+        } else {
+            std::fs::write(&staged, b"partial").unwrap();
+        }
+        if case == "bad" {
+            std::fs::write(&download, vec![0; bytes.len()]).unwrap();
+        }
+        write_json(&f.dir.join(STATE_FILE), &interrupted).unwrap();
+        f.boot.set("restarted");
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        if expected {
+            assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+            assert!(!staged.exists());
+        } else {
+            assert!(!destination.exists());
+            assert!(f.lines.borrow().iter().any(|line| line.contains("couldn't recover the installed package")));
+        }
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
 /// A `.deb` that needs a package the system lacks: nothing installs, the
 /// running release stays, and the result says what to install. It isn't
 /// refused: once the package is there, the next run installs it.
 #[test]
 fn a_deb_that_needs_a_missing_package_waits_for_it() {
-    let f = Fake::new("deb-lacks");
+    let f = Fake::enforcing("deb-lacks");
     let mine = DebPackage::ALL[0];
     f.deb.set(Some(mine));
-    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    f.offer_debs(10, "0.1.0-rc.12.1", mine);
     *f.lacks.borrow_mut() = vec!["acl".into(), "debconf (>= 0.5) | debconf-2.0".into()];
     let line =
-        "0.1.0-rc.3.1 needs the packages debconf and acl: run sudo apt install debconf acl, then Update now. 6529 AI \
-                still runs 0.1.0-rc.3 until then.";
+        "0.1.0-rc.12.1 needs the packages debconf and acl: run sudo apt install debconf acl, then Update now. 6529 AI \
+                still runs 0.1.0-rc.12 until then.";
     assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, line.into()));
     assert_eq!(f.installs.get(), 0);
-    assert_eq!(f.installed.borrow().version, "0.1.0-rc.3");
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12");
     let st = f.state();
     assert_eq!((st.phase, st.refused.len(), st.tries), (Phase::Idle, 0, 0));
     let r = f.result().unwrap();
-    assert_eq!((r.outcome, r.line.as_str(), r.from.as_str()), (Outcome::Failed, line, "0.1.0-rc.3"));
+    assert_eq!((r.outcome, r.line.as_str(), r.from.as_str()), (Outcome::Failed, line, "0.1.0-rc.12"));
     let status: UpdaterStatus =
         serde_json::from_slice(&std::fs::read(f.dir.join("shown/status.json")).unwrap()).unwrap();
     assert_eq!((status.needs.as_deref(), status.refused), (Some(line), None));
@@ -728,15 +1053,15 @@ fn a_deb_that_needs_a_missing_package_waits_for_it() {
     // One of the two added: the result names the other.
     f.sleep(900);
     *f.lacks.borrow_mut() = vec!["acl".into()];
-    let one = "0.1.0-rc.3.1 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs \
-               0.1.0-rc.3 until then.";
+    let one = "0.1.0-rc.12.1 needs the package acl: run sudo apt install acl, then Update now. 6529 AI still runs \
+               0.1.0-rc.12 until then.";
     assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Failed, one.into()));
 
     // Added: Update now installs it.
     f.sleep(900);
     f.lacks.borrow_mut().clear();
     f.update_now();
-    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()));
     assert_eq!(f.installs.get(), 1);
     assert_eq!(f.state().lacking, None);
 }
@@ -744,17 +1069,17 @@ fn a_deb_that_needs_a_missing_package_waits_for_it() {
 /// A dependency check that can't run installs nothing, and refuses nothing.
 #[test]
 fn a_deb_whose_needs_cant_be_checked_waits() {
-    let f = Fake::new("deb-deps-fail");
+    let f = Fake::enforcing("deb-deps-fail");
     let mine = DebPackage::ALL[0];
     f.deb.set(Some(mine));
-    f.offer_debs(10, "0.1.0-rc.3.1", mine);
+    f.offer_debs(10, "0.1.0-rc.12.1", mine);
     *f.deps_fail.borrow_mut() = Some("dpkg-query failed: the database is locked".into());
     let ran = run(&f).unwrap();
-    assert!(matches!(&ran, Ran::Waiting(w) if w.contains("couldn't check what 0.1.0-rc.3.1 needs")), "{ran:?}");
+    assert!(matches!(&ran, Ran::Waiting(w) if w.contains("couldn't check what 0.1.0-rc.12.1 needs")), "{ran:?}");
     assert_eq!((f.installs.get(), f.state().refused.len()), (0, 0));
     *f.deps_fail.borrow_mut() = None;
     f.sleep(900);
-    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.3.1.".into()));
+    assert_eq!(run(&f).unwrap(), Ran::Result(Outcome::Updated, "Updated to 0.1.0-rc.12.1.".into()));
 }
 
 #[test]
@@ -790,6 +1115,184 @@ fn a_release_that_doesnt_answer_goes_back_and_isnt_tried_again() {
     f.offer(11, "0.1.0-rc.12.2", b"rc32 fixed", &SECRET);
     f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn a_busy_recovery_preserves_settings_and_tries_again() {
+    let f = Fake::enforcing("recovery-busy");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    *f.back_outcome.borrow_mut() = RunEnd::Later("busy".into());
+    assert_eq!(run(&f).unwrap(), Ran::Waiting("busy".into()));
+    assert_eq!(*f.config.borrow(), "after");
+    assert_eq!(f.state().phase, Phase::Installing);
+    assert!(f.result().is_none());
+    *f.back_outcome.borrow_mut() = RunEnd::Done;
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(*f.config.borrow(), "before");
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn windows_registration_failure_recovers_the_previous_release() {
+    let f = Fake::enforcing("registration");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    *f.outcome.borrow_mut() = inno_outcome(Some(20));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installed.borrow().version, f.previous);
+    assert_eq!(f.state().phase, Phase::Idle);
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::RolledBack);
+    assert_eq!(*f.config.borrow(), "before");
+    assert!(f.mono() >= HEALTHY_SECS);
+    let _ = run(&f).unwrap();
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn windows_registration_failure_never_reports_a_stopped_or_half_restored_service_as_healthy() {
+    for (label, stopped) in [("registration-stopped", true), ("registration-back", false)] {
+        let f = Fake::enforcing(label);
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.stopped.set(stopped);
+        *f.outcome.borrow_mut() = inno_outcome(Some(20));
+        *f.back_outcome.borrow_mut() = inno_outcome(Some(20));
+        let ran = run(&f).unwrap();
+        assert!(matches!(&ran, Ran::Result(Outcome::Failed, line) if line.contains("Task Scheduler")), "{ran:?}");
+        let expected = if stopped { "0.1.0-rc.12.1" } else { f.previous };
+        assert_eq!(f.installed.borrow().version, expected);
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert!(f.state().recovering.is_none());
+        assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+        let _ = run(&f).unwrap();
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
+#[test]
+fn failed_registration_respects_work_and_intervening_manual_changes() {
+    for label in ["registration-busy", "registration-manual", "registration-settings"] {
+        let f = Fake::enforcing(label);
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        *f.outcome.borrow_mut() = inno_outcome(Some(20));
+        f.on_install.set(Some(match label {
+            "registration-busy" => |f| f.gap.set(GapKind::Busy),
+            "registration-manual" => |f| f.set_installed("0.1.0-rc.13"),
+            _ => |f| std::fs::write(f.data.join("update.json"), b"{").unwrap(),
+        }));
+        let ran = run(&f).unwrap();
+        assert!(matches!(&ran, Ran::Result(Outcome::Failed, line) if line.contains("Task Scheduler")), "{ran:?}");
+        let expected = if label == "registration-manual" { "0.1.0-rc.13" } else { "0.1.0-rc.12.1" };
+        assert_eq!(f.installed.borrow().version, expected);
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+        assert_eq!(*f.config.borrow(), "after");
+    }
+}
+
+#[test]
+fn a_windows_restart_waits_for_both_the_boot_and_the_watch() {
+    let f = Fake::enforcing("install-restart");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    *f.outcome.borrow_mut() = RunEnd::RestartNeeded;
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    f.set_installed("0.1.0-rc.12.1");
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    assert!(f.result().is_none());
+    f.boot.set("next");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(f.mono() >= HEALTHY_SECS);
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn an_interrupted_recovery_resumes_the_watch_without_reinstalling() {
+    let f = Fake::enforcing("interrupted-back");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    f.miss_restored_version.set(true);
+    assert!(run(&f).unwrap_err().contains("restored program"));
+    assert_eq!(f.state().recovering, Some(BackWhy::Watch));
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+    let before = f.mono();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert!(f.mono() >= before + HEALTHY_SECS);
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn a_recovery_that_also_needs_a_windows_restart_waits_for_the_second_boot() {
+    let f = Fake::enforcing("restart-twice");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    *f.outcome.borrow_mut() = RunEnd::RestartNeeded;
+    *f.back_outcome.borrow_mut() = RunEnd::RestartNeeded;
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    f.set_installed("0.1.0-rc.12.2");
+    f.boot.set("second");
+    let pending = Ran::Blocked(words::restart_windows(f.previous));
+    assert_eq!(run(&f).unwrap(), pending);
+    assert_eq!(f.state().last_boot, "second");
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::Failed);
+    f.set_installed(f.previous);
+    assert_eq!(run(&f).unwrap(), pending);
+    assert!(f.result().is_none());
+    f.boot.set("third");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn recovery_after_restart_checks_the_installed_version_and_service() {
+    for restored in [false, true] {
+        let f = Fake::enforcing(if restored { "restart-back" } else { "restart-failed" });
+        f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+        *f.back_outcome.borrow_mut() = RunEnd::RestartNeeded;
+        let pending = Ran::Blocked(words::restart_windows(f.previous));
+        assert_eq!(run(&f).unwrap(), pending);
+        if restored {
+            f.set_installed(f.previous);
+        }
+        assert_eq!(run(&f).unwrap(), pending);
+        assert!(f.result().is_none());
+        assert_eq!(f.state().phase, Phase::Restart);
+        f.boot.set("next");
+        let before = f.mono();
+        let ran = run(&f).unwrap();
+        if restored {
+            assert!(matches!(ran, Ran::Result(Outcome::RolledBack, _)));
+            assert!(f.mono() >= before + HEALTHY_SECS);
+            assert_eq!(*f.config.borrow(), "before");
+        } else {
+            assert!(matches!(ran, Ran::Result(Outcome::Failed, _)));
+            assert_eq!(*f.config.borrow(), "after");
+        }
+        assert_eq!(f.state().phase, Phase::Idle);
+        assert_eq!(f.installs.get(), 1);
+    }
+}
+
+#[test]
+fn recovery_checks_the_kept_copy_against_the_newest_list() {
+    let f = Fake::enforcing("recovery-size");
+    let mut list = f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert!(way_back_file(&f, &list, f.previous).is_some());
+    list.sequence += 1;
+    list.releases[1].files[0].size += 1;
+    f.list(&cosign(&list.canonical()), &SECRET);
+    f.healthy.borrow_mut().retain(|v| v != "0.1.0-rc.12.1");
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, w) if w.contains("no installer")));
+    assert_eq!(*f.config.borrow(), "after");
+}
+
+#[test]
+fn recovery_waits_through_the_vote_window_even_when_the_watch_started_before_it() {
+    let f = Fake::enforcing("recovery-vote");
+    f.offer(10, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    f.sleep(11 * 3600 - 30);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("vote window")));
+    assert_eq!(*f.config.borrow(), "after");
+    f.sleep(3 * 3600);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert_eq!(f.installs.get(), 1);
 }
 
 #[test]
@@ -858,6 +1361,7 @@ fn the_gap_decides_and_update_now_goes_at_once() {
     assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)), "a normal release waits for a safe gap");
     // After 24 hours, an idle moment will do.
     f.now.set(f.now.get() + 24 * 3600 + 60);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
     let f2 = Fake::new("gap-now");
     f2.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     f2.gap.set(GapKind::Busy);
@@ -868,7 +1372,196 @@ fn the_gap_decides_and_update_now_goes_at_once() {
     f3.now.set(T0 - T0 % 86_400 + 23 * 3600 + 600);
     f3.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     assert!(matches!(run(&f3).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    f3.stopped.set(true);
+    assert!(matches!(run(&f3).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
     assert_eq!(f3.installs.get(), 0);
+    f3.update_now();
+    assert!(matches!(run(&f3).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_duplicate_descriptor_does_not_prolong_the_updater_lock() {
+    let f = Fake::new("inherited-lock");
+    std::fs::create_dir_all(f.dir()).unwrap();
+    let active = lock_run(f.dir()).unwrap().unwrap();
+    let duplicate = active.0.try_clone().unwrap();
+    assert!(lock_run(f.dir()).unwrap().is_none());
+    drop(active);
+    let next = lock_run(f.dir()).unwrap().unwrap();
+    drop(duplicate);
+    assert!(lock_run(f.dir()).unwrap().is_none());
+    drop(next);
+    assert!(lock_run(f.dir()).unwrap().is_some());
+}
+
+#[test]
+fn a_second_updater_leaves_the_active_run_alone() {
+    let f = Fake::new("parallel-updater");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    std::fs::create_dir_all(work(&f)).unwrap();
+    let active = lock_run(f.dir()).unwrap().unwrap();
+    let file = work(&f).join("active.part");
+    std::fs::write(&file, "partial").unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("already running")));
+    assert_eq!(f.installs.get(), 0);
+    assert!(!f.dir().join(STATE_FILE).exists());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "partial");
+    drop(active);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installs.get(), 1);
+    assert!(lock_run(f.dir()).unwrap().is_some());
+}
+
+#[test]
+fn a_cancelled_disk_image_leaves_the_recovery_copies_in_place() {
+    let f = Fake::new("cancel-staging");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    for folder in ["previous", "new", "back"] {
+        let app = f.dir.join(folder).join("6529 AI.app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("version"), folder).unwrap();
+    }
+    f.on_stage.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("idle")));
+    assert!(!f.dir.join("copying/6529 AI.app").exists());
+    f.gap.set(GapKind::Safe);
+    f.on_stage.set(Some(|f| {
+        std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    }));
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    assert!(f.on_stage.get().is_none());
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    assert!(!f.dir.join("copying/6529 AI.app").exists());
+    for folder in ["previous", "new", "back"] {
+        let saved = f.dir.join(folder).join("6529 AI.app/version");
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), folder);
+    }
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn the_updater_asks_again_after_copying_the_package() {
+    let f = Fake::new("gap-after-copy");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.on_copy.set(Some(|f| f.gap.set(GapKind::Busy)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("idle")));
+    assert_eq!(std::fs::read_dir(work(&f)).unwrap().count(), 0);
+    f.gap.set(GapKind::Safe);
+    f.on_copy.set(Some(|f| f.sleep(11 * 3600)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("after 01:30 UTC")));
+    f.now.set(T0 + 86_400);
+    f.on_copy.set(Some(|f| {
+        std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    }));
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_copy.set(Some(|f| {
+        f.offer(11, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("release list changed")));
+    assert_eq!(f.state().floor, 11);
+    f.on_copy.set(Some(|f| f.set_installed("0.1.0-rc.4")));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    assert_eq!(*f.config.borrow(), "before");
+}
+
+#[test]
+fn one_missed_probe_after_a_busy_hour_is_not_an_hour_of_silence() {
+    let f = Fake::new("busy-hour");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.gap.set(GapKind::Busy);
+    for _ in 0..5 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        f.sleep(900);
+    }
+    f.healthy.borrow_mut().retain(|v| v != f.previous);
+    for _ in 0..4 {
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("an hour")));
+        f.sleep(900);
+    }
+    assert_eq!(f.installs.get(), 0);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+}
+
+#[test]
+fn an_expired_or_future_request_cannot_interrupt_work() {
+    let f = Fake::new("expired-request");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.gap.set(GapKind::Busy);
+    f.update_now();
+    f.now.set(T0 - 1);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    f.now.set(T0 + 3599);
+    f.on_copy.set(Some(|f| f.sleep(1)));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn the_installed_config_must_be_readable_before_using_its_defaults() {
+    let f = Fake::new("settings-config");
+    std::fs::create_dir_all(&f.dir).unwrap();
+    let path = f.dir.join("6529-ai.toml");
+    assert!(read_config(&path, &f.data).is_err());
+    std::fs::create_dir(&path).unwrap();
+    assert!(read_config(&path, &f.data).is_err());
+    std::fs::remove_dir(&path).unwrap();
+    for bad in [
+        "[update",
+        "[update]\nauto = 'false'",
+        "[update]\nchannel = 'X'",
+        "[update]\ncheck = false\nauto = 2",
+        "[update]\nurl = 'not a URL'",
+        "data_dir = 10",
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(read_config(&path, &f.data).is_err(), "{bad}");
+    }
+    std::fs::write(&path, "mode = 'alone'").unwrap();
+    assert_eq!(read_config(&path, &f.data).unwrap(), (f.data.clone(), UpdateConfig::default()));
+    std::fs::write(&path, "data_dir = 'new'\n[update]\nauto = false\nchannel = 'test'").unwrap();
+    let (data, cfg) = read_config(&path, &f.data).unwrap();
+    assert_eq!(data, f.dir.join("new"));
+    assert!(cfg.check && !cfg.auto);
+    assert_eq!(cfg.channel.as_deref(), Some("test"));
+    assert!(current_config(&path, &f.data, &f.data).is_err());
+}
+
+#[test]
+fn a_bad_page_setting_blocks_the_package_until_repaired() {
+    let f = Fake::new("settings-bad");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.update_now();
+    let path = f.data.join("update.json");
+    std::fs::create_dir(&path).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("update.json")));
+    std::fs::remove_dir(&path).unwrap();
+    for bad in ["{", r#"{"auto":null}"#, r#"{"check":"false"}"#, r#"{"aut":true}"#] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("update.json")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+    }
+    std::fs::write(&path, format!("{{}}{}", " ".repeat(4096))).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
+    std::fs::write(&path, r#"{"check":true}"#).unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installs.get(), 1);
+}
+
+#[test]
+fn settings_are_checked_again_after_copying_the_package() {
+    let f = Fake::new("settings-copy");
+    f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
+    f.on_copy.set(Some(|f| std::fs::write(f.data.join("update.json"), "{").unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(_)));
+    std::fs::remove_file(f.data.join("update.json")).unwrap();
+    f.on_copy.set(Some(|f| f.channel.set(Some("beta"))));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    assert_eq!((f.installs.get(), f.state().tries), (0, 0));
 }
 
 #[test]
@@ -876,8 +1569,156 @@ fn turning_automatic_updates_off_stops_it() {
     let f = Fake::new("off");
     f.offer(10, "0.1.0-rc.3.1", b"rc31", &SECRET);
     std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap();
+    f.update_now();
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    std::fs::write(f.data.join("update.json"), br#"{"check":false}"#).unwrap();
     assert_eq!(run(&f).unwrap(), Ran::Nothing);
     assert_eq!(f.installs.get(), 0);
+}
+
+#[test]
+fn deb_recovery_keeps_live_settings_after_a_legacy_power_cut() {
+    for backup in ["", "stale"] {
+        let f = Fake::enforcing(&format!("deb-power-cut-{backup}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        let version = "0.1.0-rc.12.1";
+        f.offer_debs(10, version, pkg);
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let mut state = serde_json::to_value(f.state()).unwrap();
+        state["phase"] = "installing".into();
+        state["config_kept"] = true.into();
+        state.as_object_mut().unwrap().remove("config_before_sha256");
+        write_json(&f.dir.join(STATE_FILE), &state).unwrap();
+        std::fs::write(kept(&f).join("config-before"), backup).unwrap();
+        f.boot.set("restarted");
+        let live = "# operator settings\n".repeat(10);
+        *f.config.borrow_mut() = live.clone();
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        f.healthy.borrow_mut().retain(|v| v != version);
+        f.sleep(900);
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+        f.sleep(900);
+        let result = run(&f).unwrap();
+        assert_eq!(*f.config.borrow(), live);
+        assert!(
+            matches!(result, Ran::Result(Outcome::RolledBack, line) if !line.contains(&words::settings_back(version)))
+        );
+        assert_eq!(f.installed.borrow().version, f.previous);
+    }
+}
+
+#[test]
+fn deb_settings_snapshot_matches_the_install_and_survives_a_cancelled_attempt() {
+    let mut f = Fake::enforcing("deb-settings-check");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    let before = kept(&f).join("config-before");
+    let staged = before.with_extension("new");
+    f.on_install.set(Some(|f| {
+        let state = f.state();
+        assert_eq!(state.phase, Phase::Installing);
+        assert!(!state.config_kept);
+        assert_eq!(state.config_before_sha256, Some(ai_releases::sha256_hex(b"before")));
+    }));
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(std::fs::read(&before).unwrap(), b"before");
+    f.sleep(PROBATION_SECS + 1);
+    assert_eq!(run(&f).unwrap(), Ran::Nothing);
+    f.previous = "0.1.0-rc.12.1";
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    f.offer_debs(11, "0.1.0-rc.12.2", pkg);
+    f.on_drain.set(Some(|f| *f.config.borrow_mut() = "edited".into()));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    f.on_drain.set(Some(|f| std::fs::write(kept(f).join("config-before.new"), b"damage").unwrap()));
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("settings changed")));
+    assert_eq!(f.installs.get(), 1);
+    assert_eq!(std::fs::read(&before).unwrap(), b"before");
+    assert!(!staged.exists());
+    assert_eq!(f.state().config_before_sha256, Some(ai_releases::sha256_hex(b"before")));
+    std::fs::write(&before, b"").unwrap();
+    std::fs::write(&staged, b"unfinished").unwrap();
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(std::fs::read(&before).unwrap(), b"edited");
+    assert_eq!(f.state().config_before_sha256, Some(ai_releases::sha256_hex(b"edited")));
+    assert!(!staged.exists());
+}
+
+#[test]
+fn deb_recovery_keeps_operator_edits_when_a_model_fails() {
+    for case in ["session-defaults", "operator", "failed", "busy", "interrupted", "opt-out"] {
+        let f = Fake::enforcing(&format!("deb-settings-{case}"));
+        let pkg = DebPackage::ALL[0];
+        f.deb.set(Some(pkg));
+        f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+        f.models.borrow_mut().push(ModelState { model: "qwen3-4b".into(), state: "ready".into() });
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        let live = if case == "session-defaults" { "before\n[offers.vm]\n[offers.hosting]\n" } else { "# edited\n" };
+        *f.config.borrow_mut() = live.into();
+        f.models.borrow_mut()[0].state = "failed".into();
+        let undo = kept(&f).join("config-after");
+        std::fs::write(&undo, "stale").unwrap();
+        match case {
+            "failed" => *f.back_outcome.borrow_mut() = RunEnd::Failed("dpkg failed".into()),
+            "busy" => *f.back_outcome.borrow_mut() = RunEnd::Later("dpkg busy".into()),
+            "interrupted" => f.miss_restored_version.set(true),
+            "opt-out" => std::fs::write(f.data.join("update.json"), br#"{"auto":false}"#).unwrap(),
+            "operator" => std::fs::write(kept(&f).join("config-before"), b"damage").unwrap(),
+            _ => {}
+        }
+        let ran = run(&f);
+        assert_eq!(*f.config.borrow(), live);
+        assert_eq!(std::fs::read(&undo).unwrap(), b"stale");
+        match case {
+            "failed" => assert!(matches!(ran.unwrap(), Ran::Result(Outcome::Failed, _))),
+            "busy" => assert!(matches!(ran.unwrap(), Ran::Waiting(_))),
+            "opt-out" => assert_eq!(ran.unwrap(), Ran::Nothing),
+            "interrupted" => {
+                assert!(ran.unwrap_err().contains("restored program"));
+                *f.config.borrow_mut() = "# edited after restart".into();
+                assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+                assert_eq!(*f.config.borrow(), "# edited after restart");
+            }
+            _ => assert!(matches!(ran.unwrap(), Ran::Result(Outcome::RolledBack, line)
+                if !line.contains("Settings changed"))),
+        }
+    }
+}
+
+#[test]
+fn deb_interrupted_legacy_recovery_does_not_replay_an_undo_copy() {
+    let f = Fake::enforcing("deb-legacy-undo");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let mut state = f.state();
+    state.phase = Phase::Installing;
+    state.recovering = Some(BackWhy::Watch);
+    state.config_kept = true;
+    state.config_before_sha256 = None;
+    write_json(&f.dir.join(STATE_FILE), &state).unwrap();
+    let undo = kept(&f).join("config-after");
+    std::fs::write(&undo, "").unwrap();
+    *f.config.borrow_mut() = "edited".into();
+    f.boot.set("restarted");
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(*f.config.borrow(), "edited");
+    assert!(!f.state().config_kept);
+    assert!(undo.exists());
+}
+
+#[test]
+fn deb_failure_leaves_changes_made_during_the_install_in_place() {
+    let f = Fake::enforcing("deb-forward-failure");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    f.offer_debs(10, "0.1.0-rc.12.1", pkg);
+    f.on_install.set(Some(|f| *f.config.borrow_mut() = "edited".into()));
+    *f.outcome.borrow_mut() = RunEnd::Failed("dpkg error".into());
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(*f.config.borrow(), "edited");
 }
 
 #[test]
@@ -915,11 +1756,61 @@ fn a_model_the_release_before_served_must_start() {
     f.sleep(900);
     assert_eq!(run(&f).unwrap(), Ran::Probation, "it has 30 minutes");
     f.sleep(31 * 60);
+    f.gap.set(GapKind::Busy);
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    assert_eq!(*f.config.borrow(), "after");
+    f.gap_why.set(Some(records::MODEL_STARTING));
+    f.models.borrow_mut().push(ModelState { model: "other".into(), state: "preparing".into() });
+    assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+    f.models.borrow_mut().pop();
     let ran = run(&f).unwrap();
     assert_eq!(
         ran,
         Ran::Result(Outcome::RolledBack, "0.1.0-rc.12.1 couldn't start qwen3-4b, which 0.1.0-rc.12 served, so 6529 AI went back to 0.1.0-rc.12. Settings changed since 0.1.0-rc.12.1 was installed are back as they were.".into())
     );
+}
+
+#[test]
+fn only_an_urgent_release_on_the_configured_channel_cuts_probation_short() {
+    let f = Fake::enforcing("probation-channel");
+    f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    f.channel.set(Some("beta"));
+    f.healthy.borrow_mut().push("0.1.0-rc.12.2".into());
+    let mut list = f.offer(11, "0.1.0-rc.12.2", b"rc32", &SECRET);
+    list.releases[0].severity = Some("urgent".into());
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    list.sequence += 1;
+    list.releases[0].channel = "beta".into();
+    f.list(&cosign(&list.canonical()), &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    assert_eq!(f.installed.borrow().version, "0.1.0-rc.12.2");
+}
+
+#[test]
+fn a_deferred_probation_failure_is_checked_again_after_the_deadline() {
+    for recovered in [true, false] {
+        let f = Fake::enforcing(if recovered { "model-late" } else { "model-failed" });
+        f.offer(10, "0.1.0-rc.12.1", b"rc31", &SECRET);
+        f.models.borrow_mut().push(ModelState { model: "qwen3-4b".into(), state: "ready".into() });
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        f.sleep(PROBATION_SECS - 60);
+        f.models.borrow_mut()[0].state = "failed".into();
+        f.gap.set(GapKind::Busy);
+        assert!(matches!(run(&f).unwrap(), Ran::Waiting(_)));
+        f.sleep(900);
+        f.gap.set(GapKind::Safe);
+        if recovered {
+            f.models.borrow_mut()[0].state = "ready".into();
+            assert_eq!(run(&f).unwrap(), Ran::Probation);
+            assert_eq!(run(&f).unwrap(), Ran::Nothing);
+            assert_eq!(*f.config.borrow(), "after");
+        } else {
+            assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+            assert_eq!(*f.config.borrow(), "before");
+        }
+    }
 }
 
 #[test]
@@ -932,6 +1823,15 @@ fn installs_by_hand_are_noticed() {
     let ran = run(&f).unwrap();
     assert!(matches!(&ran, Ran::Waiting(w) if w.starts_with("You went back from 0.1.0-rc.3.1")), "{ran:?}");
     assert_eq!(f.installs.get(), 1);
+    // A failed backup must leave the manual refusal in place.
+    let backup = kept(&f).join("config-before");
+    std::fs::remove_file(&backup).unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    f.update_now();
+    assert!(matches!(run(&f).unwrap(), Ran::Blocked(w) if w.contains("6529-ai.toml")));
+    assert_eq!(f.installs.get(), 1);
+    assert_eq!(f.state().refused.last().unwrap().outcome, Outcome::ByHand);
+    std::fs::remove_dir(backup).unwrap();
     // Update now installs it.
     f.update_now();
     assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
@@ -972,6 +1872,9 @@ fn a_failed_install_counts_and_a_busy_installer_doesnt() {
     assert_eq!(f.installs.get() - before, 3);
     assert!(matches!(run(&f).unwrap(), Ran::Waiting(w) if w.contains("didn't install here")));
     assert_eq!(f.installs.get() - before, 3);
+    f.offer(11, "0.1.0-rc.3.1", b"rc31 fixed", &SECRET);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Failed, _)));
+    assert_eq!(f.state().tries, 1);
 }
 
 #[test]
@@ -991,6 +1894,7 @@ fn going_back_needs_an_adjacent_release_and_a_checked_copy() {
 fn installers_and_versions_read_right() {
     assert_eq!(inno_outcome(Some(0)), RunEnd::Done);
     assert_eq!(inno_outcome(Some(3010)), RunEnd::RestartNeeded);
+    assert_eq!(inno_outcome(Some(20)), RunEnd::RegistrationFailed);
     assert!(matches!(inno_outcome(Some(7)), RunEnd::Later(_)));
     assert!(matches!(inno_outcome(Some(5)), RunEnd::Failed(_)));
     assert!(matches!(inno_outcome(Some(4)), RunEnd::Failed(_)));
@@ -1062,7 +1966,16 @@ fn a_package_s_sha256_is_the_known_answer() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("package");
     let bytes: Vec<u8> = (0..3 * 1024 * 1024 + 7).map(|i: u32| (i % 251) as u8).collect();
-    std::fs::write(&file, bytes).unwrap();
-    assert_eq!(sha256_file(&file).unwrap(), "f578a61853ca2f4272dba551bd868420e22302fbb6d6dfc0cc80da1d2c7b779f");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut record = ai_releases::ReleaseFile {
+        name: "package".into(),
+        size: bytes.len() as u64,
+        sha256: "f578a61853ca2f4272dba551bd868420e22302fbb6d6dfc0cc80da1d2c7b779f".into(),
+    };
+    assert!(matches_release(&file, &record).unwrap());
+    record.size -= 1;
+    assert!(!matches_release(&file, &record).unwrap());
+    record.size += 2;
+    assert!(!matches_release(&file, &record).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
 }

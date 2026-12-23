@@ -114,7 +114,7 @@ pub fn linux(exe: &Path, root: &Path) -> Here {
         return Here::default();
     }
     // install.sh from the .tar.gz leaves no dpkg record: updates by hand.
-    let Some(deb) = DebPackage::installed(&root.join("var/lib/dpkg/info"), cfg!(target_arch = "aarch64")) else {
+    let Some(deb) = DebPackage::installed(&root.join("var/lib/dpkg/info"), std::env::consts::ARCH) else {
         return Here::default();
     };
     let timer = ["lib/systemd/system", "usr/lib/systemd/system"]
@@ -290,7 +290,12 @@ mod tests {
         std::fs::create_dir_all(root.join("var/lib/dpkg/info")).unwrap();
         // install.sh from the .tar.gz leaves no dpkg record.
         assert_eq!(linux(&exe, &root), Here::default());
-        std::fs::write(root.join("var/lib/dpkg/info/6529-ai-cuda.list"), "").unwrap();
+        std::fs::write(root.join("var/lib/dpkg/info/6529-ai-cuda.list"), "/opt/6529-ai/bin/6529-ai\n").unwrap();
+        if !matches!(std::env::consts::ARCH, "aarch64" | "x86_64") {
+            assert_eq!(linux(&exe, &root), Here::default());
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
         // The CUDA package of this program's own architecture.
         let (cuda, arch) = if cfg!(target_arch = "aarch64") {
             (DebPackage::CudaArm64, "arm64")

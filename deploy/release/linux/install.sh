@@ -30,6 +30,15 @@ done
 command -v systemctl >/dev/null || die "this install needs systemd, and systemctl is not here"
 [ -f "$HERE/build-info.json" ] || die "run it from the unpacked folder: build-info.json is not beside it"
 
+# Keep the package manager's service and its automatic updates together.
+if command -v dpkg-query >/dev/null; then
+  if dpkg-query -S "$APP/bin/6529-ai" >/dev/null 2>&1; then
+    die "A Debian package owns 6529 AI. Use the .deb to update it. Remove the package before switching to the archive."
+  elif [ "$?" -ne 1 ]; then
+    die "Could not check which Debian package owns 6529 AI. Check dpkg before you try again."
+  fi
+fi
+
 # --- This package must fit the machine. -------------------------------------------
 arch=$(uname -m)
 target=$(sed -n 's/^  "target": "\(.*\)",$/\1/p' "$HERE/build-info.json")
@@ -78,9 +87,13 @@ fi
 install -d -m 755 "$APP"
 for d in bin engines lib kubo sandbox licenses config share; do
   rm -rf "${APP:?}/$d"
-  [ -d "$HERE/$d" ] && cp -R "$HERE/$d" "$APP/$d"
+  if [ -d "$HERE/$d" ]; then
+    cp -R "$HERE/$d" "$APP/$d"
+    # Both the person unpacking the archive and root can have a private umask.
+    chmod -R u=rwX,go=rX "$APP/$d"
+  fi
 done
-cp "$HERE/build-info.json" "$APP/build-info.json"
+install -m 644 "$HERE/build-info.json" "$APP/build-info.json"
 chown -R root:root "$APP"
 chmod -R go-w "$APP"
 install -m 644 "$APP/share/6529-ai.service" /etc/systemd/system/6529-ai.service

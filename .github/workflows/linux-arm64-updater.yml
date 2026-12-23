@@ -1,0 +1,67 @@
+name: Linux ARM64 updater
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-arm64-updater.yml
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - crates/**
+      - deploy/release/**
+      - scripts/test_linux_package.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-arm64-updater-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  qualify:
+    name: AI ARM64 CPU archive and Debian service
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify the hosted runner and fetch locked dependencies
+        run: |
+          set -euo pipefail
+          test "${{ runner.environment }}" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
+          test "$(dpkg --print-architecture)" = arm64
+          test "$(cat /proc/1/comm)" = systemd
+          rustup show active-toolchain
+          rustc -vV | grep -x 'host: aarch64-unknown-linux-gnu'
+          python3 -IB crates/updater-6529/verify.py
+          cargo fetch --locked --target aarch64-unknown-linux-gnu
+          # Rebuild the public v0.1.0-rc.9 tag from the recorded commit.
+          old=c3d3c53a8b6adbdab21f4bc41a9098ac5fc1f182
+          test "$(git rev-parse 'v0.1.0-rc.9^{commit}')" = "$old"
+          mkdir -m 700 "$RUNNER_TEMP/arm64-rc9"
+          git archive "$old" | tar -x -C "$RUNNER_TEMP/arm64-rc9"
+          (cd "$RUNNER_TEMP/arm64-rc9" && cargo fetch --locked --target aarch64-unknown-linux-gnu)
+
+      - name: Run Rust updater tests and build rehearsal packages offline
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- /bin/bash -ec '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups \
+              env -i HOME="$3" PATH="$4" CARGO_HOME="$6" RUSTUP_HOME="$7" /bin/bash deploy/release/qualify-linux-arm64.sh build "$5"
+          ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$RUNNER_TEMP/arm64-updater" \
+            "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
+
+      - name: Install the archive and Debian package on isolated loopback
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/bash deploy/release/qualify-linux-arm64.sh install "$RUNNER_TEMP/arm64-updater"

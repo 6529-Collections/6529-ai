@@ -178,6 +178,50 @@ impl Offers {
         read(&self.host)
     }
 
+    /// Finish the backend operation even if the caller disconnects. The
+    /// updater must see the reservation until the guest is tracked or the
+    /// backend has cleaned up. Keep the time limit with the operation too.
+    pub(crate) async fn finish_setup(
+        self: &Arc<Self>,
+        setup: impl Future<Output = Result<SessionView, HostFail>> + Send + 'static,
+    ) -> Result<SessionView, HostFail> {
+        let offers = self.clone();
+        tokio::spawn(async move {
+            let view = setup.await?;
+            if let (Some(ends), Some(secs)) = (view.ends_ms, view.time_limit_secs) {
+                crate::offer_routes::watch_time_limit(offers, view.id.clone(), ends, secs);
+            }
+            Ok(view)
+        })
+        .await
+        .map_err(|_| HostFail::Unavailable("Session setup stopped. Check the session list.".into()))?
+    }
+
+    /// Start a local session and track it independently of the connection.
+    pub async fn start_local(
+        self: &Arc<Self>,
+        host: &Arc<HostOffer>,
+        create: CreateSession,
+        net: Option<Arc<Net>>,
+        key: Option<i64>,
+    ) -> Result<SessionView, HostFail> {
+        let (host, egress, ipfs) = (host.clone(), self.egress(), self.ipfs());
+        self.finish_setup(async move { host.create_local(create, egress.as_deref(), ipfs.as_deref(), net, key).await })
+            .await
+    }
+
+    /// Wake a local session and keep tracking it if the caller disconnects.
+    pub async fn wake_local(
+        self: &Arc<Self>,
+        host: &Arc<HostOffer>,
+        id: &SessionId,
+        generation: Option<u32>,
+        net: Option<Arc<Net>>,
+    ) -> Result<SessionView, HostFail> {
+        let (host, id, egress) = (host.clone(), id.clone(), self.egress());
+        self.finish_setup(async move { host.wake(&id, generation, egress.as_deref(), net).await }).await
+    }
+
     pub fn set_guard(&self, guard: watch::Receiver<GuardStatus>) {
         write(&self.guard, Some(guard));
     }
@@ -752,12 +796,25 @@ pub struct HostOffer {
     sessions: Mutex<BTreeMap<SessionId, (Offer, Shared)>>,
     /// IDs being set up, so two requests can't take one ID.
     reserved: Mutex<BTreeMap<SessionId, Offer>>,
+    activity: Option<Arc<ai_engines::Activity>>,
     proxy: std::net::SocketAddrV4,
     /// The GPUs the offers give sessions, and who holds each.
     gpus: Gpus,
     /// Container image pulls, with their cache in `oci/` beside
     /// `checkpoints`.
     pulls: Puller,
+}
+
+/// Dropping a create or wake request also frees its reserved ID.
+struct SessionReservation<'a> {
+    host: &'a HostOffer,
+    id: &'a SessionId,
+}
+
+impl Drop for SessionReservation<'_> {
+    fn drop(&mut self) {
+        lock(&self.host.reserved).remove(self.id);
+    }
 }
 
 /// Why a Mac or Windows makes no image from a container image, and how
@@ -829,10 +886,24 @@ impl HostOffer {
             pool: Mutex::new(pool),
             sessions: Mutex::new(BTreeMap::new()),
             reserved: Mutex::new(BTreeMap::new()),
+            activity: None,
             proxy,
             gpus: Gpus::default(),
             pulls: Puller::new(oci_dir, PullSetup::default()),
         }
+    }
+
+    /// Check the same update lock as inference before reserving a session.
+    pub fn with_activity(mut self, activity: Arc<ai_engines::Activity>) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
+    fn check_admission(&self) -> Result<(), HostFail> {
+        if self.activity.as_ref().is_some_and(|a| a.draining()) {
+            return Err(HostFail::Full(crate::routes::UPDATING.into()));
+        }
+        Ok(())
     }
 
     /// Pulls container images as `setup` says: tests let a stand-in
@@ -1111,6 +1182,16 @@ impl HostOffer {
     /// How many sessions `offer` runs here.
     pub fn sessions_of(&self, offer: Offer) -> usize {
         lock(&self.sessions).values().filter(|(o, _)| *o == offer).count()
+    }
+
+    /// A service restart would interrupt a running session, a new one
+    /// starting, or one waking from a checkpoint.
+    pub fn has_active_sessions(&self) -> bool {
+        // Keep the same lock order as create and wake. A reservation
+        // stays in place until the new session appears in sessions.
+        let sessions = lock(&self.sessions);
+        let reserved = lock(&self.reserved);
+        !sessions.is_empty() || !reserved.is_empty()
     }
 
     fn backend(&self, offer: Offer) -> Option<HostBackend> {
@@ -1573,6 +1654,7 @@ impl HostOffer {
         {
             let sessions = lock(&self.sessions);
             let mut reserved = lock(&self.reserved);
+            self.check_admission()?;
             if let Some(k) = sessions.keys().chain(reserved.keys()).find(|k| k.same_folder(&id)) {
                 return Err(if *k == id {
                     HostFail::Invalid(format!("a session {id} already runs"))
@@ -1590,6 +1672,7 @@ impl HostOffer {
             }
             reserved.insert(id.clone(), offer);
         }
+        let _reservation = SessionReservation { host: self, id: &id };
         let checkpoint_key = remote.as_ref().map(|r| r.checkpoint_key).unwrap_or(self.owner_key);
         let result = async {
             let gpu = match &req.gpu {
@@ -1641,7 +1724,6 @@ impl HostOffer {
                 log::warn!("session {id} resumed, but its suspended record stays: {e}");
             }
         }
-        lock(&self.reserved).remove(&id);
         result
     }
 
@@ -2305,6 +2387,7 @@ impl HostOffer {
         {
             let sessions = lock(&self.sessions);
             let mut reserved = lock(&self.reserved);
+            self.check_admission()?;
             if sessions.contains_key(id) || reserved.contains_key(id) {
                 return Err(HostFail::Woken(format!("session {id} is waking already")));
             }
@@ -2318,9 +2401,8 @@ impl HostOffer {
             }
             reserved.insert(id.clone(), s.offer);
         }
-        let result = self.wake_reserved(&s, generation, backend, egress, net).await;
-        lock(&self.reserved).remove(id);
-        result
+        let _reservation = SessionReservation { host: self, id };
+        self.wake_reserved(&s, generation, backend, egress, net).await
     }
 
     async fn wake_reserved(
@@ -3045,5 +3127,46 @@ pub fn api_name(offer: Offer) -> &'static str {
     match offer {
         Offer::InternetAccess => "internet-access",
         other => name(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_closes_before_a_session_can_reserve_a_slot() {
+        let dir = std::env::temp_dir().join(format!("ai-session-admission-{}", hex(&ai_store::random_bytes(12))));
+        let range = SessionRange::DEFAULT;
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("admission.lock");
+        let file = std::fs::File::create(&path).unwrap();
+        let activity = Arc::new(ai_engines::Activity::default());
+        let host = HostOffer::new(BTreeMap::new(), dir.join("checkpoints"), range, range.proxy())
+            .with_activity(activity.clone());
+        assert!(host.check_admission().is_ok());
+        file.try_lock().unwrap();
+        activity.drain_for_update(&path, false);
+        assert!(matches!(host.check_admission(), Err(HostFail::Full(_))));
+        drop(file);
+        assert!(host.check_admission().is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reservation_alone_keeps_the_host_busy() {
+        let dir = std::env::temp_dir().join(format!("ai-reservation-{}", hex(&ai_store::random_bytes(12))));
+        let range = SessionRange::DEFAULT;
+        let host = HostOffer::new(BTreeMap::new(), dir.join("checkpoints"), range, range.proxy());
+        assert!(!host.has_active_sessions());
+        for offer in [Offer::Vm, Offer::Hosting] {
+            let id = SessionId::new("starting").unwrap();
+            lock(&host.reserved).insert(id.clone(), offer);
+            assert_eq!(host.sessions_of(offer), 0);
+            assert!(host.has_active_sessions());
+            lock(&host.reserved).remove(&id);
+            assert!(!host.has_active_sessions());
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

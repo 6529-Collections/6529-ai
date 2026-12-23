@@ -1,9 +1,7 @@
 #!/bin/sh
-# Sets the service up with the debconf answer and starts it
-# (/opt/6529-ai/share/setup.sh), then turns the updater's timer and path
-# unit on the first time this package is configured (docs/updates.md,
-# section 8.3). A timer you turned off stays off on an upgrade: the mark
-# in /var/lib/6529-ai-updater says it was turned on once.
+# Set up the service, then try to enable its updater only on first install.
+# Older versions use the mark's presence alone to preserve the operator's
+# choice. Keep it even after a partial activation (docs/updates.md, 8.3).
 set -e
 . /usr/share/debconf/confmodule
 if [ "$1" = configure ]; then
@@ -14,10 +12,24 @@ if [ "$1" = configure ]; then
   if [ -d /run/systemd/system ]; then
     mkdir -p /var/lib/6529-ai-updater
     chmod 711 /var/lib/6529-ai-updater
-    if [ ! -e /var/lib/6529-ai-updater/turned-on-once ]; then
-      systemctl enable --now 6529-ai-update.timer 6529-ai-update.path >/dev/null 2>&1 || true
-      : >/var/lib/6529-ai-updater/turned-on-once
-      echo "6529 AI: automatic updates are on; sudo systemctl disable --now 6529-ai-update.timer turns the updater off"
+    mark=/var/lib/6529-ai-updater/turned-on-once
+    timer=6529-ai-update.timer
+    path=6529-ai-update.path
+    enable_failed=no
+    if [ ! -e "$mark" ]; then
+      echo incomplete > "$mark"
+      systemctl enable --now "$timer" "$path" >/dev/null || enable_failed=yes
+    fi
+    if [ -s "$mark" ]; then
+      if [ "$enable_failed" = no ] &&
+         systemctl is-enabled --quiet "$timer" && systemctl is-active --quiet "$timer" &&
+         systemctl is-enabled --quiet "$path" && systemctl is-active --quiet "$path"; then
+        : > "$mark"
+        echo "6529 AI: the update timer and Update now watcher are active."
+      else
+        echo "6529 AI: updater setup incomplete. Automatic updates or Update now may be unavailable." >&2
+        echo "Check with systemctl status $timer $path. To turn both on, run sudo systemctl enable --now $timer $path." >&2
+      fi
     fi
   fi
 fi

@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { bannerOf, buttonsOf, mb, notesOf, pillOf, pollSecondsOf, resultOf, stopWordsOf, switchesOf, whatsNewOf } from "../static/update-view.js";
+import { bannerOf, buttonsOf, installsNow, mb, notesOf, pillOf, pollSecondsOf, resultOf, stopWordsOf, switchesOf, whatsNewOf } from "../static/update-view.js";
 
 /** @typedef {import("../static/api-types").UpdateView} UpdateView */
 
@@ -66,6 +66,17 @@ test("the buttons keep the standard's names, the state's own first", () => {
   assert.deepEqual(buttonsOf(null), []);
 });
 
+test("only a retry that starts an update warns about interrupting requests", () => {
+  const newer = view({ newer: true, install: "deb" });
+  assert.equal(installsNow("Check now", newer), false);
+  assert.equal(installsNow("Update now", newer), true);
+  assert.equal(installsNow("Install now", newer), true);
+  assert.equal(installsNow("Try again", newer), true);
+  assert.equal(installsNow("Try again", view({ sequence: null })), false);
+  assert.equal(installsNow("Try again", view({})), false);
+  assert.equal(installsNow("Try again", null), false);
+});
+
 test("the second switch needs the first, and an install by hand shows none", () => {
   const on = switchesOf(view({}));
   assert.equal(on?.auto, true);
@@ -75,6 +86,8 @@ test("the second switch needs the first, and an install by hand shows none", () 
   const off = switchesOf(view({ check: false }));
   assert.equal(off?.auto, false);
   assert.equal(off?.autoLocked, true);
+  assert.equal(off?.autoWords, "Download each update from 6529.io/ai and install it yourself.");
+  assert.equal(switchesOf(view({ install: "deb", autoOn: false }))?.autoWords, off?.autoWords);
   assert.deepEqual(off?.notes, ["Updates can't install by themselves while Check for new releases is off."]);
   assert.equal(switchesOf(view({ install: null })), null);
   const blocked = switchesOf(view({ auto: { state: "BLOCKED", downloadAt: null, progress: null, refused: null, blocked: "Updates don't install by themselves now. X.", probationUntil: null } }));

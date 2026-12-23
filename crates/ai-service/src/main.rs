@@ -382,6 +382,12 @@ async fn run(cfg: Config) -> Result<(), String> {
         },
     );
 
+    // A service that starts while the installer runs checks the same lock
+    // before either listener opens, even if the update client cannot start.
+    let here = update::install::detect(&std::env::current_exe().unwrap_or_default());
+    if let Some(dir) = &here.updater_dir {
+        engines.activity().drain_for_update(&dir.join("shown").join(ai_releases::records::ADMISSION_LOCK), true);
+    }
     let token = ai_api::new_owner_token();
     let api_mode = match cfg.mode {
         Mode::Local => ai_api::Mode::Local,
@@ -446,7 +452,7 @@ async fn run(cfg: Config) -> Result<(), String> {
             return Err(format!("the network: {e}"));
         }
     };
-    let updates = start_updates(&cfg, &data, &engines, &state).await;
+    let updates = start_updates(&cfg, &data, &engines, &state, here).await;
     let url = format!("http://127.0.0.1:{}", local.port);
     let info = ApiInfo { url: url.clone(), token, pid: std::process::id(), api: ai_api::discovery::API_VERSION };
     let info_path = ai_api::write_api_info(&data, &info).map_err(|e| format!("cannot write run/api.json: {e}"))?;
@@ -495,9 +501,8 @@ async fn start_updates(
     data: &std::path::Path,
     engines: &Engines,
     state: &Arc<ApiState>,
+    here: update::install::Here,
 ) -> Option<Arc<update::Updates>> {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let here = update::install::detect(&exe);
     let route = if cfg.network.transport() == ai_net::Transport::Direct {
         update::http::Route::Direct
     } else {
@@ -519,7 +524,14 @@ async fn start_updates(
             None => "; this install updates by hand".to_string(),
         }
     );
-    match update::Updates::new(data.to_path_buf(), cfg.update.clone(), here, route, engines.clone()) {
+    match update::Updates::new(
+        data.to_path_buf(),
+        cfg.update.clone(),
+        here,
+        route,
+        engines.clone(),
+        state.offers.clone(),
+    ) {
         Ok(u) => {
             state.set_update_desk(Some(u.clone()));
             u.spawn();

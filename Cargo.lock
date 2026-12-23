@@ -148,6 +148,7 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
+ "updater-6529",
 ]
 
 [[package]]
@@ -369,6 +370,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "updater-6529",
 ]
 
 [[package]]
@@ -8527,6 +8529,14 @@ name = "unty"
 version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
+
+[[package]]
+name = "updater-6529"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "url"

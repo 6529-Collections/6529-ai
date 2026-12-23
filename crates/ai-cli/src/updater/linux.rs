@@ -4,7 +4,7 @@
 //! keeps its state in `/var/lib/6529-ai-updater`.
 
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -98,9 +98,8 @@ impl Deb {
         }
         // The package of this program's own architecture: its file alone
         // is what this install updates from.
-        let Some(package) = DebPackage::installed(Path::new("/var/lib/dpkg/info"), cfg!(target_arch = "aarch64"))
-        else {
-            return Err("no .deb of 6529 AI is installed here; a .tar.gz install updates by hand".into());
+        let Some(package) = DebPackage::installed(Path::new("/var/lib/dpkg/info"), std::env::consts::ARCH) else {
+            return Err("dpkg must list one package that owns the 6529 AI service. Update this install by hand.".into());
         };
         let dir = PathBuf::from(DIR);
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {DIR}: {e}"))?;
@@ -115,8 +114,7 @@ impl Deb {
         if meta.uid() != 0 || !meta.is_dir() || meta.mode() & 0o022 != 0 {
             return Err(format!("{DIR} must be a folder of root's that no other account may change"));
         }
-        let data = super::config_data_dir(&std::fs::read_to_string(CONFIG).unwrap_or_default())
-            .unwrap_or_else(|| PathBuf::from(DATA));
+        let (data, _) = super::read_config(Path::new(CONFIG), Path::new(DATA))?;
         let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("updater.log")).ok();
         Ok(Deb { dir, data, package, start: Instant::now(), log: Mutex::new(log) })
     }
@@ -139,14 +137,16 @@ impl Sys for Deb {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        let u = super::config_update(&std::fs::read_to_string(CONFIG).unwrap_or_default());
-        (u.check, u.auto)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        super::current_config(Path::new(CONFIG), Path::new(DATA), &self.data)
     }
-    fn config_channel(&self) -> Option<String> {
-        super::config_update(&std::fs::read_to_string(CONFIG).unwrap_or_default()).channel
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
+        if DebPackage::installed(Path::new("/var/lib/dpkg/info"), std::env::consts::ARCH) != Some(self.package) {
+            return Err("The installed 6529 AI package changed during the check.".into());
+        }
         let exe = Path::new(PROGRAMS).join("bin/6529-ai");
         let out =
             Command::new(&exe).arg("--version").output().map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
@@ -154,9 +154,6 @@ impl Sys for Deb {
             .ok_or_else(|| format!("{} --version names no release", exe.display()))?;
         let m = std::fs::metadata(&exe).map_err(|e| e.to_string())?;
         Ok(Installed { version, file_id: format!("{}:{}:{}", m.len(), m.mtime(), m.ino()) })
-    }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
     }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         fsx::copy(&self.data, rel, to, max)
@@ -182,6 +179,13 @@ impl Sys for Deb {
         // "failed" is a crash, not a stop.
         out.trim() == "inactive"
     }
+    fn crashed(&self) -> bool {
+        let (code, out, _) =
+            run(Command::new("systemctl").args(["show", "6529-ai.service", "--property=ActiveState,SubState,MainPID"]));
+        code == Some(0)
+            && out.lines().any(|line| line == "MainPID=0")
+            && out.lines().any(|line| matches!(line, "ActiveState=failed" | "SubState=auto-restart"))
+    }
     fn install_package(&self, file: &Path, _version: &str, keep_stopped: bool) -> RunEnd {
         self.dpkg_i(file, keep_stopped)
     }
@@ -195,17 +199,21 @@ impl Sys for Deb {
         super::ask::ask(&|rel, max| fsx::read(&self.data, rel, max))
     }
     fn keep_config(&self, to: &Path) -> Result<bool, String> {
-        if !Path::new(CONFIG).is_file() {
-            return Ok(false);
-        }
-        std::fs::copy(CONFIG, to).map_err(|e| format!("couldn't copy the config: {e}"))?;
+        let Some(bytes) = self.deb_config() else { return Ok(false) };
+        let mut copy = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(to)
+            .map_err(|e| format!("couldn't create a copy of the config: {e}"))?;
+        copy.write_all(&bytes).map_err(|e| format!("couldn't copy the config: {e}"))?;
         Ok(true)
     }
-    fn restore_config(&self, from: &Path) -> Result<(), String> {
-        let tmp = format!("{CONFIG}.back");
-        std::fs::copy(from, &tmp).map_err(|e| format!("couldn't write {tmp}: {e}"))?;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
-        std::fs::rename(&tmp, CONFIG).map_err(|e| format!("couldn't put the config back: {e}"))
+    fn deb_config(&self) -> Option<Vec<u8>> {
+        std::fs::read(CONFIG).ok()
+    }
+    fn restore_config(&self, _from: &Path) -> Result<(), String> {
+        Err("The Debian updater leaves the current settings in place.".into())
     }
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -329,6 +337,23 @@ mod tests {
         assert_eq!(Dpkg::SYSTEM.unmet(&depends).unwrap(), ["ai-updater-no-such-package (>= 1) | ai-updater-nor-this"]);
         assert!(Dpkg::SYSTEM.unmet("dpkg (>= 1.0), libc6 (>= 2.0)").unwrap().is_empty());
         assert_eq!(Dpkg::SYSTEM.unmet("dpkg (>= 999)").unwrap(), ["dpkg (>= 999)"]);
+        for flavor in DebPackage::ALL {
+            let control = format!(
+                "Package: {}\nVersion: 0.1.0~rc.12\nArchitecture: {}\nMaintainer: Tests\nDescription: a test package\n",
+                flavor.package(),
+                flavor.arch()
+            );
+            std::fs::write(d.join("pkg/DEBIAN/control"), control).unwrap();
+            let (code, _, err) =
+                run(Command::new("dpkg-deb").args(["--root-owner-group", "--build"]).arg(d.join("pkg")).arg(&deb));
+            assert_eq!(code, Some(0), "{err}");
+            let (code, fields, err) =
+                run(Command::new("dpkg-deb").arg("-f").arg(&deb).args(["Package", "Version", "Architecture"]));
+            assert_eq!(code, Some(0), "{err}");
+            for installed in DebPackage::ALL {
+                assert_eq!(installed.check_control(&fields, "0.1.0-rc.12").is_ok(), installed == flavor, "{fields}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

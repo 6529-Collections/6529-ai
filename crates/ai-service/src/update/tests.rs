@@ -240,6 +240,7 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
         here,
         client: http::Client::new(http::Route::LocalPlain).unwrap(),
         engines,
+        offers: ai_api::Offers::new(),
         keys: test_trust(),
         started: now_unix(),
         started_mono: Instant::now(),
@@ -249,13 +250,13 @@ fn updates(port: u16, dir: &std::path::Path, here: Here) -> Arc<Updates> {
             error: None,
             failures: 0,
             next_check: 0,
-            settings: Settings::default(),
+            settings: store::read_settings(dir),
             auto: None,
             dl: Dl::Idle,
             way_back: Dl::Idle,
             seen: SeenRecord::default(),
             notes: BTreeMap::new(),
-            now_asked: false,
+            now_asked: None,
             stop_gen: 0,
         }),
         wake: Notify::new(),
@@ -637,15 +638,39 @@ async fn a_download_of_another_file_is_not_ready() {
         now_at: 0,
     };
     // Kept from a list that named another file for 9.9.9.
+    u.lock().dl = Dl::Ready { version: ready.version.clone() };
     store::write_json(&store::ready_path(&dir), &ready).unwrap();
     let v = view::compose(&u);
     assert!(!v.headline.contains("ready to install"), "{}", v.headline);
+    assert_ne!(v.auto.unwrap().state, "READY");
     // The file the list names: ready.
+    std::fs::create_dir_all(store::download_dir(&dir)).unwrap();
+    std::fs::write(store::download_dir(&dir).join(name), b"signed").unwrap();
     ready.size = 6;
     ready.sha256 = ai_releases::sha256_hex(b"signed");
     store::write_json(&store::ready_path(&dir), &ready).unwrap();
     let v = view::compose(&u);
     assert!(v.headline.starts_with("9.9.9 is ready to install."), "{}", v.headline);
+    assert_eq!(v.auto.unwrap().state, "READY");
+    std::fs::remove_file(store::download_dir(&dir).join(name)).unwrap();
+    let v = view::compose(&u);
+    assert!(!v.headline.contains("ready to install"));
+    assert_ne!(v.auto.unwrap().state, "READY");
+    // A file for a different platform is still in the list, on disk,
+    // and recorded as complete, but this computer cannot install it.
+    let mut list = feed(801, "9.9.9", (name, b"signed"));
+    ready.name = "6529-ai_9.9.9_amd64.deb".into();
+    list.releases[0].files.push(ReleaseFile {
+        name: ready.name.clone(),
+        size: ready.size,
+        sha256: ready.sha256.clone(),
+    });
+    u.take(verified(&list.canonical())).unwrap();
+    std::fs::write(store::download_dir(&dir).join(&ready.name), b"signed").unwrap();
+    store::write_json(&store::ready_path(&dir), &ready).unwrap();
+    let v = view::compose(&u);
+    assert!(!v.headline.contains("ready to install"));
+    assert_ne!(v.auto.unwrap().state, "READY");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -681,12 +706,39 @@ async fn a_download_no_longer_to_install_is_removed() {
 }
 
 #[tokio::test]
+async fn admission_acknowledges_the_lock_before_reporting_active_requests() {
+    let dir = tmp("drain");
+    let path = dir.join("shown").join(records::ADMISSION_LOCK);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let u = updates(1, &dir, Here { updater_dir: Some(dir.clone()), ..Default::default() });
+    let activity = u.engines.activity();
+    let work = activity.try_begin().unwrap();
+    assert!(!u.gap().draining, "no file");
+    let owner = std::fs::File::create(&path).unwrap();
+    assert!(!u.gap().draining, "an unlocked file cannot pause requests");
+    owner.try_lock().unwrap();
+    assert!(!u.gap_now().draining, "rendering a view cannot request a pause");
+    let reply = u.gap();
+    assert!(reply.draining);
+    assert_eq!(reply.gap, GapKind::Busy);
+    drop(work);
+    assert!(activity.try_begin().is_none());
+    assert_eq!(activity.in_flight(), 0);
+    assert_eq!(u.gap().gap, GapKind::Idle);
+    assert!(u.gap().draining);
+    drop(owner);
+    assert!(activity.try_begin().is_some(), "no further updater call is required");
+    assert!(!u.gap().draining);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn the_gap_follows_the_requests_in_flight() {
     let dir = tmp("gap");
     let u = updates(1, &dir, Here::default());
     assert_eq!(u.gap_now().gap, GapKind::Safe);
     let a = u.engines.activity();
-    let g = a.begin();
+    let g = a.try_begin().unwrap();
     let gap = u.gap_now();
     assert_eq!((gap.gap, gap.version.as_str()), (GapKind::Busy, env!("CARGO_PKG_VERSION")));
     drop(g);
@@ -694,6 +746,141 @@ async fn the_gap_follows_the_requests_in_flight() {
     let _ = a.begin_at(now_unix() - 301);
     assert_eq!(u.gap_now().gap, GapKind::Idle, "the latest start counts");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn update_now_applies_only_to_the_chosen_file_while_both_switches_are_on() {
+    use ai_releases::records::{DebPackage, Install};
+    let dir = tmp("update-now");
+    let here = Here { install: Some(Install::Deb), deb: Some(DebPackage::CudaArm64), ..Default::default() };
+    let server = Server::default();
+    let u = updates(server.start().await, &dir, here);
+    let name = "6529-ai-cuda_9.9.9_arm64.deb";
+    let hold = |seq, bytes: &[u8]| u.take(verified(&feed(seq, "9.9.9", (name, bytes)).canonical())).unwrap();
+    hold(1, b"first");
+    u.set(None, Some(false)).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::AUTO_OFF);
+    u.set(Some(false), Some(true)).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::CHECK_OFF);
+    assert!(u.lock().now_asked.is_none());
+    u.set(Some(true), Some(true)).unwrap();
+    u.update_now().unwrap();
+    assert!(u.lock().now_asked.is_some());
+    hold(2, b"other");
+    u.auto_tick();
+    assert!(u.lock().now_asked.is_none());
+    assert_eq!(u.dl_view(), Dl::Idle);
+    assert!(!store::now_mark(&dir).exists());
+
+    let t = u.target().unwrap().0;
+    std::fs::create_dir_all(store::download_dir(&dir)).unwrap();
+    std::fs::write(store::download_dir(&dir).join(name), b"other").unwrap();
+    let r = Ready {
+        format: records::RECORD_FORMAT,
+        version: t.version,
+        name: t.name,
+        size: t.size,
+        sha256: t.sha256,
+        now: false,
+        now_at: 0,
+    };
+    store::write_json(&store::ready_path(&dir), &r).unwrap();
+    server.set(&format!("/ai/download/9.9.9/{name}"), vec![ok(b"other", None)]);
+    // A failed write must leave the request pending for the next check.
+    let blocked = store::ready_path(&dir).with_extension("json.new");
+    std::fs::create_dir(&blocked).unwrap();
+    u.update_now().unwrap();
+    u.auto_tick();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while matches!(u.dl_view(), Dl::Downloading { .. }) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(u.dl_view(), Dl::Ready { .. }));
+    assert!(u.lock().now_asked.is_some());
+    assert!(!store::read_json::<Ready>(&store::ready_path(&dir)).unwrap().now);
+    assert!(!store::now_mark(&dir).exists());
+    std::fs::remove_dir(blocked).unwrap();
+    for damaged in [false, true] {
+        if damaged {
+            std::fs::remove_file(store::now_mark(&dir)).unwrap();
+            std::fs::write(store::download_dir(&dir).join(name), b"wrong").unwrap();
+            u.update_now().unwrap();
+        }
+        u.auto_tick();
+        for _ in 0..200 {
+            if store::now_mark(&dir).exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(u.lock().now_asked.is_none());
+        assert!(store::now_mark(&dir).exists());
+        assert!(store::read_json::<Ready>(&store::ready_path(&dir)).unwrap().now);
+        assert_eq!(std::fs::read(store::download_dir(&dir).join(name)).unwrap(), b"other");
+        assert_eq!(server.hits.load(Ordering::SeqCst), usize::from(damaged));
+    }
+    u.set(None, Some(false)).unwrap();
+    u.set(None, Some(true)).unwrap();
+    let r = store::read_json::<Ready>(&store::ready_path(&dir)).unwrap();
+    assert_eq!((r.now, r.now_at), (false, 0));
+    let mut old = feed(3, "9.9.9", (name, b"other"));
+    old.published = ai_releases::time::format_utc(now_unix() - records::FRESH_SECS - 1);
+    u.take(verified(&old.canonical())).unwrap();
+    assert_eq!(u.update_now().unwrap_err(), words::LIST_TOO_OLD);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn unreadable_ready_record_keeps_updates_disabled() {
+    let dir = tmp("bad-ready");
+    let u = updates(1, &dir, Here::default());
+    let path = store::ready_path(&dir);
+    u.set(None, Some(false)).unwrap();
+    store::write_atomic(&path, b"{").unwrap();
+    assert!(u.set(None, Some(true)).is_err());
+    assert_eq!(store::read_settings(&dir).unwrap().auto, Some(false));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    std::fs::remove_file(path).unwrap();
+    u.set(None, Some(true)).unwrap();
+    assert_eq!(store::read_settings(&dir).unwrap().auto, Some(true));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn unreadable_choices_pause_checks_and_remain_intact() {
+    let dir = tmp("bad-settings");
+    let path = store::settings_path(&dir);
+    std::fs::write(&path, "{").unwrap();
+    let start = || {
+        Updates::new(
+            dir.clone(),
+            UpdateConfig::default(),
+            Here::default(),
+            http::Route::LocalPlain,
+            ai_engines::Engines::new(ai_engines::SupervisorOptions::default()).unwrap(),
+            ai_api::Offers::new(),
+        )
+        .unwrap()
+    };
+    let u = start();
+    assert_eq!(u.switches(), (false, false));
+    let page = view::compose(&u);
+    assert_eq!(page.error.as_deref(), Some(records::SETTINGS_ERROR));
+    assert!(u.set(Some(true), Some(true)).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    std::fs::write(&path, r#"{"auto":false}"#).unwrap();
+    let restored = start();
+    assert_eq!(restored.switches(), (true, false));
+    restored.set(None, Some(true)).unwrap();
+    assert_eq!(restored.switches(), (true, true));
+    std::fs::write(&path, r#"{"check":"bad"}"#).unwrap();
+    assert!(restored.set(None, Some(false)).is_err());
+    assert_eq!(restored.switches(), (false, false));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"check":"bad"}"#);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]

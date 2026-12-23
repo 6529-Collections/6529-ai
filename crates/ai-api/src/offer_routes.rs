@@ -309,20 +309,14 @@ pub(crate) fn watch_time_limit(offers: Arc<Offers>, id: SessionId, ends_ms: u64,
 pub(crate) async fn create_session(req: Request<Incoming>, ctx: &Ctx, caller: &Caller) -> Reply {
     let host = host(ctx)?;
     let create: CreateSession = body(req, "session request").await?;
-    let egress = ctx.state.offers.egress();
-    let ipfs = ctx.state.offers.ipfs();
-    let net = ctx.state.network();
     let key = caller.session_key();
-    let view = host.create_local(create, egress.as_deref(), ipfs.as_deref(), net, key).await.map_err(host_error)?;
+    let view = ctx.state.offers.start_local(&host, create, ctx.state.network(), key).await.map_err(host_error)?;
     let by = key.map(|k| format!(" for app key {k}")).unwrap_or_default();
     match &view.record.restored_from {
         Some(from) => {
             log::info!("session {} started ({}){by}, from checkpoint {}", view.id, view.record.backend, from.sha256)
         }
         None => log::info!("session {} started ({}){by}", view.id, view.record.backend),
-    }
-    if let (Some(ends), Some(secs)) = (view.ends_ms, view.time_limit_secs) {
-        watch_time_limit(ctx.state.offers.clone(), view.id.clone(), ends, secs);
     }
     Ok(json(StatusCode::CREATED, &view))
 }
@@ -512,13 +506,7 @@ pub(crate) async fn wake_session(
     generation: Option<u32>,
 ) -> Result<crate::offers::SessionView, Response<Body>> {
     let host = host(ctx)?;
-    let egress = ctx.state.offers.egress();
-    // The backend logs the wake, with its time.
-    let view = host.wake(id, generation, egress.as_deref(), ctx.state.network()).await.map_err(host_error)?;
-    if let (Some(ends), Some(secs)) = (view.ends_ms, view.time_limit_secs) {
-        watch_time_limit(ctx.state.offers.clone(), id.clone(), ends, secs);
-    }
-    Ok(view)
+    ctx.state.offers.wake_local(&host, id, generation, ctx.state.network()).await.map_err(host_error)
 }
 
 /// Where a checkpoint went, for the log.

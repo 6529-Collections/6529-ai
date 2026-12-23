@@ -8,7 +8,7 @@ use ai_releases::words::{self, Label, ReadyWhen};
 use ai_releases::{assess, Assessment, Build, Feed};
 
 use super::download::Dl;
-use super::store::{self, AutoRecord, SeenRecord};
+use super::store::{AutoRecord, SeenRecord};
 use super::Updates;
 
 /// Everything the view is made of, gathered at one moment.
@@ -54,22 +54,16 @@ pub fn snapshot(u: &Updates) -> Snapshot {
     let st = u.lock();
     let feed = st.held.as_ref().map(|h| h.feed.clone());
     let latest = feed.as_ref().and_then(|f| assess(f, &u.build()).latest.map(|r| r.version));
-    let ready: Option<ai_releases::records::Ready> = store::read_json(&store::ready_path(&u.data));
-    // Ready only when it is the file the list names now: a download kept
-    // from a list that named another file for the release isn't.
-    let listed = |r: &ai_releases::records::Ready| {
-        feed.as_ref()
-            .and_then(|f| f.release(&r.version))
-            .and_then(|rel| rel.file(&r.name))
-            .is_some_and(|f| f.sha256 == r.sha256 && f.size == r.size)
-    };
-    let ready = ready.filter(|r| listed(r));
+    // A finished download can have disappeared or belonged to another
+    // package. Check the current target against both the record and file.
+    let target = u.target_for(&st).map(|(t, _)| t);
+    let ready = target.as_ref().and_then(|t| u.ready_for(t));
     Snapshot {
         now: super::now_unix(),
         version: u.version.clone(),
         channel: u.cfg.channel.clone(),
         checked: st.checked,
-        error: st.error.clone(),
+        error: st.settings.err().map(String::from).or_else(|| st.error.clone()),
         check,
         auto,
         transport: u.client.route().name().to_string(),
@@ -89,13 +83,13 @@ pub fn snapshot(u: &Updates) -> Snapshot {
         gap: gap.gap,
         models_starting: gap.models.iter().any(|m| matches!(m.state.as_str(), "preparing" | "starting" | "restarting")),
         test_feed: ai_releases::TEST_FEED,
-        now_asked: st.now_asked,
+        now_asked: target.is_some() && st.now_asked == target,
     }
 }
 
 const LEAVES: &str = "To check for updates, 6529 AI fetches 6529's signed release list from 6529.io once an hour, \
-                      through Tor unless the network's transport is direct. With automatic updates on, or after \
-                      Update now, it downloads this computer's file of the newest release the same way, and on \
+                      through Tor unless the network's transport is direct. With automatic updates on, \
+                      it downloads this computer's file of the newest release the same way, and on \
                       Windows and Linux also this release's own package, once, for going back. Nothing else leaves \
                       this computer for updates.";
 
@@ -103,12 +97,41 @@ const LEAVES: &str = "To check for updates, 6529 AI fetches 6529's signed releas
 enum Path {
     /// Automatic updates install it.
     Auto,
+    /// The user put a release back by hand. Only an explicit request can replace it.
+    OnRequest(String),
     /// You install it: why, if a reason applies.
     ByHand(Option<String>),
 }
 
 /// The view, from a snapshot.
 pub fn render(s: &Snapshot) -> UpdateView {
+    let mut v = release_view(s);
+    // Windows can run the new service before the restart finishes the
+    // install. The same applies when the previous release is coming back.
+    let restart = s
+        .status
+        .as_ref()
+        .filter(|st| {
+            s.install == Some(Install::Windows)
+                && st.phase == "installing"
+                && s.now.checked_sub(st.at_unix).is_some_and(|age| age < 3600)
+        })
+        .and_then(|st| st.needs.as_deref());
+    if let Some(line) = restart {
+        v.headline = match &v.unsafe_reason {
+            Some(reason) => words::unsafe_release(&s.version, reason, line),
+            None => line.to_string(),
+        };
+        v.tone = "red".into();
+        v.label = Some(Label::NeedsYou.text().into());
+        v.banner = Some(v.headline.clone());
+        v.buttons.retain(|b| b == "Check now");
+        v.auto = Some(AutoView { state: "INSTALLING".into(), ..Default::default() });
+    }
+    v
+}
+
+fn release_view(s: &Snapshot) -> UpdateView {
     let mut v = UpdateView {
         state: "UNKNOWN".into(),
         current: s.version.clone(),
@@ -145,7 +168,9 @@ pub fn render(s: &Snapshot) -> UpdateView {
         match &s.error {
             Some(e) => {
                 v.headline = words::couldnt_check(e);
-                v.buttons = vec!["Try again".into()];
+                if s.check {
+                    v.buttons = vec!["Try again".into()];
+                }
             }
             None => v.headline = words::NOT_CHECKED.into(),
         }
@@ -179,19 +204,38 @@ pub fn render(s: &Snapshot) -> UpdateView {
         });
     }
     let stale = s.now.saturating_sub(feed.published_unix()) > STALE_SECS;
-    let path = path_of(s, feed, &a);
+    let unavailable = a.latest.as_ref().filter(|l| a.newer && !ai_releases::may_install(feed, &l.version));
+    let path = if unavailable.is_some() {
+        v.file = None;
+        Path::ByHand(None)
+    } else {
+        path_of(s, feed, &a)
+    };
     v.auto = s.install.map(|_| auto_view(s, &a, &path));
     if let Some(err) = &s.error {
         // The held list still speaks; the failure is a quiet line.
         v.details.push(words::couldnt_check(err));
     }
+    let request = matches!(path, Path::OnRequest(_));
+    if request {
+        v.buttons.push("Update now".into());
+    }
     if let Some(reason) = &a.unsafe_reason {
         let step = match (&path, &a.latest) {
-            (Path::Auto, Some(l)) if a.newer => words::unsafe_step_auto(&l.version),
-            (Path::ByHand(_), Some(l)) if a.newer => words::unsafe_step_install(&l.version, update_now_possible(s)),
+            _ if unavailable.is_some() => words::unsafe_step_wait(),
+            (Path::Auto, Some(l)) if a.newer => {
+                auto_lines(s, &a, &l.version, &mut v);
+                std::mem::take(&mut v.headline)
+            }
+            (_, Some(l)) if a.newer => words::unsafe_step_install(&l.version, request),
             _ => words::unsafe_step_wait(),
         };
         v.headline = words::unsafe_release(&s.version, reason, &step);
+        v.tone = "red".into();
+        v.label = Some(Label::NeedsYou.text().into());
+        v.banner = Some(v.headline.clone());
+    } else if let Some(l) = unavailable {
+        v.headline = format!("Don't install {}. Wait for a supported release.", l.version);
         v.tone = "red".into();
         v.label = Some(Label::NeedsYou.text().into());
         v.banner = Some(v.headline.clone());
@@ -206,7 +250,7 @@ pub fn render(s: &Snapshot) -> UpdateView {
         let l = a.latest.as_ref().map(|l| l.version.clone()).unwrap_or_default();
         match &path {
             Path::Auto => auto_lines(s, &a, &l, &mut v),
-            Path::ByHand(why) => {
+            Path::ByHand(_) | Path::OnRequest(_) => {
                 if a.is_urgent() {
                     v.headline = words::urgent(&l, v.reason.as_deref(), a.deadline_unix);
                     v.tone = "red".into();
@@ -224,22 +268,13 @@ pub fn render(s: &Snapshot) -> UpdateView {
                         }
                     }
                 }
-                if let Some(w) = why {
-                    v.details.push(w.clone());
-                }
-                if update_now_possible(s) && !matches!(s.dl, Dl::Downloading { .. }) {
-                    v.buttons.push("Update now".into());
-                }
             }
         }
-        // Update now was asked, and its download starts at once.
-        let starting = matches!(s.dl, Dl::Idle | Dl::Failed { .. }) && s.ready_version.as_deref() != Some(l.as_str());
-        if s.now_asked && starting && a.unsafe_reason.is_none() {
-            v.headline = words::downloading(&l, 0, v.file.as_ref().map_or(0, |f| f.size), None);
-            v.buttons.retain(|b| b != "Update now" && b != "Try again");
-        }
     }
-    if s.install.is_none() {
+    if let Path::ByHand(Some(why)) | Path::OnRequest(why) = path {
+        v.details.push(why);
+    }
+    if s.install.is_none() && unavailable.is_none() {
         v.details.push(words::BY_HAND_INSTALL.into());
     } else if !s.auto {
         v.details.push(words::AUTO_OFF.into());
@@ -250,35 +285,34 @@ pub fn render(s: &Snapshot) -> UpdateView {
     v
 }
 
-fn update_now_possible(s: &Snapshot) -> bool {
-    s.install.is_some() && s.blocked.is_none() && s.check
-}
-
 /// Whether automatic updates bring the latest release, or why not.
 fn path_of(s: &Snapshot, feed: &Feed, a: &Assessment) -> Path {
     let Some(l) = a.latest.as_ref().filter(|_| a.newer) else { return Path::ByHand(None) };
     if s.install.is_none() {
         return Path::ByHand(None);
     }
-    if let Some(b) = s.blocked.as_ref().or(s.status.as_ref().and_then(|st| st.blocked.as_ref())) {
-        return Path::ByHand(Some(words::cant_install(b)));
-    }
     if !(s.check && s.auto) {
         return Path::ByHand(None);
     }
-    if s.file_name.as_deref().and_then(|n| l.file(n)).is_none() {
+    let status = s.status.as_ref();
+    if let Some(b) = s.blocked.as_deref().or_else(|| status.and_then(|st| super::blocked_reason(st, s.now))) {
+        return Path::ByHand(Some(words::cant_install(b)));
+    }
+    if let Some(why) = ai_releases::records::list_time_error(feed.published_unix(), s.now) {
+        return Path::ByHand(Some(words::cant_install(why)));
+    }
+    let Some(file) = s.file_name.as_deref().and_then(|n| l.file(n)) else {
         return Path::ByHand(Some(words::no_file(&l.version)));
-    }
-    if !ai_releases::may_install(feed, &l.version) {
-        return Path::ByHand(Some(words::not_by_itself(&l.version)));
-    }
-    if let Some(r) = s.status.as_ref().and_then(|st| st.refused.as_ref()) {
-        let file = s.file_name.as_deref().and_then(|n| l.file(n));
-        if r.version == l.version && r.sha256.as_deref().is_none_or(|h| file.is_some_and(|f| f.sha256 == h)) {
-            return Path::ByHand(Some(words::refused(r.outcome, &l.version)));
-        }
-        if r.outcome == Outcome::Reinstalled {
-            return Path::ByHand(Some(words::refused(r.outcome, &l.version)));
+    };
+    if let Some(r) = status.and_then(|st| st.refused.as_ref()) {
+        let same_file = r.version == l.version && r.sha256.as_deref().is_none_or(|h| file.sha256 == h);
+        if same_file || r.outcome == Outcome::Reinstalled {
+            let why = words::refused(r.outcome, &l.version);
+            return match r.outcome {
+                Outcome::ByHand | Outcome::Reinstalled if s.now_asked => Path::Auto,
+                Outcome::ByHand | Outcome::Reinstalled => Path::OnRequest(why),
+                _ => Path::ByHand(Some(why)),
+            };
         }
     }
     Path::Auto
@@ -304,7 +338,7 @@ fn auto_lines(s: &Snapshot, a: &Assessment, l: &str, v: &mut UpdateView) {
         v.headline = words::installing(l);
     } else if installing_this && phase == "watching" {
         v.headline = words::checking(l);
-    } else if s.ready_version.as_deref() == Some(l) || matches!(&s.dl, Dl::Ready { version } if version == l) {
+    } else if s.ready_version.as_deref() == Some(l) && !s.now_asked {
         let silent = status.is_none_or(|st| s.now.saturating_sub(st.at_unix) > 3600) && s.uptime > 3600;
         if silent {
             v.headline =
@@ -327,6 +361,8 @@ fn auto_lines(s: &Snapshot, a: &Assessment, l: &str, v: &mut UpdateView) {
     } else if let Dl::Downloading { version, done, size, eta_unix, .. } = &s.dl {
         let left = eta_unix.map(|e| e.saturating_sub(s.now).div_ceil(60));
         v.headline = words::downloading(version, *done, *size, left);
+    } else if s.now_asked {
+        v.headline = words::downloading(l, 0, v.file.as_ref().map_or(0, |f| f.size), None);
     } else if let Dl::Failed { why, .. } = &s.dl {
         v.headline = words::available(l);
         v.tone = "warning".into();
@@ -344,7 +380,7 @@ fn auto_lines(s: &Snapshot, a: &Assessment, l: &str, v: &mut UpdateView) {
         v.label = Some(Label::UpdateAvailable.text().into());
         v.buttons.push("Update now".into());
     } else {
-        v.headline = words::available(l);
+        v.headline = if a.unsafe_reason.is_some() { words::unsafe_step_auto(l) } else { words::available(l) };
         v.label = Some(Label::UpdateAvailable.text().into());
         v.buttons.push("Update now".into());
     }
@@ -362,16 +398,19 @@ fn auto_view(s: &Snapshot, a: &Assessment, path: &Path) -> AutoView {
             out.probation_until = st.probation_until;
         }
     }
-    let blocked = s.blocked.clone().or_else(|| status.and_then(|st| st.blocked.clone()));
+    let blocked = s.blocked.as_deref().or_else(|| status.and_then(|st| super::blocked_reason(st, s.now)));
     out.state = if !(s.check && s.auto) {
         "OFF".into()
     } else if let Some(b) = blocked {
-        out.blocked = Some(words::cant_install(&b));
+        out.blocked = Some(words::cant_install(b));
         "BLOCKED".into()
     } else if !a.newer {
         "IDLE".into()
     } else if let Path::ByHand(why) = path {
         out.refused = why.clone();
+        "IDLE".into()
+    } else if let Path::OnRequest(why) = path {
+        out.refused = Some(why.clone());
         "IDLE".into()
     } else {
         let l = a.latest.as_ref().map(|r| r.version.as_str()).unwrap_or("");
@@ -382,7 +421,7 @@ fn auto_view(s: &Snapshot, a: &Assessment, path: &Path) -> AutoView {
                     out.progress = Some(ProgressView { done: *done, size: *size, rate: *rate, eta_unix: *eta_unix });
                     "DOWNLOADING".into()
                 }
-                Dl::Ready { version } if version == l => "READY".into(),
+                _ if s.now_asked => "DOWNLOADING".into(),
                 _ if s.ready_version.as_deref() == Some(l) => "READY".into(),
                 _ => {
                     out.download_at =
@@ -539,6 +578,7 @@ pub(crate) mod tests {
         assert_eq!(v.headline, "Downloading 0.1.0-rc.4: 42 MB of 94 MB, about 9 minutes left.");
         assert_eq!((v.auto.unwrap().state.as_str(), v.label.as_deref()), ("DOWNLOADING", Some("Updating")));
         s.dl = Dl::Ready { version: "0.1.0-rc.4".into() };
+        s.ready_version = Some("0.1.0-rc.4".into());
         s.gap = GapKind::Busy;
         let v = render(&s);
         assert_eq!(v.headline, "0.1.0-rc.4 is ready to install. It installs once 6529 AI is idle.");
@@ -586,7 +626,8 @@ pub(crate) mod tests {
         assert_eq!(v.headline, "Downloading 0.1.0-rc.4: 0 MB of 94 MB.");
         assert!(!v.buttons.contains(&"Try again".to_string()), "{:?}", v.buttons);
         s.auto = false;
-        assert_eq!(render(&s).headline, "Downloading 0.1.0-rc.4: 0 MB of 94 MB.", "with automatic updates off too");
+        assert_eq!(render(&s).buttons, ["Check now"]);
+        assert_eq!(render(&s).auto.unwrap().state, "OFF");
     }
 
     #[test]
@@ -594,6 +635,7 @@ pub(crate) mod tests {
         let mut s = snap();
         newer(&mut s);
         s.dl = Dl::Ready { version: "0.1.0-rc.4".into() };
+        s.ready_version = Some("0.1.0-rc.4".into());
         s.uptime = 2 * 3600;
         let v = render(&s);
         assert!(v.headline.starts_with("Restart this computer to install it."), "{}", v.headline);
@@ -612,6 +654,29 @@ pub(crate) mod tests {
         let v = render(&s);
         assert_eq!(v.headline, "Restart Windows to finish installing 0.1.0-rc.4.");
         assert!(!v.buttons.contains(&"Update now".to_string()), "{:?}", v.buttons);
+    }
+
+    #[test]
+    fn a_running_windows_service_can_still_need_a_restart() {
+        let mut s = snap();
+        for to in ["0.1.0-rc.3", "0.1.0-rc.2"] {
+            let line = words::restart_windows(to);
+            s.status = Some(UpdaterStatus {
+                at_unix: s.now,
+                phase: "installing".into(),
+                to: Some(to.into()),
+                needs: Some(line.clone()),
+                ..Default::default()
+            });
+            let v = render(&s);
+            assert!(!v.newer);
+            assert_eq!(v.headline, line);
+            assert_eq!(v.label.as_deref(), Some("Needs you"));
+            assert_eq!(v.auto.unwrap().state, "INSTALLING");
+            assert_eq!(v.buttons, ["Check now"]);
+        }
+        s.now += 3600;
+        assert_eq!(render(&s).label.as_deref(), Some("Up to date"));
     }
 
     #[test]
@@ -646,7 +711,7 @@ pub(crate) mod tests {
         assert_eq!(v.headline, "0.1.0-rc.4 is available.");
         assert!(v.details.contains(&"Automatic updates are off (Settings).".to_string()));
         assert_eq!(v.auto.unwrap().state, "OFF");
-        assert!(v.buttons.contains(&"Update now".to_string()));
+        assert_eq!(v.buttons, ["Check now"]);
         // Urgent, and you must act: red.
         let mut f = s.feed.clone().unwrap();
         f.releases[0].severity = Some("urgent".into());
@@ -693,6 +758,57 @@ pub(crate) mod tests {
         );
         assert_eq!((v.tone.as_str(), v.label.as_deref(), v.state.as_str()), ("red", Some("Needs you"), "URGENT"));
         assert_eq!(v.banner.as_deref(), Some(v.headline.as_str()));
+        assert!(v.buttons.iter().any(|b| b == "Update now"));
+        s.ready_version = Some("0.1.0-rc.4".into());
+        let ready = render(&s);
+        assert!(ready.headline.contains("listed as unsafe"));
+        assert!(ready.buttons.iter().any(|b| b == "Install now"));
+        s.auto = false;
+        let manual = render(&s);
+        assert_eq!(manual.buttons, ["Check now"]);
+        assert!(manual.headline.contains("from 6529.io/ai"));
+        assert!(!manual.headline.contains("Update now"));
+    }
+
+    #[test]
+    fn a_newer_release_listed_as_unsafe_is_never_offered_for_install() {
+        let mut s = snap();
+        newer(&mut s);
+        s.feed
+            .as_mut()
+            .unwrap()
+            .unsafe_versions
+            .push(ai_releases::UnsafeVersion { version: "0.1.0-rc.4".into(), reason: "It fails to start.".into() });
+        for auto in [true, false] {
+            s.auto = auto;
+            let v = render(&s);
+            assert!(v.headline.contains("Don't install 0.1.0-rc.4"));
+            assert_eq!(v.buttons, ["Check now"]);
+            assert!(v.file.is_none());
+        }
+    }
+
+    #[test]
+    fn a_disabled_or_blocked_updater_offers_only_the_download_page() {
+        let mut s = snap();
+        newer(&mut s);
+        s.install = Some(Install::Deb);
+        let name = "6529-ai_0.1.0-rc.4_amd64.deb";
+        s.feed.as_mut().unwrap().releases[0].files[0].name = name.into();
+        s.file_name = Some(name.into());
+        s.check = false;
+        assert!(render(&s).buttons.is_empty());
+        s.check = true;
+        s.status = Some(UpdaterStatus { at_unix: s.now, blocked: Some(words::DISK_FULL.into()), ..Default::default() });
+        assert_eq!(render(&s).buttons, ["Check now"]);
+        s.now += 3601;
+        assert!(render(&s).buttons.iter().any(|b| b == "Update now"));
+        s.now += 31 * 86_400;
+        assert_eq!(render(&s).buttons, ["Check now"]);
+        s.feed = None;
+        s.check = false;
+        s.error = Some("The last check timed out.".into());
+        assert!(render(&s).buttons.is_empty());
     }
 
     #[test]
@@ -766,6 +882,7 @@ pub(crate) mod tests {
         assert_eq!(v.headline, "0.1.0-rc.4 is available.");
         let refused = v.auto.unwrap().refused.unwrap();
         assert!(refused.starts_with("6529 AI went back from 0.1.0-rc.4, so it doesn't install it by itself."));
+        assert_eq!(v.buttons, ["Check now"]);
         // Another file of the same release is tried again.
         s.status.as_mut().unwrap().refused.as_mut().unwrap().sha256 = Some("cd".repeat(32));
         assert_eq!(render(&s).auto.unwrap().refused, None);

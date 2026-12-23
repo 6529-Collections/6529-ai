@@ -5,11 +5,11 @@
 // the service; update-view.js decides where they go. Settings also holds
 // Models from other companies, which upstreams.js draws.
 
-import { callJson, errorText } from "./api.js";
+import { callJson } from "./api.js";
 import { formatUtc } from "./format.js";
 import { $, btn, el, events, icon, onView, readStored, state, writeStored } from "./page.js";
-import { answerBlock, card, copyRow, errorRow, facts, howBox, pressed, setrow, signInGate, switchEl } from "./ui.js";
-import { bannerOf, buttonsOf, mb, notesOf, pillOf, pollSecondsOf, resultOf, stopWordsOf, switchesOf, whatsNewOf } from "./update-view.js";
+import { answerBlock, card, copyRow, errorRow, facts, howBox, setrow, signInGate, switchEl } from "./ui.js";
+import { bannerOf, buttonsOf, installsNow, mb, notesOf, pillOf, pollSecondsOf, resultOf, stopWordsOf, switchesOf, whatsNewOf } from "./update-view.js";
 import { refreshTools, toolsBox } from "./tools-settings.js";
 import { refreshUpstreams, upstreamsBox } from "./upstreams.js";
 import { mcpBox, refreshMcp } from "./mcp-settings.js";
@@ -25,45 +25,93 @@ const held = {
   view: null,
   /** @type {unknown} */
   error: null,
+  /** @type {unknown} */
+  settingsError: null,
+  /** @type {unknown} */
+  actionError: null,
+  pending: "",
+  read: 0,
   timer: 0,
 };
+
+function schedule(soon = false) {
+  clearTimeout(held.timer);
+  held.timer = window.setTimeout(refresh, soon ? 5000 : pollSecondsOf(held.view) * 1000);
+}
 
 /** Reads GET /ai/v1/update, draws everything, and asks again later. */
 async function refresh() {
   clearTimeout(held.timer);
+  const read = ++held.read;
   if (!state.session.authenticated) {
     held.view = null;
     held.error = null;
+    held.settingsError = null;
+    held.actionError = null;
     draw();
     return;
   }
   try {
-    held.view = await callJson("/ai/v1/update");
+    /** @type {UpdateView} */
+    const view = await callJson("/ai/v1/update");
+    if (read !== held.read) return;
+    held.view = view;
     held.error = null;
   } catch (err) {
+    if (read !== held.read) return;
     held.error = err;
   }
   draw();
-  held.timer = window.setTimeout(refresh, pollSecondsOf(held.view) * 1000);
+  schedule();
 }
 
 /**
- * Sends a change, then draws the answer.
+ * A change supersedes any earlier read. The caller draws its answer.
  * @param {string} path
  * @param {unknown} [body]
  */
 async function send(path, body) {
-  held.view = await callJson(path, "POST", body);
+  /** @type {UpdateView} */
+  const view = await callJson(path, "POST", body);
+  if (!state.session.authenticated) return;
+  held.read += 1;
+  held.view = view;
   held.error = null;
-  draw();
+  schedule(path === "/ai/v1/update/now");
 }
 
 function draw() {
+  const active = document.activeElement;
+  const update = active?.closest("#update-root");
+  const settings = active?.closest("#ai-update-about");
   drawPill();
   drawBanner();
   drawStrip();
   drawUpdate();
   drawSettings();
+  if ((update || settings) && active instanceof HTMLElement && !active.isConnected) {
+    const root = update || document.querySelector("#settings-root");
+    const same = active.id ? document.getElementById(active.id)
+      : Array.from(root?.querySelectorAll("a, summary, button") || []).find((node) =>
+        node.tagName === active.tagName && node.getAttribute("href") === active.getAttribute("href")
+        && node.getAttribute("aria-label") === active.getAttribute("aria-label") && node.textContent === active.textContent);
+    const target = same || root?.querySelector("h1");
+    if (target instanceof HTMLElement) {
+      if (target.tagName === "H1") target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+  }
+}
+
+/** Retain an open disclosure across each status refresh.
+ * @param {string} id
+ * @param {string} text
+ */
+function releaseCheck(id, text) {
+  const box = howBox(text, "What leaves this computer?");
+  box.id = id;
+  box.open = !!document.getElementById(id)?.hasAttribute("open");
+  return box;
 }
 
 function drawPill() {
@@ -82,7 +130,8 @@ function drawBanner() {
   const strip = $("#update-banner", HTMLElement);
   strip.hidden = !b;
   if (!b) return;
-  $("#update-banner-text", HTMLElement).textContent = b;
+  const line = $("#update-banner-text", HTMLElement);
+  if (line.textContent !== b) line.textContent = b;
 }
 
 function drawStrip() {
@@ -92,7 +141,9 @@ function drawStrip() {
   if (!r) return;
   strip.classList.toggle("bad", r.tone === "warning");
   $("#update-strip-icon", HTMLElement).replaceChildren(icon(r.tone === "warning" ? "alert" : "checkc"));
-  $("#update-strip-text", HTMLElement).textContent = r.lines.join(" ");
+  const line = $("#update-strip-text", HTMLElement);
+  const text = r.lines.join(" ");
+  if (line.textContent !== text) line.textContent = text;
 }
 
 async function closeStrip() {
@@ -104,6 +155,7 @@ async function closeStrip() {
   drawPill();
   try {
     await send("/ai/v1/update/seen", { atUnix: r.atUnix });
+    draw();
   } catch {
     // Closed here either way.
   }
@@ -112,22 +164,29 @@ async function closeStrip() {
 /**
  * A button that sends an update action.
  * @param {string} name
- * @param {HTMLElement} errorSlot
+ * @param {UpdateView} view
  */
-function actionButton(name, errorSlot) {
+function actionButton(name, view) {
   const kind = name === "Check now" ? "btn-ghost" : "btn-primary";
-  const path = name === "Check now" || (name === "Try again" && !(held.view && held.view.sequence !== null && held.view.newer))
-    ? "/ai/v1/update/check"
-    : "/ai/v1/update/now";
-  /** @type {HTMLButtonElement} */
-  const b = btn(name, kind, () => pressed(b, async () => {
-    errorSlot.replaceChildren();
+  const path = installsNow(name, view) ? "/ai/v1/update/now" : "/ai/v1/update/check";
+  const b = btn(name, kind, async () => {
+    if (held.pending) return;
+    held.pending = name;
+    held.actionError = null;
+    draw();
     try {
       await send(path);
     } catch (err) {
-      errorSlot.replaceChildren(errorRow(err));
+      held.actionError = err;
+    } finally {
+      held.pending = "";
+      draw();
     }
-  }), name === "Check now" ? "history" : "down");
+  }, name === "Check now" ? "history" : "down");
+  b.id = `ai-update-${name.replaceAll(" ", "-")}`;
+  if (installsNow(name, view)) b.setAttribute("aria-describedby", "ai-update-interruption");
+  if (held.pending) b.setAttribute("aria-disabled", "true");
+  if (held.pending === name) b.setAttribute("aria-busy", "true");
   return b;
 }
 
@@ -155,14 +214,15 @@ function drawUpdate() {
     root.replaceChildren(el("div", {}, answerBlock({ eyebrow: "Update", headline: "Reading the release check." }), held.error ? errorRow(held.error) : null));
     return;
   }
-  const errorSlot = el("div", {});
-  const buttons = el("div", { className: "btns mt20" }, ...buttonsOf(v).map((name) => actionButton(name, errorSlot)));
+  const names = buttonsOf(v);
+  const buttons = el("div", { className: "btns mt20" }, ...names.map((name) => actionButton(name, v)));
+  const immediate = names.find((name) => installsNow(name, v));
   const lines = el("div", { className: "mt12" }, ...v.details.map((d) => el("p", { className: "small", textContent: d })));
   const auto = v.auto;
   if (auto && auto.refused && !v.details.includes(auto.refused)) lines.append(el("p", { className: "small", textContent: auto.refused }));
   if (auto && auto.blocked && !v.details.includes(auto.blocked)) lines.append(el("p", { className: "small", textContent: auto.blocked }));
   const progress = auto && auto.progress && auto.progress.size > 0
-    ? el("progress", { className: "ai-progress mt12", max: auto.progress.size, value: auto.progress.done, "aria-label": `${mb(auto.progress.done)} of ${mb(auto.progress.size)}` })
+    ? el("progress", { className: "ai-progress mt12", max: auto.progress.size, value: auto.progress.done, "aria-label": "Update download", "aria-valuetext": `${mb(auto.progress.done)} of ${mb(auto.progress.size)}` })
     : null;
   const r = resultOf(v, 0);
   const news = whatsNewOf(v, readStored(CLOSED_NEWS, ""));
@@ -180,18 +240,20 @@ function drawUpdate() {
       el("span", { className: "label mt12" }, "SHA-256"),
       copyRow(v.file.sha256, "the SHA-256"),
       el("p", { className: "small mt8" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: "Download it by hand from 6529.io" })))
-    : null;
+    : v.newer ? el("p", { className: "small mt12" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: "Open the download page" })) : null;
   root.replaceChildren(el("div", {},
     answerBlock({ eyebrow: "Update", tag: v.urgent ? "Urgent update" : null, headline: v.headline }),
+    held.error ? errorRow(null, "Couldn't refresh the update status. This page shows the last reply.") : null,
     lines,
     progress,
+    immediate ? el("p", { id: "ai-update-interruption", className: "small mt12", textContent: `${immediate} can restart 6529 AI and interrupt active requests.` }) : null,
     buttons,
-    errorSlot,
+    held.actionError ? errorRow(held.actionError) : null,
     r ? card(r.tone === "warning" ? "The last update" : "Updated", el("p", { className: "small", textContent: r.lines.join(" ") })) : null,
     news ? newsCard(news) : null,
     notes ? notesCard(notes.title, notes.notes, notes.url) : null,
     file,
-    card("The release check", facts(rows), howBox(v.leaves, "What leaves this computer?")),
+    card("The release check", facts(rows), releaseCheck("ai-update-check-info", v.leaves)),
   ));
 }
 
@@ -205,7 +267,7 @@ function newsCard(news) {
     const v = held.view;
     if (v && v.whatsNew) writeStored(CLOSED_NEWS, v.whatsNew.version);
     if (v && v.whatsNew) callJson("/ai/v1/update/seen", "POST", { atUnix: v.result ? v.result.atUnix : 0 }).catch(() => {});
-    drawUpdate();
+    draw();
   });
   c.append(el("div", { className: "btns mt8" }, close));
   return c;
@@ -223,38 +285,59 @@ function drawSettings() {
     root.replaceChildren(el("div", {}, answerBlock({ eyebrow: "Settings", headline: "Reading the settings." }), held.error ? errorRow(held.error) : null), toolsBox(), mcpBox(), upstreamsBox());
     return;
   }
-  const errorSlot = el("div", {});
   /**
    * @param {"check" | "auto"} key
    * @param {boolean} on
    */
   const set = async (key, on) => {
-    errorSlot.replaceChildren();
+    if (held.pending) return;
+    held.pending = key;
+    held.settingsError = null;
+    draw();
     try {
       await send("/ai/v1/update/settings", { [key]: on });
     } catch (err) {
-      errorSlot.replaceChildren(errorRow(err, errorText(err, "The setting wasn't kept.")));
+      held.settingsError = err;
+    } finally {
+      held.pending = "";
       draw();
     }
   };
   const sw = switchesOf(v);
   const update = btn("Update", "btn-sm btn-ghost", () => { location.hash = "#update"; }, "down");
+  update.id = "ai-update-open";
+  /**
+   * @param {"check" | "auto"} key
+   * @param {boolean} on
+   * @param {boolean} locked
+   * @param {string} label
+   */
+  const toggle = (key, on, locked, label) => {
+    const control = switchEl(on, (value) => { set(key, value); }, locked || !!held.pending, label);
+    control.id = `ai-update-${key}`;
+    if (held.pending === key) control.setAttribute("aria-busy", "true");
+    return control;
+  };
   const about = card("About",
     facts([["Release", `6529 AI ${v.current}`], ["Channel", v.channel]]),
+    held.error ? errorRow(null, "Couldn't refresh the update settings. This page shows the last reply.") : null,
     el("p", { className: "small mt8" }, el("a", { href: `${v.downloadPage}/releases#${v.current}`, target: "_blank", rel: "noopener noreferrer", textContent: `Release notes of ${v.current}` })),
     el("div", { className: "btns mt8" }, update),
     sw
       ? el("div", { className: "mt12" },
         setrow("Check for new releases", v.check ? `6529 AI asks 6529.io once an hour for 6529's signed release list, ${v.transport === "tor" ? "through Tor" : "directly"}.` : "6529 AI doesn't ask for new releases.",
-          switchEl(sw.check, (on) => { set("check", on); }, false, "Check for new releases")),
+          toggle("check", sw.check, false, "Check for new releases")),
         setrow("Install updates automatically", sw.autoWords,
-          switchEl(sw.auto, (on) => { set("auto", on); }, sw.autoLocked, "Install updates automatically")),
+          toggle("auto", sw.auto, sw.autoLocked, "Install updates automatically")),
         ...sw.notes.map((n) => el("p", { className: "cap mt8", textContent: n })))
       : el("p", { className: "small mt12", textContent: "This install updates by hand: download each release from 6529.io/ai." }),
     el("div", { className: "mt12" }, setrow("Stop 6529 AI", stopWordsOf(v.install, navigator.userAgent), [])),
-    errorSlot,
-    howBox(v.leaves, "What leaves this computer?"));
-  root.replaceChildren(answerBlock({ eyebrow: "Settings", headline: "Settings" }), about, toolsBox(), mcpBox(), upstreamsBox());
+    held.settingsError ? errorRow(held.settingsError, "The setting wasn't kept.") : null,
+    releaseCheck("ai-settings-check-info", v.leaves));
+  about.id = "ai-update-about";
+  const previous = root.querySelector("#ai-update-about");
+  if (previous) previous.replaceWith(about);
+  else root.replaceChildren(answerBlock({ eyebrow: "Settings", headline: "Settings" }), about, toolsBox(), mcpBox(), upstreamsBox());
 }
 
 /** Starts the update screens, and the reads behind them. */

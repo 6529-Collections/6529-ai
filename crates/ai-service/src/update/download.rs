@@ -61,18 +61,6 @@ const ATTEMPT: Duration = Duration::from_secs(3600);
 /// Attempts in a row that bring nothing before the download fails.
 const EMPTY_ATTEMPTS: u32 = 3;
 
-/// Marks `ready.json` as asked for by Update now.
-pub fn mark_now(data: &Path, now: u64) {
-    let p = store::ready_path(data);
-    if let Some(mut r) = store::read_json::<Ready>(&p) {
-        r.now = true;
-        r.now_at = now;
-        if let Err(e) = store::write_json(&p, &r) {
-            log::info!("update: couldn't mark ready.json for Update now: {e}");
-        }
-    }
-}
-
 /// The SHA-256 of a file, in lowercase hex.
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     use sha2::Digest;
@@ -125,9 +113,13 @@ impl Updates {
             };
             match mine {
                 Dl::Downloading { version, .. } if *version == t.version => return,
-                // Done, and still the file the list names: nothing to do
-                // until the updater installs it.
-                Dl::Ready { version } if *version == t.version && (p == Purpose::WayBack || self.ready_is(&t)) => {
+                // Automatic rounds skip a finished file. Update now
+                // checks its contents again and can repair it.
+                Dl::Ready { version }
+                    if *version == t.version
+                        && (p == Purpose::WayBack
+                            || (st.now_asked.as_ref() != Some(&t) && self.ready_for(&t).is_some())) =>
+                {
                     return
                 }
                 _ => {}
@@ -153,10 +145,45 @@ impl Updates {
     }
 
     /// Whether `update/ready.json` and the downloaded file are `t`'s.
-    fn ready_is(&self, t: &Target) -> bool {
-        let ready: Option<Ready> = store::read_json(&store::ready_path(&self.data));
-        ready.is_some_and(|r| r.version == t.version && r.name == t.name && r.sha256 == t.sha256)
-            && std::fs::metadata(store::download_dir(&self.data).join(&t.name)).is_ok_and(|m| m.len() == t.size)
+    pub(super) fn ready_for(&self, t: &Target) -> Option<Ready> {
+        let r: Ready = store::read_json(&store::ready_path(&self.data))?;
+        (r.format == RECORD_FORMAT
+            && r.version == t.version
+            && r.name == t.name
+            && r.sha256 == t.sha256
+            && r.size == t.size
+            && std::fs::metadata(store::download_dir(&self.data).join(&t.name))
+                .is_ok_and(|m| m.is_file() && m.len() == t.size))
+        .then_some(r)
+    }
+
+    /// Only the download the person chose may start the updater now.
+    fn mark_now(&self, t: &Target, now: u64) -> Result<bool, String> {
+        let Some(mut r) = self.ready_for(t) else { return Ok(false) };
+        r.now = true;
+        r.now_at = now;
+        store::write_json(&store::ready_path(&self.data), &r)
+            .map_err(|e| format!("couldn't mark ready.json for Update now: {e}"))?;
+        Ok(true)
+    }
+
+    /// Turning updates back on must not revive an earlier Update now.
+    pub(super) fn cancel_now(&self) -> Result<(), String> {
+        let path = store::ready_path(&self.data);
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Ok(meta) if meta.is_file() => {}
+            _ => return Err("Couldn't read ready.json to cancel Update now.".into()),
+        }
+        let mut r = store::read_json::<Ready>(&path)
+            .filter(|r| r.format == RECORD_FORMAT)
+            .ok_or("Couldn't read ready.json to cancel Update now.")?;
+        if !r.now {
+            return Ok(());
+        }
+        r.now = false;
+        r.now_at = 0;
+        store::write_json(&path, &r).map_err(|e| format!("couldn't cancel Update now: {e}"))
     }
 
     fn after(self: &Arc<Self>, t: &Target, p: Purpose, outcome: Result<bool, String>) {
@@ -171,11 +198,28 @@ impl Updates {
                         r.retry_at = 0;
                         r.failed = None;
                     }
-                    let asked = st.now_asked;
-                    drop(st);
+                    let asked = st.now_asked.as_ref() == Some(t);
                     if asked {
-                        mark_now(&self.data, now);
+                        if self.target_for(&st).as_ref().map(|(target, _)| target) != Some(t)
+                            || st
+                                .held
+                                .as_ref()
+                                .and_then(|h| ai_releases::records::list_time_error(h.feed.published_unix(), now))
+                                .is_some()
+                        {
+                            st.now_asked = None;
+                            return;
+                        }
+                        match self.mark_now(t, now) {
+                            Ok(true) => st.now_asked = None,
+                            Ok(false) => return,
+                            Err(e) => {
+                                log::warn!("update: {e}");
+                                return;
+                            }
+                        }
                     }
+                    drop(st);
                     log::info!("update: {} is downloaded and matches the list; the updater installs it", t.version);
                     if asked {
                         if let Err(e) = install::kick_updater(&self.here, &self.data) {
@@ -192,7 +236,9 @@ impl Updates {
                 self.set_slot(p, Dl::Failed { version: t.version.clone(), why: why.clone() });
                 if p == Purpose::Update {
                     let mut st = self.lock();
-                    st.now_asked = false;
+                    if st.now_asked.as_ref() == Some(t) {
+                        st.now_asked = None;
+                    }
                     if let Some(r) = st.auto.as_mut() {
                         r.failures += 1;
                         // An hour or two later.
@@ -235,6 +281,9 @@ impl Updates {
                 return Ok(true);
             }
             let _ = std::fs::remove_file(&done_path);
+            if p == Purpose::Update {
+                let _ = std::fs::remove_file(store::ready_path(&self.data));
+            }
         }
         let want = Partial { version: t.version.clone(), name: t.name.clone(), size: t.size, sha256: t.sha256.clone() };
         if store::read_json::<Partial>(&partial_path).as_ref() != Some(&want) {
@@ -295,15 +344,20 @@ impl Updates {
     fn write_record(&self, t: &Target, p: Purpose) -> Result<(), String> {
         match p {
             Purpose::Update => {
-                let now_asked = self.lock().now_asked;
+                // The file can finish a second check while Update now
+                // marks it. Keep the mark on that exact file.
+                let _guard = self.lock();
+                if self.ready_for(t).is_some() {
+                    return Ok(());
+                }
                 let r = Ready {
                     format: RECORD_FORMAT,
                     version: t.version.clone(),
                     name: t.name.clone(),
                     size: t.size,
                     sha256: t.sha256.clone(),
-                    now: now_asked,
-                    now_at: if now_asked { now_unix() } else { 0 },
+                    now: false,
+                    now_at: 0,
                 };
                 store::write_json(&store::ready_path(&self.data), &r)
                     .map_err(|e| format!("couldn't write ready.json: {e}"))

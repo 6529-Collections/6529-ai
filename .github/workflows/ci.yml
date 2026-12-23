@@ -95,6 +95,10 @@ jobs:
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup show active-toolchain
 
+      - name: Check the shared updater source
+        if: runner.os == 'Linux'
+        run: python3 -IB crates/updater-6529/verify.py
+
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check

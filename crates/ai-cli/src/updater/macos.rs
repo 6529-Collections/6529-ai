@@ -73,6 +73,90 @@ fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
+fn agent_loaded(code: Option<i32>) -> Result<bool, String> {
+    match code {
+        Some(0) => Ok(true),
+        Some(113) => Ok(false),
+        _ => Err("launchctl couldn't confirm whether the service is loaded".into()),
+    }
+}
+
+fn stop_for_swap(
+    keep_stopped: bool,
+    mut loaded: impl FnMut() -> Result<bool, String>,
+    bootout: impl FnOnce() -> Result<(), String>,
+    restore: impl FnOnce() -> Result<(), String>,
+    mut pause: impl FnMut(),
+) -> Result<(), String> {
+    if loaded()? == keep_stopped {
+        return Err("the service changed state during the check".into());
+    }
+    if keep_stopped {
+        return Ok(());
+    }
+    bootout()?;
+    for _ in 0..60 {
+        match loaded() {
+            Ok(false) => return Ok(()),
+            Ok(true) => pause(),
+            Err(why) => {
+                return Err(match restore() {
+                    Ok(()) => why,
+                    Err(e) => format!("{why}. Couldn't reload the service ({e})"),
+                });
+            }
+        }
+    }
+    Err("the service didn't stop within a minute".into())
+}
+
+fn service_loaded(label: &str) -> Result<bool, String> {
+    agent_loaded(run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{label}", uid())])).0)
+}
+
+fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(Into::into)
+}
+
+/// Only the checked candidate enters the recovery folder. The final exchange
+/// leaves the previous app there even if the updater stops at that instant.
+fn replace_app(app: &Path, candidate: &Path, previous: &Path) -> std::io::Result<()> {
+    let occupied = previous.try_exists()?;
+    if occupied {
+        exchange(candidate, previous)?;
+    } else {
+        std::fs::rename(candidate, previous)?;
+    }
+    if let Err(e) = exchange(previous, app) {
+        if occupied {
+            exchange(candidate, previous)?;
+        } else {
+            std::fs::rename(previous, candidate)?;
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Older versions could stop after exchanging the app with new, or after
+/// moving the kept app to back. Never clear those folders before recovery.
+fn kept_app(update: &Path, mut check: impl FnMut(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
+    let mut error = None;
+    for folder in ["previous", "back", "new"] {
+        let app = update.join(folder).join("6529 AI.app");
+        if app.is_dir() {
+            match check(&app) {
+                Ok(()) => return Ok(app),
+                Err(e) => {
+                    error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    Err(error.unwrap_or_else(|| "no copy of the app that ran before".into()))
+}
+
 impl Mac {
     /// The updater of the app this program is in.
     ///
@@ -92,20 +176,18 @@ impl Mac {
         std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
         let team = team_of(&app)
             .ok_or("the app in place carries no Developer ID team, so nothing can be checked against it")?;
-        let data = super::config_data_dir(
-            &std::fs::read_to_string(home.join("Library/Application Support/6529-ai/6529-ai.toml")).unwrap_or_default(),
-        )
-        .unwrap_or_else(|| home.join("Library/Application Support/6529-ai"));
+        let folder = home.join("Library/Application Support/6529-ai");
+        let (data, _) = super::read_config(&folder.join("6529-ai.toml"), &folder)?;
         let log = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("updater.log")).ok();
         Ok(Mac { dir, data, app, update: base.join("update"), home, team, start: Instant::now(), log: Mutex::new(log) })
     }
 
     fn config(&self) -> PathBuf {
-        self.data.join("6529-ai.toml")
+        self.home.join("Library/Application Support/6529-ai/6529-ai.toml")
     }
 
-    fn agent_plist(&self) -> PathBuf {
-        self.home.join(format!("Library/LaunchAgents/{AGENT}.plist"))
+    fn agent_plist(&self, label: &str) -> PathBuf {
+        self.home.join(format!("Library/LaunchAgents/{label}.plist"))
     }
 
     /// The checks an app passes before it runs: its signature, bundle ID,
@@ -139,22 +221,39 @@ impl Mac {
         }
     }
 
-    fn stop_agent(&self) {
-        let _ = run(Command::new("/bin/launchctl").args(["bootout", &format!("gui/{}/{AGENT}", uid())]));
-        for _ in 0..60 {
-            if !self.loaded() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
+    fn stop_agent(&self, label: &str, keep_stopped: bool) -> Result<(), String> {
+        stop_for_swap(
+            keep_stopped,
+            || service_loaded(label),
+            || {
+                let job = format!("gui/{}/{label}", uid());
+                let (code, _, err) = run(Command::new("/bin/launchctl").args(["bootout", &job]));
+                if code != Some(0) {
+                    return Err(format!("launchctl bootout failed ({})", err.trim()));
+                }
+                Ok(())
+            },
+            // A failed probe leaves the agent's state unknown. Never force a running service to restart here.
+            || self.bootstrap(label),
+            || std::thread::sleep(std::time::Duration::from_secs(1)),
+        )
     }
 
-    fn start_agent(&self) {
-        let (code, _, err) =
-            run(Command::new("/bin/launchctl").arg("bootstrap").arg(format!("gui/{}", uid())).arg(self.agent_plist()));
+    fn bootstrap(&self, label: &str) -> Result<(), String> {
+        let (code, _, err) = run(Command::new("/bin/launchctl")
+            .arg("bootstrap")
+            .arg(format!("gui/{}", uid()))
+            .arg(self.agent_plist(label)));
         if code != Some(0) {
-            self.log(&format!("launchctl bootstrap: {}", err.trim()));
-            let _ = run(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("gui/{}/{AGENT}", uid())]));
+            return Err(format!("launchctl bootstrap: {}", err.trim()));
+        }
+        Ok(())
+    }
+
+    fn start_agent(&self, label: &str) {
+        if let Err(e) = self.bootstrap(label) {
+            self.log(&e);
+            let _ = run(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("gui/{}/{label}", uid())]));
         }
     }
 
@@ -172,37 +271,19 @@ impl Mac {
         }
     }
 
-    fn loaded(&self) -> bool {
-        run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{AGENT}", uid())])).0 == Some(0)
-    }
-
-    /// Trades `new` and the app in place in one step, then keeps the app it
-    /// replaced in `update/previous`.
-    fn swap(&self, new: &Path, keep_stopped: bool) -> RunEnd {
-        let was_running = self.loaded();
-        self.stop_agent();
-        let swapped = rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            new,
-            rustix::fs::CWD,
-            &self.app,
-            rustix::fs::RenameFlags::EXCHANGE,
-        );
-        if let Err(e) = swapped {
-            if was_running && !keep_stopped {
-                self.start_agent();
-            }
-            return RunEnd::Failed(format!("couldn't trade the apps in place: {e}"));
+    fn swap(&self, slot: &Path, candidate: Option<&Path>, keep_stopped: bool) -> RunEnd {
+        if let Err(why) = self.stop_agent(AGENT, keep_stopped) {
+            return RunEnd::Later(why);
         }
-        // `new` now holds the app that ran.
-        let prev = self.update.join("previous");
-        let _ = std::fs::remove_dir_all(&prev);
-        let _ = std::fs::create_dir_all(&prev);
-        if let Err(e) = std::fs::rename(new, prev.join("6529 AI.app")) {
-            self.log(&format!("couldn't keep the app that ran: {e}"));
-        }
+        let swapped = match candidate {
+            Some(new) => replace_app(&self.app, new, slot),
+            None => exchange(slot, &self.app),
+        };
         if !keep_stopped {
-            self.start_agent();
+            self.start_agent(AGENT);
+        }
+        if let Err(e) = swapped {
+            return RunEnd::Failed(format!("couldn't trade the apps in place: {e}"));
         }
         self.restart_menu();
         RunEnd::Done
@@ -216,12 +297,11 @@ impl Sys for Mac {
     fn dir(&self) -> &Path {
         &self.dir
     }
-    fn config_switches(&self) -> (bool, bool) {
-        let u = super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default());
-        (u.check, u.auto)
+    fn config_update(&self) -> Result<super::UpdateConfig, String> {
+        super::current_config(&self.config(), &self.home.join("Library/Application Support/6529-ai"), &self.data)
     }
-    fn config_channel(&self) -> Option<String> {
-        super::config_update(&std::fs::read_to_string(self.config()).unwrap_or_default()).channel
+    fn data(&self) -> &Path {
+        &self.data
     }
     fn installed(&self) -> Result<Installed, String> {
         let exe = self.app.join("Contents/Resources/6529-ai/bin/6529-ai");
@@ -230,9 +310,6 @@ impl Sys for Mac {
         let m = std::fs::metadata(&exe).map_err(|e| e.to_string())?;
         Ok(Installed { version, file_id: format!("{}:{}:{}", m.len(), m.mtime(), m.ino()) })
     }
-    fn read_data(&self, rel: &Path, max: u64) -> Result<Vec<u8>, String> {
-        fsx::read(&self.data, rel, max)
-    }
     fn copy_data(&self, rel: &Path, to: &Path, max: u64) -> Result<u64, String> {
         fsx::copy(&self.data, rel, to, max)
     }
@@ -240,55 +317,75 @@ impl Sys for Mac {
         disk_image_check(file)
     }
     fn stopped(&self) -> bool {
-        !self.loaded()
+        service_loaded(AGENT) == Ok(false)
     }
-    fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd {
-        let mnt = self.dir.join("work/mnt");
-        let new_dir = self.update.join("new");
-        let _ = std::fs::remove_dir_all(&new_dir);
-        if let Err(e) = std::fs::create_dir_all(&new_dir).and_then(|_| std::fs::create_dir_all(&mnt)) {
-            return RunEnd::Failed(format!("couldn't make {}: {e}", new_dir.display()));
+    fn crashed(&self) -> bool {
+        let (code, out, _) = run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{AGENT}", uid())]));
+        code == Some(0)
+            && !out.lines().any(|l| l.trim().starts_with("pid = "))
+            && out.lines().any(|l| {
+                l.trim().strip_prefix("last exit code = ").and_then(|c| c.parse::<i32>().ok()).is_some_and(|c| c != 0)
+            })
+    }
+    fn stage_package(&self, file: &Path) -> Result<Option<super::StagedApp>, String> {
+        // A killed updater can leave a mounted image behind. Each attempt
+        // owns a fresh mountpoint and never detaches an earlier mount.
+        let work = self.dir.join("work");
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let mnt = work.join(format!("mount-{}-{}", std::process::id(), stamp.as_nanos()));
+        let new_dir = self.update.join("copying");
+        if let Err(e) = std::fs::remove_dir_all(&new_dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("couldn't clear the temporary copy: {e}"));
+            }
         }
+        if let Err(e) = std::fs::create_dir_all(&new_dir) {
+            return Err(format!("couldn't make {}: {e}", new_dir.display()));
+        }
+        std::fs::create_dir(&mnt).map_err(|e| format!("couldn't create a disk image mountpoint: {e}"))?;
         let (code, _, err) = run(Command::new("/usr/bin/hdiutil")
             .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"])
             .arg(&mnt)
             .arg(file));
         if code != Some(0) {
-            return RunEnd::Failed(format!("couldn't open the disk image: {}", err.trim()));
+            let _ = std::fs::remove_dir(&mnt);
+            return Err(format!("couldn't open the disk image: {}", err.trim()));
         }
         let new_app = new_dir.join("6529 AI.app");
         let (code, _, err) = run(Command::new("/usr/bin/ditto").arg(mnt.join("6529 AI.app")).arg(&new_app));
-        let _ = run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mnt));
+        let (detached, _, detach_err) = run(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mnt));
+        if detached == Some(0) {
+            let _ = std::fs::remove_dir(&mnt);
+        }
         if code != Some(0) {
             let _ = std::fs::remove_dir_all(&new_dir);
             if err.contains("No space") {
-                return RunEnd::DiskFull(format!("this computer's disk is full ({})", err.trim()));
+                return Err(format!("this computer's disk is full ({})", err.trim()));
             }
-            return RunEnd::Failed(format!("couldn't copy the app out of the disk image: {}", err.trim()));
+            return Err(format!("couldn't copy the app out of the disk image: {}", err.trim()));
         }
-        if let Err(e) = self.check_app(&new_app, version) {
-            let _ = std::fs::remove_dir_all(&new_dir);
+        let staged = super::StagedApp(new_app);
+        if detached != Some(0) {
+            return Err(format!("couldn't detach the disk image: {}", detach_err.trim()));
+        }
+        Ok(Some(staged))
+    }
+    fn install_package(&self, file: &Path, version: &str, keep_stopped: bool) -> RunEnd {
+        if let Err(e) = self.check_app(file, version) {
             return RunEnd::Failed(format!("the new app fails its check: {e}"));
         }
-        self.swap(&new_app, keep_stopped)
+        let previous = self.update.join("previous");
+        let slot = previous.join("6529 AI.app");
+        if let Err(e) = std::fs::create_dir_all(&previous) {
+            return RunEnd::Failed(format!("couldn't prepare the recovery folder: {e}"));
+        }
+        self.swap(&slot, Some(file), keep_stopped)
     }
     fn go_back(&self, _kept: Option<&Path>, version: &str, keep_stopped: bool) -> RunEnd {
-        let prev = self.update.join("previous/6529 AI.app");
-        if !prev.is_dir() {
-            return RunEnd::Failed("no copy of the app that ran before".into());
+        match kept_app(&self.update, |app| self.check_app(app, version)) {
+            Ok(app) => self.swap(&app, None, keep_stopped),
+            Err(e) => RunEnd::Failed(format!("couldn't find a checked copy of {version}: {e}")),
         }
-        if let Err(e) = self.check_app(&prev, version) {
-            return RunEnd::Failed(format!("the app kept fails its check: {e}"));
-        }
-        // Moved aside first, so the swap's leftover lands in previous/.
-        let back = self.update.join("back");
-        let _ = std::fs::remove_dir_all(&back);
-        let _ = std::fs::create_dir_all(&back);
-        let staged = back.join("6529 AI.app");
-        if let Err(e) = std::fs::rename(&prev, &staged) {
-            return RunEnd::Failed(format!("couldn't stage the app kept: {e}"));
-        }
-        self.swap(&staged, keep_stopped)
     }
     fn ask(&self) -> Option<Gap> {
         super::ask::ask(&|rel, max| fsx::read(&self.data, rel, max))
@@ -301,9 +398,26 @@ impl Sys for Mac {
         Ok(true)
     }
     fn restore_config(&self, from: &Path) -> Result<(), String> {
-        let tmp = self.data.join("6529-ai.toml.back");
-        std::fs::copy(from, &tmp).map_err(|e| format!("couldn't write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, self.config()).map_err(|e| format!("couldn't put the config back: {e}"))
+        use std::os::unix::fs::OpenOptionsExt;
+        // A custom data folder can live on another volume. Keep the final
+        // rename in the config's own folder and never overwrite a backup.
+        let config = self.config();
+        let tmp = config.with_extension(format!("toml.{}.{}.tmp", std::process::id(), self.now()));
+        let mut source = std::fs::File::open(from).map_err(|e| format!("couldn't open the saved config: {e}"))?;
+        let mut dest = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| format!("couldn't create a temporary config: {e}"))?;
+        let result = std::io::copy(&mut source, &mut dest)
+            .and_then(|_| dest.sync_all())
+            .and_then(|()| std::fs::rename(&tmp, &config));
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(tmp);
+            return Err(format!("couldn't put the config back: {e}"));
+        }
+        Ok(())
     }
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -326,3 +440,6 @@ impl Sys for Mac {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -194,6 +194,9 @@ common_flags() {
       # No CMAKE_CUDA_ARCHITECTURES: ggml's own list for distributed builds,
       # which with CUDA 12.9 holds device code for Blackwell's 120a and
       # 121a (GB10, the DGX Spark) and PTX from 75 (Turing) on.
+      # ggml would link the builder's libnccl.so.2. The package carries
+      # the CUDA runtime and cuBLAS alone.
+      printf '%s\n' -DGGML_CUDA_NCCL=OFF
       # The CUDA libraries go in ../lib beside the engines' folder.
       printf '%s\n' "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON" "-DCMAKE_INSTALL_RPATH=\$ORIGIN/../lib"
       ;;
@@ -615,6 +618,7 @@ stage_configs() {
 }
 
 main() {
+  (cd "$REPO" && "$PY" -IB crates/updater-6529/verify.py) || die "the shared updater source check failed"
   log "$TARGET: 6529 AI $VERSION, staging in $STAGE"
   rm -rf "$STAGE"
   mkdir -p "$STAGE" "$WORK" "$CACHE"
