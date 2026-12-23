@@ -170,7 +170,17 @@ impl Updates {
     /// Turning updates back on must not revive an earlier Update now.
     pub(super) fn cancel_now(&self) -> Result<(), String> {
         let path = store::ready_path(&self.data);
-        let Some(mut r) = store::read_json::<Ready>(&path).filter(|r| r.now) else { return Ok(()) };
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Ok(meta) if meta.is_file() => {}
+            _ => return Err("Couldn't read ready.json to cancel Update now.".into()),
+        }
+        let mut r = store::read_json::<Ready>(&path)
+            .filter(|r| r.format == RECORD_FORMAT)
+            .ok_or("Couldn't read ready.json to cancel Update now.")?;
+        if !r.now {
+            return Ok(());
+        }
         r.now = false;
         r.now_at = 0;
         store::write_json(&path, &r).map_err(|e| format!("couldn't cancel Update now: {e}"))
@@ -190,7 +200,6 @@ impl Updates {
                     }
                     let asked = st.now_asked.as_ref() == Some(t);
                     if asked {
-                        st.now_asked = None;
                         if self.target_for(&st).as_ref().map(|(target, _)| target) != Some(t)
                             || st
                                 .held
@@ -198,10 +207,11 @@ impl Updates {
                                 .and_then(|h| ai_releases::records::list_time_error(h.feed.published_unix(), now))
                                 .is_some()
                         {
+                            st.now_asked = None;
                             return;
                         }
                         match self.mark_now(t, now) {
-                            Ok(true) => {}
+                            Ok(true) => st.now_asked = None,
                             Ok(false) => return,
                             Err(e) => {
                                 log::warn!("update: {e}");

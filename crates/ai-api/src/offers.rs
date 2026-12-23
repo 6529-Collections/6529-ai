@@ -178,6 +178,50 @@ impl Offers {
         read(&self.host)
     }
 
+    /// Finish the backend operation even if the caller disconnects. The
+    /// updater must see the reservation until the guest is tracked or the
+    /// backend has cleaned up. Keep the time limit with the operation too.
+    pub(crate) async fn finish_setup(
+        self: &Arc<Self>,
+        setup: impl Future<Output = Result<SessionView, HostFail>> + Send + 'static,
+    ) -> Result<SessionView, HostFail> {
+        let offers = self.clone();
+        tokio::spawn(async move {
+            let view = setup.await?;
+            if let (Some(ends), Some(secs)) = (view.ends_ms, view.time_limit_secs) {
+                crate::offer_routes::watch_time_limit(offers, view.id.clone(), ends, secs);
+            }
+            Ok(view)
+        })
+        .await
+        .map_err(|_| HostFail::Unavailable("Session setup stopped. Check the session list.".into()))?
+    }
+
+    /// Start a local session and track it independently of the connection.
+    pub async fn start_local(
+        self: &Arc<Self>,
+        host: &Arc<HostOffer>,
+        create: CreateSession,
+        net: Option<Arc<Net>>,
+        key: Option<i64>,
+    ) -> Result<SessionView, HostFail> {
+        let (host, egress, ipfs) = (host.clone(), self.egress(), self.ipfs());
+        self.finish_setup(async move { host.create_local(create, egress.as_deref(), ipfs.as_deref(), net, key).await })
+            .await
+    }
+
+    /// Wake a local session and keep tracking it if the caller disconnects.
+    pub async fn wake_local(
+        self: &Arc<Self>,
+        host: &Arc<HostOffer>,
+        id: &SessionId,
+        generation: Option<u32>,
+        net: Option<Arc<Net>>,
+    ) -> Result<SessionView, HostFail> {
+        let (host, id, egress) = (host.clone(), id.clone(), self.egress());
+        self.finish_setup(async move { host.wake(&id, generation, egress.as_deref(), net).await }).await
+    }
+
     pub fn set_guard(&self, guard: watch::Receiver<GuardStatus>) {
         write(&self.guard, Some(guard));
     }
@@ -759,6 +803,18 @@ pub struct HostOffer {
     /// Container image pulls, with their cache in `oci/` beside
     /// `checkpoints`.
     pulls: Puller,
+}
+
+/// Dropping a create or wake request also frees its reserved ID.
+struct SessionReservation<'a> {
+    host: &'a HostOffer,
+    id: &'a SessionId,
+}
+
+impl Drop for SessionReservation<'_> {
+    fn drop(&mut self) {
+        lock(&self.host.reserved).remove(self.id);
+    }
 }
 
 /// Why a Mac or Windows makes no image from a container image, and how
@@ -1616,6 +1672,7 @@ impl HostOffer {
             }
             reserved.insert(id.clone(), offer);
         }
+        let _reservation = SessionReservation { host: self, id: &id };
         let checkpoint_key = remote.as_ref().map(|r| r.checkpoint_key).unwrap_or(self.owner_key);
         let result = async {
             let gpu = match &req.gpu {
@@ -1667,7 +1724,6 @@ impl HostOffer {
                 log::warn!("session {id} resumed, but its suspended record stays: {e}");
             }
         }
-        lock(&self.reserved).remove(&id);
         result
     }
 
@@ -2345,9 +2401,8 @@ impl HostOffer {
             }
             reserved.insert(id.clone(), s.offer);
         }
-        let result = self.wake_reserved(&s, generation, backend, egress, net).await;
-        lock(&self.reserved).remove(id);
-        result
+        let _reservation = SessionReservation { host: self, id };
+        self.wake_reserved(&s, generation, backend, egress, net).await
     }
 
     async fn wake_reserved(

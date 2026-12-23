@@ -786,12 +786,29 @@ async fn update_now_applies_only_to_the_chosen_file_while_both_switches_are_on()
     };
     store::write_json(&store::ready_path(&dir), &r).unwrap();
     server.set(&format!("/ai/download/9.9.9/{name}"), vec![ok(b"other", None)]);
+    // A failed write must leave the request pending for the next check.
+    let blocked = store::ready_path(&dir).with_extension("json.new");
+    std::fs::create_dir(&blocked).unwrap();
+    u.update_now().unwrap();
+    u.auto_tick();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while matches!(u.dl_view(), Dl::Downloading { .. }) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(u.dl_view(), Dl::Ready { .. }));
+    assert!(u.lock().now_asked.is_some());
+    assert!(!store::read_json::<Ready>(&store::ready_path(&dir)).unwrap().now);
+    assert!(!store::now_mark(&dir).exists());
+    std::fs::remove_dir(blocked).unwrap();
     for damaged in [false, true] {
         if damaged {
             std::fs::remove_file(store::now_mark(&dir)).unwrap();
             std::fs::write(store::download_dir(&dir).join(name), b"wrong").unwrap();
+            u.update_now().unwrap();
         }
-        u.update_now().unwrap();
         u.auto_tick();
         for _ in 0..200 {
             if store::now_mark(&dir).exists() {
@@ -813,6 +830,22 @@ async fn update_now_applies_only_to_the_chosen_file_while_both_switches_are_on()
     old.published = ai_releases::time::format_utc(now_unix() - records::FRESH_SECS - 1);
     u.take(verified(&old.canonical())).unwrap();
     assert_eq!(u.update_now().unwrap_err(), words::LIST_TOO_OLD);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn unreadable_ready_record_keeps_updates_disabled() {
+    let dir = tmp("bad-ready");
+    let u = updates(1, &dir, Here::default());
+    let path = store::ready_path(&dir);
+    u.set(None, Some(false)).unwrap();
+    store::write_atomic(&path, b"{").unwrap();
+    assert!(u.set(None, Some(true)).is_err());
+    assert_eq!(store::read_settings(&dir).unwrap().auto, Some(false));
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    std::fs::remove_file(path).unwrap();
+    u.set(None, Some(true)).unwrap();
+    assert_eq!(store::read_settings(&dir).unwrap().auto, Some(true));
     let _ = std::fs::remove_dir_all(dir);
 }
 

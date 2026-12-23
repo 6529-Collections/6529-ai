@@ -1067,11 +1067,16 @@ impl RegistryJob {
         }
         turn.pass().await;
         offers.set_not_started(&name, None);
-        let slot = match engines.add(&m.id, m.modality, m.engine, entry.capabilities.clone()) {
-            Ok(slot) => slot,
-            Err(e) => {
-                fit.release(&name);
-                return log::error!("{name}: {e}");
+        // The owner already chose to serve this model. Keep its place in
+        // memory while the updater decides whether to stop the service.
+        let slot = loop {
+            match engines.try_add(&m.id, m.modality, m.engine, entry.capabilities.clone()) {
+                Ok(Some(slot)) => break slot,
+                Ok(None) => tokio::time::sleep(Duration::from_secs(1)).await,
+                Err(e) => {
+                    fit.release(&name);
+                    return log::error!("{name}: {e}");
+                }
             }
         };
         if let Some(why) = missing {

@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn admission_on_service_restart_defers_requests_but_allows_engine_startup() {
         let path = std::env::temp_dir().join(format!("ai-admission-start-{}", std::process::id()));
-        let owner = File::create(&path).unwrap();
+        let owner = File::create_new(&path).unwrap();
         owner.try_lock().unwrap();
         let a = Arc::new(Activity::default());
         a.drain_for_update(&path, true);
@@ -126,12 +126,12 @@ mod tests {
     fn admission_holds_the_open_file_across_a_rename() {
         let path = std::env::temp_dir().join(format!("ai-admission-move-{}", std::process::id()));
         let moved = path.with_extension("old");
-        let owner = File::create(&path).unwrap();
+        let owner = File::create_new(&path).unwrap();
         owner.try_lock().unwrap();
         let a = Arc::new(Activity::default());
         a.drain_for_update(&path, false);
         std::fs::rename(&path, &moved).unwrap();
-        File::create(&path).unwrap();
+        File::create_new(&path).unwrap();
         a.drain_for_update(&path, false);
         assert!(a.try_begin().is_none());
         assert!(a.paused(true));

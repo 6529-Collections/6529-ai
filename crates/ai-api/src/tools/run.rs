@@ -291,17 +291,14 @@ impl Runs {
             gpu: None,
         };
         let egress = offers.egress();
-        let ipfs = offers.ipfs();
-        let view = match host.create_local(create.clone(), egress.as_deref(), ipfs.as_deref(), None, None).await {
+        let view = match offers.start_local(host, create.clone(), None, None).await {
             Ok(v) => v,
             // A session left from before, under the same ID: end it, and start afresh.
             Err(HostFail::Host(ai_host::HostError::WrongState { .. })) | Err(HostFail::Invalid(_))
                 if host.has(id.as_str()) =>
             {
                 let _ = host.stop(id, egress.as_deref()).await;
-                host.create_local(create, egress.as_deref(), ipfs.as_deref(), None, None)
-                    .await
-                    .map_err(RunError::Host)?
+                offers.start_local(host, create, None, None).await.map_err(RunError::Host)?
             }
             Err(e) => return Err(RunError::Host(e)),
         };

@@ -394,9 +394,22 @@ impl Engines {
         engine: Engine,
         capabilities: Vec<String>,
     ) -> Result<Slot, String> {
+        self.try_add(model_id, modality, engine, capabilities)?
+            .ok_or_else(|| "6529 AI is updating. Try again in a moment.".into())
+    }
+
+    /// Like [`Self::add`], but returns `Ok(None)` while an update pauses
+    /// model starts. A background job can retry without losing its place.
+    pub fn try_add(
+        &self,
+        model_id: &str,
+        modality: Modality,
+        engine: Engine,
+        capabilities: Vec<String>,
+    ) -> Result<Option<Slot>, String> {
         let mut handles = self.inner.handles.write().unwrap_or_else(|p| p.into_inner());
         if self.inner.activity.paused(true) {
-            return Err("6529 AI is updating. Try again in a moment.".into());
+            return Ok(None);
         }
         if handles.iter().any(|h| h.model_id == model_id) {
             return Err(format!("the model {model_id} is served twice"));
@@ -411,7 +424,7 @@ impl Engines {
         let (tx, rx) = watch::channel(status);
         let handle = EngineHandle { model_id: model_id.to_string(), modality, engine, capabilities, status: rx };
         handles.push(handle.clone());
-        Ok(Slot { engines: self.clone(), tx, handle })
+        Ok(Some(Slot { engines: self.clone(), tx, handle }))
     }
 
     pub fn handles(&self) -> Vec<EngineHandle> {

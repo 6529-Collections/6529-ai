@@ -598,13 +598,13 @@ impl Model {
             gpu: None,
         };
         let egress = self.offers.egress();
-        let ipfs = self.offers.ipfs();
         if host.has(self.session_id.as_str()) {
             // One left from before, as after the service stopped mid-request.
             let _ = host.stop(&self.session_id, egress.as_deref()).await;
         }
-        let view = host
-            .create_local(create, egress.as_deref(), ipfs.as_deref(), None, None)
+        let view = self
+            .offers
+            .start_local(host, create, None, None)
             .await
             .map_err(|e| unavailable(format!("{id}: its session can't start: {}", describe(&e))))?;
         let check = ExecRequest {

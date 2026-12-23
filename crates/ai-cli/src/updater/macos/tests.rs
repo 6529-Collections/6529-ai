@@ -36,16 +36,41 @@ fn only_a_confirmed_stop_allows_an_exchange() {
     assert!(agent_loaded(Some(1)).is_err());
     assert!(agent_loaded(None).is_err());
     let mut waits = 0;
-    assert!(stop_for_swap(false, || Ok(true), || {}, || waits += 1).is_err());
+    assert!(stop_for_swap(false, || Ok(true), || Ok(()), || panic!(), || waits += 1).is_err());
     assert_eq!(waits, 60);
     for stopped in [false, true] {
-        assert!(stop_for_swap(stopped, || Ok(stopped), || panic!(), || panic!()).is_err());
+        assert!(stop_for_swap(stopped, || Ok(stopped), || panic!(), || panic!(), || panic!()).is_err());
     }
-    assert!(stop_for_swap(true, || Ok(false), || panic!(), || panic!()).is_ok());
+    assert!(stop_for_swap(true, || Ok(false), || panic!(), || panic!(), || panic!()).is_ok());
     let mut states = [Some(0), Some(0), Some(113)].into_iter();
-    stop_for_swap(false, || agent_loaded(states.next().unwrap()), || {}, || {}).unwrap();
-    let mut states = [Some(0), None].into_iter();
-    assert!(stop_for_swap(false, || agent_loaded(states.next().unwrap()), || {}, || panic!()).is_err());
+    stop_for_swap(false, || agent_loaded(states.next().unwrap()), || Ok(()), || panic!(), || {}).unwrap();
+}
+
+#[test]
+fn a_failed_probe_reloads_the_service_only_after_a_successful_bootout() {
+    assert!(stop_for_swap(false, || agent_loaded(None), || panic!(), || panic!(), || panic!()).is_err());
+    assert!(stop_for_swap(false, || Ok(true), || Err("busy".into()), || panic!(), || panic!()).is_err());
+    for (probe, fail_restore) in [(None, false), (Some(0), true)] {
+        let mut states = [Some(0), probe, None].into_iter();
+        let mut restores = 0;
+        let error = stop_for_swap(
+            false,
+            || agent_loaded(states.next().unwrap()),
+            || Ok(()),
+            || {
+                restores += 1;
+                if fail_restore {
+                    return Err("bootstrap failed".into());
+                }
+                Ok(())
+            },
+            || {},
+        )
+        .unwrap_err();
+        assert_eq!(restores, 1);
+        assert!(error.contains("couldn't confirm"));
+        assert_eq!(error.contains("bootstrap failed"), fail_restore);
+    }
 }
 
 #[test]
@@ -162,7 +187,7 @@ fn check_launch_agent(root: &Path, live: &Path, expected: &str) {
     let mac = test_mac(root, live);
     let output = root.join("agent-output");
     assert!(!output.exists());
-    super::stop_agent(&label, true).unwrap();
+    mac.stop_agent(&label, true).unwrap();
     mac.start_agent(&label);
     let until = Instant::now() + Duration::from_secs(20);
     let pid = loop {
@@ -175,9 +200,9 @@ fn check_launch_agent(root: &Path, live: &Path, expected: &str) {
         std::thread::sleep(Duration::from_millis(100));
     };
     test_kill_process(pid).unwrap();
-    assert!(super::stop_agent(&label, true).is_err());
+    assert!(mac.stop_agent(&label, true).is_err());
     test_kill_process(pid).unwrap();
-    super::stop_agent(&label, false).unwrap();
+    mac.stop_agent(&label, false).unwrap();
     assert_eq!(super::service_loaded(&label), Ok(false));
     let until = Instant::now() + Duration::from_secs(10);
     while test_kill_process(pid) != Err(rustix::io::Errno::SRCH) {

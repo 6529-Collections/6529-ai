@@ -176,8 +176,12 @@ impl SessionHost for NetworkSessions {
                         checkpoint_key: key,
                         checkpoint_bytes_each: self.rules.checkpoint_bytes_each,
                     };
-                    let view = host
-                        .create_for(create, egress.as_deref(), ipfs.as_deref(), self.net.upgrade(), Some(remote))
+                    let net = self.net.upgrade();
+                    let view = self
+                        .offers
+                        .finish_setup(async move {
+                            host.create_for(create, egress.as_deref(), ipfs.as_deref(), net, Some(remote)).await
+                        })
                         .await
                         .map_err(session_error)?;
                     log::info!(
@@ -186,9 +190,6 @@ impl SessionHost for NetworkSessions {
                         who.describe(),
                         view.record.backend
                     );
-                    if let (Some(ends), Some(secs)) = (view.ends_ms, view.time_limit_secs) {
-                        crate::offer_routes::watch_time_limit(self.offers.clone(), view.id.clone(), ends, secs);
-                    }
                     to_value(&view)
                 }
                 SessionCall::List { ids } => {

@@ -16,7 +16,7 @@ use ai_egress::{Egress, EgressConfig, ProviderPolicy};
 use ai_engines::{Engines, SupervisorOptions};
 use ai_host::{
     Backend, BoxFuture, Checkpoint, ExecOutput, ExecRequest, GpuDevice, GuestStatus, HostError, Limits, SessionId,
-    SessionNet, SessionRange, SessionSpec, SessionTrust,
+    SessionNet, SessionRange, SessionSpec, SessionTrust, SleepInfo, WakeInfo,
 };
 use ai_storage::{KuboClient, Pinner, Serving};
 use ai_store::{NewKey, Store};
@@ -260,8 +260,22 @@ async fn ipfs_pins_list_and_proofs() {
 // VM sessions, on a backend that records its calls.
 
 #[derive(Default)]
+struct SetupPause {
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl SetupPause {
+    async fn wait(&self) {
+        self.entered.notify_one();
+        self.resume.notified().await;
+    }
+}
+
+#[derive(Default)]
 struct FakeBackend {
     calls: Mutex<Vec<String>>,
+    pause_setup: Option<Arc<SetupPause>>,
     /// Answers to `name`, "fake" when unset.
     called: Option<&'static str>,
     /// The trust each session was created with.
@@ -294,6 +308,9 @@ impl Backend for FakeBackend {
         restore: Option<&'a Path>,
     ) -> BoxFuture<'a, Result<(), HostError>> {
         Box::pin(async move {
+            if let Some(pause) = &self.pause_setup {
+                pause.wait().await;
+            }
             self.trust.lock().unwrap().push(spec.trust.clone());
             self.call(format!("create {} {} {}", spec.id, net.guest_ip, restore.is_some()));
             Ok(())
@@ -303,6 +320,26 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.call(format!("start {id}"));
             Ok(())
+        })
+    }
+    fn sleep<'a>(&'a self, _: &'a SessionId) -> BoxFuture<'a, Result<SleepInfo, HostError>> {
+        Box::pin(async {
+            Ok(SleepInfo {
+                generation: 1,
+                slept_ms: 0,
+                disk_bytes: 0,
+                memory_bytes: 0,
+                memory_kept_bytes: 0,
+                took_ms: 0,
+            })
+        })
+    }
+    fn wake<'a>(&'a self, _: &'a SessionId, generation: u32) -> BoxFuture<'a, Result<WakeInfo, HostError>> {
+        Box::pin(async move {
+            if let Some(pause) = &self.pause_setup {
+                pause.wait().await;
+            }
+            Ok(WakeInfo { generation, ..WakeInfo::default() })
         })
     }
     fn exec<'a>(&'a self, id: &'a SessionId, req: &'a ExecRequest) -> BoxFuture<'a, Result<ExecOutput, HostError>> {
@@ -358,6 +395,57 @@ async fn egress(dir: &Path) -> Arc<EgressOffer> {
 
 fn digest() -> String {
     format!("sha256:{}", "0".repeat(64))
+}
+
+#[tokio::test]
+async fn disconnected_create_and_wake_keep_the_update_gate_until_backend_completion() {
+    async fn disconnect(host: &HostOffer, pause: &SetupPause, setup: impl std::future::Future) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                _ = setup => panic!("setup ended before reaching the backend"),
+                _ = pause.entered.notified() => {}
+            }
+            assert_eq!(host.sessions_of(Offer::Vm), 0);
+            assert!(host.has_active_sessions());
+            pause.resume.notify_one();
+            while host.sessions_of(Offer::Vm) == 0 {
+                tokio::task::yield_now().await;
+            }
+            assert!(host.has_active_sessions());
+        })
+        .await
+        .unwrap();
+    }
+
+    let pause = Arc::new(SetupPause::default());
+    let dir = temp_dir("cancel-setup");
+    let images = dir.join("images");
+    std::fs::create_dir_all(images.join("rootfs")).unwrap();
+    let vm = HostBackend {
+        backend: Arc::new(FakeBackend { pause_setup: Some(pause.clone()), ..FakeBackend::default() }),
+        max: max_limits(),
+        images,
+        max_sessions: 1,
+        helper: None,
+    };
+    let range = SessionRange::DEFAULT;
+    let host = HostOffer::new(BTreeMap::from([(Offer::Vm, vm)]), dir.join("checkpoints"), range, range.proxy());
+    let req: ai_api::offers::CreateSession = serde_json::from_value(json!({
+        "id": "work-1", "image": {"digest": digest(), "path": "rootfs"},
+        "process": {"argv": ["sleep", "3600"]}, "sleep": {}
+    }))
+    .unwrap();
+    let host = Arc::new(host);
+    let offers = Offers::new();
+    offers.set_host(Some(host.clone()));
+    let id = req.id.clone().unwrap();
+    disconnect(&host, &pause, offers.start_local(&host, req, None, None)).await;
+    host.sleep(&id, None, None).await.unwrap();
+    assert!(!host.has_active_sessions());
+    disconnect(&host, &pause, offers.wake_local(&host, &id, Some(1), None)).await;
+    host.stop(&id, None).await.unwrap();
+    assert!(!host.has_active_sessions());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]

@@ -84,7 +84,8 @@ fn agent_loaded(code: Option<i32>) -> Result<bool, String> {
 fn stop_for_swap(
     keep_stopped: bool,
     mut loaded: impl FnMut() -> Result<bool, String>,
-    bootout: impl FnOnce(),
+    bootout: impl FnOnce() -> Result<(), String>,
+    restore: impl FnOnce() -> Result<(), String>,
     mut pause: impl FnMut(),
 ) -> Result<(), String> {
     if loaded()? == keep_stopped {
@@ -93,29 +94,24 @@ fn stop_for_swap(
     if keep_stopped {
         return Ok(());
     }
-    bootout();
+    bootout()?;
     for _ in 0..60 {
-        if !loaded()? {
-            return Ok(());
+        match loaded() {
+            Ok(false) => return Ok(()),
+            Ok(true) => pause(),
+            Err(why) => {
+                return Err(match restore() {
+                    Ok(()) => why,
+                    Err(e) => format!("{why}. Couldn't reload the service ({e})"),
+                });
+            }
         }
-        pause();
     }
     Err("the service didn't stop within a minute".into())
 }
 
 fn service_loaded(label: &str) -> Result<bool, String> {
     agent_loaded(run(Command::new("/bin/launchctl").args(["print", &format!("gui/{}/{label}", uid())])).0)
-}
-
-fn stop_agent(label: &str, keep_stopped: bool) -> Result<(), String> {
-    stop_for_swap(
-        keep_stopped,
-        || service_loaded(label),
-        || {
-            let _ = run(Command::new("/bin/launchctl").args(["bootout", &format!("gui/{}/{label}", uid())]));
-        },
-        || std::thread::sleep(std::time::Duration::from_secs(1)),
-    )
 }
 
 fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
@@ -225,13 +221,38 @@ impl Mac {
         }
     }
 
-    fn start_agent(&self, label: &str) {
+    fn stop_agent(&self, label: &str, keep_stopped: bool) -> Result<(), String> {
+        stop_for_swap(
+            keep_stopped,
+            || service_loaded(label),
+            || {
+                let job = format!("gui/{}/{label}", uid());
+                let (code, _, err) = run(Command::new("/bin/launchctl").args(["bootout", &job]));
+                if code != Some(0) {
+                    return Err(format!("launchctl bootout failed ({})", err.trim()));
+                }
+                Ok(())
+            },
+            // A failed probe leaves the agent's state unknown. Never force a running service to restart here.
+            || self.bootstrap(label),
+            || std::thread::sleep(std::time::Duration::from_secs(1)),
+        )
+    }
+
+    fn bootstrap(&self, label: &str) -> Result<(), String> {
         let (code, _, err) = run(Command::new("/bin/launchctl")
             .arg("bootstrap")
             .arg(format!("gui/{}", uid()))
             .arg(self.agent_plist(label)));
         if code != Some(0) {
-            self.log(&format!("launchctl bootstrap: {}", err.trim()));
+            return Err(format!("launchctl bootstrap: {}", err.trim()));
+        }
+        Ok(())
+    }
+
+    fn start_agent(&self, label: &str) {
+        if let Err(e) = self.bootstrap(label) {
+            self.log(&e);
             let _ = run(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("gui/{}/{label}", uid())]));
         }
     }
@@ -251,7 +272,7 @@ impl Mac {
     }
 
     fn swap(&self, slot: &Path, candidate: Option<&Path>, keep_stopped: bool) -> RunEnd {
-        if let Err(why) = stop_agent(AGENT, keep_stopped) {
+        if let Err(why) = self.stop_agent(AGENT, keep_stopped) {
             return RunEnd::Later(why);
         }
         let swapped = match candidate {

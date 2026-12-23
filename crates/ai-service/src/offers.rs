@@ -274,12 +274,20 @@ impl Inner {
             }
             return Ok(());
         }
+        if !ask.force {
+            if let Err(too_big) = self.inference.fits(name, ask.bytes).await {
+                let why = too_big.words();
+                log::info!("{name}: not served: {why}; serving it with force starts it anyway");
+                return Err(ServeRefused::DoesNotFit(why));
+            }
+        }
+        // Starting the whole offer registers catalog models before a
+        // registry job can wait for the updater. Leave the choices alone.
+        if parts.inference.is_none() && self.inference.engines.activity().draining() {
+            return Err(ServeRefused::Other("6529 AI is updating. Try again in a moment.".into()));
+        }
         if ask.force {
             self.inference.choose_anyway(name)?;
-        } else if let Err(too_big) = self.inference.fits(name, ask.bytes).await {
-            let why = too_big.words();
-            log::info!("{name}: not served: {why}; serving it with force starts it anyway");
-            return Err(ServeRefused::DoesNotFit(why));
         }
         if !config {
             self.inference.choose(name, true)?;
@@ -299,6 +307,9 @@ impl Inner {
                 parts.choices.set(Offer::Inference, true)?;
                 parts.cfg.set_enabled(Offer::Inference, true);
                 self.start_offer(&mut parts, Offer::Inference).await;
+                if let OfferState::Failed { reason } = self.offers.state(Offer::Inference) {
+                    return Err(ServeRefused::Other(reason));
+                }
             }
         }
         Ok(())
@@ -1861,6 +1872,66 @@ pub(crate) mod tests {
     const GEMMA_E2B: u64 = 5_954_364_529;
     const GEMMA_E4B: u64 = 9_020_000_000;
     const CODER_30B: u64 = 17_988_430_895;
+
+    #[tokio::test]
+    async fn serving_during_an_update_leaves_a_stopped_offer_and_its_models_unchanged() {
+        let data = temp_dir("serve-off-during-update");
+        let offers = Offers::new();
+        let registry = pinned_registry(&data, &offers).await;
+        let inference = inference_with(&data, &attached_model(), Some(registry), offers.clone());
+        let engines = inference.engines.clone();
+        let mut cfg = offer_config::Offers::default();
+        cfg.set_enabled(Offer::Inference, false);
+        let rt = OfferRuntime::start(&cfg, inference, &data, offers.clone());
+        switch(&offers).await;
+        let path = data.join("admission.lock");
+        let owner = std::fs::File::create_new(&path).unwrap();
+        owner.try_lock().unwrap();
+        engines.activity().drain_for_update(&path, false);
+        let serve = serve_switch(&offers);
+        for force in [false, true] {
+            let ask = ServeAsk { on: true, bytes: QWEN3_4B, force };
+            let result = serve.serve("qwen3-4b-gguf", ask).await;
+            assert!(matches!(result, Err(ServeRefused::Other(why)) if why.contains("updating")));
+        }
+        assert_eq!(offers.state(Offer::Inference), OfferState::Off);
+        assert!(engines.handles().is_empty());
+        for file in ["served.json", "start-anyway.json", "offers.json"] {
+            assert!(!data.join(file).exists(), "{file}");
+        }
+        drop(owner);
+        serve.serve("qwen3-4b-gguf", ServeAsk::new(true, QWEN3_4B)).await.unwrap();
+        find(&engines, "tiny").await;
+        find(&engines, "qwen3-4b-gguf").await;
+        rt.stop().await;
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[tokio::test]
+    async fn a_model_chosen_during_an_update_starts_when_the_updater_releases_the_lock() {
+        let (data, offers, engines, rt) = mac_service("serve-during-update", 24, &["qwen3-0.6b"]).await;
+        find(&engines, "qwen3-0.6b").await;
+        let path = data.join("admission.lock");
+        let owner = std::fs::File::create_new(&path).unwrap();
+        owner.try_lock().unwrap();
+        engines.activity().drain_for_update(&path, false);
+        let name = "qwen3-4b-gguf";
+        serve_switch(&offers).serve(name, ServeAsk::new(true, QWEN3_4B)).await.unwrap();
+        assert_eq!(served_file(&data), ["qwen3-0.6b", name]);
+        let fit = rt.inner.inference.fit();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while fit.usage(|_| false).unwrap().models.len() < 2 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the accepted model keeps its memory reservation");
+        assert!(engines.find(name).is_none());
+        drop(owner);
+        assert_eq!(find(&engines, name).await.state(), ai_engines::EngineState::Preparing);
+        rt.stop().await;
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn on_an_8_gb_mac_a_served_big_model_isnt_started_at_start_and_a_small_one_is() {
