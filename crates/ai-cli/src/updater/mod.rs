@@ -1098,6 +1098,23 @@ fn keep_installed(sys: &dyn Sys, copy: &Path, name: &str) -> std::io::Result<()>
     sync_linux(&kept(sys))
 }
 
+/// RC12 clears way-back before looking for its own package on the next
+/// update. The service may already have replaced its download. Give the
+/// checked file a second name without using space the installer needs.
+fn keep_restored_package(sys: &dyn Sys, package: &Path) -> std::io::Result<()> {
+    let dir = kept(sys).join("installed");
+    std::fs::create_dir_all(&dir)?;
+    let dest = dir.join(package.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+    let tmp = dir.join("restored.new");
+    let _cleanup = WorkCopy(&tmp);
+    if tmp.try_exists()? {
+        std::fs::remove_file(&tmp)?;
+    }
+    std::fs::hard_link(package, &tmp)?;
+    replace_file(&tmp, &dest)?;
+    sync_linux(&kept(sys))
+}
+
 /// RC12 can lose its post-dpkg copy when power is cut during the watch.
 /// Check the exact signed file and install identity before rebuilding it.
 fn recover_installed_deb(sys: &dyn Sys, st: &State, feed: &Feed) -> Result<(), String> {
@@ -1306,6 +1323,12 @@ fn go_back(
         let wait = "Going back waits until work finishes and the vote window ends.";
         status.waiting_for = Some(wait.into());
         return Ok(Ran::Waiting(wait.into()));
+    }
+    if let Some(path) = pkg.as_deref() {
+        // A failure here must leave the original available for recovery now.
+        if let Err(e) = keep_restored_package(sys, path) {
+            sys.log(&format!("couldn't keep the {} for {from} for the next update: {e}", what_of(kind)));
+        }
     }
     // Keep the current settings too. If the installer can't start, the
     // release that stays must have the settings it was running with.

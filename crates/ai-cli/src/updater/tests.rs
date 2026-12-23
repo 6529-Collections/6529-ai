@@ -909,6 +909,57 @@ fn an_existing_way_back_survives_a_retry_after_rollback() {
 }
 
 #[test]
+fn the_restored_updater_can_keep_its_package_after_the_service_replaced_its_download() {
+    for deb in DebPackage::ALL.into_iter().map(Some).chain([None]) {
+        let f = Fake::enforcing(&format!("keep-restored-{deb:?}"));
+        f.deb.set(deb);
+        let next = "0.1.0-rc.12.1";
+        if let Some(pkg) = deb {
+            f.offer_debs(10, next, pkg);
+        } else {
+            f.offer(10, next, b"rc31", &SECRET);
+        }
+        let name = records::file_name(f.install().0, deb, f.previous).unwrap();
+        let downloaded = f.data.join("update/way-back").join(&name);
+        let bytes = std::fs::read(&downloaded).unwrap();
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+        std::fs::remove_file(downloaded).unwrap();
+        f.healthy.borrow_mut().retain(|v| v != next);
+        f.sleep(900);
+        assert_eq!(run(&f).unwrap(), Ran::Probation);
+        f.sleep(900);
+        assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+        // RC12 clears this directory before looking for its own package.
+        std::fs::remove_dir_all(kept(&f).join("way-back")).unwrap();
+        assert_eq!(std::fs::read(kept(&f).join("installed").join(&name)).unwrap(), bytes);
+        std::fs::remove_dir_all(f.dir.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn failure_to_keep_a_second_name_does_not_block_recovery() {
+    let f = Fake::enforcing("restore-link-failure");
+    let pkg = DebPackage::ALL[0];
+    f.deb.set(Some(pkg));
+    let next = "0.1.0-rc.12.1";
+    f.offer_debs(10, next, pkg);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::Updated, _)));
+    let name = records::file_name(Install::Deb, Some(pkg), f.previous).unwrap();
+    let dir = kept(&f).join("installed");
+    std::fs::create_dir(dir.join(&name)).unwrap();
+    f.healthy.borrow_mut().retain(|v| v != next);
+    f.sleep(900);
+    assert_eq!(run(&f).unwrap(), Ran::Probation);
+    f.sleep(900);
+    assert!(matches!(run(&f).unwrap(), Ran::Result(Outcome::RolledBack, _)));
+    assert!(way_back_file(&f, &kept_list(&f).unwrap().feed, f.previous).is_some());
+    assert!(dir.join(records::file_name(Install::Deb, Some(pkg), next).unwrap()).is_file());
+    assert!(!dir.join("restored.new").exists());
+    assert!(f.lines.borrow().iter().any(|line| line.contains("couldn't keep the package")));
+    std::fs::remove_dir_all(f.dir.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn a_deb_requires_a_checked_way_back_unless_the_list_forbids_it_and_intervention_is_urgent() {
     for (case, should_install) in [
         ("absent", false),
