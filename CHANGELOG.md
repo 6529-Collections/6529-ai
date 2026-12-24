@@ -34,11 +34,10 @@ Changes for `0.1.0-rc.12`
   on another page, such as 6529.io's, posts it from there: the file holds
   the request the service sends the chain API's `POST /v1/draft`. A
   grant's file says when the grant lapses.
-- If you run `0.1.0-rc.11`, update now. If the update to
-  `0.1.0-rc.12` fails, 6529 AI can't go back to `0.1.0-rc.11` by
-  itself. Releases before `0.1.0-rc.12` accept a release list with only
-  one signature.
-  Install the newest release from [6529.io/ai](https://6529.io/ai).
+- Releases before `0.1.0-rc.12` accept a release list with only one
+  signature. If the update fails, the updater cannot restore
+  `0.1.0-rc.11`. Install the latest test release from
+  [6529.io/ai](https://6529.io/ai).
 - 6529 AI now requires both the ECDSA and the post-quantum ML-DSA-87
   signatures on the release list. It refuses a list dated more than
   five minutes ahead of this computer's clock. It also refuses a

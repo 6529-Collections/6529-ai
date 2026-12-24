@@ -1,52 +1,40 @@
 # 6529 AI
 
 6529 AI runs AI models on your own computer and gives AI agents
-sandboxes to work in. It lets computers in the 6529 network serve models
-and compute to each other, with no central server between them. In the
-design, the 6529 chain holds the registry of providers, their payments
-and the receipts of their work. The app's side of payments through the
-chain's payment channels is built, and the chain doesn't run those
-channels yet. Receipts on the chain, challenges and bonds are designed
-and not built.
+sandboxes to work in. Computers in the 6529 network can serve models
+and compute to each other directly or over Tor. You can run a model
+locally without connecting to the 6529 chain.
 
 ## The network
 
-In the design, anyone in the 6529 network can serve AI models or
-compute, with no sign-up and no approval, and anyone can use them. Any
-computer in the network can offer its spare GPUs and CPUs to the others,
-over Tor or directly.
+You can offer spare GPUs and CPUs to other computers in the network.
+A provider signs a receipt for the part of a reply it served. The
+computer that requested the reply keeps the receipt.
 
-In the design, the 6529 chain holds a public registry of providers,
-their keys and their models. Users pay providers per request, and signed
-receipts of the work are anchored on the chain. Anyone can challenge a
-provider that lies about its work, and the provider then loses its bond.
+The 6529 chain records providers, serving keys and model entries.
+The service connects to a validator only if you enable `[chain]` in
+the config. It reads those records and lists the chain's model entries
+at `GET /ai/v1/chain/models`. It gets its own model list from IPFS.
 
-Of these parts, the network itself is built: computers serve each other
-over Tor or directly. From `0.1.0-rc.10`, a provider on it signs a
-receipt for the part of a reply it served, and the computer that asked
-keeps it. Section 3 of the specification, [On-chain
-objects](docs/specification.md#3-on-chain-objects), sets out the chain's
-records and operations. Their client side is partly built, behind the
-config's `[chain]` section, which is off unless the config turns it on.
-With it on, the service reads provider records, serving keys and model
-entries from a validator's chain API, and lists the model entries at
-`GET /ai/v1/chain/models`. Its own model list still comes from the
-registry on IPFS. The CLI and the management API draft a provider's
-`PROVIDER_REGISTER`, `PROVIDER_UPDATE` and `SERVING_GRANT`, and a
-model's `MODEL_REGISTER`, for the account's wallet to sign. The service
-can also keep that wallet itself, its key sealed under a passphrase in
-the data folder. The page's Network section then puts this computer on
-the chain in one step, and shows the wallet's $fake6529. A provider can
-set prices in the config's `[network]` section. Both sides of paying
-them through a payment channel on the chain are built: the requester
-signs vouchers with its pay key, and the provider claims the best one
-and signs a close. The chain doesn't run the channel operations yet: on
-7 December 2026 it ran rule version 12, which has none of them. Until
-it does, the service refuses to open a channel, and a priced model
-refuses every request. `0.1.0-rc.11`'s release test read the 6529
-chain, which runs on $fake6529, a test currency of no value, and has
-no separate test network. It made a wallet with no $fake6529 in it,
-and the service refused to open a channel from it.
+The CLI and the management API draft `PROVIDER_REGISTER`,
+`PROVIDER_UPDATE`, `SERVING_GRANT` and `MODEL_REGISTER` for your wallet
+to sign. You can also keep a wallet in the service. It encrypts the
+key under a passphrase in the data folder. You can then register the
+computer from **Network** and see the wallet's balance in $fake6529,
+a test currency with no monetary value.
+
+A provider can set prices in `[network]`. For a priced request, the
+buyer needs an open payment channel with that provider. The buyer
+signs vouchers for a running total. The provider can claim the amount
+on the latest voucher, less any amount already paid. Both parties can
+sign a close to settle the channel.
+
+[Rule Set 19](https://github.com/6529-Collections/6529-validator/blob/bd0c6069bf03b4440a83034741d14a91654fd318/docs/rule-19-operations.md)
+lists the operations the chain supports. The service checks which
+operations the connected validator reports before opening a channel.
+The [6529 AI specification](docs/specification.md#3-on-chain-objects)
+also describes planned work, including challenges to a provider's
+receipts.
 
 ## What works today
 
@@ -144,9 +132,9 @@ on from the second provider when the first was killed mid-stream.
 
 The network has these limits today:
 
-- Requests are free. Until the 6529 chain runs payment channels, a
-  model whose provider sets a price refuses every request, and the
-  requester tries its next provider. The providers list comes from the config and
+- A provider can serve a model for free. If the provider sets a price
+  and the requester has no channel, the provider refuses the request.
+  The requester tries its next provider. The provider list comes from the config and
   the page, and with `[chain]` on, from the 6529 chain's provider
   records too. On 5 December 2026, a build with `[chain]` on listed
   provider 1 from the chain, reached it over Tor and got an embedding.
@@ -168,10 +156,10 @@ file's headers.
 
 ### Updates
 
-6529 AI updates itself from 6529's signed release list. The updater
-installs a release only when:
+6529 AI updates itself from 6529's signed release list. Linux archives
+require a manual update. The updater installs a release only when:
 
-- the list's signature checks against the key built into the updater;
+- both signatures on the list match the keys built into the updater;
 - the list is no older than the last one it held;
 - the file's size and SHA-256 match.
 
@@ -179,13 +167,12 @@ On Windows and the Mac it also checks the code signature. When a new
 release doesn't answer within 10 minutes of its install, the updater goes
 back to the one before, where the list allows it.
 
-The signing key is in AWS KMS, and one role can sign with it. The list
-also carries a co-signature by an ML-DSA-87 key in AWS KMS.
-`0.1.0-rc.11`'s service and updater check it and log what they find,
-and refuse no list on it. The code on main, for `0.1.0-rc.12`, takes a
-list only when its co-signature verifies. The builds are not
-reproducible: a good signature shows who published a release, never how
-it was built.
+6529 signs the list with two keys in AWS KMS. Starting with
+`0.1.0-rc.12`, 6529 AI requires the ECDSA and ML-DSA-87 signatures.
+In `0.1.0-rc.11`, it checks the second signature and logs the result,
+but accepts the list with the first signature alone. The builds are
+not reproducible. A valid signature identifies the publisher. It
+cannot tell you how the package was built.
 
 ## Screenshot
 
@@ -209,7 +196,8 @@ anyone.
 
 [6529.io/ai](https://6529.io/ai) has the packages and their notes, from
 6529's signed release list, which carries each file's size and SHA-256.
-The table gives package sizes and test machines for `0.1.0-rc.11`.
+The table records an earlier test of `0.1.0-rc.11`. See the download
+page for the current files and sizes.
 
 | System | Package | Models run on | Sessions run in | Where `0.1.0-rc.11` ran |
 | --- | --- | --- | --- | --- |
@@ -254,12 +242,10 @@ each change of `0.1.0-rc.11` ran in its release test.
 - The fit check's numbers are estimates, from the engine's flags and
   the model file's headers, so a model it lets through can still run
   short of memory.
-- Payment, provider bonds and requests for bids are not built. The
-  service takes its model list from a registry on IPFS whose index
-  nobody signs, not from the chain's model entries.
-- The builds are not reproducible. The updater trusts the key in
-  `RELEASE_KEYS`, in `crates/ai-releases/src/lib.rs`, so a change merged
-  there reaches every build made after it.
+- This client has no commands for provider bonds or requests for bids.
+  Nobody signs the index of the model registry on IPFS.
+- The updater trusts the publisher keys in `crates/ai-releases`.
+  A change to those keys reaches each subsequent build.
 
 [SECURITY.md](SECURITY.md#known-limits) has the full list, and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#not-built) every part that

@@ -1,27 +1,38 @@
 # 6529 AI 0.1.0-rc.13
 
-This is the first test release of 6529 AI to use [6529 Updater](https://github.com/6529-Collections/6529-updater).
+Earlier releases of 6529 AI had their own updater. Starting with
+`0.1.0-rc.13`, 6529 AI uses the shared
+[6529 Updater](https://github.com/6529-Collections/6529-updater)
+library to check packages.
 
 ## Installing the update
 
-Your current copy of 6529 AI handles the update to this release. Where
-automatic updates are available and turned on, it downloads the update
-and installs it when idle. To turn them off, open **Settings**, go to
-**About** and turn off **Install updates automatically**.
+If you run `0.1.0-rc.11`, update now. Support ends on 27 December 2026
+at 04:06:33 UTC. Your copy keeps running, but the updater cannot
+restore that version. If the update fails, install the latest test
+release from [6529.io/ai](https://6529.io/ai).
 
-If you installed a Linux archive (`.tar.gz`), update by hand. If you
-installed a Debian package, keep the same CPU or CUDA version. The
+Your current copy of 6529 AI installs this update. The Windows and
+macOS installers and the Debian packages support automatic updates.
+With that setting on, 6529 AI downloads the package and installs it
+when 6529 AI has no work running. To turn off automatic updates, open
+**Settings**, go to **About** and turn off **Install updates automatically**.
+
+If you installed a Linux archive (`.tar.gz`), update by hand. For a
+Debian package, keep the build you have now, CPU or CUDA. The
 [download page](https://6529.io/ai) lists the packages for each system.
 
 ## What changes for future updates
 
-- 6529 AI checks that the package matches your installation. It checks
-  the file size and SHA-256 against the release list on disk before it
-  installs. The list still requires both publisher signatures.
-- The updater checks again for work before it restarts 6529 AI. It
-  waits for a streamed reply to finish, a model to download or start,
-  and an active virtual machine or hosting session to end.
-- If an update fails, 6529 AI checks that the previous release is
+- 6529 AI selects the package for your operating system and processor.
+  For Debian it also checks the package name, version and architecture.
+  It checks the file on disk against the size and SHA-256 in the
+  release list. The list still requires both publisher signatures.
+- Before restarting 6529 AI, the updater checks a second time for
+  running work. It waits for a streamed reply to finish, for a model
+  to finish downloading or starting, and for an active virtual machine
+  or hosting session to end.
+- If a later update fails, 6529 AI checks that the previous release is
   still allowed and that it can verify its copy before going back.
   If recovery fails, reinstall by hand. Keep your data folder,
   including your models and settings.
@@ -29,5 +40,5 @@ installed a Debian package, keep the same CPU or CUDA version. The
 
 ## Chat
 
-The message box has a clearer border. Notes about tools and images sit
-above the box, leaving the typing area separate.
+The border around the message box is now 1.5 pixels wide, up from 1.
+Notes about tools and images sit above the box, outside the typing area.

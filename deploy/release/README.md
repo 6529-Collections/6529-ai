@@ -16,6 +16,10 @@ unsigned unless you sign it with identities of your own.
 
 ## The packages
 
+These examples record the filenames and sizes of `0.1.0-rc.11`.
+Use the version in `Cargo.toml` for a new build. The signed release
+list gives the exact size of each published package.
+
 | Package | System | Engines run on | Size of `0.1.0-rc.11` |
 | --- | --- | --- | --- |
 | `6529-ai-0.1.0-rc.11-macos-arm64.dmg` | macOS 13.3 or later, Apple silicon | The GPU, through Metal | 265 MB |
@@ -29,9 +33,10 @@ Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take
 0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. In the Mac app of
 `0.1.0-rc.10`, `Contents/Resources/6529-ai` takes 682 MB, 457 MB of it
 MLX's engine. A file name carries the
-version as `Cargo.toml` gives it. Inside a `.deb` the version is
-`0.1.0~rc.11`: Debian sorts a version with `~` before the same version
-without it, so 0.1.0 installs over the release candidate as an upgrade.
+version as `Cargo.toml` gives it. Inside a `.deb`, `0.1.0-rc.13`
+becomes `0.1.0~rc.13`. Debian sorts a version with `~` before the same
+version without it, so 0.1.0 installs over the release candidate as an
+upgrade.
 
 Every package holds `6529-ai`, `6529-ai-cli`, `llama-server`,
 `whisper-server`, `sd-server`, Kubo 0.43.1 from
@@ -861,27 +866,20 @@ looks like.
       set `--deadline` and `--deadline-reason` again. `--previous` drops
       both fields even when the minimum stays the same.
 
-      For `0.1.0-rc.13`, keep the minimum at `0.1.0-rc.12` and pass
-      the signed list's support deadline for `0.1.0-rc.11` and its
-      reason again. Publishing the update does not extend that deadline.
+      For `0.1.0-rc.13`, set `--severity normal` and omit `--reason`.
+      Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a
+      different minimum or deadline. Pass
+      `--deadline 2026-12-27T04:06:33Z` and use these words for
+      `--deadline-reason` on one line.
 
-      For `0.1.0-rc.12`, add `--min-supported 0.1.0-rc.12`. If the
-      minimum is already higher, stop and choose a release that meets it.
-      The updater cannot restore `0.1.0-rc.11` if the update fails.
-      Test manual repair with a copy of the installer checked against
-      both signatures before publishing.
+      > Update now. Support for 0.1.0-rc.11 ends on 27 December 2026 at 04:06:33 UTC because it can accept a release list with a single signature. It keeps running after that date. If automatic updates are off or unavailable, install the latest test release from https://6529.io/ai.
 
-      The minimum alone gives people who turned off automatic updates
-      no warning. For `0.1.0-rc.12`, set `--severity urgent` and use
-      these exact words for `--reason`.
+      The updater cannot restore `0.1.0-rc.11`. Test manual repair with
+      an installer checked against both signatures before publishing.
 
-      > It checks 6529's release list with a second signature built to resist future quantum computers. After it installs, the updater can't go back to an earlier release on its own.
-
-      Set `--deadline` to the agreed time in UTC (`YYYY-MM-DDTHH:MM:SSZ`)
-      and explain why support ends in `--deadline-reason`. Each reason
-      fits on one line of at most 300 characters.
-
-      Check the minimum, warning and deadline in `DIST/feed/releases.json.next`.
+      Before signing, compare the minimum and deadline in
+      `DIST/feed/releases.json.next` with the served list. Verify the
+      new deadline message and the urgent warning on `0.1.0-rc.12`.
       Signing and publishing require an urgent reason on `0.1.0-rc.12`
       or a deadline with a reason while that release is listed or sets
       the minimum. Use the SHA-256 that `feed` prints as `H`.
