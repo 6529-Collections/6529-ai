@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const css = readFileSync(new URL("../static/ai.css", import.meta.url), "utf8");
+const html = readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
 /** A media query and the rules in it, one level deep, as ai.css writes them. */
 const MEDIA = /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g;
 
@@ -49,4 +50,31 @@ test("a long chat title never pushes its Rename and Delete out of the sidebar", 
   const media = (css.match(MEDIA) || []).join("\n");
   assert.match(media, /\.ai-chats \{[^}]*width: min\(84vw, 300px\)/, "the phone's sidebar is where the test expects it");
   assert.doesNotMatch(media, /\.ai-chat(list|item|open|act) \{[^}]*(grid-template-columns|min-width|flex:|width:)/);
+});
+
+// The tools note used to sit inside .ai-composebox right above the Message
+// field, so both looked like lines of one text box; and without min-height: 0
+// on the flex chain, short windows clipped the bottom of the composer.
+test("composer notes sit outside the message box and the composer stays visible on short windows", () => {
+  const composerMatch = html.match(/<form id="composer"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(composerMatch, "composer form exists");
+  const composer = composerMatch ? composerMatch[1] : "";
+  const notesIndex = composer.indexOf('class="ai-composenotes"');
+  const boxIndex = composer.indexOf('class="ai-composebox"');
+  assert.ok(notesIndex >= 0 && boxIndex > notesIndex, "notes sit above the compose box");
+
+  const beforeBox = composer.slice(notesIndex, boxIndex);
+  const insideBox = composer.slice(boxIndex);
+  for (const id of ["vision-note", "upstream-note", "tools-note"]) {
+    assert.match(beforeBox, new RegExp(`id="${id}"`), `${id} sits above .ai-composebox`);
+    assert.doesNotMatch(insideBox, new RegExp(`id="${id}"`), `${id} is not inside .ai-composebox`);
+  }
+  assert.match(insideBox, /id="message-input"/, "message input sits inside .ai-composebox");
+
+  assert.equal(rule(".ai-chat").get("min-height"), "0");
+  assert.equal(rule(".ai-convo").get("min-height"), "0");
+  assert.equal(rule(".ai-composer").get("flex"), "none");
+  assert.ok(rule(".ai-composebox").get("border"), "compose box has a visible border");
+  assert.ok(rule(".ai-composebox:focus-within").get("border-color"), "compose box has a focus border");
+  assert.ok(rule(".ai-composebox:focus-within").get("box-shadow"), "compose box has a focus ring");
 });

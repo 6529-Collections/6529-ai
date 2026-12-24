@@ -76,8 +76,8 @@ dialog.sheet .rule { margin: 22px 0 14px; }
 body.chatting { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
 body.chatting main { flex: 1; min-height: 0; display: flex; padding: 0; }
 body.chatting .foot { display: none; }
-.ai-chat { flex: 1; min-width: 0; display: flex; }
-.ai-chats { width: 264px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+.ai-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.ai-chats { width: 264px; flex: none; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px; border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
 .ai-chats > .btn { width: 100%; justify-content: flex-start; }
 .ai-chats > .cap { margin-top: auto; }
 /* The list's one column is the sidebar's width, never the longest title's:
@@ -98,11 +98,11 @@ body.chatting .foot { display: none; }
 .ai-scrim { display: none; }
 .ai-narrow { display: none; }
 
-.ai-convo { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ai-convobar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
+.ai-convo { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ai-convobar { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
 .ai-convobar .ai-select { width: auto; max-width: 360px; height: 40px; }
 #system-toggle.set::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--you); }
-.ai-system { display: grid; gap: 6px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
+.ai-system { flex: none; display: grid; gap: 6px; padding: 12px 24px; border-bottom: 1px solid var(--raised); }
 .ai-system textarea.input { max-height: 30vh; }
 
 .ai-messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px 24px; }
@@ -173,10 +173,12 @@ body.chatting .foot { display: none; }
 .md .align-right { text-align: right; }
 
 /* The composer */
-.ai-composer { padding: 12px 24px 20px; }
-.ai-composebox { max-width: 760px; margin: 0 auto; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--field-edge); border-radius: var(--r-xl); background: var(--field); box-shadow: var(--shadow-btn); transition: border-color 300ms ease-out, box-shadow 300ms ease-out; }
-.ai-composebox:focus-within { border-color: var(--you); box-shadow: 0 0 0 1px var(--you); }
-.ai-composebox .cap { padding: 0 6px; }
+.ai-composer { flex: none; padding: 10px 24px 16px; }
+.ai-composenotes { max-width: 760px; margin: 0 auto; display: grid; gap: 4px; padding: 0 6px; }
+.ai-composenotes:has(> :not([hidden])) { margin-bottom: 6px; }
+.ai-composebox { max-width: 760px; margin: 0 auto; display: grid; gap: 6px; padding: 8px; border: 1.5px solid var(--field-edge); border-radius: var(--r-xl); background: var(--field); box-shadow: var(--shadow-btn); transition: border-color 300ms ease-out, box-shadow 300ms ease-out; }
+.ai-composebox:hover { border-color: var(--field-edge-hover); }
+.ai-composebox:focus-within { border-color: var(--you); box-shadow: 0 0 0 2px var(--you-tint), 0 0 0 1px var(--you); }
 .ai-composerow { display: flex; align-items: flex-end; gap: 8px; }
 #message-input { flex: 1; min-width: 0; padding: 6px 4px; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink-1); font: 400 16px/24px var(--sans); caret-color: var(--you); }
 #message-input::placeholder { color: var(--ink-3); }
@@ -205,6 +207,11 @@ body.chatting .foot { display: none; }
   .ai-msgimages img { max-width: 160px; max-height: 160px; }
   .ai-convobar .btn { width: auto; }
   .ai-chats > .btn { height: 40px; }
+}
+@media (max-height: 620px) {
+  .ai-messages { padding-top: 16px; padding-bottom: 16px; }
+  .ai-composer { padding-top: 6px; padding-bottom: 10px; }
+  #message-input { max-height: 25vh; }
 }
 @media (hover: none) { .ai-chatact { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ai-typing span { animation: none; opacity: 0.6; } }
