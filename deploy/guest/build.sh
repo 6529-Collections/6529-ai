@@ -201,9 +201,9 @@ fi
 # A shell, coreutils, Python, git, curl and CA certificates, as gVisor
 # sessions' images carry, and e2fsprogs, with which ai6529-init formats a
 # blank workspace. Nothing in it starts a service: ai6529-init is the only
-# init, and it starts the agent and nothing else. mmdebstrap leaves
-# the build machine's name in /etc/hostname, which would make two builds
-# differ; the kernel's ip= setting names each guest after its session.
+# init, and it starts the agent and nothing else. mmdebstrap copies the
+# builder's hostname and DNS settings. Give the image a fixed hostname
+# and remove the DNS settings. Guests reach the proxy by IP address.
 log "making the root file system"
 ROOT_TAR="$WORK/rootfs.tar"
 mmdebstrap --quiet --variant=minbase --keyring="$KEYRING" "${APTOPT[@]}" --format=tar \
@@ -213,11 +213,14 @@ mmdebstrap --quiet --variant=minbase --keyring="$KEYRING" "${APTOPT[@]}" --forma
   --customize-hook='echo "agent:x:1000:" >>"$1/etc/group"' \
   --customize-hook='printf "127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n" >"$1/etc/hosts"' \
   --customize-hook='echo ai6529 >"$1/etc/hostname"' \
+  --customize-hook='rm -f "$1/etc/resolv.conf"' \
   --customize-hook='mkdir -p "$1/workspace"' \
   --customize-hook='find "$1" -xdev -type f -perm /6000 -exec chmod ug-s {} +' \
   --customize-hook='chroot "$1" dpkg-query -W -f="\${Package} \${Version}\n" >"'"$WORK/packages.txt"'"' \
   --customize-hook='chroot "$1" dpkg-query -W -f="\${source:Package} \${source:Version}\n" >"'"$WORK/sources.txt"'"' \
   "$SUITE" "$ROOT_TAR" "${MIRRORS[@]}"
+tar -tf "$ROOT_TAR" | awk '$0 == "etc/resolv.conf" || $0 == "./etc/resolv.conf" { found = 1 }
+  END { exit found }' || die "the guest archive failed its DNS settings check"
 sort -u "$WORK/sources.txt" >"$OUT/sources.txt"
 # Each package's copyright file, as the image holds it, for the source
 # bundle's licenses.
