@@ -110,11 +110,13 @@
       <div id="messages" class="ai-messages"></div>
 
       <form id="composer" class="ai-composer">
-        <div class="ai-composebox">
-          <div id="attachments" class="ai-attachments" hidden></div>
+        <div class="ai-composenotes">
           <p id="vision-note" class="cap" hidden>This model isn't marked as reading images. Pick one marked "reads images".</p>
           <p id="upstream-note" class="cap" hidden></p>
           <p id="tools-note" class="cap" hidden></p>
+        </div>
+        <div class="ai-composebox">
+          <div id="attachments" class="ai-attachments" hidden></div>
           <div class="ai-composerow">
             <button type="button" id="attach" class="iconbtn" aria-label="Attach an image" title="Attach an image"></button>
             <input type="file" id="attach-input" accept="image/*" multiple hidden>
