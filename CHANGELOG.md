@@ -5,12 +5,28 @@ newest first. Versions follow Semantic Versioning from the first release.
 
 ## Unreleased: 0.1.0
 
-There is no release yet. The first one is 0.1.0. Twelve of its release
-candidates are published as test releases: `0.1.0-rc.1` to
-`0.1.0-rc.11`, and `0.1.0-rc.9.1`, a fix of the ninth. The commits this page names up to `0.1.0-rc.7` come from the
-history before the public repository's first commit.
+6529 AI publishes release candidates for testing while 0.1.0 is in
+development. The commits this page names through `0.1.0-rc.7` come from
+the history before the public repository's first commit.
 
-Changes after `0.1.0-rc.12`
+Changes for `0.1.0-rc.13`
+
+- 6529 AI uses [6529 Updater](https://github.com/6529-Collections/6529-updater)
+  to check the size and SHA-256 of a package against the signed list.
+  Before installing it, 6529 AI checks for active requests, models
+  starting or downloading, virtual machines and hosting sessions.
+- On Windows and Debian, when 6529 AI restores an earlier release, the
+  updater tries to keep the checked installer for the next update.
+  Keeping the file requires support for hard links.
+- The Update screen shows support deadlines in UTC. If automatic
+  recovery fails, reinstall by hand.
+- In Chat, notes about tools and images sit above the message box.
+- The service uses Arti 0.49. Its Tor directory cache and the local data
+  store use the same SQLite library.
+- The macOS build installs the pinned MLX wheels by version so that the
+  app does not record the build folder in its Python packages.
+
+Changes for `0.1.0-rc.12`
 
 - `6529-ai-cli chain export provider|grant|model --account ADDRESS
   [--model NAME] [--out FILE]`, and `POST /ai/v1/chain/export`, write
@@ -18,14 +34,10 @@ Changes after `0.1.0-rc.12`
   on another page, such as 6529.io's, posts it from there: the file holds
   the request the service sends the chain API's `POST /v1/draft`. A
   grant's file says when the grant lapses.
-
-Changes for `0.1.0-rc.12`
-
-- If you run `0.1.0-rc.11`, update now. If the update to
-  `0.1.0-rc.12` fails, 6529 AI can't go back to `0.1.0-rc.11` by
-  itself. Releases before `0.1.0-rc.12` accept a release list with only
-  one signature.
-  Install the newest release from [6529.io/ai](https://6529.io/ai).
+- Releases before `0.1.0-rc.12` accept a release list with only one
+  signature. If the update fails, the updater cannot restore
+  `0.1.0-rc.11`. Install the latest test release from
+  [6529.io/ai](https://6529.io/ai).
 - 6529 AI now requires both the ECDSA and the post-quantum ML-DSA-87
   signatures on the release list. It refuses a list dated more than
   five minutes ahead of this computer's clock. It also refuses a
