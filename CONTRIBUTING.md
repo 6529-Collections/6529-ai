@@ -8,6 +8,34 @@ failure paths included, and nothing secret or identifying is committed.
 Security problems go to [SECURITY.md](SECURITY.md), never to a public
 issue or pull request.
 
+## Contributing inference
+
+Before you start, check the [help wanted
+issues](https://github.com/6529-Collections/6529-ai/labels/help%20wanted). If you
+contribute from outside the team, claim an available issue with that label before
+preparing a pull request. Start with [`docs/TESTING.md`](docs/TESTING.md).
+
+### Check how the chat page handles an interrupted reply
+
+Use the chat page’s JavaScript tests and a fictional conversation. Start with one
+complete reply. Keep the text fixed and change where the stream ends. Compare what the
+page displays before and after the interruption.
+
+Record the event order, the last text on screen and the next action available to the
+reader. If you find a mismatch, reduce it to a local test with one complete reply as a
+control. This project needs no live provider, model download or paid run.
+
+You can give an AI agent this starting prompt.
+
+> Check whether a reader can tell an interrupted response from a complete answer.
+> Identify the relevant source and one counterexample to try. Give me a plan, the
+> expected result and what remains unverified. Use only public material. Do not post,
+> push or take any live action.
+
+Check each suggestion yourself. Share one reproducible example with the revision you
+checked and what you ruled out. Combine duplicate findings before submitting a report.
+Use [SECURITY.md](SECURITY.md) for sensitive reports.
+
 ## Reporting a bug
 
 Report bugs and proposed changes as
