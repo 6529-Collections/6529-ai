@@ -29,9 +29,13 @@ signs vouchers for a running total. The provider can claim the amount
 on the latest voucher, less any amount already paid. Both parties can
 sign a close to settle the channel.
 
-[Rule Set 19](https://github.com/6529-Collections/6529-validator/blob/bd0c6069bf03b4440a83034741d14a91654fd318/docs/rule-19-operations.md)
-lists the operations the chain supports. The service checks which
-operations the connected validator reports before opening a channel.
+On 24 December 2026, at finalized height 112,527, the 6529 chain
+supported `CHANNEL_OPEN`, `CHANNEL_CLAIM` and `CHANNEL_CLOSE_COOP`
+under [Rule Set 19](https://github.com/6529-Collections/6529-validator/blob/bd0c6069bf03b4440a83034741d14a91654fd318/docs/rule-19-operations.md).
+The service refuses to open a channel if the connected validator
+omits `CHANNEL_OPEN` from `GET /v1/ops`. The check at height 112,527
+read that list without making a payment.
+
 The [6529 AI specification](docs/specification.md#3-on-chain-objects)
 also describes planned work, including challenges to a provider's
 receipts.
@@ -194,10 +198,10 @@ anyone.
 
 ## Download
 
-[6529.io/ai](https://6529.io/ai) has the packages and their notes, from
-6529's signed release list, which carries each file's size and SHA-256.
-The table records an earlier test of `0.1.0-rc.11`. See the download
-page for the current files and sizes.
+[6529.io/ai](https://6529.io/ai) lists the current packages, their
+sizes and their release notes. The signed release list includes each
+file's SHA-256. These are the packages, sizes and test machines for
+`0.1.0-rc.11`.
 
 | System | Package | Models run on | Sessions run in | Where `0.1.0-rc.11` ran |
 | --- | --- | --- | --- | --- |
@@ -212,8 +216,8 @@ the x86_64 `.tar.gz`'s programs, and in a Linux VM from the Mac's signed
 disk image and from the Windows installer. The update from
 `0.1.0-rc.10` installed on Linux, the Mac and Windows. With `[chain]`
 on, the amd64 `.deb` made a chain wallet and refused to open a payment
-channel, since the chain's rule version runs none. Two Linux computers
-on this release and one on `0.1.0-rc.10` served each other over the
+channel. Rule Set 12, in force on that date, had no channels. Two
+Linux computers on this release and one on `0.1.0-rc.10` served each other over the
 network, each reply with a signed receipt. A provider among them that
 set a price refused a request with no channel, and the next provider
 served it. No package has run on Windows 10 or 11, on a

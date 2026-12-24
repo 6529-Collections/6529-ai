@@ -863,8 +863,10 @@ looks like.
       --previous SERVED` with the options for this release. The tool
       keeps the previous minimum and refuses to lower it. It keeps the
       list of unsafe versions too. To give a later release a deadline,
-      set `--deadline` and `--deadline-reason` again. `--previous` drops
-      both fields even when the minimum stays the same.
+      set `--deadline` in UTC (`YYYY-MM-DDTHH:MM:SSZ`) and
+      `--deadline-reason` again. Each reason fits on one line of at
+      most 300 characters. `--previous` drops both deadline fields even
+      when the minimum stays the same.
 
       For `0.1.0-rc.13`, set `--severity normal` and omit `--reason`.
       Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a
@@ -879,7 +881,11 @@ looks like.
 
       Before signing, compare the minimum and deadline in
       `DIST/feed/releases.json.next` with the served list. Verify the
-      new deadline message and the urgent warning on `0.1.0-rc.12`.
+      new deadline message. The entry for `0.1.0-rc.12` keeps its
+      `urgent` severity and its original reason from the signed list.
+
+      > It checks 6529's release list with a second signature built to resist future quantum computers. After it installs, the updater can't go back to an earlier release on its own.
+
       Signing and publishing require an urgent reason on `0.1.0-rc.12`
       or a deadline with a reason while that release is listed or sets
       the minimum. Use the SHA-256 that `feed` prints as `H`.
