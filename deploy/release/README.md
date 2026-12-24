@@ -4,13 +4,12 @@ The scripts in this folder build the packages a community member
 installs 6529 AI from, without a compiler. macOS gets a `.dmg` holding
 an app, Windows an installer `.exe`, and Linux a `.tar.gz` and a `.deb`.
 They build the service and the command line from this repository, at
-the version in `Cargo.toml`, `0.1.0-rc.11`. They build the engines from
+the version in `Cargo.toml`. They build the engines from
 the commits in [pins/engines.tsv](../../pins/engines.tsv), then write a
 checksum file and a manifest of every package. A maintainer runs them for
 each release.
 
-Twelve release candidates, `0.1.0-rc.1` to `0.1.0-rc.11`, and
-`0.1.0-rc.9.1`, a fix of the ninth, are published as test releases at 6529.io/ai (Release checklist, below). 6529 signs
+[6529.io/ai](https://6529.io/ai) lists the test releases. 6529 signs
 the Windows installer and the macOS disk image with its own identities,
 which this repository never holds (Signing, below). A build of yours is
 unsigned unless you sign it with identities of your own.
@@ -862,6 +861,10 @@ looks like.
       set `--deadline` and `--deadline-reason` again. `--previous` drops
       both fields even when the minimum stays the same.
 
+      For `0.1.0-rc.13`, keep the minimum at `0.1.0-rc.12` and pass
+      the signed list's support deadline for `0.1.0-rc.11` and its
+      reason again. Publishing the update does not extend that deadline.
+
       For `0.1.0-rc.12`, add `--min-supported 0.1.0-rc.12`. If the
       minimum is already higher, stop and choose a release that meets it.
       The updater cannot restore `0.1.0-rc.11` if the update fails.
@@ -869,7 +872,7 @@ looks like.
       both signatures before publishing.
 
       The minimum alone gives people who turned off automatic updates
-      no warning. For this release, set `--severity urgent` and use
+      no warning. For `0.1.0-rc.12`, set `--severity urgent` and use
       these exact words for `--reason`.
 
       > It checks 6529's release list with a second signature built to resist future quantum computers. After it installs, the updater can't go back to an earlier release on its own.

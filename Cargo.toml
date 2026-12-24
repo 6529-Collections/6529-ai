@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0-rc.12"
+version = "0.1.0-rc.13"
 edition = "2021"
 # The toolchain rust-toolchain.toml pins, and the only one CI tests.
 rust-version = "1.96"

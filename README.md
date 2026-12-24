@@ -200,9 +200,8 @@ linked.
 
 ## Status
 
-`0.1.0-rc.11`, the eleventh release candidate, is a test release,
-published on 7 December 2026. It has had no security audit. The VM and
-hosting offers run other people's code on your machine, so read
+6529 AI is available as a test release. It has had no security audit.
+The VM and hosting offers run other people's code on your machine, so read
 [SECURITY.md](SECURITY.md#known-limits) before you offer a machine to
 anyone.
 
@@ -210,6 +209,7 @@ anyone.
 
 [6529.io/ai](https://6529.io/ai) has the packages and their notes, from
 6529's signed release list, which carries each file's size and SHA-256.
+The table gives package sizes and test machines for `0.1.0-rc.11`.
 
 | System | Package | Models run on | Sessions run in | Where `0.1.0-rc.11` ran |
 | --- | --- | --- | --- | --- |
