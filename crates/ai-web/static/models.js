@@ -4,6 +4,7 @@
 // The API's model list may say what a model does, in one of HINT_FIELDS on
 // the model or on its x6529 object. When it doesn't, the model's name
 // decides. Change the grouping here.
+import { tr } from "./language.js";
 
 /**
  * A model as the page keeps it. `upstream` names the company whose API a
@@ -15,12 +16,12 @@
  */
 
 export const MODEL_KINDS = [
-  { kind: "image", label: "Images", hints: ["image", "images", "image-generation", "text-to-image"], names: ["z-image"] },
-  { kind: "speech", label: "Speech to text", hints: ["speech-to-text", "speech", "audio", "transcription", "asr"], names: ["whisper"] },
-  { kind: "voice", label: "Text to speech", hints: ["text-to-speech", "tts"], names: ["chatterbox"] },
-  { kind: "embeddings", label: "Embeddings", hints: ["embeddings", "embedding"], names: [] },
+  { kind: "image", label: tr("Images"), hints: ["image", "images", "image-generation", "text-to-image"], names: ["z-image"] },
+  { kind: "speech", label: tr("Speech to text"), hints: ["speech-to-text", "speech", "audio", "transcription", "asr"], names: ["whisper"] },
+  { kind: "voice", label: tr("Text to speech"), hints: ["text-to-speech", "tts"], names: ["chatterbox"] },
+  { kind: "embeddings", label: tr("Embeddings"), hints: ["embeddings", "embedding"], names: [] },
   // Anything that matches nothing above is a chat model.
-  { kind: "chat", label: "Chat", hints: ["chat", "text", "completion", "llm", "vlm"], names: [] },
+  { kind: "chat", label: tr("Chat"), hints: ["chat", "text", "completion", "llm", "vlm"], names: [] },
 ];
 const HINT_FIELDS = ["modality", "kind", "type", "task"];
 // Chat models that read images, for model lists that don't say so.
@@ -143,7 +144,7 @@ export function toolsWarning(m) {
   if (!m || m.upstream) return "";
   const size = sizeOf(m.id);
   if (size === null || size >= 8) return "";
-  return "This model is small for tools: it can call them wrongly, or not at all. A larger model does better.";
+  return tr("This model is small for tools: it can call them wrongly, or not at all. A larger model does better.");
 }
 
 /**
@@ -191,22 +192,22 @@ export function retiredOf(model) {
 export function modelLabel(m) {
   if (m.upstream) {
     const name = m.id.slice(m.id.indexOf("/") + 1);
-    if (m.retired) return `${name} (no longer offered by ${m.upstream})`;
-    return `${name} (${[m.upstream, m.vision ? "reads images" : ""].filter(Boolean).join(", ")})`;
+    if (m.retired) return tr`${name} (no longer offered by ${m.upstream})`;
+    return `${name} (${[m.upstream, m.vision ? tr("reads images") : ""].filter(Boolean).join(", ")})`;
   }
-  const notes = [m.vision ? "reads images" : "", m.tools ? "uses tools" : "", m.network ? NETWORK_MARK : ""].filter(Boolean);
+  const notes = [m.vision ? tr("reads images") : "", m.tools ? tr("uses tools") : "", m.network ? NETWORK_MARK : ""].filter(Boolean);
   return modelName(m.id) + (notes.length ? ` (${notes.join(", ")})` : "");
 }
 
 /** What marks a model another computer serves, in the model lists. */
-export const NETWORK_MARK = "on another computer";
+export const NETWORK_MARK = tr("on another computer");
 
 /**
  * The line under Chat's message box while a model another computer serves
  * is picked: what that provider can do with the chat. The README's privacy
  * note says the same.
  */
-export const NETWORK_NOTE = "Another computer on the 6529 AI network serves this model. Its provider reads every prompt you send it, and nothing checks its reply.";
+export const NETWORK_NOTE = tr("Another computer on the 6529 AI network serves this model. Its provider reads every prompt you send it, and nothing checks its reply.");
 
 /**
  * Whether a model from the list takes requests now. The service lists its

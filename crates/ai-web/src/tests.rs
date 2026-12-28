@@ -47,6 +47,8 @@ fn each_path_has_its_content_type() {
         ("/app.js", "text/javascript; charset=utf-8"),
         ("/ai.css", "text/css; charset=utf-8"),
         ("/icon.svg", "image/svg+xml"),
+        ("/language-flags.svg", "image/svg+xml"),
+        ("/locales/en-US.json", "application/json; charset=utf-8"),
         ("/assets/app.css", "text/css; charset=utf-8"),
         ("/assets/icons.js", "text/javascript; charset=utf-8"),
         ("/assets/fonts/Montserrat-Variable.woff2", "font/woff2"),

@@ -5,6 +5,7 @@
 // The look is the 6529 validator's page: its stylesheet, fonts and icons
 // in assets/, unchanged, and ai.css for what only this page has.
 
+import { bindLanguage, tr, translatePage } from "./language.js";
 import { startChat } from "./chat.js";
 import { startImage } from "./image.js";
 import { LINK_REFUSED, bindKeyDialog, linkToken, loadModels, readSession, signInWith } from "./key.js";
@@ -44,7 +45,7 @@ function loginNotice() {
   if (!word) return;
   history.replaceState(null, "", location.pathname + location.hash);
   if (word === "refused") flash(LINK_REFUSED, { bad: true });
-  else if (word === "elsewhere") flash("A sign-in link opened from another site is never used. Open it from the address bar.", { bad: true });
+  else if (word === "elsewhere") flash(tr("A sign-in link opened from another site is never used. Open it from the address bar."), { bad: true });
 }
 
 /**
@@ -59,6 +60,8 @@ async function signInFromLink() {
 }
 
 async function start() {
+  translatePage();
+  bindLanguage();
   applyTheme();
   window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
   for (const link of document.querySelectorAll("a[data-icon]")) {

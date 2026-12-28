@@ -2,6 +2,7 @@
 // Chat: the conversations kept in this browser, the streamed replies,
 // images attached to a message, and the tools a model calls (tools.js).
 
+import { tr } from "./language.js";
 import { ApiError, api, callJson, errorText, isAbort } from "./api.js";
 import { noChatModelWords } from "./first-run.js";
 import { receiptWords } from "./format.js";
@@ -75,7 +76,7 @@ function mostRecentChat() {
 
 /** @returns {Chat} */
 function createChat() {
-  const chat = { id: newId(), title: "New chat", system: "", model: "", messages: [], updated: Date.now() };
+  const chat = { id: newId(), title: tr("New chat"), system: "", model: "", messages: [], updated: Date.now() };
   chats.list.push(chat);
   return chat;
 }
@@ -113,12 +114,12 @@ function saveChats() {
   let dropped = false;
   while (!writeStored(STORE_CHATS, chats.list)) {
     if (!dropOldestImage()) {
-      flash("Browser storage is full, so the latest changes were not saved.", { bad: true });
+      flash(tr("Browser storage is full, so the latest changes were not saved."), { bad: true });
       return;
     }
     dropped = true;
   }
-  if (dropped) flash("Browser storage is full, so some older images were removed from saved chats.");
+  if (dropped) flash(tr("Browser storage is full, so some older images were removed from saved chats."));
 }
 
 function dropOldestImage() {
@@ -154,7 +155,7 @@ function newChat() {
 
 /** @param {Chat} chat */
 function deleteChat(chat) {
-  if (!confirm(`Delete "${chat.title}"? This can't be undone.`)) return;
+  if (!confirm(tr`Delete "${chat.title}"? This can't be undone.`)) return;
   if (chats.streaming && chats.streaming.chatId === chat.id) stopAnswer();
   // A reply of it read aloud stops with it: its Stop reading goes too.
   if (chat.messages.some((m) => isReading(m.id))) stopReading();
@@ -172,7 +173,7 @@ function deleteChat(chat) {
  * @param {Chat} chat
  */
 function startRename(item, chat) {
-  const input = el("input", { type: "text", className: "ai-rename", value: chat.title, "aria-label": "Chat name" });
+  const input = el("input", { type: "text", className: "ai-rename", value: chat.title, "aria-label": tr("Chat name") });
   let done = false;
   /** @param {boolean} keep */
   const finish = (keep) => {
@@ -207,9 +208,9 @@ function renderChatList() {
       selectChat(chat.id);
       closeSidebar();
     });
-    const rename = el("button", { type: "button", className: "ai-chatact", title: "Rename", "aria-label": `Rename ${chat.title}` }, icon("edit", ""));
+    const rename = el("button", { type: "button", className: "ai-chatact", title: tr("Rename"), "aria-label": tr`Rename ${chat.title}` }, icon("edit", ""));
     rename.addEventListener("click", () => startRename(item, chat));
-    const remove = el("button", { type: "button", className: "ai-chatact", title: "Delete", "aria-label": `Delete ${chat.title}` }, icon("trash", ""));
+    const remove = el("button", { type: "button", className: "ai-chatact", title: tr("Delete"), "aria-label": tr`Delete ${chat.title}` }, icon("trash", ""));
     remove.addEventListener("click", () => deleteChat(chat));
     item.append(open, rename, remove);
     list.append(item);
@@ -268,23 +269,23 @@ function emptyState() {
    * @param {HTMLElement | null} [action]
    */
   const answer = (headline, lede, action = null) => el("div", { className: "ai-empty" }, el("div", { dataset: { answer: "" } },
-    el("div", { className: "eyebrow1" }, el("span", { className: "label", textContent: "Chat" })),
+    el("div", { className: "eyebrow1" }, el("span", { className: "label", textContent: tr("Chat") })),
     el("h1", { className: "display mt12", textContent: headline }),
     el("p", { className: "lede", textContent: lede }),
     action ? el("div", { className: "btns mt20" }, action) : null));
   if (!canCall() && !state.modelsLoaded) {
-    const button = el("button", { type: "button", className: "btn btn-ghost", textContent: "Paste an app key" });
+    const button = el("button", { type: "button", className: "btn btn-ghost", textContent: tr("Paste an app key") });
     button.addEventListener("click", openKeyDialog);
-    return answer("Sign in to start.", "In a terminal on this computer, run 6529-ai-cli open. It opens this page signed in.", button);
+    return answer(tr("Sign in to start."), tr("In a terminal on this computer, run 6529-ai-cli open. It opens this page signed in."), button);
   }
   if (state.modelsLoaded && !modelsOf("chat").length) {
-    if (!state.session.authenticated) return answer("No chat models for this key.", "The app key names no chat model this server has. Ask whoever made it for another.");
-    const button = el("button", { type: "button", className: "btn btn-primary", textContent: "Get started" });
+    if (!state.session.authenticated) return answer(tr("No chat models for this key."), tr("The app key names no chat model this server has. Ask whoever made it for another."));
+    const button = el("button", { type: "button", className: "btn btn-primary", textContent: tr("Get started") });
     button.addEventListener("click", () => openSection("start"));
-    const closed = el("a", { className: "btn btn-ghost", href: "#settings", textContent: "Use a company's API" });
-    return answer("No model to chat with yet.", noChatModelWords(state.network), el("div", { className: "btns" }, button, closed));
+    const closed = el("a", { className: "btn btn-ghost", href: "#settings", textContent: tr("Use a company's API") });
+    return answer(tr("No model to chat with yet."), noChatModelWords(state.network), el("div", { className: "btns" }, button, closed));
   }
-  return answer("Ask a model.", "Pick a model above. Attach an image with the clip, by pasting, or by dropping it here.");
+  return answer(tr("Ask a model."), tr("Pick a model above. Attach an image with the clip, by pasting, or by dropping it here."));
 }
 
 function renderMessages() {
@@ -307,13 +308,13 @@ function messageView(chat, msg) {
   const node = el("article", { className: `ai-msg ${msg.role}`, dataset: { id: msg.id } });
   if (msg.role === "user") {
     if (msg.images && msg.images.length) {
-      node.append(el("div", { className: "ai-msgimages" }, ...msg.images.map((src) => el("img", { src, alt: "Attached image" }))));
+      node.append(el("div", { className: "ai-msgimages" }, ...msg.images.map((src) => el("img", { src, alt: tr("Attached image") }))));
     }
-    if (msg.imagesDropped) node.append(el("p", { className: "cap", textContent: "An image here was removed to free browser storage." }));
+    if (msg.imagesDropped) node.append(el("p", { className: "cap", textContent: tr("An image here was removed to free browser storage.") }));
     if (msg.content) node.append(el("div", { className: "ai-bubble", textContent: msg.content }));
     return node;
   }
-  const thinking = el("details", { className: "ai-thinking", hidden: true }, el("summary", { textContent: "Thinking" }), el("div", { className: "md" }));
+  const thinking = el("details", { className: "ai-thinking", hidden: true }, el("summary", { textContent: tr("Thinking") }), el("div", { className: "md" }));
   node.append(thinking, el("div", { className: "md answer" }), el("div", { className: "ai-tools", hidden: true }),
     el("p", { className: "fielderr", hidden: true }), el("div", { className: "ai-meta" }));
   updateReplyView(chat, node, msg);
@@ -374,7 +375,7 @@ function updateReplyView(chat, node, msg) {
   if (!cards.length && tools.raw) {
     toolBox.append(
       el("p", { className: "cap", textContent: toolCallNote(tools.calls, !!msg.tools) }),
-      el("details", { className: "ai-thinking" }, el("summary", { textContent: "What the model sent" }),
+      el("details", { className: "ai-thinking" }, el("summary", { textContent: tr("What the model sent") }),
         el("pre", { className: "ai-toolraw", textContent: tools.raw })),
     );
   }
@@ -384,14 +385,14 @@ function updateReplyView(chat, node, msg) {
 
   details.hidden = !thinking;
   if (thinking && details.firstElementChild && details.lastElementChild) {
-    details.firstElementChild.textContent = live && !answer ? "Thinking..." : "Thinking";
+    details.firstElementChild.textContent = live && !answer ? tr("Thinking...") : tr("Thinking");
     setMarkdown(details.lastElementChild, thinking);
   }
 
   if (answer) setMarkdown(body, answer);
   else body.replaceChildren();
   if (live && !answer && !thinking && !tools.raw && !cards.length) {
-    body.replaceChildren(el("div", { className: "ai-typing", "aria-label": "Waiting for the reply" }, el("span"), el("span"), el("span")));
+    body.replaceChildren(el("div", { className: "ai-typing", "aria-label": tr("Waiting for the reply") }, el("span"), el("span"), el("span")));
   }
 
   error.replaceChildren();
@@ -401,29 +402,29 @@ function updateReplyView(chat, node, msg) {
   meta.replaceChildren();
   if (live) return;
   if (msg.model) meta.append(el("span", { textContent: modelName(msg.model), title: msg.model }));
-  if (msg.speed) meta.append(el("span", { textContent: `${msg.speed.toFixed(1)} tokens/s` }));
-  if (msg.stopped) meta.append(el("span", { textContent: "Stopped" }));
-  if (msg.continued) meta.append(el("span", { textContent: "Continued on another provider" }));
+  if (msg.speed) meta.append(el("span", { textContent: tr`${msg.speed.toFixed(1)} tokens/s` }));
+  if (msg.stopped) meta.append(el("span", { textContent: tr("Stopped") }));
+  if (msg.continued) meta.append(el("span", { textContent: tr("Continued on another provider") }));
   if (msg.receipt) {
     // The reason is on hover, and read out by a screen reader with the words.
     const why = `${msg.receipt.text}. ${msg.receipt.title}`;
     meta.append(el("span", { textContent: msg.receipt.text, title: msg.receipt.title, "aria-label": why }));
   }
   if (answer) {
-    const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: "Copy" }));
+    const copy = el("button", { type: "button", className: "copy" }, icon("copy", ""), el("span", { textContent: tr("Copy") }));
     copy.addEventListener("click", () => copyText(answer, copy));
     meta.append(copy);
     if (readingModel()) meta.append(readAloudButton(chat, msg, answer));
   }
   const last = chat.messages[chat.messages.length - 1] === msg;
   if (last && msg.cut && !chats.streaming) {
-    const goOn = el("button", { type: "button", className: "copy", textContent: "Go on" });
+    const goOn = el("button", { type: "button", className: "copy", textContent: tr("Go on") });
     goOn.addEventListener("click", () => goOnFrom(chat));
     meta.append(goOn);
   }
   const unfinished = (msg.runs || []).some((r) => r.state === "stopped");
   if (last && (msg.error || msg.stopped || unfinished) && !chats.streaming) {
-    const retry = el("button", { type: "button", className: "copy", textContent: "Try again" });
+    const retry = el("button", { type: "button", className: "copy", textContent: tr("Try again") });
     retry.addEventListener("click", () => retryReply(chat, msg));
     meta.append(retry);
   }
@@ -438,7 +439,7 @@ function updateReplyView(chat, node, msg) {
  */
 function readAloudButton(chat, msg, answer) {
   const on = isReading(msg.id);
-  const button = el("button", { type: "button", className: "copy", dataset: { read: msg.id } }, icon("speaker", ""), el("span", { textContent: on ? "Stop reading" : "Read aloud" }));
+  const button = el("button", { type: "button", className: "copy", dataset: { read: msg.id } }, icon("speaker", ""), el("span", { textContent: on ? tr("Stop reading") : tr("Read aloud") }));
   // The reply's view is drawn anew as reading starts and ends; the new
   // button takes the focus the old one had.
   const redraw = () => {
@@ -470,12 +471,12 @@ function runView(chat, call, run) {
     el("div", { className: "ai-toolhead" },
       el("b", { textContent: v.title }),
       v.target ? el("span", { className: "mono ai-tooltarget", textContent: v.target, title: v.target }) : null,
-      mark(tones[s], run ? runWords(s) : "Writing the call")));
+      mark(tones[s], run ? runWords(s) : tr("Writing the call"))));
   const asking = chats.asking;
   if (run && s === "asking" && asking && asking.runId === run.id) {
     const detail = run.preview || "";
     const allow = el("button", { type: "button", className: "btn btn-sm btn-primary", textContent: allowWords(call, toolContext(chat)) });
-    const refuse = el("button", { type: "button", className: "btn btn-sm btn-ghost", textContent: "Refuse" });
+    const refuse = el("button", { type: "button", className: "btn btn-sm btn-ghost", textContent: tr("Refuse") });
     allow.addEventListener("click", () => asking.resolve("allow"));
     refuse.addEventListener("click", () => asking.resolve("refuse"));
     node.append(
@@ -485,7 +486,7 @@ function runView(chat, call, run) {
   }
   if (run && run.result) {
     node.append(el("details", { className: "ai-thinking" },
-      el("summary", { textContent: s === "failed" ? "Why it failed" : "What it got" }),
+      el("summary", { textContent: s === "failed" ? tr("Why it failed") : tr("What it got") }),
       el("pre", { className: "ai-toolraw", textContent: run.result })));
   }
   return node;
@@ -534,10 +535,10 @@ function renderTools() {
   button.hidden = !ready;
   button.classList.toggle("set", on);
   button.setAttribute("aria-pressed", String(on));
-  button.title = on ? "Tools are on in this chat." : "Tools are off in this chat.";
+  button.title = on ? tr("Tools are on in this chat.") : tr("Tools are off in this chat.");
   note.hidden = !on;
   const warning = on ? toolsWarning(findModel($("#chat-model", HTMLSelectElement).value)) : "";
-  const mcpNote = mcpCount ? `Tools of your MCP servers: ${mcpCount}, each asking you first unless you said it needn't.` : "";
+  const mcpNote = mcpCount ? tr`Tools of your MCP servers: ${mcpCount}, each asking you first unless you said it needn't.` : "";
   note.textContent = on ? [toolsNote(toolContext(chat).folder), mcpNote, warning].filter(Boolean).join(" ") : "";
   renderFolder();
 }
@@ -552,8 +553,8 @@ function renderFolder() {
   button.classList.toggle("set", ready && !!chat.folder);
   if (!ready) box.hidden = true;
   $("#folder-line", HTMLElement).textContent = chat.folder
-    ? `This chat's models work in ${chat.folder.path}. Each write and delete asks you first.`
-    : "No folder yet. Give a folder's full path. Models list and read its files, and ask before changing one.";
+    ? tr`This chat's models work in ${chat.folder.path}. Each write and delete asks you first.`
+    : tr("No folder yet. Give a folder's full path. Models list and read its files, and ask before changing one.");
   $("#folder-forget", HTMLButtonElement).hidden = !chat.folder;
   const place = folderPlace();
   const placeLine = $("#folder-place", HTMLElement);
@@ -576,7 +577,7 @@ async function makeFolder() {
     saveChats();
     renderTools();
   } catch (err) {
-    said.textContent = errorText(err, "The folder wasn't made.");
+    said.textContent = errorText(err, tr("The folder wasn't made."));
     said.hidden = false;
   }
 }
@@ -596,7 +597,7 @@ async function pickFolder(e) {
     saveChats();
     renderTools();
   } catch (err) {
-    said.textContent = errorText(err, "The folder wasn't picked.");
+    said.textContent = errorText(err, tr("The folder wasn't picked."));
     said.hidden = false;
   }
 }
@@ -607,13 +608,13 @@ function renderComposer() {
   send.hidden = here;
   $("#stop", HTMLButtonElement).hidden = !here;
   send.disabled = !!chats.streaming;
-  send.title = chats.streaming && !here ? "Another chat is still answering." : "";
+  send.title = chats.streaming && !here ? tr("Another chat is still answering.") : "";
 }
 
 /** @param {string} text */
 function makeTitle(text) {
   const line = text.replace(/\s+/g, " ").trim();
-  if (!line) return "Image";
+  if (!line) return tr("Image");
   return line.length > 48 ? line.slice(0, 47).trimEnd() + "..." : line;
 }
 
@@ -661,7 +662,7 @@ function sendMessage(event) {
   const model = $("#chat-model", HTMLSelectElement).value;
   if (!model) {
     if (!canCall()) openKeyDialog();
-    else flash("Pick a chat model first.");
+    else flash(tr("Pick a chat model first."));
     return;
   }
   const chat = currentChat();
@@ -829,7 +830,7 @@ async function streamReply(chat, reply, signal, definitions) {
     });
     await readEvents(response, (event) => {
       const failure = asObject(event.error);
-      if (event.error) throw new ApiError(0, typeof failure.message === "string" ? failure.message : "The model stopped with an error.");
+      if (event.error) throw new ApiError(0, typeof failure.message === "string" ? failure.message : tr("The model stopped with an error."));
       if (typeof event.model === "string" && event.model) reply.model = event.model;
       // A provider on the network stopped, and another went on from there.
       if (asObject(event.x6529).continued === true) reply.continued = true;
@@ -878,7 +879,7 @@ async function streamReply(chat, reply, signal, definitions) {
       if (seconds > 0.25 && tokens > 0) reply.speed = tokens / seconds;
     }
     if (!reply.content && !reply.reasoning && !(reply.toolCalls || []).length) {
-      reply.error = "The model sent an empty reply.";
+      reply.error = tr("The model sent an empty reply.");
       ended = "failed";
     } else if (cap && finish === "length") {
       reply.cut = cap;
@@ -889,7 +890,7 @@ async function streamReply(chat, reply, signal, definitions) {
       reply.stopped = true;
       ended = "stopped";
     } else {
-      reply.error = errorText(err, "The connection to the API broke off before the reply was complete.");
+      reply.error = errorText(err, tr("The connection to the API broke off before the reply was complete."));
       ended = "failed";
     }
   } finally {
@@ -939,14 +940,14 @@ async function imageToDataUrl(blob) {
 async function addImages(files) {
   const images = [...files].filter((f) => f.type.startsWith("image/"));
   if (!images.length) {
-    flash("Only images can be attached.");
+    flash(tr("Only images can be attached."));
     return;
   }
   for (const file of images) {
     try {
       chats.attachments.push(await imageToDataUrl(file));
     } catch {
-      flash("That image could not be read.", { bad: true });
+      flash(tr("That image could not be read."), { bad: true });
     }
   }
   renderAttachments();
@@ -957,12 +958,12 @@ function renderAttachments() {
   const box = $("#attachments", HTMLElement);
   box.replaceChildren();
   chats.attachments.forEach((src, index) => {
-    const remove = el("button", { type: "button", title: "Remove", "aria-label": "Remove image" }, icon("close", ""));
+    const remove = el("button", { type: "button", title: tr("Remove"), "aria-label": tr("Remove image") }, icon("close", ""));
     remove.addEventListener("click", () => {
       chats.attachments.splice(index, 1);
       renderAttachments();
     });
-    box.append(el("div", { className: "ai-attachment" }, el("img", { src, alt: "Image to send" }), remove));
+    box.append(el("div", { className: "ai-attachment" }, el("img", { src, alt: tr("Image to send") }), remove));
   });
   box.hidden = !chats.attachments.length;
   updateVisionNote();
@@ -984,7 +985,7 @@ function updateVisionNote() {
   where.textContent = words;
 }
 
-const VISION_NOTE = "This model isn't marked as reading images. Pick one marked \"reads images\".";
+const VISION_NOTE = tr("This model isn't marked as reading images. Pick one marked \"reads images\".");
 
 function setupDrop() {
   const zone = $("#chat-main", HTMLElement);

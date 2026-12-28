@@ -4,6 +4,7 @@
 // strip, the Update screen's buttons and the two switches. The service
 // writes the sentences, in the 6529 release standard's words (U1 to U15);
 // this file only decides what goes where. No DOM here, so Node tests it.
+import { tr } from "./language.js";
 
 /** @typedef {import("./api-types").UpdateView} UpdateView */
 
@@ -65,7 +66,7 @@ export function resultOf(v, closedAt = 0) {
   const r = v && v.result;
   if (!r || r.atUnix <= closedAt) return null;
   const lines = [r.line];
-  if (r.modelsStarting) lines.push("Models are starting.");
+  if (r.modelsStarting) lines.push(tr("Models are starting."));
   return { lines, tone: r.outcome === "UPDATED" ? "quiet" : "warning", atUnix: r.atUnix };
 }
 
@@ -101,7 +102,7 @@ export function switchesOf(v) {
   if (!v) return null;
   const notes = [];
   if (!v.install) return null;
-  if (!v.check) notes.push("Updates can't install by themselves while Check for new releases is off.");
+  if (!v.check) notes.push(tr("Updates can't install by themselves while Check for new releases is off."));
   if (v.auto && v.auto.blocked) notes.push(v.auto.blocked);
   return {
     check: v.check,
@@ -109,8 +110,8 @@ export function switchesOf(v) {
     // "Install updates automatically" needs the first switch.
     autoLocked: !v.check,
     autoWords: v.autoOn && v.check
-      ? "When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model. If the new release doesn't start, you may need to reinstall 6529 AI by hand."
-      : "Download each update from 6529.io/ai and install it yourself.",
+      ? tr("When 6529 releases an update, 6529 AI installs it by itself while it is idle, answering no request and loading no model. If the new release doesn't start, you may need to reinstall 6529 AI by hand.")
+      : tr`Download each update from ${"6529.io/ai"} and install it yourself.`,
     notes,
   };
 }
@@ -126,15 +127,15 @@ export function switchesOf(v) {
  */
 export function stopWordsOf(install, userAgent = "") {
   if (install === "mac") {
-    return "Choose Stop 6529 AI in its icon in the menu bar, and Start 6529 AI there to start it again. It also starts when you open 6529 AI or log in.";
+    return tr("Choose Stop 6529 AI in its icon in the menu bar, and Start 6529 AI there to start it again. It also starts when you open 6529 AI or log in.");
   }
   if (install === "windows") {
-    return "Choose Stop 6529 AI in its icon in the taskbar's notification area, and Start 6529 AI there to start it again. It also starts when the computer starts.";
+    return tr("Choose Stop 6529 AI in its icon in the taskbar's notification area, and Start 6529 AI there to start it again. It also starts when the computer starts.");
   }
   if (install === "deb" || (!install && /Linux|X11/.test(userAgent) && !/Android/.test(userAgent))) {
-    return "In a terminal, sudo systemctl stop 6529-ai stops it, and sudo systemctl start 6529-ai starts it again. It also starts when the computer starts, unless you run sudo systemctl disable 6529-ai.";
+    return tr("In a terminal, sudo systemctl stop 6529-ai stops it, and sudo systemctl start 6529-ai starts it again. It also starts when the computer starts, unless you run sudo systemctl disable 6529-ai.");
   }
-  return "Stop the 6529-ai program the way you started it.";
+  return tr("Stop the 6529-ai program the way you started it.");
 }
 
 /**
@@ -146,7 +147,7 @@ export function stopWordsOf(install, userAgent = "") {
 export function whatsNewOf(v, closedFor = "") {
   const w = v && v.whatsNew;
   if (!w || w.version === closedFor) return null;
-  return { title: `What's new in ${w.version}`, notes: w.notes, full: w.full, url: w.url };
+  return { title: tr`What's new in ${w.version}`, notes: w.notes, full: w.full, url: w.url };
 }
 
 /**
@@ -156,7 +157,7 @@ export function whatsNewOf(v, closedFor = "") {
  */
 export function notesOf(v) {
   if (!v || !v.latest || !v.newer) return null;
-  return { title: `Release notes of ${v.latest}`, notes: v.notesFull || v.notes || "", full: !!v.notesFull, url: v.notesUrl || `${v.downloadPage}/releases#${v.latest}` };
+  return { title: tr`Release notes of ${v.latest}`, notes: v.notesFull || v.notes || "", full: !!v.notesFull, url: v.notesUrl || `${v.downloadPage}/releases#${v.latest}` };
 }
 
 /**
@@ -173,5 +174,5 @@ export function pollSecondsOf(v) {
  * @param {number} bytes
  */
 export function mb(bytes) {
-  return `${Math.ceil(bytes / 1e6)} MB`;
+  return tr`${Math.ceil(bytes / 1e6)} MB`;
 }

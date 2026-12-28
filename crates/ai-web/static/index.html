@@ -29,6 +29,7 @@
       <a href="#update" id="tab-update" class="status calm" hidden></a>
     </div>
     <div class="topend">
+      <button type="button" id="language" aria-haspopup="dialog" aria-controls="language-dialog" aria-label="Language"></button>
       <button type="button" id="key-button" class="status calm" aria-haspopup="dialog"></button>
       <button type="button" id="menu-button" class="iconbtn menubtn" aria-label="Menu" aria-controls="topmenu" aria-expanded="false"></button>
     </div>
@@ -121,7 +122,7 @@
             <button type="button" id="attach" class="iconbtn" aria-label="Attach an image" title="Attach an image"></button>
             <input type="file" id="attach-input" accept="image/*" multiple hidden>
             <label class="vh" for="message-input">Message</label>
-            <textarea id="message-input" rows="1" placeholder="Message"></textarea>
+            <textarea id="message-input" rows="1" dir="auto" placeholder="Message"></textarea>
             <button type="submit" id="send" class="btn btn-sm btn-primary">Send</button>
             <button type="button" id="stop" class="btn btn-sm btn-danger" hidden>Stop</button>
           </div>
@@ -258,6 +259,17 @@
   <a href="#keys" data-view="keys" data-icon="key"><span>Keys</span></a>
   <a href="#settings" data-view="settings" data-icon="gear"><span>Settings</span></a>
 </nav>
+
+<dialog id="language-dialog" class="sheet" aria-labelledby="language-title" aria-describedby="language-note">
+  <h2 id="language-title" class="h2">Language</h2>
+  <p id="language-warning" class="small" hidden></p>
+  <div id="language-list" role="radiogroup" aria-labelledby="language-title"></div>
+  <p id="language-note" class="small" role="status"></p>
+  <div class="btns">
+    <button type="button" id="language-cancel" class="btn btn-ghost">Cancel</button>
+    <button type="button" id="language-apply" class="btn btn-primary" disabled>Reload</button>
+  </div>
+</dialog>
 
 <dialog id="key-dialog" class="sheet" aria-labelledby="key-title">
   <form id="key-form">

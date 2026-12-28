@@ -36,6 +36,7 @@
  * @typedef {{ folder?: { id: string, path: string } | null, chat?: string, runHosts?: string[], mcp?: Record<string, import("./mcp.js").McpRef> }} ToolContext
  */
 
+import { tr } from "./language.js";
 import { mcpPreview, mcpTarget } from "./mcp.js";
 
 /**
@@ -74,7 +75,7 @@ const mcpRef = (call, ctx) => (ctx && ctx.mcp && !Object.hasOwn(TOOLS, call.name
  * What the folder box says of the place for chats' folders.
  * @param {string} place
  */
-export const placeWords = (place) => `6529 AI can write only in ${place} here. Make a folder there, or give another folder's path. A folder under /home needs the unit's change in docs/install/tools.md.`;
+export const placeWords = (place) => tr`6529 AI can write only in ${place} here. Make a folder there, or give another folder's path. A folder under /home needs the unit's change in docs/install/tools.md.`;
 
 /**
  * The folder to make for a chat in the place: its name in lowercase
@@ -119,7 +120,7 @@ export function definitionsFor(definitions, ctx) {
  */
 const TOOLS = {
   read_page: {
-    title: "Read a page",
+    title: tr("Read a page"),
     target: (a) => str(a.url),
     // With a folder open, an address can carry the folder's text out.
     asks: (_a, ctx) => !!ctx.folder,
@@ -128,7 +129,7 @@ const TOOLS = {
     shown: (r) => [str(r.title), str(r.text)].filter(Boolean).join("\n\n"),
   },
   web_search: {
-    title: "Search the web",
+    title: tr("Search the web"),
     target: (a) => str(a.query),
     // With a folder open, a search can carry the folder's text out.
     asks: (_a, ctx) => !!ctx.folder,
@@ -137,15 +138,15 @@ const TOOLS = {
     shown: (r) => searchText(r),
   },
   list_files: {
-    title: "List files",
-    target: (a) => str(a.path) || "the chat's folder",
+    title: tr("List files"),
+    target: (a) => str(a.path) || tr("the chat's folder"),
     asks: () => false,
     route: "/ai/v1/tools/folder/list",
     body: (a, ctx) => ({ folder: folderId(ctx), path: str(a.path) }),
     shown: (r) => listingText(r),
   },
   read_file: {
-    title: "Read a file",
+    title: tr("Read a file"),
     target: (a) => str(a.path),
     asks: () => false,
     route: "/ai/v1/tools/folder/read",
@@ -155,16 +156,16 @@ const TOOLS = {
     shown: (r) => str(r.text),
   },
   write_file: {
-    title: "Write a file",
+    title: tr("Write a file"),
     target: (a) => str(a.path),
     asks: () => true,
     route: "/ai/v1/tools/folder/write",
     body: (a, ctx) => ({ folder: folderId(ctx), path: str(a.path), content: str(a.content) }),
-    shown: (r) => (r.created ? "Made the file." : "Replaced the file."),
+    shown: (r) => (r.created ? tr("Made the file.") : tr("Replaced the file.")),
   },
   run_code: {
-    title: "Run code",
-    target: (a) => (a.language === "shell" ? "Shell" : "Python"),
+    title: tr("Run code"),
+    target: (a) => (a.language === "shell" ? tr("Shell") : "Python"),
     asks: () => true,
     route: "/ai/v1/tools/run",
     body: (a, ctx) => {
@@ -176,12 +177,12 @@ const TOOLS = {
     shown: (r) => runText(r),
   },
   delete_file: {
-    title: "Delete a file",
+    title: tr("Delete a file"),
     target: (a) => str(a.path),
     asks: () => true,
     route: "/ai/v1/tools/folder/delete",
     body: (a, ctx) => ({ folder: folderId(ctx), path: str(a.path) }),
-    shown: () => "Deleted the file.",
+    shown: () => tr("Deleted the file."),
   },
 };
 
@@ -191,7 +192,7 @@ const TOOLS = {
  */
 function searchText(r) {
   const results = Array.isArray(r.results) ? r.results : [];
-  if (!results.length) return "No results.";
+  if (!results.length) return tr("No results.");
   return results.map((x, i) => {
     const e = /** @type {{ title?: unknown, url?: unknown, text?: unknown }} */ (x);
     return [`${i + 1}. ${str(e.title)}`, str(e.url), str(e.text)].filter(Boolean).join("\n");
@@ -204,13 +205,13 @@ function searchText(r) {
  */
 function listingText(r) {
   const entries = Array.isArray(r.entries) ? r.entries : [];
-  if (!entries.length) return "The folder is empty.";
+  if (!entries.length) return tr("The folder is empty.");
   return entries.map((e) => {
     const x = /** @type {{ name?: unknown, kind?: unknown, bytes?: unknown }} */ (e);
     const name = str(x.name);
     if (x.kind === "folder") return `${name}/`;
-    if (x.kind === "link") return `${name} (link)`;
-    return `${name}, ${typeof x.bytes === "number" ? x.bytes : 0} bytes`;
+    if (x.kind === "link") return tr`${name} (link)`;
+    return tr`${name}, ${typeof x.bytes === "number" ? x.bytes : 0} bytes`;
   }).join("\n");
 }
 
@@ -220,9 +221,9 @@ function listingText(r) {
  */
 function runText(r) {
   const code = typeof r.exitCode === "number" ? String(r.exitCode) : "none";
-  const parts = [`Exit code ${code}.`];
-  if (str(r.stdout)) parts.push(`Output:\n${str(r.stdout)}`);
-  if (str(r.stderr)) parts.push(`Errors:\n${str(r.stderr)}`);
+  const parts = [tr`Exit code ${code}.`];
+  if (str(r.stdout)) parts.push(tr`Output:\n${str(r.stdout)}`);
+  if (str(r.stderr)) parts.push(tr`Errors:\n${str(r.stderr)}`);
   return parts.join("\n\n");
 }
 
@@ -231,7 +232,7 @@ function runText(r) {
  * @param {string[] | undefined} hosts
  */
 export function reachWords(hosts) {
-  return hosts && hosts.length ? `It can reach ${hosts.join(", ")}, through the internet access proxy.` : "It can reach no host on the internet.";
+  return hosts && hosts.length ? tr`It can reach ${hosts.join(", ")}, through the internet access proxy.` : tr("It can reach no host on the internet.");
 }
 
 /**
@@ -254,7 +255,7 @@ export function changeLines(before, after) {
   if (before === null) return next.map((l) => `+ ${l}`);
   const prev = before.split("\n");
   // Longest common subsequence over lines; a very long file shows whole.
-  if (prev.length * next.length > 4_000_000) return ["(The file is too long to compare. Its new text:)", ...next.map((l) => `+ ${l}`)];
+  if (prev.length * next.length > 4_000_000) return [tr("(The file is too long to compare. Its new text:)"), ...next.map((l) => `+ ${l}`)];
   const n = prev.length;
   const m = next.length;
   const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
@@ -281,7 +282,7 @@ export function changeLines(before, after) {
       j++;
     }
   }
-  if (!ops.some(([k]) => k !== " ")) return ["(No change.)"];
+  if (!ops.some(([k]) => k !== " ")) return [tr("(No change.)")];
   const near = ops.map((_, k) => ops.slice(Math.max(0, k - 2), k + 3).some(([x]) => x !== " "));
   /** @type {string[]} */
   const out = [];
@@ -314,28 +315,28 @@ export async function preview(call, ctx, send) {
     try {
       peek = await send("/ai/v1/tools/folder/peek", { folder: folderId(ctx), path: str(a.path) });
     } catch (err) {
-      return `The page couldn't look at ${str(a.path)} first: ${err instanceof Error ? err.message : "no answer"}`;
+      return tr`The page couldn't look at ${str(a.path)} first: ${err instanceof Error ? err.message : tr("no answer")}`;
     }
     const exists = peek.exists === true;
     const text = typeof peek.text === "string" ? peek.text : null;
     const bytes = typeof peek.bytes === "number" ? peek.bytes : 0;
     if (call.name === "delete_file") {
-      return exists ? `Deletes ${str(peek.path)}, ${bytes} bytes. It doesn't go to the recycle bin or trash.` : `${str(a.path)} isn't there, so nothing would be deleted.`;
+      return exists ? tr`Deletes ${str(peek.path)}, ${bytes} bytes. It doesn't go to the recycle bin or trash.` : tr`${str(a.path)} isn't there, so nothing would be deleted.`;
     }
     // The peek holds a longer file's first 1 MiB; a change against that
     // part wouldn't show the rest going.
     const whole = text !== null && bytes <= PEEK_BYTES;
-    let head = `Makes ${str(peek.path)}:`;
-    if (exists && text === null) head = `Replaces ${str(peek.path)}, ${bytes} bytes that aren't text, with this text:`;
-    else if (exists && !whole) head = `Replaces ${str(peek.path)}, ${bytes} bytes, too long to compare, with this text:`;
-    else if (exists) head = `Changes ${str(peek.path)}:`;
+    let head = tr`Makes ${str(peek.path)}:`;
+    if (exists && text === null) head = tr`Replaces ${str(peek.path)}, ${bytes} bytes that aren't text, with this text:`;
+    else if (exists && !whole) head = tr`Replaces ${str(peek.path)}, ${bytes} bytes, too long to compare, with this text:`;
+    else if (exists) head = tr`Changes ${str(peek.path)}:`;
     return [head, ...changeLines(exists && whole ? text : null, str(a.content))].join("\n");
   }
-  if (call.name === "read_page") return `Sends this address to its site, from this computer:\n${str(a.url)}`;
-  if (call.name === "web_search") return `Sends this search to the search provider, with your key:\n${str(a.query)}`;
+  if (call.name === "read_page") return tr`Sends this address to its site, from this computer:\n${str(a.url)}`;
+  if (call.name === "web_search") return tr`Sends this search to the search provider, with your key:\n${str(a.query)}`;
   if (call.name === "run_code") {
     const lang = a.language === "shell" ? "shell" : "Python";
-    return [`Runs this ${lang} code in this chat's session on this computer. ${reachWords(ctx.runHosts)}`, "", str(a.code)].join("\n");
+    return [tr`Runs this ${lang} code in this chat's session on this computer. ${reachWords(ctx.runHosts)}`, "", str(a.code)].join("\n");
   }
   const ref = mcpRef(call, ctx);
   return ref ? mcpPreview(ref, a) : "";
@@ -350,8 +351,8 @@ export function callView(call, ctx) {
   const t = TOOLS[call.name];
   const args = parseArgs(call.arguments);
   const ref = mcpRef(call, ctx);
-  if (ref) return { title: `${ref.title}, from ${ref.serverName}`, target: mcpTarget(args) };
-  if (!t) return { title: `Use a tool named ${call.name || "(no name)"}`, target: "" };
+  if (ref) return { title: tr`${ref.title}, from ${ref.serverName}`, target: mcpTarget(args) };
+  if (!t) return { title: tr`Use a tool named ${call.name || tr("(no name)")}`, target: "" };
   return { title: t.title, target: t.target(args) };
 }
 
@@ -389,7 +390,7 @@ export function requestOf(call, ctx) {
  * @param {ToolContext} [ctx]
  */
 export function shownResult(call, reply, ctx) {
-  if (mcpRef(call, ctx)) return reply.isError === true ? `The tool said it failed:\n${str(reply.text)}` : str(reply.text);
+  if (mcpRef(call, ctx)) return reply.isError === true ? tr`The tool said it failed:\n${str(reply.text)}` : str(reply.text);
   const t = TOOLS[call.name];
   return t ? t.shown(reply) : "";
 }
@@ -400,10 +401,10 @@ export function shownResult(call, reply, ctx) {
  * @param {ToolContext} [ctx]
  */
 export function allowWords(call, ctx) {
-  if (mcpRef(call, ctx)) return "Run the tool";
+  if (mcpRef(call, ctx)) return tr("Run the tool");
   /** @type {Record<string, string>} */
-  const words = { read_page: "Read the page", web_search: "Search", write_file: "Write the file", delete_file: "Delete the file", run_code: "Run the code" };
-  return words[call.name] || "Allow it";
+  const words = { read_page: tr("Read the page"), web_search: tr("Search"), write_file: tr("Write the file"), delete_file: tr("Delete the file"), run_code: tr("Run the code") };
+  return words[call.name] || tr("Allow it");
 }
 
 /** The tool message for a call the person refused. @param {string} name */
@@ -420,20 +421,20 @@ export const unknownText = (name) => `There is no tool named ${name || "(no name
  * @param {ToolRun["state"]} s
  */
 export function runWords(s) {
-  return { asking: "Waiting for you", running: "Running", done: "Done", refused: "Refused", failed: "Failed", stopped: "Stopped" }[s];
+  return { asking: tr("Waiting for you"), running: tr("Running"), done: tr("Done"), refused: tr("Refused"), failed: tr("Failed"), stopped: tr("Stopped") }[s];
 }
 
 /**
  * The line under a reply that stopped at the most one step may write.
  * @param {number} tokens
  */
-export const cutNote = (tokens) => `This reply stopped at ${tokens} tokens, the most one step can write. Go on lets the model carry on.`;
+export const cutNote = (tokens) => tr`This reply stopped at ${tokens} tokens, the most one step can write. Go on lets the model carry on.`;
 
 /**
  * The line under a reply when the loop stops at its limit.
  * @param {number} limit
  */
-export const limitNote = (limit) => `The model called tools ${limit} times for this message, the most the page allows. To let it go on, say so.`;
+export const limitNote = (limit) => tr`The model called tools ${limit} times for this message, the most the page allows. To let it go on, say so.`;
 
 /**
  * An assistant turn as the API wants it: the reply, then for each call
@@ -577,8 +578,9 @@ async function runCalls(turn, calls, io) {
         stop = true;
         continue;
       }
-      const why = err instanceof Error && err.message ? err.message : "the service didn't answer";
-      Object.assign(run, { state: "failed", result: why, forModel: failedText(call.name, why) });
+      const reason = err instanceof Error && err.message ? err.message : "";
+      const result = reason || tr("the service didn't answer");
+      Object.assign(run, { state: "failed", result, forModel: failedText(call.name, reason || "the service didn't answer") });
     }
     io.changed(turn);
   }

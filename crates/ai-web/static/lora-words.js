@@ -4,6 +4,7 @@
 // must be before it is sent, and the request that applies one. No DOM
 // here, so the tests run them in Node.
 
+import { tr } from "./language.js";
 import { formatBytes } from "./format.js";
 
 /**
@@ -13,22 +14,22 @@ import { formatBytes } from "./format.js";
  */
 
 /** The picker's first choice, which applies no LoRA. */
-export const NO_LORA = "None";
+export const NO_LORA = tr("None");
 
 /** The family choice that reads the family from the file. */
-export const FROM_FILE = "Read it from the file";
+export const FROM_FILE = tr("Read it from the file");
 
 /** The family choice for a LoRA whose family nobody knows. */
-export const NOT_SURE = "Not sure";
+export const NOT_SURE = tr("Not sure");
 
 /** The card's sentence under its title. */
-export const CARD_WORDS = "A LoRA changes an image model's style or subject. Add a .safetensors file made for the model's family.";
+export const CARD_WORDS = tr("A LoRA changes an image model's style or subject. Add a .safetensors file made for the model's family.");
 
 /** The card's How?, 35 words at most. */
-export const CARD_HOW = "A LoRA is data: the engine reads its numbers and runs nothing in it, so only .safetensors files are taken. They stay in loras/ in the data folder, and the network never gets them.";
+export const CARD_HOW = tr("A LoRA is data: the engine reads its numbers and runs nothing in it, so only .safetensors files are taken. They stay in loras/ in the data folder, and the network never gets them.");
 
 /** Under the picker for a model on the network or another company's API. */
-export const NOT_HERE = "LoRAs apply to the image models this computer serves.";
+export const NOT_HERE = tr("LoRAs apply to the image models this computer serves.");
 
 /**
  * A family's name, or "Family unknown".
@@ -36,7 +37,7 @@ export const NOT_HERE = "LoRAs apply to the image models this computer serves.";
  * @param {string | null} id
  */
 export function familyName(families, id) {
-  if (!id) return "Family unknown";
+  if (!id) return tr("Family unknown");
   const f = families.find((x) => x.id === id);
   return f ? f.name : id;
 }
@@ -55,13 +56,13 @@ export function pickerChoice(reply, model) {
   if (!m) return { here: false, shown: [], note: NOT_HERE };
   if (!m.family) {
     const note = reply.loras.length
-      ? "This model's family is unknown, so every LoRA is listed. One made for another family can spoil the image."
-      : "No LoRA yet. Add one under Your LoRAs.";
+      ? tr("This model's family is unknown, so every LoRA is listed. One made for another family can spoil the image.")
+      : tr("No LoRA yet. Add one under Your LoRAs.");
     return { here: true, shown: reply.loras, note };
   }
   const shown = reply.loras.filter((l) => l.family === m.family || !l.family);
   const name = familyName(reply.families, m.family);
-  return { here: true, shown, note: shown.length ? null : `No LoRA for ${name} yet. Add one under Your LoRAs.` };
+  return { here: true, shown, note: shown.length ? null : tr`No LoRA for ${name} yet. Add one under Your LoRAs.` };
 }
 
 /**
@@ -70,7 +71,7 @@ export function pickerChoice(reply, model) {
  * @param {LoraView} l
  */
 export function optionText(l) {
-  return l.family ? `${l.name}, ${l.familyName || l.family}` : `${l.name}, family unknown`;
+  return l.family ? `${l.name}, ${l.familyName || l.family}` : tr`${l.name}, family unknown`;
 }
 
 /**
@@ -79,7 +80,7 @@ export function optionText(l) {
  */
 export function pickedNote(l) {
   if (!l || l.family) return null;
-  return "This LoRA's family is unknown. Made for another family, it can spoil the image. Change sets it.";
+  return tr("This LoRA's family is unknown. Made for another family, it can spoil the image. Change sets it.");
 }
 
 /**
@@ -132,7 +133,7 @@ export function seedOf(text, random = Math.random) {
  * @param {{ seed: number, steps: number, model: string, seconds: number }} c
  */
 export function seedCaption(c) {
-  return `Seed ${c.seed}, ${c.steps} steps (${c.model}, ${c.seconds} s)`;
+  return tr`Seed ${c.seed}, ${c.steps} steps (${c.model}, ${c.seconds} s)`;
 }
 
 /**
@@ -140,7 +141,7 @@ export function seedCaption(c) {
  * @param {{ prompt: string, size: string, model: string, seconds: number, lora: string | null, strength: number }} c
  */
 export function captionText(c) {
-  const lora = c.lora ? `, ${c.lora} at ${strengthText(c.strength)}` : "";
+  const lora = c.lora ? tr`, ${c.lora} at ${strengthText(c.strength)}` : "";
   return `${c.prompt} (${c.size.replace("x", " x ")}, ${c.model}${lora}, ${c.seconds} s)`;
 }
 
@@ -151,10 +152,10 @@ export function captionText(c) {
  */
 export function fileProblem(file, maxBytes) {
   if (!/\.safetensors$/i.test(file.name)) {
-    return "Pick a .safetensors file. Other formats, such as .ckpt and .pt, can run code as they load, so 6529 AI refuses them.";
+    return tr("Pick a .safetensors file. Other formats, such as .ckpt and .pt, can run code as they load, so 6529 AI refuses them.");
   }
-  if (file.size === 0) return "That file is empty.";
-  if (file.size > maxBytes) return `That file has ${formatBytes(file.size)}. A LoRA can have at most ${formatBytes(maxBytes)}.`;
+  if (file.size === 0) return tr("That file is empty.");
+  if (file.size > maxBytes) return tr`That file has ${formatBytes(file.size)}. A LoRA can have at most ${formatBytes(maxBytes)}.`;
   return null;
 }
 
@@ -186,8 +187,8 @@ export function uploadPath(name, family) {
  * @param {LoraView} l
  */
 export function addedWords(l) {
-  if (!l.family) return `${l.name} is added. Its file doesn't say which family it is for; set it with Change.`;
-  return l.familyFromFile ? `${l.name} is added, for ${l.familyName}, as its file says.` : `${l.name} is added, for ${l.familyName}.`;
+  if (!l.family) return tr`${l.name} is added. Its file doesn't say which family it is for; set it with Change.`;
+  return l.familyFromFile ? tr`${l.name} is added, for ${l.familyName}, as its file says.` : tr`${l.name} is added, for ${l.familyName}.`;
 }
 
 /**
@@ -195,7 +196,7 @@ export function addedWords(l) {
  * @param {LoraView} l
  */
 export function rowWords(l) {
-  return `${l.family ? l.familyName : "Family unknown"}, ${formatBytes(l.bytes)}`;
+  return `${l.family ? l.familyName : tr("Family unknown")}, ${formatBytes(l.bytes)}`;
 }
 
 /**
@@ -203,5 +204,5 @@ export function rowWords(l) {
  * @param {LoraView} l
  */
 export function deleteWords(l) {
-  return `Delete ${l.name}? Its file goes from this computer. Images made with it stay.`;
+  return tr`Delete ${l.name}? Its file goes from this computer. Images made with it stay.`;
 }

@@ -43,6 +43,14 @@ line's open (crates/ai-cli/src/open.rs), compiled into 6529-ai and
   License, Version 2.0. Modified by this project; crates/ai-keys/copied.tsv
   records each file's source, commit, SHA-256 and changes.
 
+The language picker and flags (crates/ai-web/static/languages.js and
+language-flags.svg), compiled into 6529-ai
+  The flags and language names come from 6529seize-frontend. The picker
+  adapts the sitewide messages from 6529 Translate. Both projects use the
+  Apache License, Version 2.0. The flags are unchanged. The picker adds
+  instructions for reloading this page and a warning about unsaved work.
+  crates/ai-web/copied.tsv records the source of the flags.
+
 The network's gossip topics and message IDs (crates/ai-net/src/topics.rs),
 compiled into 6529-ai and 6529-ai-cli
   Copyright 2026 The 6529validator Authors. Licensed under the Apache

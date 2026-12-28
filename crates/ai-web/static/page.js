@@ -3,6 +3,7 @@
 // HTML strings, icons, browser storage, the notice strip, copying, the
 // theme and the switch between screens.
 
+import { tr } from "./language.js";
 import { ICONS } from "./assets/icons.js";
 import { AI_ICONS } from "./ai-icons.js";
 import { renderMarkdown } from "./markdown.js";
@@ -235,12 +236,12 @@ export function hideFlash() {
 
 /** The validator's pill: its tone, its glyph and its words. @type {Record<KeyState, [string, string, string]>} */
 const PILL = {
-  none: ["calm", "ring", "No key"],
-  checking: ["busy", "busy", "Checking the key"],
-  ok: ["ok", "checkc", "Key works"],
-  refused: ["need", "alert", "Key refused"],
-  lost: ["need", "alert", "Not answering"],
-  signedin: ["ok", "checkc", "Signed in"],
+  none: ["calm", "ring", tr("No key")],
+  checking: ["busy", "busy", tr("Checking the key")],
+  ok: ["ok", "checkc", tr("Key works")],
+  refused: ["need", "alert", tr("Key refused")],
+  lost: ["need", "alert", tr("Not answering")],
+  signedin: ["ok", "checkc", tr("Signed in")],
 };
 
 /** @param {KeyState} keyState */
@@ -250,7 +251,7 @@ export function setKeyState(keyState) {
   const pill = $("#key-button", HTMLButtonElement);
   pill.className = `status ${tone}`;
   pill.replaceChildren(icon(glyph), el("span", { className: "sword", textContent: words }));
-  const label = keyState === "signedin" ? words : `API key: ${words}`;
+  const label = keyState === "signedin" ? words : tr`API key: ${words}`;
   pill.title = label;
   pill.setAttribute("aria-label", label);
 }
@@ -282,7 +283,7 @@ export async function copyText(text, button) {
   const label = button && (button.lastElementChild || button);
   if (label) {
     const before = label.textContent;
-    label.textContent = ok ? "Copied" : "Select and copy";
+    label.textContent = ok ? tr("Copied") : tr("Select and copy");
     setTimeout(() => { label.textContent = before; }, 1500);
   }
 }
