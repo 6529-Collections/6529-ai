@@ -59,12 +59,12 @@ In the commands below, `$CLI` is the installed app's `Contents/Resources/6529-ai
 
 Automate the image checks below. The updater can start installing the image as soon as the download finishes.
 
-1. Run `"$CLI" --data "$DATA" update now`. For RC14, expect `6529 AI downloads 0.1.0-rc.14 now`.
+1. Run `"$CLI" --data "$DATA" update now`. For version `0.1.0-rc.14`, expect `6529 AI downloads 0.1.0-rc.14 now`.
 2. Compare the version, file name, size and SHA-256 in `update/ready.json` with the signed list before installation starts.
 3. Hash the image in `update/download`. Its SHA-256 must match the signed list.
 4. Confirm that the old processes exit.
 5. Verify that the running app has the new version.
-6. Run `"$CLI" --data "$DATA" update auto`. For RC14, the success message is `Updated to 0.1.0-rc.14.`
+6. Run `"$CLI" --data "$DATA" update auto`. For version `0.1.0-rc.14`, expect `Updated to 0.1.0-rc.14.`
 7. Compare the four saved files with the current files, byte for byte.
 8. Send another chat request with the same test key. Expect a reply.
 9. Reload the browser page. It must still show `Signed in`.
