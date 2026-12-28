@@ -33,8 +33,8 @@ Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take
 0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. In the Mac app of
 `0.1.0-rc.10`, `Contents/Resources/6529-ai` takes 682 MB, 457 MB of it
 MLX's engine. A file name carries the
-version as `Cargo.toml` gives it. Inside a `.deb`, `0.1.0-rc.13`
-becomes `0.1.0~rc.13`. Debian sorts a version with `~` before the same
+version as `Cargo.toml` gives it. Inside a `.deb`, `0.1.0-rc.14`
+becomes `0.1.0~rc.14`. Debian sorts a version with `~` before the same
 version without it, so 0.1.0 installs over the release candidate as an
 upgrade.
 
@@ -868,7 +868,7 @@ looks like.
       most 300 characters. `--previous` drops both deadline fields even
       when the minimum stays the same.
 
-      For `0.1.0-rc.13`, set `--severity normal` and omit `--reason`.
+      For `0.1.0-rc.14`, set `--severity normal` and omit `--reason`.
       Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a
       different minimum or deadline. Pass
       `--deadline 2026-12-27T04:06:33Z` and use these words for

@@ -9,6 +9,14 @@ newest first. Versions follow Semantic Versioning from the first release.
 development. The commits this page names through `0.1.0-rc.7` come from
 the history before the public repository's first commit.
 
+Changes for `0.1.0-rc.14`
+
+- The web interface follows the browser language. Choose from 76 languages
+  and regional variants, or return to the browser setting. The browser
+  remembers your choice.
+- Arabic, Hebrew, Persian and Urdu read from right to left. A beta notice
+  appears when you use a language other than English.
+
 Changes for `0.1.0-rc.13`
 
 - 6529 AI uses [6529 Updater](https://github.com/6529-Collections/6529-updater)
