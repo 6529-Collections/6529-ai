@@ -116,6 +116,18 @@ jobs:
       - name: Tests, test-feed build of the release list
         run: cargo test -p ai-releases --features test-feed --locked
 
+      # See deploy/release/test-macos-upgrade.md. No signed package or key is needed.
+      - name: Test localhost TLS on success, failure and interruption
+        id: mac_tls
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: python3 -IBu deploy/release/test-macos-tls.py exercise 2>"$RUNNER_TEMP/mac-tls-exercise.log"
+
+      - name: Check the listener, key, certificate and Mac trust settings
+        if: always() && runner.os == 'macOS' && steps.mac_tls.outcome != 'skipped'
+        timeout-minutes: 2
+        run: python3 -IBu deploy/release/test-macos-tls.py check 2>"$RUNNER_TEMP/mac-tls-check.log"
+
       - name: API docs build without warnings
         if: runner.os == 'Linux'
         env:
