@@ -9,6 +9,7 @@
 // the network asks first, in place. It reads GET /ai/v1/network every 10
 // seconds while it is open, and not while a change is being made here.
 
+import { tr } from "./language.js";
 import { callJson, errorText, isAbort } from "./api.js";
 import {
   RECEIPT_HOW, RESTART, VOUCHERS_LINE, accountList, addWarning, andList, connectionWords, count, formatUtc, latencyWords, listedText, networkOffers,
@@ -151,15 +152,15 @@ function cardOf(body) {
  * @param {NetStatus} s
  */
 function documentGives(s) {
-  if (!s.announce.length) return "The addresses it listens on";
+  if (!s.announce.length) return tr("The addresses it listens on");
   return [...(s.transport.onion ? [s.transport.onion] : []), ...s.announce].join(", ");
 }
 
 /** @type {[string, string, string][]} */
 const TRANSPORTS = [
-  ["tor", "Through Tor", "Peers see an onion address, never this computer's IP address."],
-  ["direct", "Directly", "Peers see this computer's IP address. Replies start sooner."],
-  ["both", "Tor and direct", "Its document gives both, for a provider with a public address."],
+  ["tor", tr("Through Tor"), tr("Peers see an onion address, never this computer's IP address.")],
+  ["direct", tr("Directly"), tr("Peers see this computer's IP address. Replies start sooner.")],
+  ["both", tr("Tor and direct"), tr("Its document gives both, for a provider with a public address.")],
 ];
 
 /**
@@ -185,13 +186,13 @@ function transportChoice(c, ctx) {
       draft.transport = way;
       const restart = c.use ? ` ${RESTART}` : "";
       const question = warning
-        ? { title: way === "both" ? "Before you add direct addresses" : "Before you connect directly", words: `${warning}${restart}`, go: way === "both" ? "Add direct addresses" : "Connect directly", keep: "Keep Tor" }
+        ? { title: way === "both" ? tr("Before you add direct addresses") : tr("Before you connect directly"), words: `${warning}${restart}`, go: way === "both" ? tr("Add direct addresses") : tr("Connect directly"), keep: tr("Keep Tor") }
         : null;
       settle({ transport: way }, question, ctx);
     });
     return b;
   });
-  return el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": "How it connects" }, ...radios);
+  return el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": tr("How it connects") }, ...radios);
 }
 
 /**
@@ -204,25 +205,25 @@ function thisComputer(s, c, ctx) {
   const choose = c ? [transportChoice(c, ctx), confirm ? askSettings(confirm, ctx) : null, failed("transport"), el("div", { className: "mt12" })] : [];
   if (!s) {
     if (!c) return null;
-    return card("This computer",
-      setrow("Transport", "Set it now; it holds when the network starts.", mark("off", TRANSPORTS.find(([w]) => w === c.transport)?.[1] || c.transport)),
+    return card(tr("This computer"),
+      setrow(tr("Transport"), tr("Set it now; it holds when the network starts."), mark("off", TRANSPORTS.find(([w]) => w === c.transport)?.[1] || c.transport)),
       ...choose);
   }
   const serving = servingText(s.serving, !!c);
   const transport = transportText(s.transport);
-  return card("This computer",
-    setrow("Serving", serving.words, mark(serving.tone, serving.word),
-      howBox("A model it offers is served once your account's authorization lists this computer's key, and while its engine is ready. VMs and the other offers are made while they run here.", "When it serves")),
-    setrow("Transport", transport.words, mark(transport.tone, transport.word), howBox(transport.sees, "What peers see")),
+  return card(tr("This computer"),
+    setrow(tr("Serving"), serving.words, mark(serving.tone, serving.word),
+      howBox(tr("A model it offers is served once your account's authorization lists this computer's key, and while its engine is ready. VMs and the other offers are made while they run here."), tr("When it serves"))),
+    setrow(tr("Transport"), transport.words, mark(transport.tone, transport.word), howBox(transport.sees, tr("What peers see"))),
     ...choose,
     facts([
-      ["Network", `${s.network} (${s.tag})`],
-      ["Peer ID", copyRow(s.peerId, "the peer ID")],
-      ...(s.transport.onion ? /** @type {[string, HTMLElement][]} */ ([["Onion address", copyRow(s.transport.onion, "the onion address")]]) : []),
-      ["Listening on", s.listening.length ? s.listening.join(", ") : "Nothing: it only dials out"],
+      [tr("Network"), `${s.network} (${s.tag})`],
+      [tr("Peer ID"), copyRow(s.peerId, tr("the peer ID"))],
+      ...(s.transport.onion ? /** @type {[string, HTMLElement][]} */ ([[tr("Onion address"), copyRow(s.transport.onion, tr("the onion address"))]]) : []),
+      [tr("Listening on"), s.listening.length ? s.listening.join(", ") : tr("Nothing: it only dials out")],
       ...(s.serving.state === "off" ? [] : /** @type {[string, string][]} */ ([
-        ["Its document gives", documentGives(s)],
-        ["Requests at once", `${s.serving.running} of ${s.serving.maxConcurrent}`],
+        [tr("Its document gives"), documentGives(s)],
+        [tr("Requests at once"), tr`${s.serving.running} of ${s.serving.maxConcurrent}`],
       ])),
     ]));
 }
@@ -243,9 +244,9 @@ function whomWay(w) {
 
 /** @type {[WhomWay, string][]} */
 const WHOM_WAYS = [
-  ["anyone", "Anyone"],
-  ["accounts", "Accounts that prove themselves"],
-  ["listed", "Only these accounts"],
+  ["anyone", tr("Anyone")],
+  ["accounts", tr("Accounts that prove themselves")],
+  ["listed", tr("Only these accounts")],
 ];
 
 /**
@@ -265,12 +266,12 @@ function servingCard(c, ctx) {
     });
     return el("label", { className: "ai-check", htmlFor: box.id }, box, el("span", { className: "mono", textContent: m }));
   });
-  const saveModels = btn("Save the models", "btn-sm btn-ghost", null);
+  const saveModels = btn(tr("Save the models"), "btn-sm btn-ghost", null);
   saveModels.addEventListener("click", () => pressed(saveModels, () => {
     const after = draft.offer === undefined || draft.offer === null ? null : [...draft.offer].sort();
     const added = newlyOffered(c.offer, after, c.models);
     const question = added.length
-      ? { title: "Offer more models?", words: `Others' prompts run on ${andList(added)} here, and you read them. ${RESTART}`, go: "Offer them", keep: "Keep it as it is" }
+      ? { title: tr("Offer more models?"), words: tr`Others' prompts run on ${andList(added)} here, and you read them. ${RESTART}`, go: tr("Offer them"), keep: tr("Keep it as it is") }
       : null;
     return settle({ offer: after === null ? ["*"] : after }, question, ctx);
   }));
@@ -290,7 +291,7 @@ function servingCard(c, ctx) {
   });
   const accounts = el("textarea", { id: "whom-accounts", className: "input mono", rows: 3, value: draft.accounts || c.whom.allowAccounts.join("\n") });
   accounts.addEventListener("input", () => { draft.accounts = accounts.value; });
-  const saveWhom = btn("Save who it serves", "btn-sm btn-ghost", null);
+  const saveWhom = btn(tr("Save who it serves"), "btn-sm btn-ghost", null);
   saveWhom.addEventListener("click", () => pressed(saveWhom, () => {
     /** @type {Whom} */
     let after;
@@ -298,43 +299,43 @@ function servingCard(c, ctx) {
       after = way === "listed"
         ? { requireAccount: true, allowAccounts: accountList(draft.accounts || accounts.value) }
         : { requireAccount: way === "accounts", allowAccounts: [] };
-      if (way === "listed" && !after.allowAccounts.length) throw new Error("List at least one wallet address.");
+      if (way === "listed" && !after.allowAccounts.length) throw new Error(tr("List at least one wallet address."));
     } catch (err) {
       draft.error = { where: "settings", err };
       ctx.reload();
       return Promise.resolve();
     }
     const question = widens(c.whom, after)
-      ? { title: "Serve more requesters?", words: `${widenWarning(c.whom, after)} ${RESTART}`, go: "Serve them", keep: "Keep it as it is" }
+      ? { title: tr("Serve more requesters?"), words: `${widenWarning(c.whom, after)} ${RESTART}`, go: tr("Serve them"), keep: tr("Keep it as it is") }
       : null;
     return settle({ whom: after }, question, ctx);
   }));
 
   const confirm = draft.confirm && draft.confirm.kind === "settings" && !draft.confirm.body.transport ? draft.confirm : null;
-  return card("What it serves",
-    setrow("Models", offerWords(c.offer, c.models), null),
-    c.models.length ? el("div", { className: "mt8" }, el("label", { className: "ai-check", htmlFor: every.id }, every, el("span", { textContent: "Every model served here" })), ...boxes) : null,
+  return card(tr("What it serves"),
+    setrow(tr("Models"), offerWords(c.offer, c.models), null),
+    c.models.length ? el("div", { className: "mt8" }, el("label", { className: "ai-check", htmlFor: every.id }, every, el("span", { textContent: tr("Every model served here") })), ...boxes) : null,
     c.models.length ? el("div", { className: "btns mt8" }, saveModels) : null,
-    setrow("Who it serves", whomWords(c.whom), null),
-    el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": "Who it serves" }, ...radios),
-    way === "listed" ? el("div", { className: "ai-form mt12" }, field("Wallet addresses", accounts, "One a line. Each must prove it is that account.")) : null,
+    setrow(tr("Who it serves"), whomWords(c.whom), null),
+    el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": tr("Who it serves") }, ...radios),
+    way === "listed" ? el("div", { className: "ai-form mt12" }, field(tr("Wallet addresses"), accounts, tr("One a line. Each must prove it is that account."))) : null,
     el("div", { className: "btns mt8" }, saveWhom),
     confirm ? askSettings(confirm, ctx) : null,
     failed("settings"),
-    howBox("The limits on requests at once and a minute from each requester, and the deny lists, come from the config's [network]. A deny list always wins.", "Where the limits come from"));
+    howBox(tr("The limits on requests at once and a minute from each requester, and the deny lists, come from the config's [network]. A deny list always wins."), tr("Where the limits come from")));
 }
 
 /** @param {NetStatus} s */
 function requests(s) {
   const c = s.counts;
-  return card("Requests since the service started", facts([
-    ["Served here", String(c.served)],
-    ["Refused here", String(c.refused)],
-    ["Failed here", String(c.failed)],
-    ["Sent to others", String(c.sent)],
-    ["Moved to another provider", String(c.failovers)],
-    ["Served by nobody", String(c.sendFailed)],
-    ["Proofs of holding checked on others", String(s.services.holdsChecked)],
+  return card(tr("Requests since the service started"), facts([
+    [tr("Served here"), String(c.served)],
+    [tr("Refused here"), String(c.refused)],
+    [tr("Failed here"), String(c.failed)],
+    [tr("Sent to others"), String(c.sent)],
+    [tr("Moved to another provider"), String(c.failovers)],
+    [tr("Served by nobody"), String(c.sendFailed)],
+    [tr("Proofs of holding checked on others"), String(s.services.holdsChecked)],
   ]));
 }
 
@@ -346,13 +347,13 @@ function requests(s) {
  * @param {string} why Why they didn't load, as the API said, when it said.
  */
 function receipts(s, list, why) {
-  return card("Receipts",
+  return card(tr("Receipts"),
     facts(receiptRows(s.receipts)),
     list && list.length
-      ? el("div", { className: "mt12" }, el("b", { textContent: "Newest" }), facts(receiptListRows(list)))
-      : el("p", { className: "cap mt8", textContent: list ? "No receipt yet." : `The newest receipts didn't load.${why ? ` ${why}` : ""}` }),
+      ? el("div", { className: "mt12" }, el("b", { textContent: tr("Newest") }), facts(receiptListRows(list)))
+      : el("p", { className: "cap mt8", textContent: list ? tr("No receipt yet.") : tr`The newest receipts didn't load.${why ? ` ${why}` : ""}` }),
     el("p", { className: "cap mt8", textContent: VOUCHERS_LINE }),
-    howBox(RECEIPT_HOW, "What a receipt shows"));
+    howBox(RECEIPT_HOW, tr("What a receipt shows")));
 }
 
 /**
@@ -364,29 +365,29 @@ function served(s) {
   const v = s.services;
   if (!v.offers.length && !v.sessions.length && !v.tunnels.length) return null;
   /** @type {[string, string][]} */
-  const rows = [["Offers", v.offers.length ? networkOffers(v.offers) : "None beside inference now"]];
-  for (const x of v.sessions) rows.push([x.id, `A session for ${x.requester}, since ${formatUtc(x.started)}${x.suspended ? ", suspended now" : ""}`]);
+  const rows = [[tr("Offers"), v.offers.length ? networkOffers(v.offers) : tr("None beside inference now")]];
+  for (const x of v.sessions) rows.push([x.id, tr`A session for ${x.requester}, since ${formatUtc(x.started)}${x.suspended ? tr(", suspended now") : ""}`]);
   for (const t of v.tunnels) {
-    rows.push([t.client, `The egress tunnel of session ${t.session} on ${shortHash(t.peerId)}, for ${t.requester}: ${t.openNow} open, ${t.connections} since ${formatUtc(t.opened)}`]);
+    rows.push([t.client, tr`The egress tunnel of session ${t.session} on ${shortHash(t.peerId)}, for ${t.requester}: ${t.openNow} open, ${t.connections} since ${formatUtc(t.opened)}`]);
   }
   rows.push(
-    ["Session calls answered", String(v.sessionCalls)],
-    ["Proofs of holding", `${v.holdsAnswered} answered, ${v.holdsFailed} not`],
-    ["Connections for others' tunnels", String(v.egressConnections)],
-    ["Refused on these protocols", String(v.refused)],
+    [tr("Session calls answered"), String(v.sessionCalls)],
+    [tr("Proofs of holding"), tr`${v.holdsAnswered} answered, ${v.holdsFailed} not`],
+    [tr("Connections for others' tunnels"), String(v.egressConnections)],
+    [tr("Refused on these protocols"), String(v.refused)],
   );
-  return card("Served for others beside inference", facts(rows),
-    howBox("The Sessions section shows each session started over the network with the account or peer it runs for, and the Internet access section reads a tunnel's records by its client ID.", "Where to look"));
+  return card(tr("Served for others beside inference"), facts(rows),
+    howBox(tr("The Sessions section shows each session started over the network with the account or peer it runs for, and the Internet access section reads a tunnel's records by its client ID."), tr("Where to look")));
 }
 
 /** @param {NetStatus} s */
 function models(s) {
   if (!s.models.length) {
-    return card("Models on the network", el("p", { className: "cap", textContent: "No other provider offers a model yet." }));
+    return card(tr("Models on the network"), el("p", { className: "cap", textContent: tr("No other provider offers a model yet.") }));
   }
-  return card("Models on the network",
-    facts(s.models.map((m) => [m.id, `${count(m.providers, "provider", "providers")}, ${m.class} class`])),
-    el("p", { className: "cap mt8", textContent: "Chat lists them with (on another computer) after the name." }));
+  return card(tr("Models on the network"),
+    facts(s.models.map((m) => [m.id, tr`${count(m.providers, "provider", "providers")}, ${m.class} class`])),
+    el("p", { className: "cap mt8", textContent: tr("Chat lists them with (on another computer) after the name.") }));
 }
 
 /**
@@ -395,7 +396,7 @@ function models(s) {
  * @param {{ account: string | null, contact: string[] }} p
  */
 function titleOf(p) {
-  return p.account ? shortHash(p.account) : p.contact[0] || "A provider";
+  return p.account ? shortHash(p.account) : p.contact[0] || tr("A provider");
 }
 
 /**
@@ -407,27 +408,27 @@ function titleOf(p) {
  * @param {SectionContext} ctx
  */
 function providerRow(p, l, on, ctx) {
-  const title = l && l.state === "this" ? "This computer" : titleOf(l || p);
-  const row = l ? listedText(l) : { tone: /** @type {const} */ ("off"), word: on ? "Not reached" : "Off", words: on ? "Not dialed yet." : "Dialed once the network is on." };
+  const title = l && l.state === "this" ? tr("This computer") : titleOf(l || p);
+  const row = l ? listedText(l) : { tone: /** @type {const} */ ("off"), word: on ? tr("Not reached") : tr("Off"), words: on ? tr("Not dialed yet.") : tr("Dialed once the network is on.") };
   const latency = l ? latencyWords(l.rttMs) : "";
   const details = [
     sourceWords(p.source),
-    `Contact ${p.contact.join(", ")}.`,
-    l && l.peerId ? `Peer ${l.peerId}.` : "",
-    l && l.account ? `Account ${l.account}.` : p.account ? `Account ${p.account}.` : "",
-    l && l.fetched ? `Its document came ${formatUtc(l.fetched)}.` : "",
+    tr`Contact ${p.contact.join(", ")}.`,
+    l && l.peerId ? tr`Peer ${l.peerId}.` : "",
+    l && l.account ? tr`Account ${l.account}.` : p.account ? tr`Account ${p.account}.` : "",
+    l && l.fetched ? tr`Its document came ${formatUtc(l.fetched)}.` : "",
   ].filter(Boolean).join(" ");
-  const remove = btn("Remove", "btn-sm btn-quiet", () => {
+  const remove = btn(tr("Remove"), "btn-sm btn-quiet", () => {
     draft.confirm = { kind: "remove", key: p.key, title, source: p.source };
     ctx.reload();
   });
   const q = draft.confirm && draft.confirm.kind === "remove" && draft.confirm.key === p.key ? draft.confirm : null;
   const confirm = q
-    ? ask(`Stop using ${q.title}?`, removeWords(q.source), "Remove", "Keep it",
+    ? ask(tr`Stop using ${q.title}?`, removeWords(q.source), tr("Remove"), tr("Keep it"),
       () => change("providers", () => callJson("/ai/v1/network/providers/remove", "POST", { key: q.key }), ctx), ctx, true)
     : null;
   return el("div", {},
-    setrow(title, [row.words, latency].filter(Boolean).join(" "), [mark(row.tone, row.word), remove], howBox(details, "Details")),
+    setrow(title, [row.words, latency].filter(Boolean).join(" "), [mark(row.tone, row.word), remove], howBox(details, tr("Details"))),
     confirm);
 }
 
@@ -441,7 +442,7 @@ function addForm(c, ctx) {
   contact.addEventListener("input", () => { draft.contact = contact.value; });
   const account = el("input", { id: "provider-account", className: "mono", value: draft.account, placeholder: "0x...", autocomplete: "off", spellcheck: false });
   account.addEventListener("input", () => { draft.account = account.value; });
-  const add = btn("Add the provider", "btn-sm btn-ghost", () => {
+  const add = btn(tr("Add the provider"), "btn-sm btn-ghost", () => {
     try {
       draft.confirm = { kind: "add", body: providerBody(contact.value, account.value) };
       draft.error = null;
@@ -452,12 +453,12 @@ function addForm(c, ctx) {
   });
   const q = draft.confirm && draft.confirm.kind === "add" ? draft.confirm : null;
   return el("div", { className: "mt16" },
-    el("b", { textContent: "Add a provider" }),
+    el("b", { textContent: tr("Add a provider") }),
     el("div", { className: "ai-form mt8" },
-      field("Contact address", contact, "Its onion address, or up to 3 direct addresses. Each can end in /p2p/ and its peer ID."),
-      field("Account", account, "Optional: the wallet address its documents must carry.")),
+      field(tr("Contact address"), contact, tr("Its onion address, or up to 3 direct addresses. Each can end in /p2p/ and its peer ID.")),
+      field(tr("Account"), account, tr("Optional: the wallet address its documents must carry."))),
     el("div", { className: "btns mt12" }, add),
-    q ? ask("Before you use it", addWarning(c.transport, c.allowDirect, q.body.contact), "Use this provider", "Keep it as it is",
+    q ? ask(tr("Before you use it"), addWarning(c.transport, c.allowDirect, q.body.contact), tr("Use this provider"), tr("Keep it as it is"),
       () => change("providers", () => callJson("/ai/v1/network/providers", "POST", q.body), ctx), ctx) : null);
 }
 
@@ -470,11 +471,11 @@ function addForm(c, ctx) {
 function removedFold(c, ctx) {
   if (!c.removed.length) return null;
   const rows = c.removed.map((p) => setrow(titleOf(p), sourceWords(p.source),
-    btn("Use again", "btn-sm btn-quiet", () => {
+    btn(tr("Use again"), "btn-sm btn-quiet", () => {
       draft.confirm = { kind: "add", body: p.account ? { contact: p.contact, account: p.account } : { contact: p.contact } };
       ctx.reload();
     })));
-  return el("details", { className: "how mt12" }, el("summary", { textContent: `Removed on this computer: ${c.removed.length}` }), ...rows);
+  return el("details", { className: "how mt12" }, el("summary", { textContent: tr`Removed on this computer: ${c.removed.length}` }), ...rows);
 }
 
 /**
@@ -485,20 +486,20 @@ function removedFold(c, ctx) {
  * @param {SectionContext} ctx
  */
 function providers(s, c, ctx) {
-  const from = howBox("Each comes from the config's [network], from this page, or later from the 6529 chain. Requests go to these providers only. Removing one here leaves the config as it is.", "Where they come from");
+  const from = howBox(tr("Each comes from the config's [network], from this page, or later from the 6529 chain. Requests go to these providers only. Removing one here leaves the config as it is."), tr("Where they come from"));
   const problems = (s ? s.sources : []).filter((v) => v.problem)
     .map((v) => el("p", { className: "small bad", textContent: `${sourceWords(v.source)} ${v.problem}` }));
   if (!c) {
     const listed = s ? s.listed : [];
-    if (!listed.length) return card("Providers", el("p", { className: "cap", textContent: "The config lists no provider to use." }), from);
-    return card("Providers", ...listed.map((l) => {
+    if (!listed.length) return card(tr("Providers"), el("p", { className: "cap", textContent: tr("The config lists no provider to use.") }), from);
+    return card(tr("Providers"), ...listed.map((l) => {
       const row = listedText(l);
       return setrow(titleOf(l), [row.words, latencyWords(l.rttMs)].filter(Boolean).join(" "), mark(row.tone, row.word));
     }), from);
   }
   const rows = c.list.map((p) => providerRow(p, s ? s.listed.find((l) => l.key === p.key) : undefined, !!s, ctx));
-  return card("Providers",
-    ...(rows.length ? rows : [el("p", { className: "cap", textContent: "No provider is listed yet." })]),
+  return card(tr("Providers"),
+    ...(rows.length ? rows : [el("p", { className: "cap", textContent: tr("No provider is listed yet.") })]),
     ...problems,
     failed("providers"),
     addForm(c, ctx),
@@ -508,32 +509,32 @@ function providers(s, c, ctx) {
 
 /** The Peers card's How?. */
 const PEERS_HOW =
-  "A post-quantum connection mixes an ML-KEM-768 secret into its keys beside X25519: reading recorded traffic later takes breaking both. QUIC and Tor's own circuits stay classical.";
+  tr("A post-quantum connection mixes an ML-KEM-768 secret into its keys beside X25519: reading recorded traffic later takes breaking both. QUIC and Tor's own circuits stay classical.");
 
 /** @param {NetStatus} s */
 function peers(s) {
   const n = s.counts.downgraded;
   const downgraded = n > 0
-    ? el("p", { className: "cap mt8", textContent: `Closed since the service started: ${n} ${n === 1 ? "connection" : "connections"} on X25519 alone with a peer that offers ML-KEM-768.` })
+    ? el("p", { className: "cap mt8", textContent: tr`Closed since the service started: ${n} ${n === 1 ? tr("connection") : tr("connections")} on X25519 alone with a peer that offers ML-KEM-768.` })
     : null;
   if (!s.peers.length) {
-    return card("Peers", el("p", { className: "cap", textContent: "No peer is connected." }), downgraded);
+    return card(tr("Peers"), el("p", { className: "cap", textContent: tr("No peer is connected.") }), downgraded);
   }
   // A peer that reached this computer's onion service has no address.
-  const none = s.transport.onion ? "through Tor, with no address" : "address unknown";
-  return card("Peers", facts(s.peers.map((p) => {
+  const none = s.transport.onion ? tr("through Tor, with no address") : tr("address unknown");
+  return card(tr("Peers"), facts(s.peers.map((p) => {
     const sec = connectionWords(p.connections);
     return [
       shortHash(p.peerId),
-      `${p.address || none}${p.network === "other" ? ", on another network" : ""}${p.agent ? `, ${p.agent}` : ""}${p.rttMs === null ? "" : `, round trip ${p.rttMs} ms`}${sec ? `; ${sec}` : ""}`,
+      `${p.address || none}${p.network === "other" ? tr(", on another network") : ""}${p.agent ? `, ${p.agent}` : ""}${p.rttMs === null ? "" : tr`, round trip ${p.rttMs} ms`}${sec ? `; ${sec}` : ""}`,
     ];
-  })), downgraded, howBox(PEERS_HOW, "What post-quantum means here"));
+  })), downgraded, howBox(PEERS_HOW, tr("What post-quantum means here")));
 }
 
 /** @type {import("./provider.js").Section} */
 export const networkSection = {
   id: "network",
-  label: "Network",
+  label: tr("Network"),
   poll: true,
   busy: () => editing() || chainBusy(),
   async load(box, ctx) {
@@ -547,10 +548,10 @@ export const networkSection = {
     const s = reply.enabled ? reply.status : null;
     const c = reply.choice;
     if (!c && !s) {
-      box.replaceChildren(card("Network",
-        el("p", { className: "small", textContent: "The network is off on this computer." }),
-        el("p", { className: "cap mt8", textContent: "To turn it on, add [network] with enabled = true to the config file, then start the service again." }),
-        howBox("With the network on, chat, images and speech can use models other providers serve, and this computer can offer the models listed under offer.", "What it does")));
+      box.replaceChildren(card(tr("Network"),
+        el("p", { className: "small", textContent: tr("The network is off on this computer.") }),
+        el("p", { className: "cap mt8", textContent: tr("To turn it on, add [network] with enabled = true to the config file, then start the service again.") }),
+        howBox(tr("With the network on, chat, images and speech can use models other providers serve, and this computer can offer the models listed under offer."), tr("What it does"))));
       return;
     }
     const got = s ? await newest : { list: null, why: "", aborted: false };

@@ -2,6 +2,7 @@
 // Speech: a recording or an audio file, written down by the server's
 // speech model.
 
+import { tr } from "./language.js";
 import { ApiError, api, errorText, isAbort } from "./api.js";
 import { sendTextToChat } from "./chat.js";
 import { fillSelect, modelsOf } from "./key.js";
@@ -60,7 +61,7 @@ async function toggleRecording() {
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
-    say("This browser can't record here. Recording needs a secure address such as 127.0.0.1. You can choose an audio file instead.");
+    say(tr("This browser can't record here. Recording needs a secure address such as 127.0.0.1. You can choose an audio file instead."));
     return;
   }
   const button = $("#record", HTMLButtonElement);
@@ -71,7 +72,7 @@ async function toggleRecording() {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
     const why = err instanceof Error ? err.message || err.name : String(err);
-    say(`The microphone is not available (${why}).`, true);
+    say(tr`The microphone is not available (${why}).`, true);
     return;
   } finally {
     button.disabled = false;
@@ -86,7 +87,7 @@ async function toggleRecording() {
     const type = active.mimeType || "audio/webm";
     recorder = null;
     clearInterval(recordTimer);
-    recordLabel("Record");
+    recordLabel(tr("Record"));
     button.classList.replace("btn-danger", "btn-primary");
     $("#record-time", HTMLElement).textContent = "";
     if (chunks.length) setAudio(new Blob(chunks, { type }), `recording.${audioExtension(type)}`);
@@ -96,11 +97,11 @@ async function toggleRecording() {
   const started = Date.now();
   const tick = () => {
     const s = Math.floor((Date.now() - started) / 1000);
-    $("#record-time", HTMLElement).textContent = `Recording ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    $("#record-time", HTMLElement).textContent = tr`Recording ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   };
   tick();
   recordTimer = window.setInterval(tick, 500);
-  recordLabel("Stop recording");
+  recordLabel(tr("Stop recording"));
   button.classList.replace("btn-primary", "btn-danger");
 }
 
@@ -111,7 +112,7 @@ async function transcribe(event) {
   const model = $("#speech-model", HTMLSelectElement).value;
   say("");
   if (!model) {
-    say(canCall() ? "This server has no speech model." : "Sign in first: run 6529-ai-cli open on this computer.");
+    say(canCall() ? tr("This server has no speech model.") : tr("Sign in first: run 6529-ai-cli open on this computer."));
     return;
   }
   const form = new FormData();
@@ -121,18 +122,18 @@ async function transcribe(event) {
   speechController = new AbortController();
   $("#transcribe", HTMLButtonElement).disabled = true;
   $("#transcribe-cancel", HTMLButtonElement).hidden = false;
-  say("Turning speech into text...");
+  say(tr("Turning speech into text..."));
   try {
     const response = await api("/v1/audio/transcriptions", { method: "POST", body: form, signal: speechController.signal });
     const type = response.headers.get("content-type") || "";
     /** @type {unknown} */
     const text = type.includes("json") ? (await response.json()).text : await response.text();
-    if (typeof text !== "string") throw new ApiError(0, "The API sent no text back.");
+    if (typeof text !== "string") throw new ApiError(0, tr("The API sent no text back."));
     $("#speech-text", HTMLTextAreaElement).value = text.trim();
     $("#speech-result", HTMLElement).hidden = false;
-    say(text.trim() ? "" : "No speech was found in the audio.");
+    say(text.trim() ? "" : tr("No speech was found in the audio."));
   } catch (err) {
-    say(errorText(err, "The API's answer could not be read as text."), !isAbort(err));
+    say(errorText(err, tr("The API's answer could not be read as text.")), !isAbort(err));
   } finally {
     speechController = null;
     $("#transcribe", HTMLButtonElement).disabled = false;
@@ -141,7 +142,7 @@ async function transcribe(event) {
 }
 
 export function startSpeech() {
-  recordLabel("Record");
+  recordLabel(tr("Record"));
   $("#record", HTMLButtonElement).addEventListener("click", toggleRecording);
   $("#audio-label", HTMLElement).prepend(icon("out", ""));
   const file = $("#audio-file", HTMLInputElement);

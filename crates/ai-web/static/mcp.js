@@ -4,6 +4,7 @@
 // shown and sent, the words for the person's yes or no to an MCP client's
 // call, and the config other apps need to reach 6529 AI's MCP server.
 // mcp-settings.js draws it.
+import { tr } from "./language.js";
 
 /**
  * @typedef {import("./api-types").McpServerView} McpServerView
@@ -54,7 +55,7 @@ export function argsText(args) {
  * @param {Record<string, unknown>} args
  */
 export function mcpPreview(ref, args) {
-  return [`Sends this to the MCP server "${ref.serverName}", which runs its tool ${ref.tool} with it. The server decides what the tool does.`, "", argsText(args)].join("\n");
+  return [tr`Sends this to the MCP server "${ref.serverName}", which runs its tool ${ref.tool} with it. The server decides what the tool does.`, "", argsText(args)].join("\n");
 }
 
 /**
@@ -69,14 +70,14 @@ export function mcpTarget(args) {
 
 /** The tools of 6529 AI's server, as the person's page names them. */
 export const SERVER_TOOL_WORDS = {
-  read_page: "Read a web page",
-  web_search: "Search the web",
-  list_files: "List files",
-  read_file: "Read a file",
-  write_file: "Write a file",
-  delete_file: "Delete a file",
-  run_code: "Run code",
-  ask_model: "Ask a model",
+  read_page: tr("Read a web page"),
+  web_search: tr("Search the web"),
+  list_files: tr("List files"),
+  read_file: tr("Read a file"),
+  write_file: tr("Write a file"),
+  delete_file: tr("Delete a file"),
+  run_code: tr("Run code"),
+  ask_model: tr("Ask a model"),
 };
 
 /**
@@ -85,8 +86,8 @@ export const SERVER_TOOL_WORDS = {
  */
 export function askHeadline(a) {
   /** @type {Record<string, string>} */
-  const verbs = { write_file: "wants to write a file", delete_file: "wants to delete a file", run_code: "wants to run code" };
-  return `The app with the key "${a.keyName}" ${verbs[a.tool] || `wants to use ${a.tool}`}.`;
+  const verbs = { write_file: tr("wants to write a file"), delete_file: tr("wants to delete a file"), run_code: tr("wants to run code") };
+  return tr`The app with the key "${a.keyName}" ${verbs[a.tool] || tr`wants to use ${a.tool}`}.`;
 }
 
 /**
@@ -109,7 +110,7 @@ export function askAsCall(a) {
 export function alwaysWords(a) {
   /** @type {Record<string, string>} */
   const what = { write_file: "writes", delete_file: "deletes", run_code: "runs" };
-  return `Allow its ${what[a.tool] || "calls"} from now on`;
+  return tr`Allow its ${what[a.tool] || "calls"} from now on`;
 }
 
 /**
@@ -121,7 +122,7 @@ export function alwaysWords(a) {
 export function envLines(text) {
   return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
     const at = l.indexOf("=");
-    if (at < 1) throw new Error(`"${l.slice(0, 40)}" isn't NAME=value`);
+    if (at < 1) throw new Error(tr`"${l.slice(0, 40)}" isn't NAME=value`);
     return { name: l.slice(0, at).trim(), value: l.slice(at + 1) };
   });
 }
@@ -178,9 +179,9 @@ export function connectSnippets(origin, path, platform) {
  * @param {McpServerView} s
  */
 export function serverStateWords(s) {
-  if (s.state === "off") return "Off: Chat doesn't give its tools to models.";
-  if (s.state === "failed") return `It didn't answer: ${s.error || "no reason given"}.`;
-  if (s.state === "waiting") return "Not reached yet.";
+  if (s.state === "off") return tr("Off: Chat doesn't give its tools to models.");
+  if (s.state === "failed") return tr`It didn't answer: ${s.error || tr("no reason given")}.`;
+  if (s.state === "waiting") return tr("Not reached yet.");
   const n = s.tools.filter((t) => t.on).length;
-  return `${n} ${n === 1 ? "tool" : "tools"} on, of ${s.tools.length}.${s.server ? ` It says it is ${s.server}, and speaks MCP ${s.version}.` : ""}`;
+  return tr`${n} ${n === 1 ? "tool" : "tools"} on, of ${s.tools.length}.${s.server ? tr` It says it is ${s.server}, and speaks MCP ${s.version}.` : ""}`;
 }

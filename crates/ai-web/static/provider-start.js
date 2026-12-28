@@ -6,6 +6,7 @@
 // config hides the network from the page, Start shows the models alone.
 // On a processor the engines can't run on, it says so and lists none.
 
+import { tr } from "./language.js";
 import { beginLink, staleWords } from "./account.js";
 import { callJson, isAbort } from "./api.js";
 import { formatBytes, registryHere, sentence } from "./format.js";
@@ -85,7 +86,7 @@ function startItem(m, first, budget, ctx, all) {
   const ready = m.served && m.engineState === "ready";
   const fetchFailed = !!m.fetch && m.fetch.state === "failed";
   // A served model whose download failed says so, with the reason.
-  const here = fetchFailed ? { tone: /** @type {const} */ ("bad"), word: "Download failed", words: m.fetch && m.fetch.detail ? sentence(m.fetch.detail) : null } : registryHere(m);
+  const here = fetchFailed ? { tone: /** @type {const} */ ("bad"), word: tr("Download failed"), words: m.fetch && m.fetch.detail ? sentence(m.fetch.detail) : null } : registryHere(m);
   const held = m.served && !!m.notStarted;
   const busy = !ready && m.served && !fetchFailed && !held;
   /** @type {HTMLButtonElement | null} */
@@ -93,13 +94,13 @@ function startItem(m, first, budget, ctx, all) {
   /** @type {HTMLButtonElement | null} */
   let stop = null;
   if (ready) {
-    action = btn("Open chat", "btn-sm btn-primary", () => { location.hash = "#chat"; }, "chat");
+    action = btn(tr("Open chat"), "btn-sm btn-primary", () => { location.hash = "#chat"; }, "chat");
   } else if (held) {
-    action = btn("Start anyway", "btn-sm btn-ghost", null, "arrow");
+    action = btn(tr("Start anyway"), "btn-sm btn-ghost", null, "arrow");
     const b = action;
     b.addEventListener("click", () => pressed(b, () => serveAsking(m.name, said, ctx.reload)));
   } else if (fetchFailed) {
-    action = btn("Try again", "btn-sm btn-ghost", null, "down");
+    action = btn(tr("Try again"), "btn-sm btn-ghost", null, "down");
     const b = action;
     b.addEventListener("click", () => pressed(b, async () => {
       try {
@@ -117,12 +118,12 @@ function startItem(m, first, budget, ctx, all) {
       }
     }));
   } else if (!busy) {
-    action = btn("Fetch and serve", first ? "btn-sm btn-primary" : "btn-sm btn-ghost", null, "down");
+    action = btn(tr("Fetch and serve"), first ? "btn-sm btn-primary" : "btn-sm btn-ghost", null, "down");
     const b = action;
     b.addEventListener("click", () => pressed(b, () => serveAsking(m.name, said, ctx.reload)));
   }
   if (m.served && (fetchFailed || held)) {
-    stop = btn("Stop serving", "btn-sm btn-quiet", null);
+    stop = btn(tr("Stop serving"), "btn-sm btn-quiet", null);
     const s = stop;
     s.addEventListener("click", () => pressed(s, async () => {
       try {
@@ -133,7 +134,7 @@ function startItem(m, first, budget, ctx, all) {
       }
     }));
   }
-  const reads = m.inputs.includes("image") ? "Chat, reads images" : "Chat";
+  const reads = m.inputs.includes("image") ? tr("Chat, reads images") : tr("Chat");
   const what = `${reads}, ${formatBytes(m.totalBytes)}, ${licenseWords(m, licenses.get(m.name) || null)}.`;
   const big = tooBig(m, budget);
   const beside = tooBigBeside(m, all, budget);
@@ -161,34 +162,34 @@ function startItem(m, first, budget, ctx, all) {
  * @param {{ words: string, lacks: string | null } | null} cantRun Why this processor runs no model.
  */
 function modelsCard(registry, shown, fit, ctx, cantRun) {
-  const title = "Run a model here";
+  const title = tr("Run a model here");
   if (cantRun) {
     return card(title,
       el("p", { className: "small", textContent: cantRun.words }),
-      cantRun.lacks ? howBox(cantRun.lacks, "What it lacks") : null);
+      cantRun.lacks ? howBox(cantRun.lacks, tr("What it lacks")) : null);
   }
   const fitRow = el("p", { className: "small", textContent: fit.words });
-  const fitHow = howBox(`An estimate from what the service read about this computer. A model's files must fit in GPU memory with room for its context. Without a GPU, the list stops at ${formatBytes(fit.suggest)}.`, "Where the figure comes from");
+  const fitHow = howBox(tr`An estimate from what the service read about this computer. A model's files must fit in GPU memory with room for its context. Without a GPU, the list stops at ${formatBytes(fit.suggest)}.`, tr("Where the figure comes from"));
   if (registry instanceof Error) {
     return card(title, fitRow, errorRow(registry),
-      el("p", { className: "cap mt8", textContent: "The list of models needs [registry] in the config, with its index's CID and an IPFS gateway." }));
+      el("p", { className: "cap mt8", textContent: tr("The list of models needs [registry] in the config, with its index's CID and an IPFS gateway.") }));
   }
   const all = registry.data;
   if (!all.some((m) => m.engine)) {
     return card(title, fitRow,
-      el("p", { className: "small mt12", textContent: "This install can't run models: its config names no engine program." }),
-      state.network ? el("p", { className: "cap mt8", textContent: "Use models from other providers below." }) : null);
+      el("p", { className: "small mt12", textContent: tr("This install can't run models: its config names no engine program.") }),
+      state.network ? el("p", { className: "cap mt8", textContent: tr("Use models from other providers below.") }) : null);
   }
   if (!shown.length) {
     return card(title, fitRow, fitHow,
-      el("p", { className: "small mt12", textContent: "No chat model in the list fits this computer." }),
-      el("p", { className: "cap mt8", textContent: state.network ? "Use models from other providers below, or pick one anyway under Models." : "Pick one anyway under Models." }));
+      el("p", { className: "small mt12", textContent: tr("No chat model in the list fits this computer.") }),
+      el("p", { className: "cap mt8", textContent: state.network ? tr("Use models from other providers below, or pick one anyway under Models.") : tr("Pick one anyway under Models.") }));
   }
   const firstFree = shown.find((m) => !m.served);
   const anyServed = shown.some((m) => m.served);
   return card(title, fitRow, fitHow,
     el("div", { className: "keylist mt12" }, ...shown.map((m) => startItem(m, !anyServed && m === firstFree, fit.bytes, ctx, all))),
-    howBox("General chat models that fit, biggest first. It leaves out models made for one task, such as reading documents, and models whose refusals were removed. Models lists them all.", "Which models are here"));
+    howBox(tr("General chat models that fit, biggest first. It leaves out models made for one task, such as reading documents, and models whose refusals were removed. Models lists them all."), tr("Which models are here")));
 }
 
 /**
@@ -216,12 +217,12 @@ async function applyWay(way, said, ctx) {
  * @param {SectionContext} ctx
  */
 export function networkCard(reply, ctx) {
-  const title = "The 6529 AI network";
+  const title = tr("The 6529 AI network");
   const c = reply.choice;
   if (!c) {
     return card(title,
-      el("p", { className: "small", textContent: reply.enabled ? "On, as the config's [network] says." : "The network is off on this computer." }),
-      el("p", { className: "cap mt8", textContent: "This service can't change it from the page. [network] in the config turns it on." }));
+      el("p", { className: "small", textContent: reply.enabled ? tr("On, as the config's [network] says.") : tr("The network is off on this computer.") }),
+      el("p", { className: "cap mt8", textContent: tr("This service can't change it from the page. [network] in the config turns it on.") }));
   }
   const now = wayOf(c);
   const shown = picked || now;
@@ -253,30 +254,30 @@ export function networkCard(reply, ctx) {
     const warning = wayWarning(now, way, c.transport);
     const keepIt = () => { picked = null; ctx.reload(); };
     if (warning) {
-      const go = btn(way === "serve" && now === "use" ? "Serve to others" : "Join the network", "btn-sm btn-primary", null);
+      const go = btn(way === "serve" && now === "use" ? tr("Serve to others") : tr("Join the network"), "btn-sm btn-primary", null);
       go.addEventListener("click", () => pressed(go, () => applyWay(way, said, ctx)));
-      confirmBox = el("div", { className: "card tight mt12", role: "alertdialog", "aria-label": "Before you join" },
-        el("b", { textContent: "Before you join" }),
+      confirmBox = el("div", { className: "card tight mt12", role: "alertdialog", "aria-label": tr("Before you join") },
+        el("b", { textContent: tr("Before you join") }),
         el("p", { className: "small mt4", textContent: warning }),
-        el("div", { className: "btns mt12" }, go, btn("Keep it as it is", "btn-sm btn-quiet", keepIt)));
+        el("div", { className: "btns mt12" }, go, btn(tr("Keep it as it is"), "btn-sm btn-quiet", keepIt)));
     } else {
       // Serving stops: the safe choice comes first.
-      const stop = btn("Stop serving", "btn-sm btn-ghost", null);
+      const stop = btn(tr("Stop serving"), "btn-sm btn-ghost", null);
       stop.addEventListener("click", () => pressed(stop, () => applyWay(way, said, ctx)));
-      confirmBox = el("div", { className: "card tight bad-card mt12", role: "alertdialog", "aria-label": "Stop serving?" },
-        el("b", { className: "bad", textContent: "Stop serving?" }),
-        el("p", { className: "small mt4", textContent: "Others' requests and sessions on this computer end." }),
-        el("div", { className: "btns mt12" }, btn("Keep serving", "btn-sm btn-primary", keepIt), stop));
+      confirmBox = el("div", { className: "card tight bad-card mt12", role: "alertdialog", "aria-label": tr("Stop serving?") },
+        el("b", { className: "bad", textContent: tr("Stop serving?") }),
+        el("p", { className: "small mt4", textContent: tr("Others' requests and sessions on this computer end.") }),
+        el("div", { className: "btns mt12" }, btn(tr("Keep serving"), "btn-sm btn-primary", keepIt), stop));
     }
   }
   const row = networkRow(c, seen);
   return card(title,
-    setrow("Now", row.words, mark(row.tone, row.word),
-      howBox(`The network is ${c.name}${c.list.length ? `, using ${c.list.length === 1 ? "one provider" : `${c.list.length} providers`} the Network section lists` : ""}. ${c.fromPage ? "This page chose how it takes part." : "The config chose how it takes part, until you pick here."}`, "Which network")),
-    el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": "How this computer takes part" }, ...radios),
+    setrow(tr("Now"), row.words, mark(row.tone, row.word),
+      howBox(tr`The network is ${c.name}${c.list.length ? tr`, using ${c.list.length === 1 ? tr("one provider") : tr`${c.list.length} providers`} the Network section lists` : ""}. ${c.fromPage ? tr("This page chose how it takes part.") : tr("The config chose how it takes part, until you pick here.")}`, tr("Which network"))),
+    el("div", { className: "radios full mt12", role: "radiogroup", "aria-label": tr("How this computer takes part") }, ...radios),
     confirmBox,
     said,
-    howBox("A provider reads every request it serves, prompts and images included, and can keep them. Nothing checks its reply. Requests are free, and payment is not built.", "What a provider sees"));
+    howBox(tr("A provider reads every request it serves, prompts and images included, and can keep them. Nothing checks its reply. Requests are free, and payment is not built."), tr("What a provider sees")));
 }
 
 /**
@@ -286,36 +287,36 @@ export function networkCard(reply, ctx) {
  * @param {boolean} serving
  */
 function accountCard(account, serving) {
-  const title = "Your 6529 account";
+  const title = tr("Your 6529 account");
   if (account instanceof Error) return card(title, errorRow(account));
   const g = account.authorization;
   if (account.linked && g) {
-    const open = btn("Open Keys", "btn-sm btn-ghost", () => { location.hash = "#keys"; }, "key");
+    const open = btn(tr("Open Keys"), "btn-sm btn-ghost", () => { location.hash = "#keys"; }, "key");
     return card(title,
-      facts([["Linked to", short(g.account)], ["Authorization", `#${g.authVersion}, ${g.keys.length === 1 ? "this computer's key" : `${g.keys.length} keys`}`], ["Network", account.network.name]], false),
+      facts([[tr("Linked to"), short(g.account)], ["Authorization", `#${g.authVersion}, ${g.keys.length === 1 ? tr("this computer's key") : tr`${g.keys.length} keys`}`], [tr("Network"), account.network.name]], false),
       el("div", { className: "btns mt16" }, open));
   }
-  const link = btn("Link this computer", serving ? "btn-sm btn-primary" : "btn-sm btn-ghost", () => {
+  const link = btn(tr("Link this computer"), serving ? "btn-sm btn-primary" : "btn-sm btn-ghost", () => {
     beginLink(account);
     location.hash = "#keys";
   }, "key");
   const stale = staleWords(account);
   return card(title,
     stale ? el("p", { className: "small", textContent: stale }) : null,
-    el("p", { className: "small", textContent: serving ? "Serving to others needs it. Until it is linked, this computer serves nobody." : "Serving to others needs it. Using models from others doesn't." }),
+    el("p", { className: "small", textContent: serving ? tr("Serving to others needs it. Until it is linked, this computer serves nobody.") : tr("Serving to others needs it. Using models from others doesn't.") }),
     el("ol", { className: "ai-steps mt12" },
-      el("li", { textContent: "Press Link this computer, then pick your wallet." }),
-      el("li", { textContent: "Check the key code the page shows." }),
-      el("li", { textContent: "Sign one message. It costs no gas." })),
-    el("div", { className: "promise mt16" }, el("span", { className: "label mb8", textContent: "Your wallet shows this sentence" }), el("q", { textContent: PURPOSE })),
-    howBox("The message names this computer's key, your wallet's address and this 6529 AI network, and no chain, so it can never run as a transaction. A newer signature replaces it.", "What it can't do"),
+      el("li", { textContent: tr("Press Link this computer, then pick your wallet.") }),
+      el("li", { textContent: tr("Check the key code the page shows.") }),
+      el("li", { textContent: tr("Sign one message. It costs no gas.") })),
+    el("div", { className: "promise mt16" }, el("span", { className: "label mb8", textContent: tr("Your wallet shows this sentence") }), el("q", { textContent: PURPOSE })),
+    howBox(tr("The message names this computer's key, your wallet's address and this 6529 AI network, and no chain, so it can never run as a transaction. A newer signature replaces it."), tr("What it can't do")),
     el("div", { className: "btns mt16" }, link));
 }
 
 /** @type {import("./provider.js").Section} */
 export const startSection = {
   id: "start",
-  label: "Start",
+  label: tr("Start"),
   async load(box, ctx) {
     const machine = ctx.offers.machine;
     const fit = fitBudget(machine, ctx.offers.modelBudget);
@@ -336,14 +337,14 @@ export const startSection = {
         loadModels();
       }
     }
-    const action = a.chat ? btn("Open chat", "btn-primary", () => { location.hash = "#chat"; }, "chat")
-      : a.companies ? btn("Use a company's API", "btn-primary", () => { location.hash = "#settings"; }, "key") : null;
+    const action = a.chat ? btn(tr("Open chat"), "btn-primary", () => { location.hash = "#chat"; }, "chat")
+      : a.companies ? btn(tr("Use a company's API"), "btn-primary", () => { location.hash = "#settings"; }, "key") : null;
     const cards = [modelsCard(registry, shown, fit, ctx, cantRun)];
-    if (inPage) cards.push(net ? networkCard(net, ctx) : card("The 6529 AI network", errorRow(network)));
+    if (inPage) cards.push(net ? networkCard(net, ctx) : card(tr("The 6529 AI network"), errorRow(network)));
     if (inPage && account) cards.push(accountCard(account, !!(choice && choice.serve)));
     box.replaceChildren(...cards);
     const busy = shown.some((m) => (m.served && !m.notStarted && m.engineState !== "ready" && !(m.fetch && m.fetch.state === "failed")) || (m.fetch && m.fetch.state === "fetching"));
     if (busy) followWhileBusy(box, ctx.reload, BUSY_POLL_MS);
-    return answerBlock({ eyebrow: "Provider", tag: "Start", headline: a.headline, lede: a.lede, action });
+    return answerBlock({ eyebrow: tr("Provider"), tag: tr("Start"), headline: a.headline, lede: a.lede, action });
   },
 };

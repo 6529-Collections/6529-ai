@@ -4,6 +4,7 @@
 // draws from a seed alone, such as a pytorch model, gets a seed and steps
 // in place of the description and size.
 
+import { tr } from "./language.js";
 import { ApiError, api, errorText, isAbort } from "./api.js";
 import { sendImageToChat } from "./chat.js";
 import { fillSelect, findModel, modelsOf } from "./key.js";
@@ -68,12 +69,12 @@ function requestFor(model) {
     const seed = seedOf(seedBox.value);
     const steps = Number($("#image-steps", HTMLInputElement).value) || 50;
     if (seed === null) {
-      say("A seed is a whole number, or empty for a random one.", true);
+      say(tr("A seed is a whole number, or empty for a random one."), true);
       seedBox.focus();
       return null;
     }
     const caption = (/** @type {number} */ seconds) => seedCaption({ seed, steps, model: modelName(model), seconds });
-    return { body: seedRequest({ model, seed, steps }), caption, alt: `Seed ${seed}` };
+    return { body: seedRequest({ model, seed, steps }), caption, alt: tr`Seed ${seed}` };
   }
   const promptBox = $("#image-prompt", HTMLTextAreaElement);
   const prompt = promptBox.value.trim();
@@ -96,7 +97,7 @@ async function makeImage(event) {
   const model = $("#image-model", HTMLSelectElement).value;
   say("");
   if (!model) {
-    say(canCall() ? "This server has no image model." : "Sign in first: run 6529-ai-cli open on this computer.");
+    say(canCall() ? tr("This server has no image model.") : tr("Sign in first: run 6529-ai-cli open on this computer."));
     return;
   }
   const request = requestFor(model);
@@ -105,7 +106,7 @@ async function makeImage(event) {
   $("#image-go", HTMLButtonElement).disabled = true;
   $("#image-cancel", HTMLButtonElement).hidden = false;
   const started = Date.now();
-  const tick = () => say(`Making the image, ${Math.round((Date.now() - started) / 1000)} s`);
+  const tick = () => say(tr`Making the image, ${Math.round((Date.now() - started) / 1000)} s`);
   tick();
   const timer = setInterval(tick, 1000);
   try {
@@ -118,12 +119,12 @@ async function makeImage(event) {
     const body = asObject(await response.json());
     const first = asObject(Array.isArray(body.data) ? body.data[0] : null);
     const b64 = first.b64_json;
-    if (typeof b64 !== "string" || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new ApiError(0, "The API sent no image back.");
+    if (typeof b64 !== "string" || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) throw new ApiError(0, tr("The API sent no image back."));
     const seconds = Math.round((Date.now() - started) / 1000);
     addImageResult(b64.replace(/\s/g, ""), request.alt, request.caption(seconds));
     say("");
   } catch (err) {
-    say(errorText(err, "The API's answer could not be read as an image."), !isAbort(err));
+    say(errorText(err, tr("The API's answer could not be read as an image.")), !isAbort(err));
   } finally {
     clearInterval(timer);
     imageController = null;
@@ -142,8 +143,8 @@ function addImageResult(b64, prompt, caption) {
   const src = `data:${type};base64,${b64}`;
   const file = URL.createObjectURL(base64ToBlob(b64, type));
   const ext = type.split("/")[1].replace("jpeg", "jpg");
-  const download = el("a", { className: "btn btn-sm btn-ghost", href: file, download: `6529-ai-${Date.now()}.${ext}` }, icon("down", ""), el("span", { textContent: "Download" }));
-  const toChat = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("chat", ""), el("span", { textContent: "Send to chat" }));
+  const download = el("a", { className: "btn btn-sm btn-ghost", href: file, download: `6529-ai-${Date.now()}.${ext}` }, icon("down", ""), el("span", { textContent: tr("Download") }));
+  const toChat = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("chat", ""), el("span", { textContent: tr("Send to chat") }));
   toChat.addEventListener("click", () => sendImageToChat(src));
   const card = el("figure", { className: "card ai-imagecard" }, el("img", { src, alt: prompt }), el("p", { className: "cap", textContent: caption }), el("div", { className: "btns" }, download, toChat));
   $("#image-results", HTMLElement).prepend(card);

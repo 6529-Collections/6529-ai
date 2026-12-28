@@ -3,6 +3,7 @@
 // form, and the card Your LoRAs, which adds, renames and deletes them.
 // They need the page signed in: the list is the owner's.
 
+import { tr } from "./language.js";
 import { api, callJson } from "./api.js";
 import { formatBytes } from "./format.js";
 import { findModel } from "./key.js";
@@ -122,15 +123,15 @@ function drawCard() {
   }
   root.hidden = false;
   if (!r) {
-    root.replaceChildren(el("span", { className: "label", textContent: "Your LoRAs" }), errorRow(held.error));
+    root.replaceChildren(el("span", { className: "label", textContent: tr("Your LoRAs") }), errorRow(held.error));
     return;
   }
   const rows = r.loras.flatMap((l) => loraRows(l, r));
   root.replaceChildren(
-    el("span", { className: "label", textContent: "Your LoRAs" }),
+    el("span", { className: "label", textContent: tr("Your LoRAs") }),
     el("p", { className: "small mt8", textContent: CARD_WORDS }),
-    howBox(CARD_HOW, "What a LoRA can do"),
-    ...(rows.length ? rows : [el("p", { className: "cap mt8", textContent: "No LoRA yet." })]),
+    howBox(CARD_HOW, tr("What a LoRA can do")),
+    ...(rows.length ? rows : [el("p", { className: "cap mt8", textContent: tr("No LoRA yet.") })]),
     addForm(r));
 }
 
@@ -140,8 +141,8 @@ function drawCard() {
  * @param {LorasReply} r
  */
 function loraRows(l, r) {
-  const change = btn("Change", "btn-sm btn-ghost", () => { held.changing = l.id; held.deleting = null; drawCard(); });
-  const remove = btn("Delete", "btn-sm btn-quiet", () => { held.deleting = l.id; held.changing = null; drawCard(); });
+  const change = btn(tr("Change"), "btn-sm btn-ghost", () => { held.changing = l.id; held.deleting = null; drawCard(); });
+  const remove = btn(tr("Delete"), "btn-sm btn-quiet", () => { held.deleting = l.id; held.changing = null; drawCard(); });
   return [
     el("div", { dataset: { lora: l.id } },
       setrow(l.name, rowWords(l), el("div", { className: "btns" }, change, remove))),
@@ -174,11 +175,11 @@ function changeForm(l, r) {
   const name = el("input", { id: "lora-rename", type: "text", autocomplete: "off", spellcheck: false, value: l.name, maxLength: 80 });
   const family = familySelect("lora-refamily", r, l.family, false);
   const said = el("div", { "aria-live": "polite" });
-  const save = el("button", { type: "submit", className: "btn btn-sm btn-primary" }, el("span", { textContent: "Save" }));
-  const cancel = btn("Cancel", "btn-sm btn-ghost", () => { held.changing = null; drawCard(); });
-  const form = el("form", { className: "card tight ai-form mt12", "aria-label": `Change ${l.name}` },
-    field("Name", name, null),
-    field("Family", family, "The base model it was trained on. The picker lists it for that family's models."),
+  const save = el("button", { type: "submit", className: "btn btn-sm btn-primary" }, el("span", { textContent: tr("Save") }));
+  const cancel = btn(tr("Cancel"), "btn-sm btn-ghost", () => { held.changing = null; drawCard(); });
+  const form = el("form", { className: "card tight ai-form mt12", "aria-label": tr`Change ${l.name}` },
+    field(tr("Name"), name, null),
+    field(tr("Family"), family, tr("The base model it was trained on. The picker lists it for that family's models.")),
     el("div", { className: "btns" }, save, cancel),
     said);
   form.addEventListener("submit", (e) => {
@@ -202,21 +203,21 @@ function changeForm(l, r) {
  * @param {LoraView} l
  */
 function confirmDelete(l) {
-  const keep = btn("Keep it", "btn-sm btn-primary", () => { held.deleting = null; drawCard(); });
-  const go = btn("Delete", "btn-sm btn-ghost", null);
+  const keep = btn(tr("Keep it"), "btn-sm btn-primary", () => { held.deleting = null; drawCard(); });
+  const go = btn(tr("Delete"), "btn-sm btn-ghost", null);
   const said = el("div", { "aria-live": "polite" });
   go.addEventListener("click", () => pressed(go, async () => {
     try {
       await callJson(path(l.id), "DELETE");
       held.deleting = null;
-      flash(`${l.name} is deleted.`);
+      flash(tr`${l.name} is deleted.`);
       await refreshLoras();
     } catch (err) {
       said.replaceChildren(errorRow(err));
     }
   }));
   queueMicrotask(() => keep.focus({ preventScroll: true }));
-  return el("div", { className: "card tight bad-card mt12", role: "alertdialog", "aria-label": `Delete ${l.name}?` },
+  return el("div", { className: "card tight bad-card mt12", role: "alertdialog", "aria-label": tr`Delete ${l.name}?` },
     el("p", { className: "small", textContent: deleteWords(l) }),
     el("div", { className: "btns mt12" }, keep, go),
     said);
@@ -228,7 +229,7 @@ function confirmDelete(l) {
  */
 function addForm(r) {
   const file = el("input", { id: "lora-file", type: "file", accept: ".safetensors" });
-  const name = el("input", { id: "lora-name", type: "text", autocomplete: "off", spellcheck: false, maxLength: 80, placeholder: "Such as Watercolor" });
+  const name = el("input", { id: "lora-name", type: "text", autocomplete: "off", spellcheck: false, maxLength: 80, placeholder: tr("Such as Watercolor") });
   const family = familySelect("lora-family", r, null, true);
   const said = el("div", { "aria-live": "polite" });
   file.addEventListener("change", () => {
@@ -239,19 +240,19 @@ function addForm(r) {
     const problem = fileProblem(f, r.maxBytes);
     if (problem) said.replaceChildren(errorRow(null, problem));
   });
-  const go = el("button", { type: "submit", className: "btn btn-primary" }, icon("plus", ""), el("span", { textContent: "Add the LoRA" }));
+  const go = el("button", { type: "submit", className: "btn btn-primary" }, icon("plus", ""), el("span", { textContent: tr("Add the LoRA") }));
   const form = el("form", { className: "ai-form mt20" },
-    el("b", { textContent: "Add a LoRA" }),
-    field("File", file, `A .safetensors file of at most ${formatBytes(r.maxBytes)}.`),
-    field("Name", name, "How the picker names it."),
-    field("Family", family, "Most files say which base model they were made for."),
+    el("b", { textContent: tr("Add a LoRA") }),
+    field(tr("File"), file, tr`A .safetensors file of at most ${formatBytes(r.maxBytes)}.`),
+    field(tr("Name"), name, tr("How the picker names it.")),
+    field(tr("Family"), family, tr("Most files say which base model they were made for.")),
     el("div", { className: "btns" }, go),
     said);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const f = file.files && file.files[0];
     if (!f) {
-      said.replaceChildren(errorRow(null, "Pick the LoRA's file."));
+      said.replaceChildren(errorRow(null, tr("Pick the LoRA's file.")));
       return;
     }
     const problem = fileProblem(f, r.maxBytes);
@@ -260,7 +261,7 @@ function addForm(r) {
       return;
     }
     pressed(go, async () => {
-      said.replaceChildren(el("p", { className: "cap", textContent: "Sending the file and checking it..." }));
+      said.replaceChildren(el("p", { className: "cap", textContent: tr("Sending the file and checking it...") }));
       try {
         const response = await api(uploadPath(name.value, family.value), {
           method: "POST",

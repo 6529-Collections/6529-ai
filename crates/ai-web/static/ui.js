@@ -3,6 +3,7 @@
 // them: the answer block, cards, Settings rows, marks, How?, lists of
 // facts, copy rows and errors as the API gave them.
 
+import { tr } from "./language.js";
 import { ApiError, isAbort } from "./api.js";
 import { errorLine } from "./format.js";
 import { copyText, el, icon } from "./page.js";
@@ -89,7 +90,7 @@ export function switchEl(on, onchange, readonly, label) {
  * @param {string} text
  * @param {string} [summary]
  */
-export function howBox(text, summary = "How?") {
+export function howBox(text, summary = tr("How?")) {
   return el("details", { className: "how" }, el("summary", { textContent: summary }), el("p", { className: "small dim", textContent: text }));
 }
 
@@ -110,7 +111,7 @@ export function facts(rows, words = true) {
  * @param {string} [next]
  */
 export function nothingToDo(next) {
-  return el("p", { className: "nothing" }, icon("checkc", "g"), el("span", { textContent: next ? `Nothing to do. ${next}` : "Nothing to do." }));
+  return el("p", { className: "nothing" }, icon("checkc", "g"), el("span", { textContent: next ? tr`Nothing to do. ${next}` : tr("Nothing to do.") }));
 }
 
 /**
@@ -118,10 +119,10 @@ export function nothingToDo(next) {
  * @param {unknown} err
  * @param {string} [otherwise]
  */
-export function errorRow(err, otherwise = "That didn't work.") {
+export function errorRow(err, otherwise = tr("That didn't work.")) {
   let text = otherwise;
   if (err instanceof ApiError) text = errorLine(err.status, err.message);
-  else if (isAbort(err)) text = "Stopped.";
+  else if (isAbort(err)) text = tr("Stopped.");
   else if (err instanceof Error && err.message) text = err.message;
   return el("p", { className: "fielderr", role: "alert" }, icon("alert", "g bad"), el("span", { textContent: text }));
 }
@@ -132,7 +133,7 @@ export function errorRow(err, otherwise = "That didn't work.") {
  * @param {string} what Names the value for a screen reader.
  */
 export function copyRow(value, what) {
-  const copy = el("button", { type: "button", className: "btn btn-sm btn-ghost", "aria-label": `Copy ${what}` }, icon("copy", ""), el("span", { textContent: "Copy" }));
+  const copy = el("button", { type: "button", className: "btn btn-sm btn-ghost", "aria-label": tr`Copy ${what}` }, icon("copy", ""), el("span", { textContent: tr("Copy") }));
   copy.addEventListener("click", () => copyText(value, copy));
   return el("div", { className: "copyrow" }, el("span", { className: "mono", textContent: value }), copy);
 }
@@ -195,9 +196,9 @@ export function signInGate(err, eyebrow) {
   return el("div", {},
     answerBlock({
       eyebrow,
-      headline: "These screens need a sign-in link.",
-      lede: "Run 6529-ai-cli open on this computer. It opens this page signed in.",
+      headline: tr("These screens need a sign-in link."),
+      lede: tr("Run 6529-ai-cli open on this computer. It opens this page signed in."),
     }),
     errorRow(err),
-    howBox("At each start the service also writes a link to run/login-url in its data folder. A link works once, within 24 hours. App keys can chat, but can't manage the provider."));
+    howBox(tr("At each start the service also writes a link to run/login-url in its data folder. A link works once, within 24 hours. App keys can chat, but can't manage the provider.")));
 }
