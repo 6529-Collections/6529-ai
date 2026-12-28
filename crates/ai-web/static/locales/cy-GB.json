@@ -398,7 +398,7 @@
   "format727": "I ffwrdd: nid yw'n cyrraedd unrhyw westeiwr",
   "format729": "Dim ond {v1}",
   "format730": "Mae'r dirprwy yn terfynu HTTPS y sesiwn gydag awdurdod tystysgrif a wnaeth ar gyfer y sesiwn hon yn unig, felly mae'n darllen pob cais ac ateb, gan gynnwys cyfrineiriau ac allweddi API, ac yn cofnodi pob un wrth iddo gofnodi HTTP plaen.",
-  "format731": "O HTTPS, mae'r dirprwy yn cofnodi'r gwesteiwr, y porth, yr amseroedd a'r beitiau bob ffordd, ac nid byth beth sydd y tu mewn.",
+  "format731": "O HTTPS, mae'r dirprwy yn cofnodi'r gwesteiwr, y porth, yr amseroedd a'r beitiau bob ffordd, a byth beth sydd y tu mewn.",
   "format732": "Dim: mae'n rhedeg nes i chi ei stopio neu ei hatal",
   "format733": "yn ei rhoi i gysgu",
   "format734": "yn ei hatal",

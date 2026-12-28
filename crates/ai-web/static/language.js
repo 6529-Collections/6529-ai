@@ -46,8 +46,11 @@ const literal = /6529-ai-cli(?: open)?|6529 AI|sudo systemctl (?:enable|disable|
 export function validMessage(source, target) {
   const slots = (/** @type {string} */ s) => (s.match(/\{v\d+\}/g) ?? []).sort().join(",");
   const fixed = (/** @type {string} */ s) => (s.match(literal) ?? []).sort().join("\n");
+  const tokens = (/** @type {string} */ s) =>
+    (s.match(/\d+|[a-z]+_[a-z_]+|[A-Z0-9]+_[A-Z0-9_]+|keys\/upstream-\{v3\}\.key/g) ?? []).sort().join("\n");
   return typeof target === "string" && !!target.trim() && !/[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/u.test(target)
-    && !/[{}]/.test(target.replace(/\{v\d+\}/g, "")) && slots(source) === slots(target) && fixed(source) === fixed(target);
+    && !/[{}]/.test(target.replace(/\{v\d+\}/g, "")) && slots(source) === slots(target)
+    && fixed(source) === fixed(target) && tokens(source) === tokens(target);
 }
 
 /**

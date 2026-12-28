@@ -29,6 +29,9 @@ test("a translation can move values, never add, drop or repeat them", () => {
   assert.ok(validMessage("Run 6529-ai-cli open", "Lancez 6529-ai-cli open"));
   assert.equal(validMessage("Run 6529-ai-cli open", "Lancez 6529-ai-cli"), false);
   assert.equal(validMessage("{v1} $fake6529", "{v1} ETH"), false);
+  assert.equal(validMessage("Wait 60 seconds", "Attendez 600 secondes"), false);
+  assert.equal(validMessage("Set HTTPS_PROXY", "Réglez HTTP_PROXY"), false);
+  assert.equal(validMessage("Use keys/upstream-{v3}.key", "Utilisez keys/other-{v3}.key"), false);
   for (const text of ["", " ", "{v1}", "{v2} {v2}", "{v2} {v1} {v3}", "{v1} {v2} {other}", "{v1}\u202e{v2}"]) {
     assert.equal(validMessage(source, text), false);
   }
