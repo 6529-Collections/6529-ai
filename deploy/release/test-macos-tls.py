@@ -1,5 +1,6 @@
 """Exercise a localhost TLS listener without installing a trust setting on the Mac."""
 
+from contextlib import contextmanager
 import ctypes
 import errno
 import hashlib
@@ -17,11 +18,39 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 OPENSSL = "/opt/homebrew/opt/openssl@3/bin/openssl"
 SECURITY = "/usr/bin/security"
 LOOPBACK = socket.gethostbyname("localhost")
 CASES = ("interrupted", "assertion", "success")
+
+
+def worker_line(result):
+    match = re.search(rb"^TLS worker line ([1-9][0-9]{0,5})$", result.stderr, re.M)
+    return int(match[1]) if match else None
+
+
+def report_stage(name, case="all", result=None):
+    """Report source lines without copying paths, command arguments or tracebacks to CI."""
+    try:
+        yield
+    except BaseException as error:
+        lines = [n for frame, n in traceback.walk_tb(error.__traceback__) if frame.f_code.co_filename == __file__]
+        line = lines[-1]
+        if name == "worker":
+            print(f"TLS worker line {line}", file=sys.stderr, flush=True)
+        else:
+            message = f"TLS {name} failed, case {case}, test-macos-tls.py line {line}"
+            if result is not None:
+                message += f", worker exit {result.returncode}"
+                if child := worker_line(result):
+                    message += f", worker line {child}"
+            print(message, flush=True)
+        raise
+
+
+stage = contextmanager(report_stage)
 
 
 def run(*args):
@@ -162,35 +191,41 @@ def cleanup(folder, before):
 
 
 def exercise(root):
-    root.mkdir(mode=0o700)
-    before = snapshot()
-    (root / "baseline").write_text(json.dumps(before))
+    with stage("baseline"):
+        root.mkdir(mode=0o700)
+        before = snapshot()
+        (root / "baseline").write_text(json.dumps(before))
     for case in CASES:
         folder = root / case
-        folder.mkdir(mode=0o700)
+        with stage("prepare", case):
+            folder.mkdir(mode=0o700)
         try:
-            result = subprocess.run(
-                [sys.executable, "-IB", __file__, case], stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
-            )
-            assert (folder / "port").is_file() and (folder / "leaf.pem").is_file()
-            if case == "interrupted":
-                assert result.returncode == 42 and (folder / "key.pem").is_file()
-            else:
-                assert result.stdout == b"Wrong hostname rejected\n"
-                assert not (folder / "key.pem").exists()
-                if case == "assertion":
-                    assert result.returncode == 1 and result.stderr.endswith(b"AssertionError: deliberate fixture failure\n")
+            with stage("launch", case):
+                result = subprocess.run(
+                    [sys.executable, "-IB", __file__, case], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+                )
+            with stage("exercise", case, result):
+                assert (folder / "port").is_file() and (folder / "leaf.pem").is_file()
+                if case == "interrupted":
+                    assert result.returncode == 42 and (folder / "key.pem").is_file()
                 else:
-                    assert result.returncode == 0 and not result.stderr
+                    assert result.stdout == b"Wrong hostname rejected\n"
+                    assert not (folder / "key.pem").exists()
+                    if case == "assertion":
+                        assert result.returncode == 1 and result.stderr.endswith(b"AssertionError: deliberate fixture failure\n")
+                        assert worker_line(result) is not None
+                    else:
+                        assert result.returncode == 0 and not result.stderr
             print("TLS check passed", case, flush=True)
         finally:
-            cleanup(folder, before)
-            cleanup(folder, before)
+            with stage("cleanup", case):
+                cleanup(folder, before)
+                cleanup(folder, before)
             print("Cleanup passed twice", case, flush=True)
 
 
-def main():
+def prepare():
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode):
         sys.exit("Run with python3 -IB and leave assertions on.")
     assert sys.platform == "darwin" and os.getuid() == os.geteuid() != 0
@@ -201,19 +236,32 @@ def main():
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "mac-tls-check"
     assert root.resolve() == root
     mode, = sys.argv[1:]
+    return root, mode
+
+
+def main():
+    with stage("worker" if len(sys.argv) == 2 and sys.argv[1] in CASES else "setup"):
+        root, mode = prepare()
     if mode in CASES:
-        worker(root / mode)
+        with stage("worker", mode):
+            worker(root / mode)
     elif mode == "exercise":
         exercise(root)
     elif mode == "check":
-        before = json.loads((root / "baseline").read_text())
+        with stage("read baseline"):
+            before = json.loads((root / "baseline").read_text())
         for case in CASES:
-            folder = root / case
-            if folder.exists():
-                cleanup(folder, before)
-        pins = {(root / case / "digest").read_text() for case in CASES}
-        assert len(pins) == len(CASES) and all(re.fullmatch("[0-9a-f]{64}", pin) for pin in pins)
-        assert all((root / case / "port").is_file() for case in CASES)
+            with stage("check", case):
+                folder = root / case
+                if folder.exists():
+                    cleanup(folder, before)
+        pins = set()
+        for case in CASES:
+            with stage("check records", case):
+                pin = (root / case / "digest").read_text()
+                assert pin not in pins and re.fullmatch("[0-9a-f]{64}", pin)
+                pins.add(pin)
+                assert (root / case / "port").is_file()
         print("Listener, key, certificate and trust checks passed")
     else:
         sys.exit("Choose exercise or check.")
