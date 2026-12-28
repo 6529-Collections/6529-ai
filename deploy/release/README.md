@@ -870,11 +870,12 @@ looks like.
 
       For `0.1.0-rc.14`, set `--severity normal` and omit `--reason`.
       Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a
-      different minimum or deadline. Pass
+      different minimum or deadline. Keep the date when support for
+      `0.1.0-rc.11` ended. Pass
       `--deadline 2026-12-27T04:06:33Z` and use these words for
       `--deadline-reason` on one line.
 
-      > Update now. Support for 0.1.0-rc.11 ends on 27 December 2026 at 04:06:33 UTC because it can accept a release list with a single signature. It keeps running after that date. If automatic updates are off or unavailable, install the latest test release from https://6529.io/ai.
+      > Update now. Support for 0.1.0-rc.11 ended on 27 December 2026 at 04:06:33 UTC because it can accept a release list with a single signature. It keeps running after that date. If automatic updates are off or unavailable, install the latest test release from https://6529.io/ai.
 
       The updater cannot restore `0.1.0-rc.11`. Test manual repair with
       an installer checked against both signatures before publishing.
