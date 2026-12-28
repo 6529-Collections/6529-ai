@@ -1047,7 +1047,7 @@
   "provider-chain2290": "Seine Modelle in der Registrierung",
   "provider-chain2291": "Registrieren",
   "provider-chain2300": "Ein Embedding mit {v1} Zahlen, in {v2} ms.",
-  "provider-chain2303": "\"{v1}\", in {v2} ms.",
+  "provider-chain2303": "„{v1}“, in {v2} ms.",
   "provider-chain2304": "Es ist fehlgeschlagen: {v1}",
   "provider-chain2305": "Provider in der Chain",
   "provider-chain2307": "Die Chain wurde nicht gelesen: {v1}",

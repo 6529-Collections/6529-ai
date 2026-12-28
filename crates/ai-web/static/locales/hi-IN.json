@@ -1511,7 +1511,7 @@
   "provider-sessions3603": "इस कंप्यूटर पर",
   "provider-sessions3604": "सस्पेंड से पहले का Egress",
   "provider-sessions3605": "बिना exit code के समाप्त हुआ",
-  "provider-sessions3606": "exit code {v1}",
+  "provider-sessions3606": "निकास कोड {v1}",
   "provider-sessions3619": "चलाएँ",
   "provider-sessions3623": "कमांड चलाएँ",
   "provider-sessions3624": "/workspace में sh -c के साथ, सत्र के उपयोगकर्ता के रूप में, अधिकतम 10 मिनट तक चलता है। इसका आउटपुट समाप्त होने पर दिखता है।",

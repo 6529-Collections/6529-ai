@@ -1476,7 +1476,7 @@
   "provider-registry3524": "මෙම ස්ථාපනය registry හි කිසිදු ආකෘතියක් ක්‍රියාත්මක නොකරයි. සෑම ආකෘතියක්ම එයට අවශ්‍ය දේ ලැයිස්තුගත කරයි.",
   "provider-registry3525": "registry හි කිසිදු ආකෘතියක් එය සාදන්නේ නැත.",
   "provider-registry3526": "registry හි ආකෘති",
-  "provider-registry3532": "Registry index",
+  "provider-registry3532": "රෙජිස්ට්රි දර්ශකය",
   "provider-registry3534": "සේවාව index එක එහි CID සමඟ, සෑම manifest එකක්ම index එක සමඟ, සහ සෑම ගොනුවකම ප්‍රමාණය සහ SHA-256 එහි manifest එක සමඟ පරීක්ෂා කරයි. index එක ප්‍රකාශයට පත් කරන්නා එහි ලැයිස්තුගත කරන දේ තීරණය කරයි.",
   "provider-registry3535": "පරීක්ෂා කරන දේ",
   "provider-remote3540": "inference එකට අමතරව පිරිනැමීම්",
