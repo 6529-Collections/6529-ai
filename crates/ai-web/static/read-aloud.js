@@ -3,6 +3,7 @@
 // one piece at a time. The next piece is asked for while one plays, so the
 // first words come after one piece's wait, not the whole reply's.
 
+import { tr } from "./language.js";
 import { api, errorText, isAbort } from "./api.js";
 import { modelsOf } from "./key.js";
 import { flash } from "./page.js";
@@ -195,7 +196,7 @@ export async function readAloud(key, text, changed) {
       await new Promise((resolve, reject) => {
         audio.addEventListener("ended", resolve, { once: true });
         audio.addEventListener("pause", resolve, { once: true });
-        audio.addEventListener("error", () => reject(new Error("This browser could not play the audio.")), { once: true });
+        audio.addEventListener("error", () => reject(new Error(tr("This browser could not play the audio."))), { once: true });
         audio.play().catch(reject);
       });
       URL.revokeObjectURL(url);
@@ -204,7 +205,7 @@ export async function readAloud(key, text, changed) {
     }
   } catch (err) {
     if (!isAbort(err) && !controller.signal.aborted) {
-      flash(errorText(err, err instanceof Error ? err.message : "The reply could not be read aloud."), { bad: true });
+      flash(errorText(err, err instanceof Error ? err.message : tr("The reply could not be read aloud.")), { bad: true });
     }
   } finally {
     // Every piece's audio is let go: the one playing, and the next one

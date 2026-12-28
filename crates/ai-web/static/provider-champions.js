@@ -5,6 +5,7 @@
 // it. The service checks every act against the charter; the page only
 // asks.
 
+import { tr } from "./language.js";
 import { callJson, isAbort } from "./api.js";
 import { formatUtc } from "./format.js";
 import { btn, el } from "./page.js";
@@ -147,11 +148,11 @@ export function formOf(c) {
  * @returns {["ok" | "wait" | "off" | "bad", string]}
  */
 export function stateWord(c) {
-  if (c.state === "stopped") return ["off", "Stopped"];
-  if (!c.unlocked) return ["bad", "Locked"];
-  if (c.doing) return ["ok", "Working"];
-  if (c.state === "paused") return ["wait", "Paused"];
-  return ["ok", "Running"];
+  if (c.state === "stopped") return ["off", tr("Stopped")];
+  if (!c.unlocked) return ["bad", tr("Locked")];
+  if (c.doing) return ["ok", tr("Working")];
+  if (c.state === "paused") return ["wait", tr("Paused")];
+  return ["ok", tr("Running")];
 }
 
 /**
@@ -182,18 +183,18 @@ function failed(where) {
  */
 function needsCard(v) {
   const rows = [
-    setrow("Network", v.network ? "It thinks with models other providers serve." : "Off: a champion can't think without it.", mark(v.network ? "ok" : "bad", v.network ? "On" : "Off")),
-    setrow("IPFS", v.ipfs ? "Its stores are published here." : "Off: its stores wait on this computer.", mark(v.ipfs ? "ok" : "wait", v.ipfs ? "On" : "Off")),
-    setrow("Sessions", v.sessions ? "It reads its sources inside a session." : "Off: it reads through the tools' proxy.", mark(v.sessions ? "ok" : "wait", v.sessions ? "On" : "Off")),
-    setrow("6529 chain", v.chain.on ? chainWords(v) : "Off: no money moves, and no root is recorded.", mark(v.chain.on ? "ok" : "wait", v.chain.on ? "On" : "Off")),
+    setrow(tr("Network"), v.network ? tr("It thinks with models other providers serve.") : tr("Off: a champion can't think without it."), mark(v.network ? "ok" : "bad", v.network ? tr("On") : tr("Off"))),
+    setrow("IPFS", v.ipfs ? tr("Its stores are published here.") : tr("Off: its stores wait on this computer."), mark(v.ipfs ? "ok" : "wait", v.ipfs ? tr("On") : tr("Off"))),
+    setrow(tr("Sessions"), v.sessions ? tr("It reads its sources inside a session.") : tr("Off: it reads through the tools' proxy."), mark(v.sessions ? "ok" : "wait", v.sessions ? tr("On") : tr("Off"))),
+    setrow(tr("6529 chain"), v.chain.on ? chainWords(v) : tr("Off: no money moves, and no root is recorded."), mark(v.chain.on ? "ok" : "wait", v.chain.on ? tr("On") : tr("Off"))),
   ];
-  return card("What champions use here", ...rows);
+  return card(tr("What champions use here"), ...rows);
 }
 
 /** @param {ChampionsList} v */
 function chainWords(v) {
-  const runs = [v.chain.champions ? "champion records" : "", v.chain.roots ? "store roots" : "", v.chain.channels ? "payment channels" : ""].filter((s) => s);
-  return runs.length ? `It runs ${runs.join(", ")}.` : "It runs none of the champions' operations yet.";
+  const runs = [v.chain.champions ? tr("champion records") : "", v.chain.roots ? tr("store roots") : "", v.chain.channels ? tr("payment channels") : ""].filter((s) => s);
+  return runs.length ? tr`It runs ${runs.join(", ")}.` : tr("It runs none of the champions' operations yet.");
 }
 
 /**
@@ -203,19 +204,19 @@ function chainWords(v) {
  */
 function makeCard(v, ctx) {
   if (!draft.making) {
-    const open = btn("Make a champion", "btn-sm btn-primary", () => { draft.making = true; draft.form = {}; ctx.reload(); });
+    const open = btn(tr("Make a champion"), "btn-sm btn-primary", () => { draft.making = true; draft.form = {}; ctx.reload(); });
     const full = v.champions.length >= v.limits.champions;
     if (full) open.disabled = true;
-    return card("A new champion",
-      el("p", { className: "small", textContent: "A champion is an AI agent with its own wallet. It wakes on a schedule, reads the sources you name, keeps what it learns on IPFS, and acts within your caps." }),
+    return card(tr("A new champion"),
+      el("p", { className: "small", textContent: tr("A champion is an AI agent with its own wallet. It wakes on a schedule, reads the sources you name, keeps what it learns on IPFS, and acts within your caps.") }),
       el("div", { className: "btns mt12" }, open),
-      full ? el("p", { className: "cap mt8", textContent: `This computer runs at most ${v.limits.champions} champions.` }) : null);
+      full ? el("p", { className: "cap mt8", textContent: tr`This computer runs at most ${v.limits.champions} champions.` }) : null);
   }
-  const models = el("datalist", { id: "champion-models" }, ...v.models.map((m) => el("option", { value: m.id, textContent: `${m.name}, ${m.providers} provider${m.providers === 1 ? "" : "s"}${m.free ? ", free" : ""}` })));
-  const model = box("model", "Model", v.models.length ? "A chat model on the network." : "No chat model is on the network now; name one anyway.", { value: v.models[0] ? v.models[0].id : "" });
+  const models = el("datalist", { id: "champion-models" }, ...v.models.map((m) => el("option", { value: m.id, textContent: tr`${m.name}, ${m.providers} provider${m.providers === 1 ? "" : "s"}${m.free ? tr(", free") : ""}` })));
+  const model = box("model", tr("Model"), v.models.length ? tr("A chat model on the network.") : tr("No chat model is on the network now; name one anyway."), { value: v.models[0] ? v.models[0].id : "" });
   const input = model.querySelector("input");
   if (input) input.setAttribute("list", "champion-models");
-  const go = btn("Make it", "btn-sm btn-primary", null);
+  const go = btn(tr("Make it"), "btn-sm btn-primary", null);
   go.addEventListener("click", () => pressed(go, () => act("make", async () => {
     const f = draft.form;
     await callJson("/ai/v1/champions", "POST", {
@@ -229,28 +230,28 @@ function makeCard(v, ctx) {
     draft.making = false;
     draft.form = {};
   }, ctx)));
-  const cancel = btn("Cancel", "btn-sm btn-quiet", () => { draft.making = false; draft.form = {}; draft.error = null; ctx.reload(); });
-  return card("A new champion",
+  const cancel = btn(tr("Cancel"), "btn-sm btn-quiet", () => { draft.making = false; draft.form = {}; draft.error = null; ctx.reload(); });
+  return card(tr("A new champion"),
     el("div", { className: "ai-form" },
-      box("name", "Name", "One line, up to 60 characters."),
-      box("purpose", "Purpose", "What it is for, in your words. It reads this before every decision.", { area: true }),
-      box("trusted", "Trusted sources", "HTTPS addresses, one a line. What they say can become knowledge.", { area: true }),
-      box("untrusted", "Other sources", "One a line. A fact from these alone needs two of them to agree.", { area: true }),
-      box("store0", "First store", "Its name. It also keeps what the champion read.", { value: "notes" }),
-      tick("store0enc", "Encrypt it"),
-      box("store1", "Second store", "Optional.", { value: "" }),
-      tick("store1enc", "Encrypt it"),
+      box("name", tr("Name"), tr("One line, up to 60 characters.")),
+      box("purpose", tr("Purpose"), tr("What it is for, in your words. It reads this before every decision."), { area: true }),
+      box("trusted", tr("Trusted sources"), tr("HTTPS addresses, one a line. What they say can become knowledge."), { area: true }),
+      box("untrusted", tr("Other sources"), tr("One a line. A fact from these alone needs two of them to agree."), { area: true }),
+      box("store0", tr("First store"), tr("Its name. It also keeps what the champion read."), { value: "notes" }),
+      tick("store0enc", tr("Encrypt it")),
+      box("store1", tr("Second store"), tr("Optional."), { value: "" }),
+      tick("store1enc", tr("Encrypt it")),
       models, model,
-      box("every", "Wake every", `Minutes, ${v.limits.minEvery} or more.`, { type: "number", value: "60" }),
-      box("dailyCap", "Daily cap", "$fake6529 it may send out in a UTC day, fees included.", { value: "0.5" }),
-      box("perPayment", "Most for one payment", null, { value: "0.1" }),
-      box("payees", "Payees", "Addresses it may pay, one a line. None, and it pays no one.", { area: true }),
-      box("perChannel", "Most for one payment channel", "What it may lock to buy its thinking.", { value: "0.2" }),
-      box("founder", "Founder's address", "Where withdrawals go. Empty: this computer's chain wallet."),
-      box("passphrase", "Passphrase", "At least 8 characters. Its key and its stores' key are sealed under it; you need it after each restart.", { type: "password" })),
+      box("every", tr("Wake every"), tr`Minutes, ${v.limits.minEvery} or more.`, { type: "number", value: "60" }),
+      box("dailyCap", tr("Daily cap"), tr("$fake6529 it may send out in a UTC day, fees included."), { value: "0.5" }),
+      box("perPayment", tr("Most for one payment"), null, { value: "0.1" }),
+      box("payees", tr("Payees"), tr("Addresses it may pay, one a line. None, and it pays no one."), { area: true }),
+      box("perChannel", tr("Most for one payment channel"), tr("What it may lock to buy its thinking."), { value: "0.2" }),
+      box("founder", tr("Founder's address"), tr("Where withdrawals go. Empty: this computer's chain wallet.")),
+      box("passphrase", tr("Passphrase"), tr("At least 8 characters. Its key and its stores' key are sealed under it; you need it after each restart."), { type: "password" })),
     el("div", { className: "btns mt12" }, go, cancel),
     failed("make"),
-    howBox("It starts at once. Fund its address to let it pay fees; until payment channels run on the chain, it thinks with free providers.", "What happens next"));
+    howBox(tr("It starts at once. Fund its address to let it pay fees; until payment channels run on the chain, it thinks with free providers."), tr("What happens next")));
 }
 
 /**
@@ -267,17 +268,17 @@ function controls(c, ctx) {
     return b;
   };
   if (!c.unlocked) {
-    const pass = box(`pass-${c.address}`, "Passphrase", null, { type: "password" });
-    const go = btn("Unlock and start", "btn-sm btn-primary", null);
+    const pass = box(`pass-${c.address}`, tr("Passphrase"), null, { type: "password" });
+    const go = btn(tr("Unlock and start"), "btn-sm btn-primary", null);
     go.addEventListener("click", () => pressed(go, () => act(c.address, async () => {
       await callJson(`${base}/unlock`, "POST", { passphrase: draft.form[`pass-${c.address}`] || "" });
       draft.form[`pass-${c.address}`] = "";
     }, ctx)));
     return [el("div", { className: "ai-form mt12" }, pass), el("div", { className: "btns mt12" }, go)];
   }
-  const row = [button("Wake now", "wake", "btn-sm btn-primary")];
-  row.push(c.state === "paused" ? button("Resume", "resume", "btn-sm btn-quiet") : button("Pause", "pause", "btn-sm btn-quiet"));
-  row.push(button("Stop", "stop", "btn-sm btn-ghost"));
+  const row = [button(tr("Wake now"), "wake", "btn-sm btn-primary")];
+  row.push(c.state === "paused" ? button(tr("Resume"), "resume", "btn-sm btn-quiet") : button(tr("Pause"), "pause", "btn-sm btn-quiet"));
+  row.push(button(tr("Stop"), "stop", "btn-sm btn-ghost"));
   return [el("div", { className: "btns mt12" }, ...row)];
 }
 
@@ -291,7 +292,7 @@ function logLine(e) {
     el("span", { className: "cap", textContent: `${formatUtc(e.t)} ` }),
     mark(tone, e.kind),
     el("span", { textContent: ` ${e.text}` }),
-    e.txId ? el("span", { className: "mono cap", textContent: ` tx ${e.txId.slice(0, 18)}` }) : null,
+    e.txId ? el("span", { className: "mono cap", textContent: tr` tx ${e.txId.slice(0, 18)}` }) : null,
     e.cid ? el("span", { className: "mono cap", textContent: ` ${e.cid}` }) : null);
 }
 
@@ -300,11 +301,11 @@ function logLine(e) {
  * @param {StoreView} s
  */
 function storeRows(s) {
-  if (s.problem) return [setrow(`Store ${s.index}, ${s.name}`, s.problem, mark("bad", "Unread"))];
-  const words = `${s.documents} documents, ${s.raw} raw inputs, ${s.encrypted ? "encrypted" : "public"}${s.waiting ? ", changes wait to be published" : ""}.`;
+  if (s.problem) return [setrow(tr`Store ${s.index}, ${s.name}`, s.problem, mark("bad", tr("Unread")))];
+  const words = tr`${s.documents} documents, ${s.raw} raw inputs, ${s.encrypted ? tr("encrypted") : tr("public")}${s.waiting ? tr(", changes wait to be published") : ""}.`;
   /** @type {HTMLElement[]} */
-  const rows = [setrow(`Store ${s.index}, ${s.name}`, words, s.version ? mark("ok", `Version ${s.version}`) : mark("wait", "Not published"))];
-  if (s.root) rows.push(copyRow(s.root, `store ${s.index}'s root`));
+  const rows = [setrow(tr`Store ${s.index}, ${s.name}`, words, s.version ? mark("ok", tr`Version ${s.version}`) : mark("wait", tr("Not published")))];
+  if (s.root) rows.push(copyRow(s.root, tr`store ${s.index}'s root`));
   const newest = (s.newest || []).map((d) => el("li", { className: "small", textContent: `${d.title} (${d.path})` }));
   if (newest.length) rows.push(el("ul", { className: "ai-points mt8" }, ...newest));
   return rows;
@@ -317,26 +318,26 @@ function storeRows(s) {
  */
 function moneyRows(c, ctx) {
   const w = c.wallet;
-  if (!w || !w.chain) return [el("p", { className: "cap", textContent: "The chain is off here, so no money moves." })];
+  if (!w || !w.chain) return [el("p", { className: "cap", textContent: tr("The chain is off here, so no money moves.") })];
   const base = `/ai/v1/champions/${c.address}`;
   /** @type {(HTMLElement | null)[]} */
   const rows = [
-    setrow("Balance", w.readAt ? `At finalized block ${w.readAt.height}.` : null, el("b", { textContent: `${w.balance || "?"} $fake6529` })),
-    setrow("Spent today", `Fees included; ${c.leftToday || "?"} left of the cap.`, el("b", { textContent: `${c.spentToday} $fake6529` })),
+    setrow(tr("Balance"), w.readAt ? tr`At finalized block ${w.readAt.height}.` : null, el("b", { textContent: tr`${w.balance || "?"} $fake6529` })),
+    setrow(tr("Spent today"), tr`Fees included; ${c.leftToday || "?"} left of the cap.`, el("b", { textContent: tr`${c.spentToday} $fake6529` })),
   ];
   if (w.held && w.held !== "0") {
-    const claim = btn("Claim", "btn-sm btn-quiet", null);
+    const claim = btn(tr("Claim"), "btn-sm btn-quiet", null);
     claim.addEventListener("click", () => pressed(claim, () => act(`money-${c.address}`, () => callJson(`${base}/claim`, "POST", {}), ctx)));
-    rows.push(setrow("Held for it", "The chain holds a first transfer until the champion claims it.", [el("b", { textContent: `${w.held} $fake6529` }), claim]));
+    rows.push(setrow(tr("Held for it"), tr("The chain holds a first transfer until the champion claims it."), [el("b", { textContent: tr`${w.held} $fake6529` }), claim]));
   }
   if (w.problem) rows.push(el("p", { className: "small bad mt8", textContent: w.problem }));
-  const fund = btn("Fund it", "btn-sm btn-quiet", null);
+  const fund = btn(tr("Fund it"), "btn-sm btn-quiet", null);
   fund.addEventListener("click", () => pressed(fund, () => act(`money-${c.address}`, () => callJson(`${base}/fund`, "POST", { amount: draft.form[`fund-${c.address}`] || "" }), ctx)));
-  const out = btn("Withdraw", "btn-sm btn-quiet", null);
+  const out = btn(tr("Withdraw"), "btn-sm btn-quiet", null);
   out.addEventListener("click", () => pressed(out, () => act(`money-${c.address}`, () => callJson(`${base}/withdraw`, "POST", { amount: draft.form[`out-${c.address}`] || "" }), ctx)));
   rows.push(el("div", { className: "ai-form mt12" },
-    box(`fund-${c.address}`, "Fund from this computer's wallet", "$fake6529, such as 1.", { value: "" }),
-    box(`out-${c.address}`, "Withdraw to the founder", `$fake6529, or all. To ${c.founder || "no address yet"}.`, { value: "" })));
+    box(`fund-${c.address}`, tr("Fund from this computer's wallet"), tr("$fake6529, such as 1."), { value: "" }),
+    box(`out-${c.address}`, tr("Withdraw to the founder"), tr`$fake6529, or all. To ${c.founder || tr("no address yet")}.`, { value: "" })));
   rows.push(el("div", { className: "btns mt12" }, fund, out), failed(`money-${c.address}`));
   return rows;
 }
@@ -349,14 +350,14 @@ function moneyRows(c, ctx) {
 function charterRows(c, ctx) {
   /** @type {(HTMLElement | null)[]} */
   const rows = [
-    setrow("Charter", `Version ${c.charterVersion}.`, copyRow(c.charterSha256, "the charter's SHA-256")),
+    setrow(tr("Charter"), tr`Version ${c.charterVersion}.`, copyRow(c.charterSha256, tr("the charter's SHA-256"))),
     el("pre", { className: "small mono mt8", textContent: c.charterText }),
   ];
   if (draft.editing !== c.address) {
-    rows.push(el("div", { className: "btns mt12" }, btn("Change it", "btn-sm btn-quiet", () => { draft.editing = c.address; draft.form = formOf(c); ctx.reload(); })));
+    rows.push(el("div", { className: "btns mt12" }, btn(tr("Change it"), "btn-sm btn-quiet", () => { draft.editing = c.address; draft.form = formOf(c); ctx.reload(); })));
     return rows;
   }
-  const save = btn("Save the charter", "btn-sm btn-primary", null);
+  const save = btn(tr("Save the charter"), "btn-sm btn-primary", null);
   save.addEventListener("click", () => pressed(save, () => act(`charter-${c.address}`, async () => {
     const f = draft.form;
     await callJson(`/ai/v1/champions/${c.address}/charter`, "POST", { name: f.name, charter: charterOf(f) });
@@ -364,21 +365,21 @@ function charterRows(c, ctx) {
     draft.editing = "";
     draft.form = {};
   }, ctx)));
-  const cancel = btn("Cancel", "btn-sm btn-quiet", () => { draft.editing = ""; draft.form = {}; draft.error = null; ctx.reload(); });
+  const cancel = btn(tr("Cancel"), "btn-sm btn-quiet", () => { draft.editing = ""; draft.form = {}; draft.error = null; ctx.reload(); });
   rows.push(el("div", { className: "ai-form mt12" },
-    box("name", "Name", null),
-    box("purpose", "Purpose", null, { area: true }),
-    box("trusted", "Trusted sources", "One a line.", { area: true }),
-    box("untrusted", "Other sources", "One a line.", { area: true }),
-    box("store0", "First store", "Stores keep their name and kind."),
-    box("store1", "Second store", "Optional; can be added."),
-    tick("store1enc", "Encrypt the second store"),
-    box("model", "Model", null),
-    box("every", "Wake every", "Minutes.", { type: "number" }),
-    box("dailyCap", "Daily cap", null),
-    box("perPayment", "Most for one payment", null),
-    box("payees", "Payees", "One a line.", { area: true }),
-    box("perChannel", "Most for one payment channel", null)));
+    box("name", tr("Name"), null),
+    box("purpose", tr("Purpose"), null, { area: true }),
+    box("trusted", tr("Trusted sources"), tr("One a line."), { area: true }),
+    box("untrusted", tr("Other sources"), tr("One a line."), { area: true }),
+    box("store0", tr("First store"), tr("Stores keep their name and kind.")),
+    box("store1", tr("Second store"), tr("Optional; can be added.")),
+    tick("store1enc", tr("Encrypt the second store")),
+    box("model", tr("Model"), null),
+    box("every", tr("Wake every"), tr("Minutes."), { type: "number" }),
+    box("dailyCap", tr("Daily cap"), null),
+    box("perPayment", tr("Most for one payment"), null),
+    box("payees", tr("Payees"), tr("One a line."), { area: true }),
+    box("perChannel", tr("Most for one payment channel"), null)));
   rows.push(el("div", { className: "btns mt12" }, save, cancel), failed(`charter-${c.address}`));
   return rows;
 }
@@ -391,7 +392,7 @@ function charterRows(c, ctx) {
 function keyRows(c, ctx) {
   const sealed = (c.stores || []).filter((s) => s.encrypted);
   if (!sealed.length) return [];
-  const show = btn("Show the key", "btn-sm btn-quiet", null);
+  const show = btn(tr("Show the key"), "btn-sm btn-quiet", null);
   show.addEventListener("click", () => pressed(show, () => act(`key-${c.address}`, async () => {
     /** @type {{ key: string }} */
     const r = await callJson(`/ai/v1/champions/${c.address}/store-key`, "POST", { store: sealed[0].index, passphrase: draft.form[`keypass-${c.address}`] || "" });
@@ -399,9 +400,9 @@ function keyRows(c, ctx) {
     draft.form[`keypass-${c.address}`] = "";
   }, ctx)));
   return [
-    el("div", { className: "ai-form mt12" }, box(`keypass-${c.address}`, `Store ${sealed[0].index}'s key`, "Give the passphrase again to see it. Anyone with it reads every version.", { type: "password" })),
+    el("div", { className: "ai-form mt12" }, box(`keypass-${c.address}`, tr`Store ${sealed[0].index}'s key`, tr("Give the passphrase again to see it. Anyone with it reads every version."), { type: "password" })),
     el("div", { className: "btns mt12" }, show),
-    draft.key ? copyRow(draft.key, "the store's key") : null,
+    draft.key ? copyRow(draft.key, tr("the store's key")) : null,
     failed(`key-${c.address}`),
   ];
 }
@@ -420,40 +421,40 @@ function chainRows(c, v, ctx) {
   const o = c.onChain;
   if (o && !o.problem) {
     /** @type {["ok" | "wait" | "bad", string]} */
-    const [tone, word] = o.frozen ? ["bad", "Frozen"] : o.paused ? ["wait", "Paused"] : ["ok", "On the chain"];
-    rows.push(setrow("On the chain", o.frozen ? "Its level went below zero; it does nothing until the freeze ends." : `Cap ${o.dailyCap} $fake6529 a day, ${o.leftToday} left.`, mark(tone, word)));
-    if (o.charterMatches === false) rows.push(el("p", { className: "small bad mt8", textContent: "The chain holds another charter hash than this charter's." }));
+    const [tone, word] = o.frozen ? ["bad", tr("Frozen")] : o.paused ? ["wait", tr("Paused")] : ["ok", tr("On the chain")];
+    rows.push(setrow(tr("On the chain"), o.frozen ? tr("Its level went below zero; it does nothing until the freeze ends.") : tr`Cap ${o.dailyCap} $fake6529 a day, ${o.leftToday} left.`, mark(tone, word)));
+    if (o.charterMatches === false) rows.push(el("p", { className: "small bad mt8", textContent: tr("The chain holds another charter hash than this charter's.") }));
   } else if (o && o.problem && c.chainCreateTx) {
-    rows.push(el("p", { className: "small mt8", textContent: `The chain: ${o.problem}.` }));
+    rows.push(el("p", { className: "small mt8", textContent: tr`The chain: ${o.problem}.` }));
   }
   const lv = c.level;
   if (lv && !lv.problem && lv.level !== undefined) {
-    rows.push(setrow("Level", `REP ${lv.rep}, TDH ${lv.tdh}, as the chain computes them.`, el("b", { textContent: String(lv.level) })));
+    rows.push(setrow(tr("Level"), tr`REP ${lv.rep}, TDH ${lv.tdh}, as the chain computes them.`, el("b", { textContent: String(lv.level) })));
   }
   if (c.chainCreateTx) return rows;
   if (!c.identity && v.chain.identities && c.unlocked) {
-    const make = btn("Make its identity", "btn-sm btn-quiet", null);
+    const make = btn(tr("Make its identity"), "btn-sm btn-quiet", null);
     make.addEventListener("click", () => pressed(make, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/identity`, "POST", {}), ctx)));
-    rows.push(setrow("Its identity", "Its wallet creates a 6529 identity of its own; the fee comes from its balance.", make), failed(`chain-${c.address}`));
+    rows.push(setrow(tr("Its identity"), tr("Its wallet creates a 6529 identity of its own; the fee comes from its balance."), make), failed(`chain-${c.address}`));
   }
   if (!c.identity || !c.founderIdentity) {
-    const save = btn("Save the identities", "btn-sm btn-quiet", null);
+    const save = btn(tr("Save the identities"), "btn-sm btn-quiet", null);
     save.addEventListener("click", () => pressed(save, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/settings`, "POST", {
       identity: draft.form[`identity-${c.address}`] || null,
       founderIdentity: draft.form[`founder-identity-${c.address}`] || null,
     }), ctx)));
     rows.push(el("div", { className: "ai-form mt12" },
-      box(`identity-${c.address}`, "Its identity", "The 6529 identity whose one wallet is this champion's address.", { value: c.identity || "" }),
-      box(`founder-identity-${c.address}`, "Your identity", "The founder's identity, which this computer's chain wallet is bound to.", { value: c.founderIdentity || "" })));
+      box(`identity-${c.address}`, tr("Its identity"), tr("The 6529 identity whose one wallet is this champion's address."), { value: c.identity || "" }),
+      box(`founder-identity-${c.address}`, tr("Your identity"), tr("The founder's identity, which this computer's chain wallet is bound to."), { value: c.founderIdentity || "" })));
     rows.push(el("div", { className: "btns mt12" }, save), failed(`chain-${c.address}`));
     return rows;
   }
   if (v.chain.champions) {
-    const put = btn("Put it on the chain", "btn-sm btn-quiet", null);
+    const put = btn(tr("Put it on the chain"), "btn-sm btn-quiet", null);
     put.addEventListener("click", () => pressed(put, () => act(`chain-${c.address}`, () => callJson(`/ai/v1/champions/${c.address}/chain`, "POST", {}), ctx)));
     rows.push(el("div", { className: "btns mt12" }, put), failed(`chain-${c.address}`));
   } else {
-    rows.push(el("p", { className: "cap mt8", textContent: "The chain runs no champion records yet; this one goes on it once it does." }));
+    rows.push(el("p", { className: "cap mt8", textContent: tr("The chain runs no champion records yet; this one goes on it once it does.") }));
   }
   return rows;
 }
@@ -467,16 +468,16 @@ function chainRows(c, v, ctx) {
  */
 function championCard(c, v, ctx) {
   const [tone, word] = stateWord(c);
-  const when = c.nextWakeMs ? `Next wake ${formatUtc(c.nextWakeMs)}.` : c.lastWakeMs ? `Last woke ${formatUtc(c.lastWakeMs)}.` : "It hasn't woken yet.";
+  const when = c.nextWakeMs ? tr`Next wake ${formatUtc(c.nextWakeMs)}.` : c.lastWakeMs ? tr`Last woke ${formatUtc(c.lastWakeMs)}.` : tr("It hasn't woken yet.");
   /** @type {(HTMLElement | null)[]} */
   const rows = [
-    setrow("State", c.doing ? `Now ${c.doing}.` : when, mark(tone, word)),
-    facts([["Address", copyRow(c.address, "the champion's address")], ["Model", c.model], ["Wakes", `${c.wakes}, every ${c.everyMinutes} minutes`]]),
+    setrow(tr("State"), c.doing ? tr`Now ${c.doing}.` : when, mark(tone, word)),
+    facts([[tr("Address"), copyRow(c.address, tr("the champion's address"))], [tr("Model"), c.model], [tr("Wakes"), tr`${c.wakes}, every ${c.everyMinutes} minutes`]]),
     ...controls(c, ctx),
     failed(c.address),
   ];
   const open = draft.open === c.address;
-  rows.push(el("div", { className: "btns mt12" }, btn(open ? "Close" : "Open", "btn-sm btn-ghost", () => { draft.open = open ? "" : c.address; draft.key = ""; ctx.reload(); })));
+  rows.push(el("div", { className: "btns mt12" }, btn(open ? tr("Close") : tr("Open"), "btn-sm btn-ghost", () => { draft.open = open ? "" : c.address; draft.key = ""; ctx.reload(); })));
   if (open) {
     rows.push(...moneyRows(c, ctx));
     for (const s of c.stores || []) rows.push(...storeRows(s));
@@ -484,8 +485,8 @@ function championCard(c, v, ctx) {
     rows.push(...charterRows(c, ctx));
     rows.push(...chainRows(c, v, ctx));
     const log = (c.log || []).slice(-40).reverse();
-    rows.push(el("p", { className: "label mt12", textContent: "Log, newest first" }));
-    rows.push(log.length ? el("ul", { className: "ai-points" }, ...log.map(logLine)) : el("p", { className: "cap", textContent: "Nothing yet." }));
+    rows.push(el("p", { className: "label mt12", textContent: tr("Log, newest first") }));
+    rows.push(log.length ? el("ul", { className: "ai-points" }, ...log.map(logLine)) : el("p", { className: "cap", textContent: tr("Nothing yet.") }));
   }
   return card(c.name, ...rows);
 }
@@ -493,14 +494,14 @@ function championCard(c, v, ctx) {
 /** @type {import("./provider.js").Section} */
 export const championsSection = {
   id: "champions",
-  label: "Champions",
+  label: tr("Champions"),
   poll: true,
   busy,
   async load(into, ctx) {
     /** @type {ChampionsList} */
     const v = await callJson("/ai/v1/champions");
     if (!v.dataFolder) {
-      into.replaceChildren(card("Champions", el("p", { className: "small", textContent: "This service runs without a data folder, so it keeps no champion." })));
+      into.replaceChildren(card(tr("Champions"), el("p", { className: "small", textContent: tr("This service runs without a data folder, so it keeps no champion.") })));
       return;
     }
     // The open champion is read whole: its balance, stores and log.
@@ -509,7 +510,7 @@ export const championsSection = {
       : Promise.resolve(c))));
     const list = el("div", { dataset: { champions: "" } },
       needsCard(v),
-      v.problem ? card("Champions that didn't load", el("p", { className: "small bad", textContent: v.problem })) : null,
+      v.problem ? card(tr("Champions that didn't load"), el("p", { className: "small bad", textContent: v.problem })) : null,
       ...champions.map((c) => championCard(c, v, ctx)),
       makeCard(v, ctx));
     into.replaceChildren(list);

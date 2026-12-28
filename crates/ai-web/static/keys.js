@@ -7,6 +7,7 @@
 // The account exists for serving on the network, so it stays out while
 // the config hides the network from the page.
 
+import { tr } from "./language.js";
 import { accountCards, changePage, changing } from "./account.js";
 import { callJson } from "./api.js";
 import { MAX_KEY_DAYS, formatUtc, keyBody, keyState } from "./format.js";
@@ -25,7 +26,7 @@ let fresh = null;
 let drawing = 0;
 
 /** @type {Record<ReturnType<typeof keyState>, [string, string]>} */
-const STATE_CHIP = { live: ["rolechip signer", "Live"], expired: ["rolechip", "Expired"], revoked: ["rolechip excluded", "Revoked"] };
+const STATE_CHIP = { live: ["rolechip signer", tr("Live")], expired: ["rolechip", tr("Expired")], revoked: ["rolechip excluded", tr("Revoked")] };
 
 /** @param {AppKey} key */
 function keyItem(key) {
@@ -35,15 +36,15 @@ function keyItem(key) {
   const said = el("div", { className: "kwt" });
   const act = el("div", { className: "kact" });
   if (st !== "revoked") {
-    const revoke = el("button", { type: "button", className: "btn btn-sm btn-danger kstop" }, icon("stop", ""), el("span", { textContent: "Revoke" }));
+    const revoke = el("button", { type: "button", className: "btn btn-sm btn-danger kstop" }, icon("stop", ""), el("span", { textContent: tr("Revoke") }));
     revoke.addEventListener("click", () => {
-      if (!confirm(`Revoke the key "${key.name}"? Apps that use it lose access at once, and a revoked key can't be used again.`)) return;
+      if (!confirm(tr`Revoke the key "${key.name}"? Apps that use it lose access at once, and a revoked key can't be used again.`)) return;
       pressed(revoke, async () => {
         try {
           /** @type {AppKey} */
           const done = await callJson(`/ai/v1/keys/${key.id}`, "DELETE");
           if (fresh && fresh.id === done.id) fresh = null;
-          flash(`The key "${done.name}" is revoked.`);
+          flash(tr`The key "${done.name}" is revoked.`);
           draw();
         } catch (err) {
           said.replaceChildren(errorRow(err));
@@ -56,38 +57,38 @@ function keyItem(key) {
     el("div", { className: "face" }, icon("key", "")),
     el("div", { className: "kid" },
       el("div", { className: "kname" }, el("span", { textContent: key.name }), el("span", { className: chip, textContent: word })),
-      el("div", { className: "kfp" }, el("span", { className: "cap", textContent: `Key ${key.id}, ${key.models === null ? "every model" : key.models.join(", ") || "no model"}` }))),
+      el("div", { className: "kfp" }, el("span", { className: "cap", textContent: tr`Key ${key.id}, ${key.models === null ? tr("every model") : key.models.join(", ") || tr("no model")}` }))),
     act,
     el("div", { className: "kdays" }, facts([
-      ["Web origins", key.origins.length ? key.origins.join(", ") : "None"],
-      ["Sessions", key.sessions ? "Starts VM and hosting sessions here, and reaches only those it started" : "No"],
-      ["MCP", key.mcp ? "Uses this computer's tools at /mcp; writes, deletes and code wait for your yes" : "No"],
-      ["Made", formatUtc(key.createdAt * 1000)],
-      [st === "expired" ? "Expired" : "Expires", formatUtc(key.expiresAt * 1000)],
-      ...(key.revokedAt !== null ? [/** @type {[string, string]} */ (["Revoked", formatUtc(key.revokedAt * 1000)])] : []),
+      [tr("Web origins"), key.origins.length ? key.origins.join(", ") : tr("None")],
+      [tr("Sessions"), key.sessions ? tr("Starts VM and hosting sessions here, and reaches only those it started") : tr("No")],
+      ["MCP", key.mcp ? tr("Uses this computer's tools at /mcp; writes, deletes and code wait for your yes") : tr("No")],
+      [tr("Made"), formatUtc(key.createdAt * 1000)],
+      [st === "expired" ? tr("Expired") : tr("Expires"), formatUtc(key.expiresAt * 1000)],
+      ...(key.revokedAt !== null ? [/** @type {[string, string]} */ ([tr("Revoked"), formatUtc(key.revokedAt * 1000)])] : []),
     ])),
     said);
 }
 
 function makeForm() {
-  const name = el("input", { id: "newkey-name", type: "text", autocomplete: "off", maxLength: 120, placeholder: "The app that uses it" });
-  const models = el("input", { id: "newkey-models", type: "text", autocomplete: "off", spellcheck: false, placeholder: "Every model" });
+  const name = el("input", { id: "newkey-name", type: "text", autocomplete: "off", maxLength: 120, placeholder: tr("The app that uses it") });
+  const models = el("input", { id: "newkey-models", type: "text", autocomplete: "off", spellcheck: false, placeholder: tr("Every model") });
   const days = el("input", { id: "newkey-days", type: "number", min: "1", max: String(MAX_KEY_DAYS), step: "1", value: "30", inputMode: "numeric" });
-  const origins = el("input", { id: "newkey-origins", type: "text", autocomplete: "off", spellcheck: false, placeholder: "None" });
+  const origins = el("input", { id: "newkey-origins", type: "text", autocomplete: "off", spellcheck: false, placeholder: tr("None") });
   const sessions = el("input", { id: "newkey-sessions", type: "checkbox" });
   const mcp = el("input", { id: "newkey-mcp", type: "checkbox" });
   const said = el("div", { className: "mt8", "aria-live": "polite" });
-  const go = el("button", { type: "submit", className: "btn btn-primary" }, icon("plus", ""), el("span", { textContent: "Make the key" }));
+  const go = el("button", { type: "submit", className: "btn btn-primary" }, icon("plus", ""), el("span", { textContent: tr("Make the key") }));
   const ids = state.models.map((m) => m.id);
   const form = el("form", { className: "ai-form" },
-    field("Name", name, null),
-    field("Models", models, `Model IDs, separated by commas. Empty for every model, including ones added later.${ids.length ? ` This server has ${ids.join(", ")}.` : ""}`),
-    field("Days", days, `1 to ${MAX_KEY_DAYS}.`),
-    field("Web origins", origins, "A web page can use the key only from an origin listed here, such as http://127.0.0.1:3000. Programs that aren't web pages aren't limited by it."),
+    field(tr("Name"), name, null),
+    field(tr("Models"), models, tr`Model IDs, separated by commas. Empty for every model, including ones added later.${ids.length ? tr` This server has ${ids.join(", ")}.` : ""}`),
+    field(tr("Days"), days, tr`1 to ${MAX_KEY_DAYS}.`),
+    field(tr("Web origins"), origins, tr("A web page can use the key only from an origin listed here, such as http://127.0.0.1:3000. Programs that aren't web pages aren't limited by it.")),
     el("label", { className: "ai-check", htmlFor: "newkey-sessions" }, sessions,
-      el("span", { textContent: "Sessions: the key may start VM and hosting sessions on this computer, run commands in them, and change the hosts they reach. It reaches only the sessions it started, and gives none a credential route." })),
+      el("span", { textContent: tr("Sessions: the key may start VM and hosting sessions on this computer, run commands in them, and change the hosts they reach. It reaches only the sessions it started, and gives none a credential route.") })),
     el("label", { className: "ai-check", htmlFor: "newkey-mcp" }, mcp,
-      el("span", { textContent: "MCP: the key may use this computer's tools at /mcp, the ones on under MCP in Settings. Each write, delete and run of code waits for your yes." })),
+      el("span", { textContent: tr("MCP: the key may use this computer's tools at /mcp, the ones on under MCP in Settings. Each write, delete and run of code waits for your yes.") })),
     el("div", { className: "btns" }, go), said);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -107,29 +108,29 @@ function makeForm() {
       }
     });
   });
-  return card("Make a key", form);
+  return card(tr("Make a key"), form);
 }
 
 /** @param {CreatedKeyReply} made */
 function freshCard(made) {
-  const done = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("check", ""), el("span", { textContent: "Done" }));
+  const done = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("check", ""), el("span", { textContent: tr("Done") }));
   done.addEventListener("click", () => { fresh = null; draw(); });
   return el("div", { className: "card you" },
-    el("span", { className: "label", textContent: `Your new key, "${made.name}"` }),
-    copyRow(made.key, "the new key"),
-    el("p", { className: "small mt12", textContent: "This is the only time the page shows it. The service keeps only its SHA-256." }),
-    el("p", { className: "cap", textContent: `It expires ${formatUtc(made.expiresAt * 1000)}.` }),
+    el("span", { className: "label", textContent: tr`Your new key, "${made.name}"` }),
+    copyRow(made.key, tr("the new key")),
+    el("p", { className: "small mt12", textContent: tr("This is the only time the page shows it. The service keeps only its SHA-256.") }),
+    el("p", { className: "cap", textContent: tr`It expires ${formatUtc(made.expiresAt * 1000)}.` }),
     el("div", { className: "btns mt16" }, done));
 }
 
 /** The side column's card: how this browser calls the API. */
 function browserCard() {
-  const change = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("key", ""), el("span", { textContent: "Change the app key" }));
+  const change = el("button", { type: "button", className: "btn btn-sm btn-ghost" }, icon("key", ""), el("span", { textContent: tr("Change the app key") }));
   change.addEventListener("click", openKeyDialog);
   return el("div", { className: "card" },
-    el("span", { className: "label", textContent: "This browser" }),
-    facts([["Signed in", state.session.authenticated ? "Yes" : "No"], ["App key", state.key ? "Saved" : "None"]], false),
-    el("p", { className: "cap mt8", textContent: "An app key stays in this browser until you remove it." }),
+    el("span", { className: "label", textContent: tr("This browser") }),
+    facts([[tr("Signed in"), state.session.authenticated ? tr("Yes") : tr("No")], [tr("App key"), state.key ? tr("Saved") : tr("None")]], false),
+    el("p", { className: "cap mt8", textContent: tr("An app key stays in this browser until you remove it.") }),
     el("div", { className: "btns mt16" }, change));
 }
 
@@ -144,14 +145,14 @@ async function readAccount() {
     const acct = await callJson("/ai/v1/account");
     return { acct, cards: accountCards(acct, draw) };
   } catch (err) {
-    return { acct: null, cards: [el("div", { className: "card" }, el("span", { className: "label", textContent: "Your 6529 account" }), errorRow(err))] };
+    return { acct: null, cards: [el("div", { className: "card" }, el("span", { className: "label", textContent: tr("Your 6529 account") }), errorRow(err))] };
   }
 }
 
 async function draw() {
   const root = $("#keys-root", HTMLElement);
   const mine = ++drawing;
-  if (!root.firstChild) root.append(el("p", { className: "loading", textContent: "Reading the keys..." }));
+  if (!root.firstChild) root.append(el("p", { className: "loading", textContent: tr("Reading the keys...") }));
   /** @type {KeyList} */
   let list;
   let account;
@@ -159,8 +160,8 @@ async function draw() {
     [list, account] = await Promise.all([callJson("/ai/v1/keys"), readAccount()]);
   } catch (err) {
     if (mine !== drawing) return;
-    const gate = signInGate(err, "Keys");
-    root.replaceChildren(gate || el("div", {}, answerBlock({ eyebrow: "Keys", headline: "The keys didn't load." }), errorRow(err)),
+    const gate = signInGate(err, tr("Keys"));
+    root.replaceChildren(gate || el("div", {}, answerBlock({ eyebrow: tr("Keys"), headline: tr("The keys didn't load.") }), errorRow(err)),
       el("div", { className: "mt20 ai-side" }, browserCard()));
     return;
   }
@@ -175,16 +176,16 @@ async function draw() {
   const items = [...list.data].reverse().map(keyItem);
   root.replaceChildren(
     answerBlock({
-      eyebrow: "Keys",
-      headline: !list.data.length ? "No app keys yet." : !live ? "No key can use this server." : `${live} ${live === 1 ? "key" : "keys"} can use this server.`,
-      lede: `An app key lets one app on this computer use the models it names, for up to ${MAX_KEY_DAYS} days.`,
+      eyebrow: tr("Keys"),
+      headline: !list.data.length ? tr("No app keys yet.") : !live ? tr("No key can use this server.") : tr`${live} ${live === 1 ? tr("key") : tr("keys")} can use this server.`,
+      lede: tr`An app key lets one app on this computer use the models it names, for up to ${MAX_KEY_DAYS} days.`,
     }),
     el("div", { className: "split keyssplit" },
       el("div", {},
         fresh ? freshCard(fresh) : null,
-        card("App keys",
-          items.length ? el("div", { className: "keylist" }, ...items) : el("p", { className: "cap", textContent: "None yet." }),
-          el("p", { className: "cap mt12", textContent: "App keys, and API keys in gateway mode, are one list. The owner token isn't in it." })),
+        card(tr("App keys"),
+          items.length ? el("div", { className: "keylist" }, ...items) : el("p", { className: "cap", textContent: tr("None yet.") }),
+          el("p", { className: "cap mt12", textContent: tr("App keys, and API keys in gateway mode, are one list. The owner token isn't in it.") })),
         makeForm()),
       el("aside", { className: "ai-side" }, ...account.cards, browserCard())));
 }

@@ -2,6 +2,7 @@
 // Requests to the API, signed in by the page's session or with the app key
 // saved in this browser, and the errors they end in.
 
+import { tr } from "./language.js";
 import { flash, forgetSession, setKeyState, state } from "./page.js";
 
 /** An HTTP error from the API, or status 0 when the API didn't answer. */
@@ -28,7 +29,7 @@ export function isAbort(err) {
 }
 
 /** What fixes a missing sign-in, said wherever the page needs one. */
-export const SIGN_IN = "Run 6529-ai-cli open on this computer to sign in.";
+export const SIGN_IN = tr("Run 6529-ai-cli open on this computer to sign in.");
 
 /**
  * The headers that sign a request in: the app key on /v1, never on the
@@ -70,10 +71,10 @@ export async function api(path, options = {}) {
   } catch (err) {
     if (isAbort(err)) throw err;
     setKeyState("lost");
-    throw new ApiError(0, "Could not reach the API. Check that 6529 AI is running.");
+    throw new ApiError(0, tr("Could not reach the API. Check that 6529 AI is running."));
   }
   if (response.ok) return response;
-  let message = `The API answered ${response.status} ${response.statusText}.`.replace(" .", ".");
+  let message = tr`The API answered ${response.status} ${response.statusText}.`.replace(" .", ".");
   let code = "";
   try {
     const body = await response.json();
@@ -86,11 +87,11 @@ export async function api(path, options = {}) {
   if (response.status === 401 && management) {
     // The session ended on the server, if there was one.
     forgetSession();
-    message = `This needs a sign-in. ${SIGN_IN}`;
+    message = tr`This needs a sign-in. ${SIGN_IN}`;
   } else if (response.status === 401) {
     message = state.key
-      ? "The API refused this app key. Check it and paste it again."
-      : `This server needs a sign-in or an app key. ${SIGN_IN}`;
+      ? tr("The API refused this app key. Check it and paste it again.")
+      : tr`This server needs a sign-in or an app key. ${SIGN_IN}`;
     setKeyState(state.key ? "refused" : "none");
     // With no key saved, each screen says how to sign in; a refused key
     // is news, and the strip says so.
@@ -128,6 +129,6 @@ export async function callJson(path, method = "GET", body = undefined, signal = 
  * @param {string} otherwise
  */
 export function errorText(err, otherwise) {
-  if (isAbort(err)) return "Stopped.";
+  if (isAbort(err)) return tr("Stopped.");
   return err instanceof ApiError ? err.message : otherwise;
 }

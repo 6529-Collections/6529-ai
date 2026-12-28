@@ -2,6 +2,7 @@
 // The words and checks of Settings › Models from other companies: what a
 // person reads before pasting a key, the form's checks, and how each
 // added company's key stands. No DOM, so Node tests it.
+import { tr } from "./language.js";
 
 /**
  * @typedef {import("./api-types").UpstreamKind} UpstreamKind
@@ -15,7 +16,7 @@ export const KIND_LABELS = {
   openai: "OpenAI",
   anthropic: "Anthropic",
   google: "Google",
-  "openai-compatible": "Another OpenAI-compatible API",
+  "openai-compatible": tr("Another OpenAI-compatible API"),
 };
 
 /**
@@ -39,14 +40,14 @@ export function isLoopback(url) {
 export function upstreamTerms(company, baseUrl) {
   const local = isLoopback(baseUrl);
   return [
-    `Prompts and replies in chats with these models go to ${company}, under ${company}'s terms and at its prices, on your own key.`,
-    "The 6529 AI service keeps nothing of them. This browser keeps the chat, as it keeps every chat.",
+    tr`Prompts and replies in chats with these models go to ${company}, under ${company}'s terms and at its prices, on your own key.`,
+    tr("The 6529 AI service keeps nothing of them. This browser keeps the chat, as it keeps every chat."),
     local
-      ? `Each request goes from this computer to ${baseUrl}, a server on this computer, over plain HTTP.`
-      : `Each request goes from this computer straight to ${company}'s API over HTTPS, not through Tor, so ${company} sees this computer's IP address.`,
+      ? tr`Each request goes from this computer to ${baseUrl}, a server on this computer, over plain HTTP.`
+      : tr`Each request goes from this computer straight to ${company}'s API over HTTPS, not through Tor, so ${company} sees this computer's IP address.`,
     local
-      ? "About once a day the service also asks it for its model list, with your key."
-      : `About once a day the service also asks ${company} for its model list, with your key, so ${company} sees this computer's address daily even when nobody chats.`,
+      ? tr("About once a day the service also asks it for its model list, with your key.")
+      : tr`About once a day the service also asks ${company} for its model list, with your key, so ${company} sees this computer's address daily even when nobody chats.`,
   ];
 }
 
@@ -54,8 +55,8 @@ export function upstreamTerms(company, baseUrl) {
  * Exactly how a request travels, for a How? box: 35 words at most.
  */
 export const ROUTE_DETAIL =
-  "The service sends each request to the company itself, with the key in a header, and follows no redirect. "
-  + "HTTPS_PROXY or ALL_PROXY in its environment sends it through that proxy. The network never offers them.";
+  tr("The service sends each request to the company itself, with the key in a header, and follows no redirect. ")
+  + tr("HTTPS_PROXY or ALL_PROXY in its environment sends it through that proxy. The network never offers them.");
 
 /**
  * The body that adds a company, or why the form isn't ready.
@@ -65,15 +66,15 @@ export const ROUTE_DETAIL =
  */
 export function addBody(kind, f) {
   const key = f.key.trim();
-  if (!key) return { body: null, problem: "Paste the API key." };
-  if (/\s/.test(key)) return { body: null, problem: "The key is one line with no spaces. Paste it as the company gives it." };
+  if (!key) return { body: null, problem: tr("Paste the API key.") };
+  if (/\s/.test(key)) return { body: null, problem: tr("The key is one line with no spaces. Paste it as the company gives it.") };
   if (kind !== "openai-compatible") return { body: { kind, key }, problem: null };
   const name = (f.name || "").trim();
   const baseUrl = (f.baseUrl || "").trim();
-  if (!name) return { body: null, problem: "Name the API, such as the company's name." };
-  if (name.length > 40) return { body: null, problem: "The name has at most 40 characters." };
+  if (!name) return { body: null, problem: tr("Name the API, such as the company's name.") };
+  if (name.length > 40) return { body: null, problem: tr("The name has at most 40 characters.") };
   if (!/^https:\/\/[^/?#\s]+/i.test(baseUrl) && !isLoopback(baseUrl)) {
-    return { body: null, problem: "The base URL must be an HTTPS address, as the company's documents give it, or an address on this computer." };
+    return { body: null, problem: tr("The base URL must be an HTTPS address, as the company's documents give it, or an address on this computer.") };
   }
   return { body: { kind, key, name, baseUrl }, problem: null };
 }
@@ -95,11 +96,11 @@ export function filterAvailable(list, text) {
  */
 export function keyMark(v) {
   switch (v.key) {
-    case "accepted": return { tone: "ok", word: "Key accepted", words: null };
-    case "refused": return { tone: "bad", word: "Key refused", words: v.keyDetail };
-    case "missing": return { tone: "bad", word: "Key missing", words: v.keyDetail };
-    case "unknown": return { tone: "wait", word: "Not checked", words: v.keyDetail };
-    default: return { tone: "off", word: "Not checked yet", words: null };
+    case "accepted": return { tone: "ok", word: tr("Key accepted"), words: null };
+    case "refused": return { tone: "bad", word: tr("Key refused"), words: v.keyDetail };
+    case "missing": return { tone: "bad", word: tr("Key missing"), words: v.keyDetail };
+    case "unknown": return { tone: "wait", word: tr("Not checked"), words: v.keyDetail };
+    default: return { tone: "off", word: tr("Not checked yet"), words: null };
   }
 }
 
@@ -108,9 +109,9 @@ export function keyMark(v) {
  * @param {UpstreamView} v
  */
 export function chosenWords(v) {
-  if (!v.models.length) return "Chat shows none of its models yet. Choose them.";
+  if (!v.models.length) return tr("Chat shows none of its models yet. Choose them.");
   const names = v.models.map((m) => m.name);
-  return `Chat shows ${names.join(", ")}.`;
+  return tr`Chat shows ${names.join(", ")}.`;
 }
 
 /**
@@ -121,7 +122,7 @@ export function chosenWords(v) {
 export function newModelsWords(v) {
   const n = v.newModels.length;
   if (!n) return null;
-  return `${n} new ${n === 1 ? "model" : "models"} from ${v.name}. Choose models shows ${n === 1 ? "it" : "them"}.`;
+  return tr`${n} new ${n === 1 ? tr("model") : tr("models")} from ${v.name}. Choose models shows ${n === 1 ? tr("it") : tr("them")}.`;
 }
 
 /**
@@ -129,7 +130,7 @@ export function newModelsWords(v) {
  * @param {string} company
  */
 export function retiredMark(company) {
-  return `No longer offered by ${company}`;
+  return tr`No longer offered by ${company}`;
 }
 
 /**
@@ -141,7 +142,7 @@ export function retiredMark(company) {
 export function retiredWords(v) {
   const gone = v.models.filter((m) => m.retired).map((m) => m.name);
   if (!gone.length) return null;
-  return `${retiredMark(v.name)}: ${gone.join(", ")}. Chat keeps ${gone.length === 1 ? "it" : "them"} until you untick ${gone.length === 1 ? "it" : "them"}.`;
+  return tr`${retiredMark(v.name)}: ${gone.join(", ")}. Chat keeps ${gone.length === 1 ? tr("it") : tr("them")} until you untick ${gone.length === 1 ? tr("it") : tr("them")}.`;
 }
 
 /**
@@ -150,8 +151,8 @@ export function retiredWords(v) {
  * @param {boolean} [retired] The company no longer lists the model.
  */
 export function chatNote(company, retired = false) {
-  const note = `Messages to this model go to ${company}'s API, on your key. The 6529 AI service keeps nothing of them.`;
-  return retired ? `${retiredMark(company)}: a chat with it gets ${company}'s error if ${company} no longer serves it. ${note}` : note;
+  const note = tr`Messages to this model go to ${company}'s API, on your key. The 6529 AI service keeps nothing of them.`;
+  return retired ? tr`${retiredMark(company)}: a chat with it gets ${company}'s error if ${company} no longer serves it. ${note}` : note;
 }
 
 /**
@@ -161,5 +162,5 @@ export function chatNote(company, retired = false) {
  * @param {string} company
  */
 export function visionNote(company) {
-  return `${company}'s list doesn't mark this model as reading images. The image goes with the message, and ${company} answers or refuses it.`;
+  return tr`${company}'s list doesn't mark this model as reading images. The image goes with the message, and ${company} answers or refuses it.`;
 }

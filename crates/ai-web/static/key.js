@@ -2,6 +2,7 @@
 // This browser's settings: its sign-in, the app key it keeps and sends,
 // the theme, and the models the server lists for it.
 
+import { tr } from "./language.js";
 import { ApiError, SIGN_IN, api, callJson, errorText } from "./api.js";
 import { MODEL_KINDS, NETWORK_MARK, asObject, callsTools, modelKind, modelName, onNetwork, readsImages, retiredOf, takesNoPrompt, upstreamOf, usable } from "./models.js";
 import { $, STORE_KEY, canCall, el, events, flash, forgetSession, hideFlash, icon, keepSession, readStored, setKeyState, setTheme, state, storedSession, themeChoice, writeStored } from "./page.js";
@@ -20,7 +21,7 @@ export const APP_KEY_PREFIX = "6529ai_";
 export function keyProblem(text) {
   const t = text.trim();
   if (!t || t.startsWith(APP_KEY_PREFIX)) return null;
-  return `That isn't an app key: app keys start with ${APP_KEY_PREFIX}. The page doesn't keep the owner token. ${SIGN_IN}`;
+  return tr`That isn't an app key: app keys start with ${APP_KEY_PREFIX}. The page doesn't keep the owner token. ${SIGN_IN}`;
 }
 
 export function openKeyDialog() {
@@ -41,7 +42,7 @@ function showKey(shown) {
   $("#key-input", HTMLInputElement).type = shown ? "text" : "password";
   const eye = $("#key-show", HTMLButtonElement);
   eye.setAttribute("aria-pressed", String(shown));
-  eye.setAttribute("aria-label", shown ? "Hide the key" : "Show the key");
+  eye.setAttribute("aria-label", shown ? tr("Hide the key") : tr("Show the key"));
 }
 
 /** @param {SubmitEvent} event */
@@ -66,14 +67,14 @@ function removeKey() {
   writeStored(STORE_KEY, null);
   setKeyState(calm());
   events.dispatchEvent(new Event("key"));
-  flash("The key was removed from this browser.");
+  flash(tr("The key was removed from this browser."));
 }
 
 /** The pill's state once the models answered. */
 const calm = () => (state.key ? "ok" : state.session.authenticated ? "signedin" : "none");
 
 /** What the page says when a sign-in link doesn't work. */
-export const LINK_REFUSED = "That sign-in link was used already, or is more than 24 hours old. Run 6529-ai-cli open for a new one.";
+export const LINK_REFUSED = tr("That sign-in link was used already, or is more than 24 hours old. Run 6529-ai-cli open for a new one.");
 
 /**
  * The token of a sign-in link, from the address's `#signin=...`, where
@@ -98,7 +99,7 @@ export async function signInWith(token) {
     keepSession(r.session, r.csrf);
   } catch (err) {
     const refused = err instanceof ApiError && err.code === "login_refused";
-    flash(refused ? LINK_REFUSED : errorText(err, "The sign-in link could not be used."), { bad: true });
+    flash(refused ? LINK_REFUSED : errorText(err, tr("The sign-in link could not be used.")), { bad: true });
   }
 }
 
@@ -121,8 +122,8 @@ export async function readSession() {
 /** The dialog's sign-in line, and Sign out when signed in. */
 function renderSession() {
   $("#session-line", HTMLElement).textContent = state.session.authenticated
-    ? "Signed in. The sign-in lasts 7 days, or until you sign out."
-    : `Not signed in. ${SIGN_IN}`;
+    ? tr("Signed in. The sign-in lasts 7 days, or until you sign out.")
+    : tr`Not signed in. ${SIGN_IN}`;
   $("#session-out", HTMLButtonElement).hidden = !state.session.authenticated;
 }
 
@@ -135,7 +136,7 @@ async function signOut() {
   forgetSession();
   renderSession();
   events.dispatchEvent(new Event("key"));
-  flash("This browser is signed out.");
+  flash(tr("This browser is signed out."));
   loadModels();
 }
 
@@ -157,7 +158,7 @@ export async function loadModels() {
     state.models = [];
     state.modelsLoaded = false;
     if (err instanceof ApiError && err.status === 403) setKeyState("refused");
-    if (!(err instanceof ApiError && err.status === 401)) flash(errorText(err, "The API's list of models could not be read."), { bad: true });
+    if (!(err instanceof ApiError && err.status === 401)) flash(errorText(err, tr("The API's list of models could not be read.")), { bad: true });
   }
   events.dispatchEvent(new Event("models"));
   renderModelGroups();
@@ -183,7 +184,7 @@ export function fillSelect(select, models, label = (m) => modelName(m.id)) {
   const previous = select.value;
   select.replaceChildren();
   if (!models.length) {
-    const none = state.modelsLoaded ? "No models of this kind" : canCall() ? "Models not loaded" : "Sign in first";
+    const none = state.modelsLoaded ? tr("No models of this kind") : canCall() ? tr("Models not loaded") : tr("Sign in first");
     select.append(el("option", { value: "", textContent: none }));
     select.disabled = true;
     return;
@@ -203,23 +204,23 @@ function renderModelGroups() {
   const box = $("#model-groups", HTMLElement);
   box.replaceChildren();
   if (!state.modelsLoaded) {
-    box.append(el("p", { className: "cap", textContent: "Sign in, or save an app key, to see the models." }));
+    box.append(el("p", { className: "cap", textContent: tr("Sign in, or save an app key, to see the models.") }));
     return;
   }
   const list = el("dl", { className: "kv words", dataset: { words: "data" } });
   for (const group of MODEL_KINDS) {
     const models = modelsOf(group.kind);
     if (!models.length) continue;
-    list.append(el("dt", { textContent: group.label }), el("dd", { textContent: models.map((m) => m.id + (m.vision ? ", reads images" : "") + (m.network ? ", on the network" : "") + (m.upstream ? `, on ${m.upstream}'s API` : "")).join("; ") }));
+    list.append(el("dt", { textContent: group.label }), el("dd", { textContent: models.map((m) => m.id + (m.vision ? tr(", reads images") : "") + (m.network ? tr(", on the network") : "") + (m.upstream ? tr`, on ${m.upstream}'s API` : "")).join("; ") }));
   }
-  box.append(state.models.length ? list : el("p", { className: "cap", textContent: "This server has no models yet." }));
+  box.append(state.models.length ? list : el("p", { className: "cap", textContent: tr("This server has no models yet.") }));
 }
 
 /** The validator's theme choice: three buttons, the chosen one primary. */
 function renderThemeChoice() {
   const box = $("#theme-choice", HTMLElement);
   const current = themeChoice();
-  box.replaceChildren(...[["light", "Light"], ["dark", "Dark"], ["device", "Same as this device"]].map(([value, words]) => {
+  box.replaceChildren(...[["light", tr("Light")], ["dark", tr("Dark")], ["device", tr("Same as this device")]].map(([value, words]) => {
     const on = current === value;
     const button = el("button", { type: "button", className: `btn btn-sm ${on ? "btn-primary" : "btn-ghost"}`, role: "radio", textContent: words, "aria-checked": String(on) });
     button.addEventListener("click", () => {

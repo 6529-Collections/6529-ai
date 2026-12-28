@@ -5,6 +5,7 @@
 // what each offer does for others, and the territory. No DOM, so Node
 // tests it.
 
+import { tr } from "./language.js";
 import { andList, formatBytes, gpuText, sentence } from "./format.js";
 
 /**
@@ -29,18 +30,18 @@ import { andList, formatBytes, gpuText, sentence } from "./format.js";
  * @returns {{ bytes: number, suggest: number, gpu: boolean, words: string }}
  */
 export function fitBudget(m, b) {
-  if (!b) return { bytes: Infinity, suggest: Infinity, gpu: false, words: "This computer's memory couldn't be read, so no model is marked too big." };
+  if (!b) return { bytes: Infinity, suggest: Infinity, gpu: false, words: tr("This computer's memory couldn't be read, so no model is marked too big.") };
   if (b.runs_on === "gpu") {
     const discrete = m.gpus.filter((g) => (g.vendor === "nvidia" || g.vendor === "amd") && g.memory_bytes > 0);
     const largest = discrete.reduce((a, g) => (g.memory_bytes > a.memory_bytes ? g : a), discrete[0]);
-    const more = discrete.length > 1 ? ` and ${discrete.length - 1} more` : "";
+    const more = discrete.length > 1 ? tr` and ${discrete.length - 1} more` : "";
     const gpu = largest ? `${gpuText(largest)}${more}` : "GPU";
-    return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: true, words: `${gpu}: models up to about ${formatBytes(b.bytes)}.` };
+    return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: true, words: tr`${gpu}: models up to about ${formatBytes(b.bytes)}.` };
   }
   if (b.runs_on === "shared") {
-    return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: true, words: `${formatBytes(m.memory_bytes)} shared with the GPU: models up to about ${formatBytes(b.bytes)}.` };
+    return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: true, words: tr`${formatBytes(m.memory_bytes)} shared with the GPU: models up to about ${formatBytes(b.bytes)}.` };
   }
-  return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: false, words: `No GPU: models up to about ${formatBytes(b.suggest_bytes)} run on the CPU, slowly.` };
+  return { bytes: b.bytes, suggest: b.suggest_bytes, gpu: false, words: tr`No GPU: models up to about ${formatBytes(b.suggest_bytes)} run on the CPU, slowly.` };
 }
 
 /**
@@ -55,12 +56,12 @@ export function cantRunWords(m) {
   const lacks = m.cpu.missing_features || [];
   if (!lacks.length) return null;
   if (m.arch === "aarch64") {
-    return "This processor can't run models: 6529 AI's engines need an ARM processor with dot-product instructions (ARMv8.2), such as a Raspberry Pi 5. A Raspberry Pi 4 is ARMv8.0.";
+    return tr("This processor can't run models: 6529 AI's engines need an ARM processor with dot-product instructions (ARMv8.2), such as a Raspberry Pi 5. A Raspberry Pi 4 is ARMv8.0.");
   }
   if (m.arch === "x86_64") {
-    return "This processor can't run models: 6529 AI's engines need an x86-64 processor with AVX2 instructions, such as an Intel Core from 2013 on or an AMD Ryzen.";
+    return tr("This processor can't run models: 6529 AI's engines need an x86-64 processor with AVX2 instructions, such as an Intel Core from 2013 on or an AMD Ryzen.");
   }
-  return `This processor can't run models: it lacks ${andList(lacks)}, which 6529 AI's engines need.`;
+  return tr`This processor can't run models: it lacks ${andList(lacks)}, which 6529 AI's engines need.`;
 }
 
 /**
@@ -70,7 +71,7 @@ export function cantRunWords(m) {
  */
 export function lacksWords(m) {
   const lacks = m.cpu.missing_features || [];
-  return lacks.length ? `This processor lacks ${andList(lacks)}. Models from other companies and IPFS need no engine, and work here.` : null;
+  return lacks.length ? tr`This processor lacks ${andList(lacks)}. Models from other companies and IPFS need no engine, and work here.` : null;
 }
 
 /** Names whose publisher removed the model's refusals. */
@@ -121,7 +122,7 @@ export function startModels(models, budget, most = 5) {
  */
 export function tooBig(m, budget) {
   if (m.notStarted) return null;
-  return m.totalBytes > budget ? `Bigger than this computer's estimate of ${formatBytes(budget)}.` : null;
+  return m.totalBytes > budget ? tr`Bigger than this computer's estimate of ${formatBytes(budget)}.` : null;
 }
 
 /**
@@ -137,7 +138,7 @@ export function tooBig(m, budget) {
 export function notStartedWords(m, budget) {
   if (!m.notStarted) return null;
   const alone = m.totalBytes > budget || m.notStarted.startsWith("with its working memory");
-  const next = alone ? "Choose a smaller model, or start it anyway." : "Stop another model, or start it anyway.";
+  const next = alone ? tr("Choose a smaller model, or start it anyway.") : tr("Stop another model, or start it anyway.");
   return `${sentence(m.notStarted)} ${next}`;
 }
 
@@ -147,10 +148,10 @@ export function notStartedWords(m, budget) {
  */
 export const SERVE_ANYWAY = {
   /** @param {string} name */
-  question: (name) => `Serve ${name} anyway?`,
-  words: "This model needs more memory than this computer gives models. It may slow the computer down or freeze it.",
-  keep: "Cancel",
-  go: "Serve anyway",
+  question: (name) => tr`Serve ${name} anyway?`,
+  words: tr("This model needs more memory than this computer gives models. It may slow the computer down or freeze it."),
+  keep: tr("Cancel"),
+  go: tr("Serve anyway"),
 };
 
 /**
@@ -180,12 +181,12 @@ export function tooBigBeside(m, models, budget) {
   const total = others.reduce((sum, o) => sum + o.totalBytes, m.totalBytes);
   if (!others.length || total <= budget) return null;
   const names = others.map((o) => o.name);
-  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const list = names.length === 1 ? names[0] : tr`${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   const sum = formatBytes(total);
-  const estimate = `more than this computer's estimate of ${formatBytes(budget)}`;
+  const estimate = tr`more than this computer's estimate of ${formatBytes(budget)}`;
   return m.served
-    ? `It and ${list} need about ${sum} together, ${estimate}, so its engine may not start. Stop serving one of them.`
-    : `Served beside ${list}, it would need about ${sum}, ${estimate}. Stop serving ${names.length === 1 ? list : "one of them"} first.`;
+    ? tr`It and ${list} need about ${sum} together, ${estimate}, so its engine may not start. Stop serving one of them.`
+    : tr`Served beside ${list}, it would need about ${sum}, ${estimate}. Stop serving ${names.length === 1 ? list : tr("one of them")} first.`;
 }
 
 /**
@@ -195,7 +196,7 @@ export function tooBigBeside(m, models, budget) {
  * @param {string | null} [spdx]
  */
 export function licenseWords(m, spdx = null) {
-  const kind = m.licenseClass === "permissive" ? "permissive license" : m.licenseClass === "conditional" ? "license with conditions" : `${m.licenseClass} license`;
+  const kind = m.licenseClass === "permissive" ? tr("permissive license") : m.licenseClass === "conditional" ? tr("license with conditions") : tr`${m.licenseClass} license`;
   return spdx ? `${spdx}, ${kind}` : kind;
 }
 
@@ -228,42 +229,42 @@ export function startAnswer(shown, net, network = true, runs = true) {
   const held = served.find((m) => !!m.notStarted);
   const getting = served.find((m) => m.engineState !== "ready" && !broken(m) && !m.notStarted);
   if (ready) {
-    if (!network) return { headline: `${ready.name} is ready.`, lede: "Chat with it now.", chat: true };
-    const next = !net || !net.serve ? "To offer it to others, choose Serve below."
-      : net.waiting ? "Link your 6529 account below so others can use it."
-        : net.on ? "Others on the network can use it too." : "The network offers it to others at its next check.";
-    return { headline: `${ready.name} is ready.`, lede: `Chat with it now. ${next}`, chat: true };
+    if (!network) return { headline: tr`${ready.name} is ready.`, lede: tr("Chat with it now."), chat: true };
+    const next = !net || !net.serve ? tr("To offer it to others, choose Serve below.")
+      : net.waiting ? tr("Link your 6529 account below so others can use it.")
+        : net.on ? tr("Others on the network can use it too.") : tr("The network offers it to others at its next check.");
+    return { headline: tr`${ready.name} is ready.`, lede: tr`Chat with it now. ${next}`, chat: true };
   }
   if (!runs) {
     if (network && net && net.use && net.models) {
-      return { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (on another computer).", chat: true };
+      return { headline: tr("Chat uses models from other providers."), lede: tr("Pick one in Chat: its name ends in (on another computer)."), chat: true };
     }
-    const lede = network ? "Use models from other providers below, or a company's models with your own key." : "Models from other companies still work here, with your own key.";
-    return { headline: "This processor can't run models.", lede, chat: false, companies: true };
+    const lede = network ? tr("Use models from other providers below, or a company's models with your own key.") : tr("Models from other companies still work here, with your own key.");
+    return { headline: tr("This processor can't run models."), lede, chat: false, companies: true };
   }
   if (getting) {
     const f = getting.fetch;
     const lede = f && f.state === "fetching" && f.totalBytes
-      ? `Downloading: ${formatBytes(f.doneBytes)} of ${formatBytes(f.totalBytes)}. Chat can use it once it starts.`
-      : "Its files are checked, then its engine starts. Chat can use it then.";
-    return { headline: `${getting.name} is getting ready.`, lede, chat: false };
+      ? tr`Downloading: ${formatBytes(f.doneBytes)} of ${formatBytes(f.totalBytes)}. Chat can use it once it starts.`
+      : tr("Its files are checked, then its engine starts. Chat can use it then.");
+    return { headline: tr`${getting.name} is getting ready.`, lede, chat: false };
   }
   if (held) {
-    return { headline: `${held.name} isn't started.`, lede: "It needs more memory than this computer gives models. Its row below says what to do.", chat: false };
+    return { headline: tr`${held.name} isn't started.`, lede: tr("It needs more memory than this computer gives models. Its row below says what to do."), chat: false };
   }
   if (failed) {
     const lede = failed.fetch && failed.fetch.state === "failed"
-      ? "Its files didn't download. Its row below says why. Try again, or choose another model."
-      : "Its engine stopped. Its row below says why. Try again, or choose another model.";
-    return { headline: `${failed.name} didn't start.`, lede, chat: false };
+      ? tr("Its files didn't download. Its row below says why. Try again, or choose another model.")
+      : tr("Its engine stopped. Its row below says why. Try again, or choose another model.");
+    return { headline: tr`${failed.name} didn't start.`, lede, chat: false };
   }
-  if (!network) return { headline: "Choose a model to run here.", lede: "Its files download once, then it runs on this computer.", chat: false };
+  if (!network) return { headline: tr("Choose a model to run here."), lede: tr("Its files download once, then it runs on this computer."), chat: false };
   if (net && net.use) {
     return net.models
-      ? { headline: "Chat uses models from other providers.", lede: "Pick one in Chat: its name ends in (on another computer). You can also run one here.", chat: true }
-      : { headline: "No provider offers a model yet.", lede: "This computer is on the network and waits for one. You can run a model here meanwhile.", chat: false };
+      ? { headline: tr("Chat uses models from other providers."), lede: tr("Pick one in Chat: its name ends in (on another computer). You can also run one here."), chat: true }
+      : { headline: tr("No provider offers a model yet."), lede: tr("This computer is on the network and waits for one. You can run a model here meanwhile."), chat: false };
   }
-  return { headline: "Choose how this computer gets models.", lede: "Run one here, or use the ones other providers serve. Nothing goes on the network until you choose.", chat: false };
+  return { headline: tr("Choose how this computer gets models."), lede: tr("Run one here, or use the ones other providers serve. Nothing goes on the network until you choose."), chat: false };
 }
 
 /**
@@ -289,7 +290,7 @@ export function pageSections(sections, network) {
  * @param {boolean} network Whether the page shows the network.
  */
 export function noChatModelWords(network) {
-  return network ? "Run one on this computer, or use models other providers serve." : "Run one on this computer.";
+  return network ? tr("Run one on this computer, or use models other providers serve.") : tr("Run one on this computer.");
 }
 
 /** The three ways to take part in the network, in the order shown. */
@@ -317,9 +318,9 @@ export function networkBody(way) {
 
 /** Each way's title and its sentence, as the radios show them. @type {Record<NetworkWay, [string, string]>} */
 export const WAY_WORDS = {
-  off: ["Only this computer", "Nothing goes on the network. Chat uses the models served here."],
-  use: ["Use models from other providers", "Your prompts go to the provider that serves the model you pick."],
-  serve: ["Use them, and serve to others", "Others' prompts also run on the models served here."],
+  off: [tr("Only this computer"), tr("Nothing goes on the network. Chat uses the models served here.")],
+  use: [tr("Use models from other providers"), tr("Your prompts go to the provider that serves the model you pick.")],
+  serve: [tr("Use them, and serve to others"), tr("Others' prompts also run on the models served here.")],
 };
 
 /**
@@ -334,12 +335,12 @@ export const WAY_WORDS = {
 export function wayWarning(now, next, transport) {
   if (next === "off" || next === now) return null;
   if (transport === "tor") {
-    if (next === "use") return now === "serve" ? null : "Connections go through Tor: the providers you use see a Tor relay's address, never this computer's. The provider you use reads your prompts.";
-    return "Connections go through Tor. Serving gives every peer this computer's onion address, never its IP address, and lets them connect to it through Tor. You read the prompts you serve.";
+    if (next === "use") return now === "serve" ? null : tr("Connections go through Tor: the providers you use see a Tor relay's address, never this computer's. The provider you use reads your prompts.");
+    return tr("Connections go through Tor. Serving gives every peer this computer's onion address, never its IP address, and lets them connect to it through Tor. You read the prompts you serve.");
   }
-  const direct = "Connections are direct: every computer this one connects to sees its IP address, at home your home's address.";
-  if (next === "use") return now === "serve" ? null : `${direct} The provider you use reads your prompts.`;
-  return `${direct} Serving also lists that address for every peer, and lets them connect to this computer.`;
+  const direct = tr("Connections are direct: every computer this one connects to sees its IP address, at home your home's address.");
+  if (next === "use") return now === "serve" ? null : tr`${direct} The provider you use reads your prompts.`;
+  return tr`${direct} Serving also lists that address for every peer, and lets them connect to this computer.`;
 }
 
 /**
@@ -351,18 +352,18 @@ export function wayWarning(now, next, transport) {
  * @returns {{ tone: "ok" | "wait" | "off" | "bad", word: string, words: string }}
  */
 export function networkRow(c, seen) {
-  if (c.failed && !seen) return { tone: "bad", word: "Failed", words: sentence(c.failed) };
-  if (!c.use) return { tone: "off", word: "Off", words: "Nothing goes on the network." };
-  if (!seen) return { tone: "wait", word: "Starting", words: "The service starts it at once; read again in a moment." };
+  if (c.failed && !seen) return { tone: "bad", word: tr("Failed"), words: sentence(c.failed) };
+  if (!c.use) return { tone: "off", word: tr("Off"), words: tr("Nothing goes on the network.") };
+  if (!seen) return { tone: "wait", word: tr("Starting"), words: tr("The service starts it at once; read again in a moment.") };
   if (c.serve && seen.waiting !== null) {
-    const words = accountWaits(seen.waiting) ? "It serves nobody until your 6529 account is linked, below." : sentence(seen.waiting || "It can't serve yet");
-    return { tone: "wait", word: "Waiting", words };
+    const words = accountWaits(seen.waiting) ? tr("It serves nobody until your 6529 account is linked, below.") : sentence(seen.waiting || tr("It can't serve yet"));
+    return { tone: "wait", word: tr("Waiting"), words };
   }
   const listed = c.list.length;
-  if (!listed && !c.serve) return { tone: "wait", word: "On", words: "No provider is listed yet; add one under Network." };
-  if (!seen.peers) return { tone: "wait", word: "On", words: "No peer is connected yet." };
-  const words = seen.providers ? "Other providers are in reach." : listed ? "No listed provider has answered yet." : "Computers that list this one can reach it.";
-  return { tone: "ok", word: c.serve ? "Serving" : "On", words };
+  if (!listed && !c.serve) return { tone: "wait", word: tr("On"), words: tr("No provider is listed yet; add one under Network.") };
+  if (!seen.peers) return { tone: "wait", word: tr("On"), words: tr("No peer is connected yet.") };
+  const words = seen.providers ? tr("Other providers are in reach.") : listed ? tr("No listed provider has answered yet.") : tr("Computers that list this one can reach it.");
+  return { tone: "ok", word: c.serve ? tr("Serving") : tr("On"), words };
 }
 
 /**
@@ -383,11 +384,11 @@ export function accountWaits(why) {
 export function offerMeaning(offer, serving) {
   /** @type {Record<Offer, [string, string]>} */
   const words = {
-    inference: ["Runs the models you serve, for this computer.", "Others' requests run on the models you serve."],
-    vm: ["Your agents run work sessions here, in a VM.", "Others' agents run work sessions on this computer."],
-    hosting: ["Your agents host their apps here.", "Others' agents host their apps on this computer."],
-    ipfs: ["Keeps the models you download in IPFS and shares them with others.", "Kubo keeps files here, and others check that it does."],
-    "internet-access": ["Sessions here reach the internet through a recording proxy.", "Others' sessions reach the internet from your address."],
+    inference: [tr("Runs the models you serve, for this computer."), tr("Others' requests run on the models you serve.")],
+    vm: [tr("Your agents run work sessions here, in a VM."), tr("Others' agents run work sessions on this computer.")],
+    hosting: [tr("Your agents host their apps here."), tr("Others' agents host their apps on this computer.")],
+    ipfs: [tr("Keeps the models you download in IPFS and shares them with others."), tr("Kubo keeps files here, and others check that it does.")],
+    "internet-access": [tr("Sessions here reach the internet through a recording proxy."), tr("Others' sessions reach the internet from your address.")],
   };
   return words[offer][serving ? 1 : 0];
 }
@@ -406,5 +407,5 @@ export function parseTerritory(text) {
  * @param {string[]} codes
  */
 export function territoryWords(codes) {
-  return codes.length ? `${andList(codes)}.` : "None stated, so licenses that exclude countries only warn.";
+  return codes.length ? `${andList(codes)}.` : tr("None stated, so licenses that exclude countries only warn.");
 }

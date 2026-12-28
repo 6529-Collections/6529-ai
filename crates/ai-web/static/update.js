@@ -5,6 +5,7 @@
 // the service; update-view.js decides where they go. Settings also holds
 // Models from other companies, which upstreams.js draws.
 
+import { tr } from "./language.js";
 import { callJson } from "./api.js";
 import { formatUtc } from "./format.js";
 import { $, btn, el, events, icon, onView, readStored, state, writeStored } from "./page.js";
@@ -108,7 +109,7 @@ function draw() {
  * @param {string} text
  */
 function releaseCheck(id, text) {
-  const box = howBox(text, "What leaves this computer?");
+  const box = howBox(text, tr("What leaves this computer?"));
   box.id = id;
   box.open = !!document.getElementById(id)?.hasAttribute("open");
   return box;
@@ -120,9 +121,9 @@ function drawPill() {
   pill.hidden = !p;
   if (!p) return;
   pill.className = `status ${p.tone}`;
-  pill.replaceChildren(icon(p.glyph), el("span", { className: "sword", textContent: p.words }));
-  pill.title = `Update: ${p.words}`;
-  pill.setAttribute("aria-label", `Update: ${p.words}`);
+  pill.replaceChildren(icon(p.glyph), el("span", { className: "sword", textContent: tr(p.words) }));
+  pill.title = tr`Update: ${tr(p.words)}`;
+  pill.setAttribute("aria-label", tr`Update: ${tr(p.words)}`);
 }
 
 function drawBanner() {
@@ -169,7 +170,7 @@ async function closeStrip() {
 function actionButton(name, view) {
   const kind = name === "Check now" ? "btn-ghost" : "btn-primary";
   const path = installsNow(name, view) ? "/ai/v1/update/now" : "/ai/v1/update/check";
-  const b = btn(name, kind, async () => {
+  const b = btn(tr(name), kind, async () => {
     if (held.pending) return;
     held.pending = name;
     held.actionError = null;
@@ -199,19 +200,19 @@ function actionButton(name, view) {
 function notesCard(title, notes, url) {
   return card(title,
     el("pre", { className: "ai-notes mt8", textContent: notes }),
-    el("p", { className: "small mt8" }, el("a", { href: url, target: "_blank", rel: "noopener noreferrer", textContent: "The release notes on 6529.io" })));
+    el("p", { className: "small mt8" }, el("a", { href: url, target: "_blank", rel: "noopener noreferrer", textContent: tr`The release notes on ${"6529.io"}` })));
 }
 
 function drawUpdate() {
   const root = $("#update-root", HTMLElement);
-  const gate = signInGate(held.error, "Update");
+  const gate = signInGate(held.error, tr("Update"));
   if (!state.session.authenticated || gate) {
-    root.replaceChildren(gate || answerBlock({ eyebrow: "Update", headline: "These screens need a sign-in link.", lede: "Run 6529-ai-cli open on this computer. It opens this page signed in." }));
+    root.replaceChildren(gate || answerBlock({ eyebrow: tr("Update"), headline: tr("These screens need a sign-in link."), lede: tr("Run 6529-ai-cli open on this computer. It opens this page signed in.") }));
     return;
   }
   const v = held.view;
   if (!v) {
-    root.replaceChildren(el("div", {}, answerBlock({ eyebrow: "Update", headline: "Reading the release check." }), held.error ? errorRow(held.error) : null));
+    root.replaceChildren(el("div", {}, answerBlock({ eyebrow: tr("Update"), headline: tr("Reading the release check.") }), held.error ? errorRow(held.error) : null));
     return;
   }
   const names = buttonsOf(v);
@@ -222,38 +223,38 @@ function drawUpdate() {
   if (auto && auto.refused && !v.details.includes(auto.refused)) lines.append(el("p", { className: "small", textContent: auto.refused }));
   if (auto && auto.blocked && !v.details.includes(auto.blocked)) lines.append(el("p", { className: "small", textContent: auto.blocked }));
   const progress = auto && auto.progress && auto.progress.size > 0
-    ? el("progress", { className: "ai-progress mt12", max: auto.progress.size, value: auto.progress.done, "aria-label": "Update download", "aria-valuetext": `${mb(auto.progress.done)} of ${mb(auto.progress.size)}` })
+    ? el("progress", { className: "ai-progress mt12", max: auto.progress.size, value: auto.progress.done, "aria-label": tr("Update download"), "aria-valuetext": tr`${mb(auto.progress.done)} of ${mb(auto.progress.size)}` })
     : null;
   const r = resultOf(v, 0);
   const news = whatsNewOf(v, readStored(CLOSED_NEWS, ""));
   const notes = notesOf(v);
   /** @type {[string, import("./page.js").Child][]} */
-  const rows = [["This release", v.current], ["Channel", v.channel]];
-  if (v.latest && v.newer) rows.push(["Newest release", v.latest]);
-  if (v.date && v.newer) rows.push(["Released", v.date]);
-  if (v.checkedUnix) rows.push(["Last checked", formatUtc(v.checkedUnix * 1000)]);
-  if (v.sequence !== null) rows.push(["Release list", `sequence ${v.sequence}, signed ${v.published || ""}`]);
-  if (v.testFeed) rows.push(["This build", "trusts a test release key: never for use outside a test"]);
+  const rows = [[tr("This release"), v.current], [tr("Channel"), v.channel]];
+  if (v.latest && v.newer) rows.push([tr("Newest release"), v.latest]);
+  if (v.date && v.newer) rows.push([tr("Released"), v.date]);
+  if (v.checkedUnix) rows.push([tr("Last checked"), formatUtc(v.checkedUnix * 1000)]);
+  if (v.sequence !== null) rows.push([tr("Release list"), tr`sequence ${v.sequence}, signed ${v.published || ""}`]);
+  if (v.testFeed) rows.push([tr("This build"), tr("trusts a test release key: never for use outside a test")]);
   const file = v.file && v.newer
-    ? card("This computer's file",
-      facts([["Name", v.file.name], ["Size", `${v.file.size} bytes (${mb(v.file.size)})`]]),
+    ? card(tr("This computer's file"),
+      facts([[tr("Name"), v.file.name], [tr("Size"), tr`${v.file.size} bytes (${mb(v.file.size)})`]]),
       el("span", { className: "label mt12" }, "SHA-256"),
-      copyRow(v.file.sha256, "the SHA-256"),
-      el("p", { className: "small mt8" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: "Download it by hand from 6529.io" })))
-    : v.newer ? el("p", { className: "small mt12" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: "Open the download page" })) : null;
+      copyRow(v.file.sha256, tr("the SHA-256")),
+      el("p", { className: "small mt8" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: tr`Download it by hand from ${"6529.io"}` })))
+    : v.newer ? el("p", { className: "small mt12" }, el("a", { href: v.downloadPage, target: "_blank", rel: "noopener noreferrer", textContent: tr("Open the download page") })) : null;
   root.replaceChildren(el("div", {},
-    answerBlock({ eyebrow: "Update", tag: v.urgent ? "Urgent update" : null, headline: v.headline }),
-    held.error ? errorRow(null, "Couldn't refresh the update status. This page shows the last reply.") : null,
+    answerBlock({ eyebrow: tr("Update"), tag: v.urgent ? tr("Urgent update") : null, headline: v.headline }),
+    held.error ? errorRow(null, tr("Couldn't refresh the update status. This page shows the last reply.")) : null,
     lines,
     progress,
-    immediate ? el("p", { id: "ai-update-interruption", className: "small mt12", textContent: `${immediate} can restart 6529 AI and interrupt active requests.` }) : null,
+    immediate ? el("p", { id: "ai-update-interruption", className: "small mt12", textContent: tr`${immediate} can restart 6529 AI and interrupt active requests.` }) : null,
     buttons,
     held.actionError ? errorRow(held.actionError) : null,
-    r ? card(r.tone === "warning" ? "The last update" : "Updated", el("p", { className: "small", textContent: r.lines.join(" ") })) : null,
+    r ? card(r.tone === "warning" ? tr("The last update") : tr("Updated"), el("p", { className: "small", textContent: r.lines.join(" ") })) : null,
     news ? newsCard(news) : null,
     notes ? notesCard(notes.title, notes.notes, notes.url) : null,
     file,
-    card("The release check", facts(rows), releaseCheck("ai-update-check-info", v.leaves)),
+    card(tr("The release check"), facts(rows), releaseCheck("ai-update-check-info", v.leaves)),
   ));
 }
 
@@ -263,7 +264,7 @@ function drawUpdate() {
  */
 function newsCard(news) {
   const c = notesCard(news.title, news.notes, news.url);
-  const close = btn("Close", "btn-sm btn-ghost", () => {
+  const close = btn(tr("Close"), "btn-sm btn-ghost", () => {
     const v = held.view;
     if (v && v.whatsNew) writeStored(CLOSED_NEWS, v.whatsNew.version);
     if (v && v.whatsNew) callJson("/ai/v1/update/seen", "POST", { atUnix: v.result ? v.result.atUnix : 0 }).catch(() => {});
@@ -275,14 +276,14 @@ function newsCard(news) {
 
 function drawSettings() {
   const root = $("#settings-root", HTMLElement);
-  const gate = signInGate(held.error, "Settings");
+  const gate = signInGate(held.error, tr("Settings"));
   if (!state.session.authenticated || gate) {
-    root.replaceChildren(gate || answerBlock({ eyebrow: "Settings", headline: "These screens need a sign-in link.", lede: "Run 6529-ai-cli open on this computer. It opens this page signed in." }));
+    root.replaceChildren(gate || answerBlock({ eyebrow: tr("Settings"), headline: tr("These screens need a sign-in link."), lede: tr("Run 6529-ai-cli open on this computer. It opens this page signed in.") }));
     return;
   }
   const v = held.view;
   if (!v) {
-    root.replaceChildren(el("div", {}, answerBlock({ eyebrow: "Settings", headline: "Reading the settings." }), held.error ? errorRow(held.error) : null), toolsBox(), mcpBox(), upstreamsBox());
+    root.replaceChildren(el("div", {}, answerBlock({ eyebrow: tr("Settings"), headline: tr("Reading the settings.") }), held.error ? errorRow(held.error) : null), toolsBox(), mcpBox(), upstreamsBox());
     return;
   }
   /**
@@ -304,7 +305,7 @@ function drawSettings() {
     }
   };
   const sw = switchesOf(v);
-  const update = btn("Update", "btn-sm btn-ghost", () => { location.hash = "#update"; }, "down");
+  const update = btn(tr("Update"), "btn-sm btn-ghost", () => { location.hash = "#update"; }, "down");
   update.id = "ai-update-open";
   /**
    * @param {"check" | "auto"} key
@@ -318,26 +319,26 @@ function drawSettings() {
     if (held.pending === key) control.setAttribute("aria-busy", "true");
     return control;
   };
-  const about = card("About",
-    facts([["Release", `6529 AI ${v.current}`], ["Channel", v.channel]]),
-    held.error ? errorRow(null, "Couldn't refresh the update settings. This page shows the last reply.") : null,
-    el("p", { className: "small mt8" }, el("a", { href: `${v.downloadPage}/releases#${v.current}`, target: "_blank", rel: "noopener noreferrer", textContent: `Release notes of ${v.current}` })),
+  const about = card(tr("About"),
+    facts([[tr("Release"), tr`6529 AI ${v.current}`], [tr("Channel"), v.channel]]),
+    held.error ? errorRow(null, tr("Couldn't refresh the update settings. This page shows the last reply.")) : null,
+    el("p", { className: "small mt8" }, el("a", { href: `${v.downloadPage}/releases#${v.current}`, target: "_blank", rel: "noopener noreferrer", textContent: tr`Release notes of ${v.current}` })),
     el("div", { className: "btns mt8" }, update),
     sw
       ? el("div", { className: "mt12" },
-        setrow("Check for new releases", v.check ? `6529 AI asks 6529.io once an hour for 6529's signed release list, ${v.transport === "tor" ? "through Tor" : "directly"}.` : "6529 AI doesn't ask for new releases.",
-          toggle("check", sw.check, false, "Check for new releases")),
-        setrow("Install updates automatically", sw.autoWords,
-          toggle("auto", sw.auto, sw.autoLocked, "Install updates automatically")),
+        setrow(tr("Check for new releases"), v.check ? tr`6529 AI asks ${"6529.io"} once an hour for 6529's signed release list, ${v.transport === "tor" ? tr("through Tor") : tr("directly")}.` : tr("6529 AI doesn't ask for new releases."),
+          toggle("check", sw.check, false, tr("Check for new releases"))),
+        setrow(tr("Install updates automatically"), sw.autoWords,
+          toggle("auto", sw.auto, sw.autoLocked, tr("Install updates automatically"))),
         ...sw.notes.map((n) => el("p", { className: "cap mt8", textContent: n })))
-      : el("p", { className: "small mt12", textContent: "This install updates by hand: download each release from 6529.io/ai." }),
-    el("div", { className: "mt12" }, setrow("Stop 6529 AI", stopWordsOf(v.install, navigator.userAgent), [])),
-    held.settingsError ? errorRow(held.settingsError, "The setting wasn't kept.") : null,
+      : el("p", { className: "small mt12", textContent: tr`This install updates by hand: download each release from ${"6529.io/ai"}.` }),
+    el("div", { className: "mt12" }, setrow(tr("Stop 6529 AI"), stopWordsOf(v.install, navigator.userAgent), [])),
+    held.settingsError ? errorRow(held.settingsError, tr("The setting wasn't kept.")) : null,
     releaseCheck("ai-settings-check-info", v.leaves));
   about.id = "ai-update-about";
   const previous = root.querySelector("#ai-update-about");
   if (previous) previous.replaceWith(about);
-  else root.replaceChildren(answerBlock({ eyebrow: "Settings", headline: "Settings" }), about, toolsBox(), mcpBox(), upstreamsBox());
+  else root.replaceChildren(answerBlock({ eyebrow: tr("Settings"), headline: tr("Settings") }), about, toolsBox(), mcpBox(), upstreamsBox());
 }
 
 /** Starts the update screens, and the reads behind them. */

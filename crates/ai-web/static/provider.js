@@ -7,6 +7,7 @@
 // config hides the network from the page, its two sections are left out.
 // Every route answers the owner token only.
 
+import { tr } from "./language.js";
 import { callJson, isAbort } from "./api.js";
 import { offerMeaning, pageSections, parseTerritory, territoryWords } from "./first-run.js";
 import { formatBytes, formatClock, formatDuration, formatUtc, guardText, machineFacts, offerName, offerNoun, offerOffWarning, offerPath, offerState, offersAnswer, offerSwitchBody, sentence } from "./format.js";
@@ -49,7 +50,7 @@ const POLL_MS = 10000;
 const CHANGING_POLL_MS = 3000;
 
 /** @type {Section} */
-const machineSection = { id: "machine", label: "Machine", load: loadMachine, poll: true };
+const machineSection = { id: "machine", label: tr("Machine"), load: loadMachine, poll: true };
 const SECTIONS = [startSection, machineSection, registrySection, networkSection, remoteSection, championsSection, sessionsSection, ipfsSection, egressSection];
 
 let sectionId = readStored(STORE_SECTION, "start");
@@ -118,7 +119,7 @@ const cap = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 function providerAnswer(offers) {
   const a = offersAnswer(offers.offers);
   return answerBlock({
-    eyebrow: "Provider",
+    eyebrow: tr("Provider"),
     headline: a.headline,
     lede: a.lede,
     action: a.done ? nothingToDo() : a.step ? el("p", { className: "small", textContent: a.step }) : null,
@@ -159,11 +160,11 @@ async function runSwitch(offer, on) {
  */
 function confirmOff(offer, warning, on = false) {
   const noun = offerNoun(offer);
-  const keep = btn(`Keep ${noun} ${on ? "off" : "on"}`, "btn-sm btn-primary", () => { confirming = null; redrawOffers(); });
+  const keep = btn(tr`Keep ${noun} ${on ? "off" : "on"}`, "btn-sm btn-primary", () => { confirming = null; redrawOffers(); });
   const go = on
-    ? btn(`Turn ${noun} on`, "btn-sm btn-ghost", () => { runIpfsOn(); })
-    : btn(`Turn ${noun} off`, "btn-sm btn-ghost", () => { runSwitch(offer, false); });
-  const ask = `Turn ${noun} ${on ? "on" : "off"}?`;
+    ? btn(tr`Turn ${noun} on`, "btn-sm btn-ghost", () => { runIpfsOn(); })
+    : btn(tr`Turn ${noun} off`, "btn-sm btn-ghost", () => { runSwitch(offer, false); });
+  const ask = tr`Turn ${noun} ${on ? "on" : "off"}?`;
   return el("div", { className: "card tight bad-card mt12", role: "alertdialog", "aria-label": ask },
     el("b", { className: "bad", textContent: ask }),
     el("p", { className: "small mt4", textContent: warning }),
@@ -186,7 +187,7 @@ function guestCard(offer, guest) {
     el("b", { textContent: w.question }),
     el("p", { className: "small mt4", textContent: w.words }),
     el("p", { className: "small mt4" }, w.license, " ", el("a", { href: link.href, target: "_blank", rel: "noopener noreferrer", className: "mono ai-wrap", textContent: link.text })),
-    howBox(w.how, "How it's checked"),
+    howBox(w.how, tr("How it's checked")),
     el("div", { className: "btns mt12" }, go, keep));
 }
 
@@ -222,10 +223,10 @@ function guestRowEl(offers) {
   const r = guestRow(guest);
   const link = guestSourceLink(guest);
   const how = el("details", { className: "how" },
-    el("summary", { textContent: "Source and licenses" }),
-    el("p", { className: "small dim" }, "Linux and most of the programs in it are under the GPL. 6529 publishes their source beside the guest: ",
+    el("summary", { textContent: tr("Source and licenses") }),
+    el("p", { className: "small dim" }, tr("Linux and most of the programs in it are under the GPL. 6529 publishes their source beside the guest: "),
       el("a", { href: link.href, target: "_blank", rel: "noopener noreferrer", className: "mono ai-wrap", textContent: link.text })));
-  return setrow("Linux guest", r.words, mark(r.tone, r.word), how);
+  return setrow(tr("Linux guest"), r.words, mark(r.tone, r.word), how);
 }
 
 /**
@@ -277,9 +278,9 @@ function offerCard(offers) {
     const refused = switchErrors.get(offer);
     const parts = [offerMeaning(offer, serving)];
     if (!busy && words) parts.push(sentence(words));
-    if (!busy && offer === "ipfs" && offers.ipfs) parts.push(`Storage limit ${formatBytes(offers.ipfs.limitBytes)}, ${formatBytes(offers.ipfs.freeBytes)} free.`);
+    if (!busy && offer === "ipfs" && offers.ipfs) parts.push(tr`Storage limit ${formatBytes(offers.ipfs.limitBytes)}, ${formatBytes(offers.ipfs.freeBytes)} free.`);
     const s = offers.suggestions.find((x) => x.offer === offer);
-    const how = s ? howBox(`${s.suggested ? "Suggested for this machine" : "Not suggested for this machine"}: ${s.reason}.${s.limits.length ? ` Limits: ${s.limits.join("; ")}.` : ""}`, "Suggestion") : null;
+    const how = s ? howBox(`${s.suggested ? tr("Suggested for this machine") : tr("Not suggested for this machine")}: ${s.reason}.${s.limits.length ? tr` Limits: ${s.limits.join("; ")}.` : ""}`, tr("Suggestion")) : null;
     const on = busy ? busy === "starting" : state !== "off" && state !== "stopping";
     const sw = switchEl(on, (next) => {
       if (next && offer === "ipfs") {
@@ -304,8 +305,8 @@ function offerCard(offers) {
         runSwitch(offer, next);
       }
     }, !!busy || state === "stopping", offerName(offer));
-    const retry = !busy && guestRetry(status, offers.guest) ? btn("Try again", "btn-sm btn-ghost", () => { runSwitch(offer, true); }) : null;
-    const row = setrow(offerName(offer), parts.length ? parts.join(" ") : null, [mark(offerTone(shown), cap(shown)), ...(retry ? [retry] : []), sw], how);
+    const retry = !busy && guestRetry(status, offers.guest) ? btn(tr("Try again"), "btn-sm btn-ghost", () => { runSwitch(offer, true); }) : null;
+    const row = setrow(offerName(offer), parts.length ? parts.join(" ") : null, [mark(offerTone(shown), cap(tr(shown))), ...(retry ? [retry] : []), sw], how);
     const asking = confirming && confirming.offer === offer && !busy ? confirming : null;
     return [
       row,
@@ -313,7 +314,7 @@ function offerCard(offers) {
       asking && asking.guest && offers.guest ? guestCard(offer, offers.guest) : asking ? confirmOff(offer, asking.warning, asking.on) : null,
     ].filter((x) => x !== null);
   });
-  const offersCard = card("Offers", ...rows, guestRowEl(offers), guardRow(offers), territoryRow(offers));
+  const offersCard = card(tr("Offers"), ...rows, guestRowEl(offers), guardRow(offers), territoryRow(offers));
   offersCard.dataset.offers = "";
   return offersCard;
 }
@@ -325,9 +326,9 @@ function offerCard(offers) {
 function guardRow(offers) {
   const g = offers.guard;
   const tone = !g ? "off" : g.backingOff ? "wait" : "ok";
-  const word = !g ? "Off" : g.backingOff ? "Backing off" : "On";
-  return setrow("Guard", g ? sentence(guardText(g)) : "Nothing watches for a validator on this computer.", mark(tone, word),
-    howBox("While a 6529 validator on this computer reports pressure, the guard pauses model downloads and halves the threads of engines on the CPU. [guard] in the config turns it on.", "What it does"));
+  const word = !g ? tr("Off") : g.backingOff ? tr("Backing off") : tr("On");
+  return setrow(tr("Guard"), g ? sentence(guardText(g)) : tr("Nothing watches for a validator on this computer."), mark(tone, word),
+    howBox(tr("While a 6529 validator on this computer reports pressure, the guard pauses model downloads and halves the threads of engines on the CPU. [guard] in the config turns it on."), tr("What it does")));
 }
 
 /**
@@ -338,9 +339,9 @@ function guardRow(offers) {
 function territoryRow(offers) {
   if (!offers.territory) return null;
   const codes = offers.territory;
-  const input = el("input", { id: "territory-input", type: "text", autocomplete: "off", spellcheck: false, placeholder: "such as DE", value: codes.join(", ") });
+  const input = el("input", { id: "territory-input", type: "text", autocomplete: "off", spellcheck: false, placeholder: tr("such as DE"), value: codes.join(", ") });
   const said = el("div", { "aria-live": "polite" });
-  const save = btn("Save", "btn-sm btn-ghost", null);
+  const save = btn(tr("Save"), "btn-sm btn-ghost", null);
   save.addEventListener("click", () => pressed(save, async () => {
     try {
       await callJson("/ai/v1/territory", "POST", { territory: parseTerritory(input.value) });
@@ -351,8 +352,8 @@ function territoryRow(offers) {
     }
   }));
   return el("div", {},
-    setrow("Where this computer runs", territoryWords(codes), [el("label", { className: "vh", htmlFor: "territory-input", textContent: "Countries, as two-letter codes" }), el("div", { className: "input ai-territory" }, input), save],
-      howBox("Some models' licenses exclude countries. Where yours is excluded, the service keeps the model out of IPFS and off the network. It takes your word for where you are.", "Why it matters")),
+    setrow(tr("Where this computer runs"), territoryWords(codes), [el("label", { className: "vh", htmlFor: "territory-input", textContent: tr("Countries, as two-letter codes") }), el("div", { className: "input ai-territory" }, input), save],
+      howBox(tr("Some models' licenses exclude countries. Where yours is excluded, the service keeps the model out of IPFS and off the network. It takes your word for where you are."), tr("Why it matters"))),
     said);
 }
 
@@ -373,12 +374,12 @@ function redrawOffers() {
  * @param {StatusReply} status
  */
 function engineRows(status) {
-  if (!status.engines.length) return card("Engines", el("p", { className: "cap", textContent: "This service serves no models." }));
-  return card("Engines", ...status.engines.map((e) => setrow(
+  if (!status.engines.length) return card(tr("Engines"), el("p", { className: "cap", textContent: tr("This service serves no models.") }));
+  return card(tr("Engines"), ...status.engines.map((e) => setrow(
     e.model,
     `${e.engine}, ${e.modality}${e.detail ? `: ${e.detail}` : ""}`,
-    mark(engineTone(e.state), cap(e.state)),
-    howBox(`Since ${formatUtc(e.since * 1000)}. ${e.restarts} ${e.restarts === 1 ? "restart" : "restarts"}.${e.pid ? ` Process ${e.pid}.` : ""}${e.url ? ` At ${e.url}.` : ""}`, "Details"),
+    mark(engineTone(e.state), cap(tr(e.state))),
+    howBox(tr`Since ${formatUtc(e.since * 1000)}. ${e.restarts} ${e.restarts === 1 ? tr("restart") : tr("restarts")}.${e.pid ? tr` Process ${e.pid}.` : ""}${e.url ? tr` At ${e.url}.` : ""}`, tr("Details")),
   )));
 }
 
@@ -394,14 +395,14 @@ async function loadMachine(box, ctx) {
   box.replaceChildren(
     offerCard(ctx.offers),
     engineRows(status),
-    card("This computer", facts(machineFacts(status.machine))),
-    card("The service", facts([
-      ["Version", status.version],
-      ["Mode", status.mode === "gateway" ? "Gateway, also on a public address" : "Local, on 127.0.0.1 and [::1]"],
-      ["Running for", formatDuration(status.uptimeSeconds * 1000)],
-      ["Process ID", String(status.pid)],
+    card(tr("This computer"), facts(machineFacts(status.machine))),
+    card(tr("The service"), facts([
+      [tr("Version"), status.version],
+      [tr("Mode"), status.mode === "gateway" ? tr("Gateway, also on a public address") : tr("Local, on 127.0.0.1 and [::1]")],
+      [tr("Running for"), formatDuration(status.uptimeSeconds * 1000)],
+      [tr("Process ID"), String(status.pid)],
     ])),
-    el("p", { className: "cap mt20", textContent: `Read at ${formatClock(Date.now())}, and every 10 seconds while this section is open.` }),
+    el("p", { className: "cap mt20", textContent: tr`Read at ${formatClock(Date.now())}, and every 10 seconds while this section is open.` }),
   );
 }
 
@@ -418,12 +419,12 @@ async function draw(again = false) {
   const mine = ++drawing;
   // A poll reads the offers again only while one starts or stops.
   if (!again || !lastOffers || changing(lastOffers)) {
-    if (!root.firstChild) root.append(el("p", { className: "loading", textContent: "Reading this provider's state..." }));
+    if (!root.firstChild) root.append(el("p", { className: "loading", textContent: tr("Reading this provider's state...") }));
     try {
       lastOffers = await callJson("/ai/v1/offers");
     } catch (err) {
       if (mine !== drawing || isAbort(err)) return;
-      root.replaceChildren(signInGate(err, "Provider") || el("div", {}, answerBlock({ eyebrow: "Provider", headline: "The provider's state didn't load." }), errorRow(err)));
+      root.replaceChildren(signInGate(err, tr("Provider")) || el("div", {}, answerBlock({ eyebrow: tr("Provider"), headline: tr("The provider's state didn't load.") }), errorRow(err)));
       return;
     }
   }
@@ -433,7 +434,7 @@ async function draw(again = false) {
   const sections = pageSections(SECTIONS, state.network);
   const section = sections.find((s) => s.id === sectionId) || sections[0];
   const body = el("div", { className: "setmain" });
-  const nav = el("nav", { className: "setnav", "aria-label": "Provider sections" }, ...sections.map((s) => {
+  const nav = el("nav", { className: "setnav", "aria-label": tr("Provider sections") }, ...sections.map((s) => {
     const link = el("a", { href: "#provider", className: s === section ? "on" : "", textContent: s.label });
     if (s === section) link.setAttribute("aria-current", "page");
     link.addEventListener("click", (e) => {
@@ -453,7 +454,7 @@ async function draw(again = false) {
     if (isAbort(err)) return;
     body.replaceChildren(signInGate(err, section.label) || card(section.label, errorRow(err)));
   }
-  body.append(el("div", { className: "btns mt20" }, btn("Read again", "btn-sm btn-ghost", () => draw())));
+  body.append(el("div", { className: "btns mt20" }, btn(tr("Read again"), "btn-sm btn-ghost", () => draw())));
   if (mine !== drawing) return;
   const open = new Set([...root.querySelectorAll("details[open] > summary")].map(howKey));
   root.replaceChildren(answer || providerAnswer(offers), el("div", { className: "set" }, nav, body));

@@ -3,6 +3,7 @@
 // and exposes, said before it happens, how Kubo stands, each model's place
 // in IPFS, and the settings' request bodies. No DOM, so Node tests it.
 
+import { tr } from "./language.js";
 import { formatBytes, formatUtc } from "./format.js";
 
 /**
@@ -17,7 +18,7 @@ import { formatBytes, formatUtc } from "./format.js";
  * @param {number} gb
  */
 function gbWords(gb) {
-  return `${gb} GB`;
+  return tr`${gb} GB`;
 }
 
 /**
@@ -26,11 +27,11 @@ function gbWords(gb) {
  * @returns {string[]}
  */
 export function ipfsDoes(s) {
-  const keep = `Keeps the models you download in IPFS, up to ${gbWords(s.storageGb)}`;
+  const keep = tr`Keeps the models you download in IPFS, up to ${gbWords(s.storageGb)}`;
   return [
-    s.announce ? `${keep}, and shares them with other computers that fetch the same models.` : `${keep}. Other computers find them here only over a connection they already have.`,
-    "Fetches your next models from IPFS peers first, such as other computers that share them. The HTTPS gateways serve a model only when no peer sends its first block within 30 seconds.",
-    "Models you downloaded before go into IPFS too, one at a time. A model that doesn't fit under the limit stays out, and this section says so.",
+    s.announce ? tr`${keep}, and shares them with other computers that fetch the same models.` : tr`${keep}. Other computers find them here only over a connection they already have.`,
+    tr("Fetches your next models from IPFS peers first, such as other computers that share them. The HTTPS gateways serve a model only when no peer sends its first block within 30 seconds."),
+    tr("Models you downloaded before go into IPFS too, one at a time. A model that doesn't fit under the limit stays out, and this section says so."),
   ];
 }
 
@@ -42,16 +43,16 @@ export function ipfsDoes(s) {
  */
 export function ipfsExposes(s) {
   const out = [
-    "Kubo, the IPFS program 6529 AI runs, joins the public IPFS network. Every peer it connects to sees this computer's IP address, and which files it asks for.",
+    tr("Kubo, the IPFS program 6529 AI runs, joins the public IPFS network. Every peer it connects to sees this computer's IP address, and which files it asks for."),
     s.announce
-      ? "It announces this computer's IP address in the public IPFS DHT as a holder of each file it keeps. Anyone can look that up, and each announcement lasts up to 48 hours after IPFS is off."
-      : "It announces nothing, so the DHT doesn't list this computer. A peer connected to it can still ask for any file it keeps.",
-    `It takes connections on port ${s.port}, TCP and UDP, on every address of this computer. It doesn't open a port on your router.`,
-    "It sends each file it keeps to any peer that asks, with no limit on bandwidth beyond your connection's.",
-    "Its traffic never goes through Tor, even when the 6529 AI network does.",
+      ? tr("It announces this computer's IP address in the public IPFS DHT as a holder of each file it keeps. Anyone can look that up, and each announcement lasts up to 48 hours after IPFS is off.")
+      : tr("It announces nothing, so the DHT doesn't list this computer. A peer connected to it can still ask for any file it keeps."),
+    tr`It takes connections on port ${s.port}, TCP and UDP, on every address of this computer. It doesn't open a port on your router.`,
+    tr("It sends each file it keeps to any peer that asks, with no limit on bandwidth beyond your connection's."),
+    tr("Its traffic never goes through Tor, even when the 6529 AI network does."),
   ];
   if (s.announce) {
-    out.splice(3, 0, "Behind a home router, it keeps a reservation on a public IPFS relay, so a peer can reach it there and then try a direct connection through the router.");
+    out.splice(3, 0, tr("Behind a home router, it keeps a reservation on a public IPFS relay, so a peer can reach it there and then try a direct connection through the router."));
   }
   return out;
 }
@@ -61,10 +62,10 @@ export function ipfsExposes(s) {
  * @param {MachineProfile["os"]} os
  */
 export function ipfsFirewall(os) {
-  if (os === "windows") return "The installer let Kubo, kubo\\ipfs.exe, through Windows Defender Firewall, so Windows doesn't ask. Uninstalling removes that rule.";
-  if (os === "macos") return "With the macOS firewall on, macOS lets the signed Kubo take connections. If you turned off its automatic allowing of signed software, macOS asks whether ipfs may accept incoming connections.";
-  if (os === "linux") return "A firewall such as ufw, when you turned one on, refuses peers until you allow the port.";
-  return "Your firewall decides whether peers reach the port.";
+  if (os === "windows") return tr("The installer let Kubo, kubo\\ipfs.exe, through Windows Defender Firewall, so Windows doesn't ask. Uninstalling removes that rule.");
+  if (os === "macos") return tr("With the macOS firewall on, macOS lets the signed Kubo take connections. If you turned off its automatic allowing of signed software, macOS asks whether ipfs may accept incoming connections.");
+  if (os === "linux") return tr("A firewall such as ufw, when you turned one on, refuses peers until you allow the port.");
+  return tr("Your firewall decides whether peers reach the port.");
 }
 
 /**
@@ -73,8 +74,8 @@ export function ipfsFirewall(os) {
  * @param {{ announce: boolean, storageGb: number, port: number }} s
  */
 export function ipfsOnWarning(s) {
-  const share = s.announce ? " and announces this computer's address as their holder" : "";
-  return `Kubo joins the public IPFS network and takes connections on port ${s.port}. It keeps your models in IPFS, up to ${gbWords(s.storageGb)},${share}. The IPFS section says more.`;
+  const share = s.announce ? tr(" and announces this computer's address as their holder") : "";
+  return tr`Kubo joins the public IPFS network and takes connections on port ${s.port}. It keeps your models in IPFS, up to ${gbWords(s.storageGb)},${share}. The IPFS section says more.`;
 }
 
 /**
@@ -82,15 +83,15 @@ export function ipfsOnWarning(s) {
  * @param {IpfsView} v
  */
 export function ipfsStateWords(v) {
-  if (v.state === "off") return "Off. Kubo doesn't run, and this computer shares nothing over IPFS.";
-  if (v.state === "starting") return "Starting. Kubo opens its repository and connects to the IPFS network.";
-  if (v.state === "stopping") return "Stopping.";
-  if (v.state === "failed") return `Failed: ${v.reason}`;
+  if (v.state === "off") return tr("Off. Kubo doesn't run, and this computer shares nothing over IPFS.");
+  if (v.state === "starting") return tr("Starting. Kubo opens its repository and connects to the IPFS network.");
+  if (v.state === "stopping") return tr("Stopping.");
+  if (v.state === "failed") return tr`Failed: ${v.reason}`;
   const k = v.kubo;
-  const peers = k ? `Kubo ${k.version} is connected to ${k.peers} ${k.peers === 1 ? "peer" : "peers"}` : "Kubo runs";
+  const peers = k ? tr`Kubo ${k.version} is connected to ${k.peers} ${k.peers === 1 ? tr("peer") : tr("peers")}` : tr("Kubo runs");
   return v.announce
-    ? `On. ${peers}, and announces this computer as a holder of the models below.`
-    : `On. ${peers}. It announces nothing.`;
+    ? tr`On. ${peers}, and announces this computer as a holder of the models below.`
+    : tr`On. ${peers}. It announces nothing.`;
 }
 
 /**
@@ -98,7 +99,7 @@ export function ipfsStateWords(v) {
  * @param {NonNullable<IpfsView["kubo"]>} k
  */
 export function ipfsTraffic(k) {
-  return `Sent ${formatBytes(k.bytesSent)} of files to peers since Kubo started, and ${formatBytes(k.totalOut)} in all, the DHT's traffic included. Received ${formatBytes(k.bytesReceived)} of files.`;
+  return tr`Sent ${formatBytes(k.bytesSent)} of files to peers since Kubo started, and ${formatBytes(k.totalOut)} in all, the DHT's traffic included. Received ${formatBytes(k.bytesReceived)} of files.`;
 }
 
 /**
@@ -108,12 +109,12 @@ export function ipfsTraffic(k) {
  */
 export function ipfsModelWords(m) {
   if (!m.shared) {
-    return { tone: "off", word: "Not shared", words: m.files ? `${formatBytes(m.bytes)} still pinned; the pins go when IPFS next starts.` : "Taken out of IPFS. Its files stay on this computer, and it is still served here." };
+    return { tone: "off", word: tr("Not shared"), words: m.files ? tr`${formatBytes(m.bytes)} still pinned; the pins go when IPFS next starts.` : tr("Taken out of IPFS. Its files stay on this computer, and it is still served here.") };
   }
-  if (m.adding) return { tone: "wait", word: "Adding", words: "Kubo reads its files from disk and pins them." };
-  if (m.note) return { tone: "bad", word: "Kept out", words: sentenceOf(m.note) };
-  const files = `${m.files} ${m.files === 1 ? "file" : "files"}`;
-  return { tone: "ok", word: "Shared", words: `${files}, ${formatBytes(m.bytes)}, since ${formatUtc(m.sinceUnix * 1000)}.` };
+  if (m.adding) return { tone: "wait", word: tr("Adding"), words: tr("Kubo reads its files from disk and pins them.") };
+  if (m.note) return { tone: "bad", word: tr("Kept out"), words: sentenceOf(m.note) };
+  const files = `${m.files} ${m.files === 1 ? tr("file") : tr("files")}`;
+  return { tone: "ok", word: tr("Shared"), words: tr`${files}, ${formatBytes(m.bytes)}, since ${formatUtc(m.sinceUnix * 1000)}.` };
 }
 
 /**
@@ -134,8 +135,8 @@ function sentenceOf(text) {
 export function storageBody(text) {
   const t = String(text).trim().replace(/\s*GB$/i, "");
   const gb = Number(t);
-  if (!t || !Number.isFinite(gb) || gb <= 0) throw new Error("The storage limit is a number of GB above 0, such as 25.");
-  if (gb > 1e6) throw new Error("The storage limit is at most 1,000,000 GB.");
+  if (!t || !Number.isFinite(gb) || gb <= 0) throw new Error(tr("The storage limit is a number of GB above 0, such as 25."));
+  if (gb > 1e6) throw new Error(tr("The storage limit is at most 1,000,000 GB."));
   return { storageGb: gb };
 }
 
@@ -144,5 +145,5 @@ export function storageBody(text) {
  * @param {IpfsView} v
  */
 export function ipfsRoom(v) {
-  return `The pins take ${formatBytes(v.storedBytes)} of ${gbWords(v.storageGb)}. ${formatBytes(v.freeBytes)} is left.`;
+  return tr`The pins take ${formatBytes(v.storedBytes)} of ${gbWords(v.storageGb)}. ${formatBytes(v.freeBytes)} is left.`;
 }
