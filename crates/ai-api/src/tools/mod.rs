@@ -299,7 +299,7 @@ impl Tools {
             return Err(error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
-                "Check tools.json and the search key files, then restart the service.",
+                "Back up the search key files in keys, restore or repair tools.json, then restart the service.",
             ));
         }
         self.dir.clone().ok_or_else(no_data_folder)
@@ -340,7 +340,7 @@ impl Tools {
             // Replacing the active key needs only the atomic key write.
             search::save_key(&dir, provider, key).map_err(failed)?;
         } else {
-            search::save_new_key(&dir, provider, key).map_err(failed)?;
+            stage_search_key(&dir, &next, provider, key).map_err(failed)?;
             let old = next.search_provider.replace(provider);
             if let Err(e) = save_settings(&dir, &next) {
                 if let Err(undo) = std::fs::remove_file(&path) {
@@ -351,7 +351,12 @@ impl Tools {
                 return Err(failed(e));
             }
             if let Some(old) = old {
-                let _ = std::fs::remove_file(search::key_path(&dir, old));
+                let old_path = search::key_path(&dir, old);
+                if let Err(e) = std::fs::remove_file(&old_path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        log::warn!("The provider changed but the old key remains at {} ({e}).", old_path.display());
+                    }
+                }
             }
             *lock(&self.settings) = next;
         }
@@ -846,6 +851,33 @@ fn folder_definitions() -> Vec<Value> {
     ]
 }
 
+// Called under the settings write lock. A stop before the provider is
+// saved must leave readable settings, even on the very first save.
+fn stage_search_key(
+    dir: &Path,
+    current: &Settings,
+    provider: SearchProvider,
+    key: &ai_engines::Secret,
+) -> Result<(), String> {
+    let path = dir.join(FILE);
+    let (disk, read_only) = load_settings(dir);
+    if read_only || &disk != current {
+        return Err("The tool settings changed. Check tools.json and restart before saving a key.".into());
+    }
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && current == &Settings::default() => {
+            if !ai_keys::files::write_private_new(&path, b"{}\n")
+                .map_err(|e| format!("Could not create tools.json ({e}). No key was saved."))?
+            {
+                return Err("The tool settings changed. Restart before saving a key.".into());
+            }
+        }
+        _ => return Err("Check tools.json and restart before saving a key.".into()),
+    }
+    search::save_new_key(dir, provider, key)
+}
+
 fn load_settings(dir: &Path) -> (Settings, bool) {
     let path = dir.join(FILE);
     match std::fs::read(&path) {
@@ -1022,6 +1054,78 @@ mod tests {
         again.keep_search_key(Tavily, &original).unwrap();
         assert!(!search::key_path(&dir, Brave).exists());
         assert_eq!(Tools::load(Some(dir.clone())).search_key().unwrap().0, Tavily);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_provider_save_rolls_back_only_the_new_file() {
+        let dir = data("rollback");
+        let tools = Tools::load(Some(dir.clone()));
+        let key = search::check_key("placeholder").unwrap();
+        tools.keep_search_key(Brave, &key).unwrap();
+        let before = fs::read(dir.join(FILE)).unwrap();
+        // Block the private writer's temporary file after the list has loaded.
+        let blocked = dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
+        fs::create_dir(&blocked).unwrap();
+        assert!(tools.keep_search_key(Tavily, &key).is_err());
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), before);
+        assert!(!search::key_path(&dir, Tavily).exists());
+        assert_eq!(fs::read(search::key_path(&dir, Brave)).unwrap(), b"placeholder\n");
+        fs::remove_dir(blocked).unwrap();
+        let again = Tools::load(Some(dir.clone()));
+        assert_eq!(again.search_key().unwrap().0, Brave);
+        again.keep_search_key(Tavily, &key).unwrap();
+        assert_eq!(Tools::load(Some(dir.clone())).search_key().unwrap().0, Tavily);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_switch_preserves_inactive_keys_until_the_owner_moves_them() {
+        use http_body_util::BodyExt;
+        let dir = data("interrupted");
+        let key = search::check_key("placeholder").unwrap();
+        let first = Tools::load(Some(dir.clone()));
+        let brave = search::key_path(&dir, Brave);
+        let tavily = search::key_path(&dir, Tavily);
+        {
+            let _w = lock(&first.writing);
+            stage_search_key(&dir, &first.settings(), Brave, &key).unwrap();
+        }
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), b"{}\n");
+        let again = Tools::load(Some(dir.clone()));
+        let offers = Offers::new();
+        let change = serde_json::from_value(json!({"readPage":true})).unwrap();
+        again.change(change, &offers).unwrap();
+        assert!(again.settings().read_page);
+        assert!(again.search_key().is_none());
+        let err = again.keep_search_key(Brave, &key).unwrap_err();
+        let bytes = err.into_body().collect().await.unwrap().to_bytes();
+        let message = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(message.contains("keys/search-brave.key") && message.contains("backup"));
+        assert!(!message.contains("placeholder"));
+        fs::rename(&brave, dir.join("backup")).unwrap();
+        again.keep_search_key(Brave, &key).unwrap();
+
+        // Stop after the settings switch but before removing the old file.
+        let mut next = again.settings();
+        {
+            let _w = lock(&again.writing);
+            stage_search_key(&dir, &next, Tavily, &key).unwrap();
+            next.search_provider = Some(Tavily);
+            save_settings(&dir, &next).unwrap();
+        }
+        let after = Tools::load(Some(dir.clone()));
+        assert_eq!(after.search_key().unwrap().0, Tavily);
+        assert!(after.keep_search_key(Brave, &key).is_err());
+        after.remove_search_key(&offers).unwrap();
+        assert!(!tavily.exists());
+        assert_eq!(fs::read(&brave).unwrap(), b"placeholder\n");
+        assert_eq!(fs::read(dir.join("backup")).unwrap(), b"placeholder\n");
+        fs::rename(&brave, dir.join("old")).unwrap();
+        after.keep_search_key(Brave, &key).unwrap();
+        let restored = Tools::load(Some(dir.clone()));
+        assert_eq!(restored.search_key().unwrap().0, Brave);
+        assert!(restored.settings().read_page);
         fs::remove_dir_all(dir).unwrap();
     }
 

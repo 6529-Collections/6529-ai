@@ -159,7 +159,10 @@ fn write_key(dir: &Path, provider: SearchProvider, key: &Secret, new_only: bool)
         ai_keys::files::write_private(&path, &bytes).map(|()| true)
     };
     if !written.map_err(|e| format!("cannot write {}: {e}; the key was not kept", path.display()))? {
-        return Err("Check the existing search key file before changing providers.".into());
+        return Err(format!(
+            "A file already exists at keys/search-{}.key in the data folder. Move it to a secure backup, then retry. Removing the active key leaves this file in place.",
+            provider.id()
+        ));
     }
     Ok(())
 }
