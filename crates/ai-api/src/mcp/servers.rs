@@ -71,8 +71,8 @@ struct Saved {
     /// The names of the command's own environment variables.
     #[serde(default)]
     env_names: Vec<String>,
-    /// Required even when false. Cleanup depends on this flag.
-    keyed: bool,
+    /// Older lists may omit the flag. Never infer permission to use a token.
+    keyed: Option<bool>,
     added_at: u64,
 }
 
@@ -372,7 +372,7 @@ impl Servers {
 
     fn read_secret(&self, s: &Saved) -> Secret {
         let Some(dir) = &self.dir else { return Secret::default() };
-        if !s.keyed {
+        if s.keyed != Some(true) {
             return Secret::default();
         }
         std::fs::read(Self::secret_path(dir, &s.id))
@@ -489,7 +489,7 @@ impl Servers {
             command: s.command.clone(),
             args: s.args.clone(),
             env_names: s.env_names.clone(),
-            keyed: s.keyed,
+            keyed: s.keyed.unwrap_or(false),
             on: s.on,
             state: state.into(),
             error: l.and_then(|l| l.error.clone()),
@@ -620,7 +620,7 @@ impl Servers {
             off: vec![],
             always: vec![],
             env_names: secret.env.iter().map(|(n, _)| n.clone()).collect(),
-            keyed,
+            keyed: Some(keyed),
             added_at: super::now_ms() / 1000,
         };
         let found = {
@@ -839,7 +839,7 @@ fn sweep_orphans(dir: &Path, saved: &[Saved]) {
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_prefix("mcp-server-").and_then(|n| n.strip_suffix(".json")) else { continue };
-        if saved.iter().any(|s| s.id == id && s.keyed) {
+        if saved.iter().any(|s| s.id == id && s.keyed == Some(true)) {
             continue;
         }
         match std::fs::remove_file(entry.path()) {
@@ -856,15 +856,25 @@ fn load_list(dir: &Path) -> std::io::Result<Option<Vec<Saved>>> {
     let path = dir.join(FILE);
     match std::fs::read(&path) {
         Ok(bytes) => {
-            let list: Vec<Saved> =
-                serde_json::from_slice(&bytes).map_err(|_| Error::other("invalid MCP server list"))?;
+            let mut list: Vec<Saved> = serde_json::from_slice(&bytes).map_err(|e| {
+                Error::other(format!("invalid MCP server list at line {}, column {}", e.line(), e.column()))
+            })?;
             let mut ids = std::collections::HashSet::new();
-            for server in &list {
+            for (index, server) in list.iter_mut().enumerate() {
                 if server.id.len() != 8
                     || !server.id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                     || !ids.insert(&server.id)
                 {
-                    return Err(Error::other("invalid or duplicate MCP server ID"));
+                    return Err(Error::other(format!("invalid or duplicate ID in MCP server entry {}", index + 1)));
+                }
+                if server.keyed.is_none() {
+                    match Servers::secret_path(dir, &server.id).symlink_metadata() {
+                        Err(e) if e.kind() == ErrorKind::NotFound => server.keyed = Some(false),
+                        Err(e) => return Err(e),
+                        Ok(_) => {
+                            return Err(Error::other(format!("MCP server entry {} needs a keyed flag", index + 1)))
+                        }
+                    }
                 }
             }
             Ok(Some(list))
@@ -971,6 +981,11 @@ mod tests {
         Servers::load(Some(dir.clone()));
         assert!(!orphan.exists());
         assert_eq!(fs::read(other).unwrap(), b"other");
+        let legacy = json!([{"id":"aaaa0001","name":"Plain","url":"https://one.example","addedAt":1}]);
+        fs::write(dir.join(FILE), legacy.to_string()).unwrap();
+        let loaded = Servers::load(Some(dir.clone()));
+        assert!(!loaded.views().servers[0].keyed);
+        loaded.remove("aaaa0001").unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 
