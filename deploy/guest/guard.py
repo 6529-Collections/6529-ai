@@ -205,8 +205,15 @@ def lock_folders(stack, out, work):
     for path in (out, work):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         roots[path] = identity(path)
-        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
-        stack.callback(os.close, fd)
+        # Keep both locks in the build shell, but leave low descriptors
+        # free for mmdebstrap hooks. Some /bin/sh versions only redirect
+        # to a single digit. Duplicate into a free slot without overwriting one.
+        opened = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 100)
+            stack.callback(os.close, fd)
+        finally:
+            os.close(opened)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         info = os.fstat(fd)
         require([info.st_dev, info.st_ino] == roots[path], "guest folder changed before lock")
