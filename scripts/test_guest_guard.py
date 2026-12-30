@@ -185,13 +185,66 @@ class GuestGuard(unittest.TestCase):
                         _, fds = guard.lock_folders(stack, Path("out"), Path("work"))
                         self.assertEqual(fds, [100, 101])
                     else:
-                        with self.assertRaises(OSError):
+                        with self.assertRaises(OSError) as error:
                             guard.lock_folders(stack, Path("out"), Path("work"))
+                        if failure == "limit":
+                            self.assertIn("open file limit", str(error.exception))
+                        else:
+                            self.assertIsInstance(error.exception, BlockingIOError)
                     self.assertEqual(close.call_args_list, [call(3), call(3)])
                 self.assertEqual(locks.fcntl.call_args_list, [call(3, 1030, 100)] * 2)
                 held = [100] if failure == "limit" else [100, 101]
                 self.assertEqual(locks.flock.call_args_list, [call(fd, 6) for fd in held])
                 self.assertEqual(close.call_args_list[2:], [call(fd) for fd in reversed(held)])
+
+    def test_repeat_bootstrap_accepts_the_stamped_nested_work_folder(self):
+        out = Path("cache/guest-build")
+        work = out / "work"
+        marker = work / guard.MARK
+        entries = {out: [], work: []}
+        directory = Mock(st_mode=stat.S_IFDIR | 0o700)
+        regular = Mock(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1)
+
+        def status(path):
+            if path == marker and marker not in entries[work]:
+                raise FileNotFoundError
+            return directory if path in entries else regular
+
+        def create(path, **_):
+            entries.setdefault(path, [])
+            if path == work and work not in entries[out]:
+                entries[out].append(work)
+
+        locks = Mock(LOCK_EX=2, LOCK_NB=4, F_DUPFD_CLOEXEC=1030)
+        locks.fcntl.side_effect = [100, 101] * 2
+        with patch.dict(sys.modules, {"fcntl": locks}), \
+                patch.object(os, "O_DIRECTORY", 1, create=True), \
+                patch.object(os, "O_NOFOLLOW", 2, create=True), \
+                patch.object(os, "open", return_value=3), patch.object(os, "close"), \
+                patch.object(os, "fstat", return_value=Mock(st_dev=1, st_ino=9)), \
+                patch.object(Path, "lstat", status), patch.object(Path, "mkdir", create), \
+                patch.object(Path, "iterdir", lambda p: iter(entries.get(p, []))), \
+                patch.object(Path, "open", unittest.mock.mock_open()) as opened, \
+                patch.object(Path, "read_text") as read:
+            for mode in ("x", "w"):
+                guard.preflight(out, work)
+                with guard.ExitStack() as stack:
+                    roots, _ = guard.lock_folders(stack, out, work)
+                    guard.check(roots, {})
+                    stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": guard.layout(out, work)}
+                    empty = not any(work.iterdir()) and all(p == work for p in out.iterdir())
+                    guard.claim(marker, stamp, empty)
+                    opened.assert_called_with(mode)
+                    if mode == "x":
+                        entries[out].extend([out / "vmlinux", out / "rootfs.ext4"])
+                        entries[work].extend([marker, work / "builder"])
+                        entries[work / "builder"] = []
+                        stamp["dirs"] = guard.layout(out, work)
+                        read.return_value = guard.json.dumps(stamp)
+            self.assertEqual(locks.flock.call_count, 4)
+            read.return_value = "null"
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                guard.claim(marker, stamp, False)
 
     def test_unknown_output_stops_before_creating_work(self):
         out, work = Path("out"), Path("work")

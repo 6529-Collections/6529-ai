@@ -336,6 +336,7 @@ make_test_image() {
 make_guest_image() {
   # install_service gives host/ to the service user. The guest guard
   # needs root to own the build folders and their parents on every run.
+  # Leave older host/guest and cache/guest trees in place for inspection.
   local out="$DATA/cache/guest-build"
   log "building the Firecracker guest's kernel and image"
   WORK="$out/work" "$REPO/deploy/guest/build.sh" "$out" >"$DATA/guest-build.log" 2>&1 \

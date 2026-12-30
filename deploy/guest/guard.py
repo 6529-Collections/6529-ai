@@ -212,6 +212,10 @@ def lock_folders(stack, out, work):
         try:
             fd = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 100)
             stack.callback(os.close, fd)
+        except OSError as error:
+            raise OSError(
+                f"cannot reserve a guest lock descriptor at 100 or above, check the open file limit: {error}"
+            ) from error
         finally:
             os.close(opened)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
