@@ -276,6 +276,7 @@ fn random_below(d: Duration) -> Duration {
 
 /// The companies added in the page, their keys and their chosen models.
 pub struct Upstreams {
+    read_only: bool,
     dir: Option<PathBuf>,
     entries: RwLock<Vec<Entry>>,
     /// Held across each change to the files, so two changes can't
@@ -307,12 +308,16 @@ impl Upstreams {
     /// Without a data folder nothing can be added. `client` must follow no
     /// redirect, so a key never goes to another host.
     pub fn load(dir: Option<PathBuf>, client: reqwest::Client) -> Upstreams {
-        let entries = dir.as_deref().map(load_entries).unwrap_or_default();
+        let (entries, read_only) = dir.as_deref().map(load_entries).unwrap_or_default();
+        if read_only {
+            log::error!("Company settings are read-only. Check upstreams.json and the company keys, then restart.");
+        }
         if !entries.is_empty() {
             let names: Vec<&str> = entries.iter().map(|e| e.saved.name.as_str()).collect();
             log::info!("closed models: {} added in the page, used from this computer alone", names.join(", "));
         }
         Upstreams {
+            read_only,
             dir,
             entries: RwLock::new(entries),
             writing: Mutex::new(()),
@@ -322,6 +327,15 @@ impl Upstreams {
             schedule: RwLock::new(ReadSchedule::default()),
             turns: Arc::new(anthropic::Turns::default()),
         }
+    }
+
+    fn check_writable(&self) -> Result<(), UpstreamError> {
+        if self.read_only {
+            return Err(UpstreamError::Save(
+                "Check upstreams.json and the company keys, then restart the service.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Points `kind` at another base URL, HTTPS or plain HTTP to loopback.
@@ -372,6 +386,9 @@ impl Upstreams {
     /// timeout changes nothing, and the next read tries again. The chosen
     /// models never change.
     pub async fn read_all(&self) {
+        if self.read_only {
+            return;
+        }
         let companies: Vec<(String, UpstreamKind, String, String, Secret)> = read(&self.entries)
             .iter()
             .filter_map(|e| {
@@ -407,6 +424,7 @@ impl Upstreams {
     /// `upstreams.json`. With `seen_now`, the person sees the list now, so
     /// none of its models count as new. Says what the list holds.
     fn keep_list(&self, id: &str, listed: Vec<UpstreamModel>, seen_now: bool) -> Result<String, UpstreamError> {
+        self.check_writable()?;
         let dir = self.dir.clone().ok_or_else(|| not_added(id))?;
         let _w = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let mut next: Vec<Saved> = read(&self.entries).iter().map(|e| e.saved.clone()).collect();
@@ -505,6 +523,7 @@ impl Upstreams {
     /// the company and its key only when the company accepts it. Returns
     /// the company and its list, from which the page chooses models.
     pub async fn add(&self, body: AddUpstreamBody) -> Result<(UpstreamView, Vec<AvailableModel>), UpstreamError> {
+        self.check_writable()?;
         let dir = self.dir.clone().ok_or_else(|| {
             UpstreamError::Invalid("this service has no data folder to keep a key in, so it can't add a company".into())
         })?;
@@ -596,6 +615,7 @@ impl Upstreams {
     /// models: the models new to them are marked in the answer, and none
     /// counts as new after it.
     pub async fn refresh(&self, id: &str) -> Result<Vec<AvailableModel>, UpstreamError> {
+        self.check_writable()?;
         let (kind, name, base, key) = {
             let entries = read(&self.entries);
             let e = entries.iter().find(|e| e.saved.id == id).ok_or_else(|| not_added(id))?;
@@ -637,6 +657,7 @@ impl Upstreams {
     /// list dropped stays until the person unticks it. A company whose list
     /// was never read has it read first.
     pub async fn choose(&self, id: &str, models: &[String]) -> Result<UpstreamView, UpstreamError> {
+        self.check_writable()?;
         let dir = self.dir.clone().ok_or_else(|| not_added(id))?;
         if models.len() > 200 {
             return Err(UpstreamError::Invalid("choose at most 200 models".into()));
@@ -671,6 +692,7 @@ impl Upstreams {
     /// Forgets a company: its models leave Chat and `/v1/models` at once,
     /// and its key file is deleted.
     pub fn remove(&self, id: &str) -> Result<UpstreamView, UpstreamError> {
+        self.check_writable()?;
         let dir = self.dir.clone().ok_or_else(|| not_added(id))?;
         let _w = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         let (gone, next): (Vec<Saved>, Vec<Saved>) =
@@ -990,19 +1012,41 @@ fn save_list(dir: &Path, list: &[Saved]) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}; nothing changed", path.display()))
 }
 
-fn load_entries(dir: &Path) -> Vec<Entry> {
+// A missing list can mean first use, or a lost list with keys still on disk.
+fn first_use(dir: &Path) -> bool {
+    if !matches!(dir.join(FILE).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return false;
+    }
+    match std::fs::read_dir(dir.join("keys")) {
+        Ok(mut files) => files.all(|file| {
+            file.is_ok_and(|f| {
+                let name = f.file_name();
+                let name = name.to_string_lossy();
+                !(name.starts_with("upstream-") && name.ends_with(".key"))
+            })
+        }),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Returns the entries we can use and whether the list must stay read-only.
+fn load_entries(dir: &Path) -> (Vec<Entry>, bool) {
     let path = dir.join(FILE);
     let saved: Vec<Saved> = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::error!("{} is not a list of closed models' APIs ({e}); using none of them", path.display());
-            Vec::new()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(list) => list,
+            Err(e) => {
+                log::error!("{} is not a list of closed models' APIs ({e})", path.display());
+                return (Vec::new(), true);
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && first_use(dir) => return (Vec::new(), false),
         Err(e) => {
-            log::error!("cannot read {}: {e}; using none of the closed models' APIs", path.display());
-            Vec::new()
+            log::error!("cannot read {}: {e}", path.display());
+            return (Vec::new(), true);
         }
     };
+    let count = saved.len();
     let mut out: Vec<Entry> = Vec::new();
     for s in saved {
         // The ID names a file, so it holds nothing but a plain name.
@@ -1024,7 +1068,8 @@ fn load_entries(dir: &Path) -> Vec<Entry> {
         }
         out.push(Entry { saved: s, key, state, checked_at: None });
     }
-    out
+    let incomplete = out.len() != count;
+    (out, incomplete)
 }
 
 /// A key file someone loosened by hand goes back to its owner only.
@@ -1189,6 +1234,76 @@ pub struct UpstreamModelsReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn restart(dir: &Path) -> Upstreams {
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        Upstreams::load(Some(dir.to_owned()), client)
+    }
+
+    #[tokio::test]
+    async fn an_incomplete_company_list_blocks_edits_and_daily_saves_until_repaired() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ai-upstream-repair-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(FILE);
+        let key = key_path(&dir, "one");
+        fs::create_dir(dir.join("keys")).unwrap();
+        fs::write(&key, b"synthetic").unwrap();
+        let mock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        mock.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", mock.local_addr().unwrap());
+        let mut companies = serde_json::json!([
+            {"id":"one", "kind":"openai-compatible", "name":"One", "baseUrl":base},
+            {"id":"two", "kind":"openai-compatible", "name":"Two", "baseUrl":"https://two.example"}
+        ]);
+        let original = serde_json::to_vec(&companies).unwrap();
+        companies[1]["baseUrl"] = "invalid".into();
+        let partial = serde_json::to_vec(&companies).unwrap();
+        fs::write(&path, &partial).unwrap();
+        for _ in 0..2 {
+            let loaded = restart(&dir);
+            assert!(loaded.view("one").is_some());
+            assert!(loaded.view("two").is_none());
+            tokio::time::timeout(Duration::from_secs(1), loaded.read_all()).await.unwrap();
+            assert!(matches!(loaded.refresh("one").await, Err(UpstreamError::Save(_))));
+            assert_eq!(mock.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            // A successful daily reply would otherwise replace both entries with one.
+            assert!(matches!(loaded.keep_list("one", vec![], false), Err(UpstreamError::Save(_))));
+            assert!(matches!(loaded.choose("one", &[]).await, Err(UpstreamError::Save(_))));
+            assert!(matches!(loaded.remove("one"), Err(UpstreamError::Save(_))));
+            assert_eq!(fs::read(&path).unwrap(), partial);
+            assert_eq!(fs::read(&key).unwrap(), b"synthetic");
+        }
+        fs::write(&path, original).unwrap();
+        let repaired = restart(&dir);
+        repaired.keep_list("one", vec![], false).unwrap();
+        assert_eq!(restart(&dir).views().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_damaged_company_list_stops_add_before_key_validation() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ai-upstream-add-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(FILE);
+        let add = || AddUpstreamBody { kind: UpstreamKind::Openai, name: None, base_url: None, key: String::new() };
+        assert!(matches!(restart(&dir).add(add()).await, Err(UpstreamError::Invalid(_))));
+        fs::create_dir(dir.join("keys")).unwrap();
+        let key = key_path(&dir, "openai");
+        fs::write(&key, b"synthetic").unwrap();
+        assert!(matches!(restart(&dir).add(add()).await, Err(UpstreamError::Save(_))));
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(restart(&dir).add(add()).await, Err(UpstreamError::Save(_))));
+        fs::remove_dir(&path).unwrap();
+        for bytes in ["[", r#"[{"id":"one","kind":"future","name":"One","baseUrl":"https://one.example"}]"#] {
+            fs::write(&path, bytes).unwrap();
+            assert!(matches!(restart(&dir).add(add()).await, Err(UpstreamError::Save(_))));
+            assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+        }
+        assert_eq!(fs::read(&key).unwrap(), b"synthetic");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn base_urls_are_https_or_loopback() {
