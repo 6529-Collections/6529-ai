@@ -1538,6 +1538,7 @@ pub(crate) mod tests {
         use ai_host::helper::{Helper, HelperConfig, HelperOffer};
         let max = ai_host::Limits { cpu_millis: 2000, memory_bytes: 2 << 30, disk_bytes: 4 << 30, pids: 512 };
         let offer = HelperOffer {
+            sessions: dir.join("sessions"),
             backend: Arc::new(Obliging),
             max,
             max_sessions: 4,
