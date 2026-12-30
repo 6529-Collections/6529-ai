@@ -17,7 +17,7 @@
 //! and removes providers with no restart, and the file keeps the providers
 //! it added and the keys of those it removed from other sources.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -69,6 +69,27 @@ const RELISTEN_TRIES: u32 = 20;
 fn from_config(base: &NetworkConfig) -> NetworkFile {
     let serves = !base.offer.is_empty() || !base.offers.is_empty();
     NetworkFile { use_network: base.enabled, serve: base.enabled && serves, ..NetworkFile::default() }
+}
+
+/// Undo only the failed change. A provider edit can finish while the
+/// network starts, even when this was the first change on the page.
+fn restore(
+    data: &Path,
+    file: &Mutex<(NetworkFile, bool)>,
+    before: &NetworkFile,
+    from_page: bool,
+) -> Result<(), String> {
+    let mut held = file.lock().unwrap_or_else(|e| e.into_inner());
+    let restored =
+        NetworkFile { providers: held.0.providers.clone(), removed: held.0.removed.clone(), ..before.clone() };
+    let keep = from_page || !restored.providers.is_empty() || !restored.removed.is_empty();
+    if keep {
+        setup::save_network(data, &restored)?;
+    } else {
+        std::fs::remove_file(data.join(setup::NETWORK_FILE)).map_err(|e| e.to_string())?;
+    }
+    *held = (restored, keep);
+    Ok(())
 }
 
 fn transport_of(name: &str) -> Result<Transport, String> {
@@ -205,15 +226,14 @@ impl Switch {
         self.file.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Changes the file as `f` does, keeps it, and returns it; the page set
-    /// it from now on. Nothing changes when it can't be kept.
-    fn update(&self, f: impl FnOnce(&mut NetworkFile)) -> Result<NetworkFile, String> {
+    /// Keeps the page's change. Nothing changes when the save fails.
+    fn update(&self, f: impl FnOnce(&mut NetworkFile)) -> Result<(), String> {
         let mut held = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let mut file = held.0.clone();
         f(&mut file);
         setup::save_network(&self.parts.data, &file)?;
-        *held = (file.clone(), true);
-        Ok(file)
+        *held = (file, true);
+        Ok(())
     }
 
     /// Changes the page's providers as `f` does, under the file's lock: `f`
@@ -270,20 +290,7 @@ impl Switch {
             Err(e) => {
                 // Back as it was: the old choice and settings, and its
                 // network. A provider added meanwhile stays.
-                let restored = if from_page {
-                    self.update(|f| {
-                        f.use_network = before.use_network;
-                        f.serve = before.serve;
-                        f.transport.clone_from(&before.transport);
-                        f.offer.clone_from(&before.offer);
-                        f.whom.clone_from(&before.whom);
-                    })
-                    .map(|_| ())
-                } else {
-                    let removed = std::fs::remove_file(self.parts.data.join(setup::NETWORK_FILE));
-                    *self.file.lock().unwrap_or_else(|e| e.into_inner()) = (before.clone(), false);
-                    removed.map_err(|e| e.to_string())
-                };
+                let restored = restore(&self.parts.data, &self.file, &before, from_page);
                 if let Err(r) = restored {
                     log::warn!("the network: cannot put the earlier choice back in {}: {r}", setup::NETWORK_FILE);
                 }
@@ -613,6 +620,70 @@ mod tests {
         assert!(e.contains("is not a multiaddr"), "{e}");
         let e = page_entry(&ProviderBody { contact: vec![direct.into()], account: Some("0x12".into()) }).unwrap_err();
         assert!(e.contains("is not a wallet address"), "{e}");
+    }
+
+    #[test]
+    fn rollback_keeps_provider_edits_after_reload() {
+        let data = temp("rollback-edits");
+        for from_page in [false, true] {
+            for add in [false, true] {
+                let mut before = file(false, false);
+                if from_page {
+                    before.transport = Some("tor".into());
+                    before.offer = Some(vec!["earlier".into()]);
+                    setup::save_network(&data, &before).unwrap();
+                }
+                let previous = setup::load_network(&data).unwrap();
+                assert_eq!(previous.is_some(), from_page);
+                let mut pending = NetworkFile {
+                    transport: Some("direct".into()),
+                    offer: Some(vec!["example".into()]),
+                    whom: Some(Whom { require_account: true, allow_accounts: vec![] }),
+                    ..file(true, true)
+                };
+                setup::save_network(&data, &pending).unwrap();
+                // The page finishes a provider edit while the attempted start is pending.
+                if add {
+                    pending
+                        .providers
+                        .push(ProviderBody { contact: vec!["/ip4/198.51.100.7/tcp/4529".into()], account: None });
+                } else {
+                    pending.removed.push("example".into());
+                }
+                setup::save_network(&data, &pending).unwrap();
+                let expected = NetworkFile {
+                    providers: pending.providers.clone(),
+                    removed: pending.removed.clone(),
+                    ..before.clone()
+                };
+                let current = Mutex::new((pending, true));
+                restore(&data, &current, &before, from_page).unwrap();
+                assert_eq!(setup::load_network(&data).unwrap(), Some(expected.clone()));
+                assert_eq!(current.into_inner().unwrap(), (expected, true));
+                std::fs::remove_file(data.join(setup::NETWORK_FILE)).unwrap();
+            }
+        }
+        std::fs::remove_dir(data).unwrap();
+    }
+
+    #[test]
+    fn rollback_without_edits_restores_the_original_file_state() {
+        let data = temp("rollback-unchanged");
+        for from_page in [false, true] {
+            let before = file(false, false);
+            if from_page {
+                setup::save_network(&data, &before).unwrap();
+            }
+            let previous = setup::load_network(&data).unwrap();
+            let pending = file(true, true);
+            setup::save_network(&data, &pending).unwrap();
+            let current = Mutex::new((pending, true));
+            restore(&data, &current, &before, from_page).unwrap();
+            assert_eq!(setup::load_network(&data).unwrap(), previous);
+            assert_eq!(current.into_inner().unwrap(), (before, from_page));
+        }
+        std::fs::remove_file(data.join(setup::NETWORK_FILE)).unwrap();
+        std::fs::remove_dir(data).unwrap();
     }
 
     fn engines_and_state() -> (Engines, Arc<ApiState>) {
