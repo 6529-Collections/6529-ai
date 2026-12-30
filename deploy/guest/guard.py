@@ -225,6 +225,17 @@ def lock_folders(stack, out, work):
     return roots, fds
 
 
+def begin(roots):
+    """Claim only an empty pair or the exact layout of a completed build."""
+    out, work = roots
+    check(roots, {})
+    marker = work / MARK
+    prior = layout(out, work)
+    stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": prior}
+    claim(marker, stamp, not any(work.iterdir()) and all(p == work for p in out.iterdir()))
+    return marker, stamp
+
+
 def run(output, custom, previous):
     namespace = os.readlink("/proc/self/ns/mnt")
     require(all(re.fullmatch(r"mnt:\[\d+\]", value) for value in (previous, namespace))
@@ -247,11 +258,7 @@ def run(output, custom, previous):
     preflight(out, work)
     with ExitStack() as stack:
         roots, fds = lock_folders(stack, out, work)
-        check(roots, {})
-        marker = work / MARK
-        prior = layout(out, work)
-        stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": prior}
-        claim(marker, stamp, not any(work.iterdir()) and all(p == work for p in out.iterdir()))
+        marker, stamp = begin(roots)
         stamp["namespace"] = namespace
         env = dict(os.environ, OUT=str(out), WORK=str(work), REPO=str(REPO),
                    GUEST_STATE=json.dumps(stamp), GUEST_LOCKS=json.dumps(fds))

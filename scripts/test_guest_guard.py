@@ -230,10 +230,8 @@ class GuestGuard(unittest.TestCase):
                 guard.preflight(out, work)
                 with guard.ExitStack() as stack:
                     roots, _ = guard.lock_folders(stack, out, work)
-                    guard.check(roots, {})
-                    stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": guard.layout(out, work)}
-                    empty = not any(work.iterdir()) and all(p == work for p in out.iterdir())
-                    guard.claim(marker, stamp, empty)
+                    claimed, stamp = guard.begin(roots)
+                    self.assertEqual(claimed, marker)
                     opened.assert_called_with(mode)
                     if mode == "x":
                         entries[out].extend([out / "vmlinux", out / "rootfs.ext4"])
@@ -244,7 +242,7 @@ class GuestGuard(unittest.TestCase):
             self.assertEqual(locks.flock.call_count, 4)
             read.return_value = "null"
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                guard.claim(marker, stamp, False)
+                guard.begin(roots)
 
     def test_unknown_output_stops_before_creating_work(self):
         out, work = Path("out"), Path("work")
