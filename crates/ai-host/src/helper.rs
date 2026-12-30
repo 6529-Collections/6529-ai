@@ -200,6 +200,24 @@ impl From<WireError> for HostError {
     }
 }
 
+const SESSION_MARK: &str = ".6529-ai-session";
+
+/// Claim only a folder we created. Never adopt an existing folder by name.
+pub fn create_session_dir(sessions: &Path, id: &SessionId) -> io::Result<()> {
+    std::fs::create_dir_all(sessions)?;
+    let dir = sessions.join(id.as_str());
+    std::fs::create_dir(&dir)?;
+    let mut marker = std::fs::File::create_new(dir.join(SESSION_MARK))?;
+    std::io::Write::write_all(&mut marker, id.as_str().as_bytes())
+}
+
+/// Older folders without a marker need manual review.
+pub fn owns_session_dir(dir: &Path, id: &SessionId) -> bool {
+    let marker = dir.join(SESSION_MARK);
+    marker.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == id.as_str().len() as u64)
+        && std::fs::read(marker).is_ok_and(|bytes| bytes == id.as_str().as_bytes())
+}
+
 /// One offer the helper runs, as `Hello` reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferBounds {
@@ -339,6 +357,7 @@ fn invalid(why: impl Into<String>) -> HostError {
 
 /// One offer the helper runs, from its own config.
 pub struct HelperOffer {
+    pub sessions: PathBuf,
     pub backend: Arc<dyn Backend>,
     pub max: Limits,
     pub max_sessions: usize,
@@ -852,7 +871,10 @@ impl Helper {
             }
             None => None,
         };
-        let result = o.backend.create(spec, net, tar.as_deref()).await;
+        let result = match create_session_dir(&o.sessions, &spec.id) {
+            Ok(()) => o.backend.create(spec, net, tar.as_deref()).await,
+            Err(e) => Err(e.into()),
+        };
         if let Some(path) = tar {
             let _ = tokio::fs::remove_file(path).await;
         }
@@ -1651,6 +1673,7 @@ mod tests {
         offers.insert(
             Offer::Vm,
             HelperOffer {
+                sessions: dir.join("sessions"),
                 backend: fake.clone(),
                 max,
                 max_sessions: 2,
@@ -1725,6 +1748,7 @@ mod tests {
         };
         let max = Limits { cpu_millis: 2000, memory_bytes: 2048 * MIB, disk_bytes: 4096 * MIB, pids: 512 };
         let mut o = HelperOffer {
+            sessions: PathBuf::from("/sessions"),
             backend: Arc::new(FakeBackend::default()),
             max,
             max_sessions: 2,

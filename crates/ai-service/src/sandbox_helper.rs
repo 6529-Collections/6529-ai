@@ -114,7 +114,15 @@ pub async fn run(config_path: &Path, socket: &Path) -> Result<(), String> {
         }
         offers.insert(
             offer,
-            HelperOffer { backend, max: c.session.limits(), max_sessions: c.max_sessions, images, gpu, gpu_error },
+            HelperOffer {
+                sessions,
+                backend,
+                max: c.session.limits(),
+                max_sessions: c.max_sessions,
+                images,
+                gpu,
+                gpu_error,
+            },
         );
     }
     if offers.is_empty() {
@@ -352,27 +360,69 @@ async fn clean_up(runner: &dyn Runner, cfg: &Config, state: &Path) {
         .map(|c| c.workspaces_dir.clone().unwrap_or_else(|| state.join("sessions")))
         .collect();
     for sessions in folders {
-        let Ok(entries) = std::fs::read_dir(&sessions) else { continue };
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            if entry.file_name() == ai_host::template::TEMPLATES_DIR {
-                // Snapshots of booted guests: a cache that outlives the helper.
+        clean_sessions(runner, &sessions, || std::fs::read_to_string("/proc/self/mountinfo")).await;
+    }
+}
+
+fn may_remove(dir: &Path, id: &ai_host::SessionId) -> bool {
+    if !ai_host::helper::owns_session_dir(dir, id) {
+        return false;
+    }
+    // An interrupted sleep may have left only the temporary record.
+    if !matches!(dir.join("sleep.json.tmp").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return false;
+    }
+    match dir.join("sleep.json").symlink_metadata() {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) if meta.is_file() => {
+            let Some(parent) = dir.parent().and_then(Path::to_str) else { return false };
+            let paths = ai_host::SessionPaths::new(parent, id);
+            ai_host::sleep::read_record(&paths).is_some_and(|r| r.spec.id == *id && r.woken_ms.is_some())
+        }
+        _ => false,
+    }
+}
+
+fn session_mounts(info: &str, dir: &Path) -> Option<Vec<PathBuf>> {
+    if info.is_empty() || info.lines().any(|line| line.split(' ').nth(4).is_none_or(str::is_empty)) {
+        return None;
+    }
+    Some(mounts_under(info, dir))
+}
+
+async fn clean_sessions(runner: &dyn Runner, sessions: &Path, mounts: impl Fn() -> std::io::Result<String>) {
+    let Ok(sessions) = sessions.canonicalize() else { return };
+    if sessions.to_str().is_none() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(sessions) else { return };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { continue };
+        let Ok(id) = ai_host::SessionId::new(name) else { continue };
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) || !may_remove(&dir, &id) {
+            continue;
+        }
+        let Some(points) = mounts().ok().and_then(|info| session_mounts(&info, &dir)) else { return };
+        if !points.is_empty() {
+            let mount = dir.join("workspace");
+            if points.as_slice() != std::slice::from_ref(&mount) || !mount.symlink_metadata().is_ok_and(|m| m.is_dir())
+            {
                 continue;
             }
-            if let Ok(id) = ai_host::SessionId::new(&entry.file_name().to_string_lossy()) {
-                let paths = ai_host::SessionPaths::new(&sessions.to_string_lossy(), &id);
-                if ai_host::sleep::sleeping(&paths) {
-                    log::info!("session {id} sleeps in {}, and stays for its wake", dir.display());
-                    continue;
-                }
+            let Some(path) = mount.to_str() else { continue };
+            let umount = ai_host::HostCommand::privileged("umount", [path]);
+            if !runner.run(&umount, b"", Some(std::time::Duration::from_secs(30))).await.is_ok_and(|o| o.success()) {
+                continue;
             }
-            let mount = dir.join("workspace");
-            let umount = ai_host::HostCommand::privileged("umount", [mount.to_string_lossy().into_owned()]);
-            let _ = runner.run(&umount, b"", Some(std::time::Duration::from_secs(30))).await;
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => log::info!("removed {}, which a run before left", dir.display()),
-                Err(e) => log::warn!("cannot remove {}, which a run before left: {e}", dir.display()),
+            let Some(remaining) = mounts().ok().and_then(|info| session_mounts(&info, &dir)) else { return };
+            if !remaining.is_empty() || !may_remove(&dir, &id) {
+                continue;
             }
+        }
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => log::info!("removed {}, which a run before left", dir.display()),
+            Err(e) => log::warn!("cannot remove {}, which a run before left: {e}", dir.display()),
         }
     }
 }
@@ -404,6 +454,83 @@ fn kill_cgroups(root: &Path) {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[derive(Default)]
+    struct RefuseUnmount(std::sync::Mutex<Vec<ai_host::HostCommand>>);
+
+    impl ai_host::Runner for RefuseUnmount {
+        fn run<'a>(
+            &'a self,
+            cmd: &'a ai_host::HostCommand,
+            _: &'a [u8],
+            _: Option<std::time::Duration>,
+        ) -> ai_host::BoxFuture<'a, std::io::Result<ai_host::runner::CommandOutput>> {
+            self.0.lock().unwrap().push(cmd.clone());
+            Box::pin(async { Err(std::io::Error::other("busy")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn cleanup_requires_ownership_and_a_known_sleep_and_mount_state() {
+        use ai_host::helper::create_session_dir;
+        use ai_host::SessionId;
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("ai-cleanup-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let runner = RefuseUnmount::default();
+        for name in ["photos", "not a session", ".templates"] {
+            fs::create_dir_all(root.join(name).join("workspace")).unwrap();
+            fs::write(root.join(name).join("workspace.ext4"), b"keep").unwrap();
+        }
+        assert!(create_session_dir(&root, &SessionId::new("photos").unwrap()).is_err());
+        for name in ["old", "broken", "saving", "renamed", "asleep", "busy"] {
+            create_session_dir(&root, &SessionId::new(name).unwrap()).unwrap();
+        }
+        fs::rename(root.join("renamed"), root.join("different")).unwrap();
+        fs::write(root.join("broken/sleep.json"), b"{").unwrap();
+        fs::write(root.join("saving/sleep.json.tmp"), b"{").unwrap();
+        let mut spec: ai_host::SessionSpec =
+            serde_json::from_str(include_str!("../../ai-host/tests/fixtures/work-session.spec.json")).unwrap();
+        spec.id = SessionId::new("asleep").unwrap();
+        let range = ai_host::SessionRange::DEFAULT;
+        let record = ai_host::SleepRecord {
+            format: 1,
+            backend: "gvisor".into(),
+            spec,
+            net: ai_host::SessionNet::for_index(range, 1, range.proxy()),
+            info: ai_host::SleepInfo {
+                generation: 1,
+                slept_ms: 5,
+                disk_bytes: 10,
+                memory_bytes: 20,
+                memory_kept_bytes: 5,
+                took_ms: 1,
+            },
+            woken_ms: None,
+            layout: 0,
+        };
+        fs::write(root.join("asleep/sleep.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+        fs::create_dir(root.join("busy/workspace")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("old"), root.join("link")).unwrap();
+        super::clean_sessions(&runner, &root, || Err(std::io::Error::other("unknown"))).await;
+        super::clean_sessions(&runner, &root, || Ok("incomplete".into())).await;
+        assert!(root.join("old").exists());
+        let mount = root.canonicalize().unwrap().join("busy/workspace");
+        let field = mount.to_str().unwrap().replace('\\', "\\134").replace(' ', "\\040");
+        super::clean_sessions(&runner, &root, || Ok(format!("1 2 3 / {field} rw - ext4 mock rw"))).await;
+        assert!(!root.join("old").exists());
+        assert_eq!(
+            runner.0.lock().unwrap().as_slice(),
+            &[ai_host::HostCommand::privileged("umount", [mount.to_str().unwrap()])]
+        );
+        for name in ["photos", "not a session", ".templates", "different", "asleep", "broken", "saving", "busy"] {
+            assert!(root.join(name).is_dir(), "{name}");
+        }
+        #[cfg(unix)]
+        assert!(root.join("link").is_symlink());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn unit(name: &str) -> String {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/release/linux");
