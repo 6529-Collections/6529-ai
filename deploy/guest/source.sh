@@ -95,7 +95,7 @@ tar -xJf "$S/linux/linux-$KVER.tar.xz" -O "linux-$KVER/COPYING" >"$S/licenses/CO
 tar -xJf "$S/linux/linux-$KVER.tar.xz" -O "linux-$KVER/LICENSES/preferred/GPL-2.0" >"$S/licenses/GPL-2.0"
 
 # --- How it was built. --------------------------------------------------------------
-cp "$REPO/deploy/guest/build.sh" "$REPO/deploy/guest/source.sh" "$REPO/deploy/guest/debian_sources.py" \
+cp "$REPO/deploy/guest/guard.py" "$REPO/deploy/guest/build.sh" "$REPO/deploy/guest/source.sh" "$REPO/deploy/guest/debian_sources.py" \
   "$PINS" "$REPO/rust-toolchain.toml" "$S/build/"
 echo "$COMMIT" >"$S/build/COMMIT"
 cp "$REPO/LICENSE" "$S/licenses/Apache-2.0"

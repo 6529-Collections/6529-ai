@@ -38,11 +38,21 @@
 # WORK is set) and checked against pins/guest.tsv before use.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT="${1:?usage: deploy/guest/build.sh OUT}"
-mkdir -p "$OUT"
-OUT="$(cd "$OUT" && pwd)"
-WORK="${WORK:-$OUT/work}"
+# Use dedicated, initially empty output and work folders. An interrupted
+# run or an older cache needs inspection. Leave it in place and choose
+# fresh folders. Linux needs Python 3.10+ and util-linux unshare.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  [ "$(id -u)" = 0 ] || { echo "The guest build needs root on Linux." >&2; exit 1; }
+  here="$(cd "$(dirname "$0")" && pwd -P)"
+  previous=$(readlink /proc/self/ns/mnt)
+  exec unshare --mount --propagation private -- python3 -I "$here/guard.py" run \
+    "${1:?usage: deploy/guest/build.sh OUT}" "${WORK-}" "$previous"
+fi
+
+# guard.py runs this function in the private namespace with both folders locked.
+build_guest() {
+guard() { python3 -I "$REPO/deploy/guest/guard.py" "$@"; }
+guard check
 JOBS="${JOBS:-$(nproc)}"
 PINS="$REPO/pins/guest.tsv"
 
@@ -120,24 +130,25 @@ APTOPT=(--aptopt='Acquire::Check-Valid-Until "false"')
 
 # --- The build root: Debian's compiler, e2fsprogs, tar and zstd. --------------
 BUILDER="$WORK/builder"
-if [ ! -x "$BUILDER/usr/bin/gcc" ] || [ ! -x "$BUILDER/usr/bin/zstd" ] \
+unset GUEST_REBUILT
+GUEST_BUILDER=$(guard check "$BUILDER")
+if [ "$GUEST_BUILDER" = null ] || [ ! -x "$BUILDER/usr/bin/gcc" ] || [ ! -x "$BUILDER/usr/bin/zstd" ] \
   || [ "$(cat "$BUILDER/.snapshot" 2>/dev/null)" != "$STAMP" ]; then
   log "making the build root"
-  rm -rf "$BUILDER"
+  guard remove "$BUILDER"
   mmdebstrap --quiet --variant=minbase --keyring="$KEYRING" "${APTOPT[@]}" --format=directory \
     --include=build-essential,bc,bison,flex,libelf-dev,libssl-dev,xz-utils,cpio,dwarves,e2fsprogs,libarchive13t64,zstd \
     "$SUITE" "$BUILDER" "${MIRRORS[@]}"
+  GUEST_BUILDER=$(guard created)
+  export GUEST_REBUILT=1
   echo "$STAMP" >"$BUILDER/.snapshot"
 fi
+export GUEST_BUILDER
+guard check
 
 in_builder() { # command... -> runs it in the build root, with /dev and /proc
-  mount --bind /dev "$BUILDER/dev"
-  mount -t proc proc "$BUILDER/proc"
-  local rc=0
-  chroot "$BUILDER" env -i LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
-    E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" HOME=/root "$@" || rc=$?
-  umount "$BUILDER/proc" "$BUILDER/dev"
-  return $rc
+  guard inside env -i LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+    E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" HOME=/root "$@"
 }
 
 # --- The kernel. ---------------------------------------------------------------
@@ -145,9 +156,10 @@ KERNEL_TAR=$(fetch linux)
 KERNEL_CONFIG=$(fetch "$KERNEL_ROW")
 KVER=$(pin linux release)
 SRC="$BUILDER/build/linux-$KVER"
+guard check "$SRC"
 if [ ! -f "$SRC/$KERNEL_FILE" ]; then
   log "building Linux $KVER with $JOBS jobs"
-  rm -rf "$SRC"
+  guard remove "$SRC"
   mkdir -p "$SRC"
   tar -xJf "$KERNEL_TAR" -C "$SRC" --strip-components=1 --no-same-owner
   cp "$KERNEL_CONFIG" "$SRC/.config"
@@ -224,7 +236,8 @@ tar -tf "$ROOT_TAR" | awk '$0 == "etc/resolv.conf" || $0 == "./etc/resolv.conf" 
 sort -u "$WORK/sources.txt" >"$OUT/sources.txt"
 # Each package's copyright file, as the image holds it, for the source
 # bundle's licenses.
-rm -rf "$OUT/copyright" "$WORK/doc"
+guard remove "$OUT/copyright"
+guard remove "$WORK/doc"
 mkdir -p "$OUT/copyright" "$WORK/doc"
 tar -xf "$ROOT_TAR" -C "$WORK/doc" --wildcards './usr/share/doc/*/copyright'
 for f in "$WORK"/doc/usr/share/doc/*/copyright; do
@@ -235,6 +248,7 @@ done
 # read-only under an overlay, so it needs no journal.
 bytes=$(stat -c %s "$ROOT_TAR")
 mib=$(( (bytes * 5 / 4) / 1048576 + 64 ))
+guard check
 rm -f "$BUILDER/build/rootfs.tar" "$BUILDER/build/rootfs.ext4"
 mkdir -p "$BUILDER/build"
 cp "$ROOT_TAR" "$BUILDER/build/rootfs.tar"
@@ -242,6 +256,7 @@ in_builder mke2fs -q -F -t ext4 -O ^has_journal -m 0 -L ai6529-root \
   -U 6529a16e-0000-4000-8000-000000006529 -E hash_seed=6529a16e-0000-4000-8000-000000006529,root_owner=0:0 \
   -d /build/rootfs.tar /build/rootfs.ext4 "${mib}M"
 install -m 644 "$BUILDER/build/rootfs.ext4" "$OUT/rootfs.ext4"
+guard check
 rm -f "$BUILDER/build/rootfs.tar" "$BUILDER/build/rootfs.ext4"
 
 # --- What was made. -----------------------------------------------------------
@@ -262,14 +277,17 @@ rm -f "$BUILDER/build/rootfs.tar" "$BUILDER/build/rootfs.ext4"
 # 64 MiB window, in one thread, so two builds give the same bytes. The
 # app's decoder accepts windows of up to 100 MB.
 log "making $ARCHIVE"
-rm -rf "$BUILDER/build/pack" "$BUILDER/build/guest.tar.zst"
+guard remove "$BUILDER/build/pack"
+rm -f "$BUILDER/build/guest.tar.zst"
 mkdir -p "$BUILDER/build/pack"
 install -m 644 "$OUT/$KERNEL_OUT" "$OUT/rootfs.ext4" "$OUT/manifest.txt" "$BUILDER/build/pack/"
 in_builder sh -c 'cd /build/pack && tar --format=ustar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
   --numeric-owner --mode=0644 -cf - "$@" | zstd -q -f -19 --long=26 -T1 -o /build/guest.tar.zst' \
   sh "$KERNEL_OUT" manifest.txt rootfs.ext4
 install -m 644 "$BUILDER/build/guest.tar.zst" "$OUT/$ARCHIVE"
-rm -rf "$BUILDER/build/pack" "$BUILDER/build/guest.tar.zst"
+guard check
+rm -f "$BUILDER/build/pack/"{"$KERNEL_OUT",manifest.txt,rootfs.ext4} "$BUILDER/build/guest.tar.zst"
+rmdir "$BUILDER/build/pack"
 
 for pair in $OUT_ROWS; do
   f=${pair%%:*} row=${pair#*:}
@@ -282,3 +300,5 @@ for pair in $OUT_ROWS; do
   fi
   printf '%s  %s  %s bytes  %s\n' "$sha" "$OUT/$f" "$size" "$verdict"
 done
+guard check
+}
