@@ -83,13 +83,19 @@ fn restore(
     let restored =
         NetworkFile { providers: held.0.providers.clone(), removed: held.0.removed.clone(), ..before.clone() };
     let keep = from_page || !restored.providers.is_empty() || !restored.removed.is_empty();
-    if keep {
-        setup::save_network(data, &restored)?;
+    let saved = if keep {
+        setup::save_network(data, &restored)
     } else {
-        std::fs::remove_file(data.join(setup::NETWORK_FILE)).map_err(|e| e.to_string())?;
-    }
+        match std::fs::remove_file(data.join(setup::NETWORK_FILE)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    };
+    // A later provider edit must never save the failed choice, even if
+    // the earlier settings could not be written back this time.
     *held = (restored, keep);
-    Ok(())
+    saved
 }
 
 fn transport_of(name: &str) -> Result<Transport, String> {
@@ -291,11 +297,11 @@ impl Switch {
                 // Back as it was: the old choice and settings, and its
                 // network. A provider added meanwhile stays.
                 let restored = restore(&self.parts.data, &self.file, &before, from_page);
-                if let Err(r) = restored {
+                if let Err(r) = &restored {
                     log::warn!("the network: cannot put the earlier choice back in {}: {r}", setup::NETWORK_FILE);
                 }
                 let back = effective(&self.base, &before)?;
-                let why = match self.parts.start_again(&back).await {
+                let mut why = match self.parts.start_again(&back).await {
                     Ok(n) => {
                         *running = n;
                         format!("the network didn't start: {e}; it stays as it was")
@@ -310,6 +316,11 @@ impl Switch {
                         format!("the network didn't start: {e}{held}; it is off until 6529 AI starts again")
                     }
                 };
+                if restored.is_err() {
+                    why.push_str(
+                        ". Could not restore network.json. Save your network settings again before restarting.",
+                    );
+                }
                 *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.clone());
                 Err(why)
             }
@@ -663,6 +674,39 @@ mod tests {
                 std::fs::remove_file(data.join(setup::NETWORK_FILE)).unwrap();
             }
         }
+        std::fs::remove_dir(data).unwrap();
+    }
+
+    #[test]
+    fn rollback_rejects_the_failed_choice_even_when_disk_writes_fail() {
+        let data = temp("rollback-errors");
+        let path = data.join(setup::NETWORK_FILE);
+        let before = file(false, false);
+        let pending = NetworkFile {
+            transport: Some("direct".into()),
+            whom: Some(Whom { require_account: false, allow_accounts: vec![] }),
+            ..file(true, true)
+        };
+        let current = Mutex::new((pending.clone(), true));
+        std::fs::create_dir(&path).unwrap();
+        assert!(restore(&data, &current, &before, false).is_err());
+        assert_eq!(*current.lock().unwrap(), (before.clone(), false));
+        std::fs::remove_dir(&path).unwrap();
+        *current.lock().unwrap() = (pending.clone(), true);
+        restore(&data, &current, &before, false).unwrap();
+        assert_eq!(*current.lock().unwrap(), (before.clone(), false));
+
+        let mut edited = pending;
+        edited.removed.push("example".into());
+        setup::save_network(&data, &edited).unwrap();
+        *current.lock().unwrap() = (edited, true);
+        let tmp = path.with_extension("json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(restore(&data, &current, &before, false).is_err());
+        let expected = NetworkFile { removed: vec!["example".into()], ..before };
+        assert_eq!(current.into_inner().unwrap(), (expected, true));
+        std::fs::remove_dir(tmp).unwrap();
+        std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(data).unwrap();
     }
 
