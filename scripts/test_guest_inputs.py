@@ -45,7 +45,7 @@ def folder(files):
     manifest.read_text.return_value = "linux example\npackages:\n  base 1\n  alias 1\n"
     directory.is_symlink.return_value = False
     directory.iterdir.side_effect = lambda: [Path(name) for name in files]
-    directory.__truediv__.side_effect = files.__getitem__
+    directory.__truediv__.side_effect = lambda key: files[str(key)]
     return root
 
 
@@ -98,11 +98,25 @@ class GuestInputs(unittest.TestCase):
             [("base", (tarfile.SYMTYPE, "second")), ("second", (tarfile.SYMTYPE, "base"))],
             [("base/copyright", (tarfile.LNKTYPE, "./other/copyright"))],
             [("base/copyright", (tarfile.FIFOTYPE, ""))],
+            [("base/copyright", (tarfile.LNKTYPE, "./usr/share/doc/other/copyright")),
+             ("other/copyright", (tarfile.SYMTYPE, "../base/copyright"))],
+            [("base/./copyright", b"one"), ("base/copyright", b"two")],
             [("base", (tarfile.SYMTYPE, "missing/../other")), ("other/copyright", b"text")],
             [("base/copyright", b"one"), ("base/copyright", b"two")],
         ):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 collect(entries, "base")
+
+    def test_errors_identify_the_package_or_manifest(self):
+        with self.assertRaisesRegex(ValueError, "base links outside"):
+            collect([("base/copyright", (tarfile.LNKTYPE, "./other/copyright"))], "base")
+        root = folder({})
+        manifest = root / "manifest.txt"
+        manifest.__str__.return_value = "arm/manifest.txt"
+        for body in ("linux example", "packages:\npackages:"):
+            manifest.read_text.return_value = body
+            with self.assertRaisesRegex(ValueError, "arm/manifest.txt"):
+                inputs.verify([root])
 
     def test_package_list_bounds_output_names(self):
         self.assertEqual(inputs.packages(["libc6 1", "g++ 2"]), {"libc6", "g++"})
@@ -119,6 +133,8 @@ class GuestInputs(unittest.TestCase):
 
     def test_scripts_guard_cache_and_publish_helpers(self):
         build = (GUEST / "build.sh").read_text()
+        for call in ('guard check "$SRC"', 'guard remove "$SRC"', 'inputs reuse', 'inputs save'):
+            self.assertEqual(build.count(call), 1, call)
         self.assertLess(build.index('guard check "$SRC"'), build.index("inputs reuse"))
         self.assertLess(build.index('guard remove "$SRC"'), build.index("in_builder make"))
         self.assertLess(build.index("the kernel build failed"), build.index("inputs save"))

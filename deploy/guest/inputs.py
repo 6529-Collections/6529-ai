@@ -80,6 +80,8 @@ def notice(index, package):
                 raise ValueError(f"invalid copyright link for {package}")
             if member.islnk():
                 # Tar hard links start at the archive root.
+                if not target.is_relative_to(DOC):
+                    raise ValueError(f"{package} links outside the guest docs")
                 target = target.relative_to(DOC)
                 path = DOC
             else:
@@ -113,7 +115,10 @@ def copyrights(archive, names):
 def verify(folders):
     seen = {}
     for folder in folders:
-        manifest = (folder / "manifest.txt").read_text().splitlines()
+        path = folder / "manifest.txt"
+        manifest = path.read_text().splitlines()
+        if manifest.count("packages:") != 1:
+            raise ValueError(f"expected one package list in {path}")
         names = packages(manifest[manifest.index("packages:") + 1:])
         directory = folder / "copyright"
         if directory.is_symlink() or {p.name for p in directory.iterdir()} != names:
