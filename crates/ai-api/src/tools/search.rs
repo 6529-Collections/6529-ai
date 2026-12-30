@@ -141,11 +141,30 @@ pub fn read_key(dir: &Path, provider: SearchProvider) -> Option<Secret> {
 /// Keeps the key, 0600 on Unix; on Windows the caller has made the data
 /// folder the user's alone first.
 pub fn save_key(dir: &Path, provider: SearchProvider, key: &Secret) -> Result<(), String> {
+    write_key(dir, provider, key, false)
+}
+
+/// A provider switch must leave any file from an earlier attempt alone.
+pub(super) fn save_new_key(dir: &Path, provider: SearchProvider, key: &Secret) -> Result<(), String> {
+    write_key(dir, provider, key, true)
+}
+
+fn write_key(dir: &Path, provider: SearchProvider, key: &Secret, new_only: bool) -> Result<(), String> {
     let path = key_path(dir, provider);
     let mut bytes = key.expose().as_bytes().to_vec();
     bytes.push(b'\n');
-    ai_keys::files::write_private(&path, &bytes)
-        .map_err(|e| format!("cannot write {}: {e}; the key was not kept", path.display()))
+    let written = if new_only {
+        ai_keys::files::write_private_new(&path, &bytes)
+    } else {
+        ai_keys::files::write_private(&path, &bytes).map(|()| true)
+    };
+    if !written.map_err(|e| format!("cannot write {}: {e}; the key was not kept", path.display()))? {
+        return Err(format!(
+            "A file already exists at keys/search-{}.key in the data folder. Move it to a secure backup, then retry. Removing the active key leaves this file in place.",
+            provider.id()
+        ));
+    }
+    Ok(())
 }
 
 /// Searches with `client`, which goes through the tools' proxy, at `base`.
