@@ -241,7 +241,14 @@ fn translated_stream(
         let key = t.key.clone();
         let mut s = anthropic::Stream::new(now(), include_usage, move |m: &str| redact(m, &key)).with_turns(turns);
         loop {
-            let out = match resp.chunk().await {
+            // A silent response or a ping gives us nothing to send, so
+            // a failed send alone cannot tell us the client has left.
+            let chunk = tokio::select! {
+                biased;
+                _ = tx.closed() => return,
+                chunk = resp.chunk() => chunk,
+            };
+            let out = match chunk {
                 Ok(Some(c)) => s.push(&c),
                 Ok(None) => s.end(),
                 Err(e) => {
@@ -264,4 +271,73 @@ fn translated_stream(
     r.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     r.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::upstreams::UpstreamModel;
+    use http_body_util::BodyExt;
+    use tokio::time::timeout;
+
+    const PING: Bytes = Bytes::from_static(b"data: {\"type\":\"ping\"}\n\n");
+
+    async fn started() -> (mpsc::Sender<Bytes>, Body) {
+        // Dropping the response being translated closes this in-memory upstream.
+        let (upstream, rx) = mpsc::channel(1);
+        let response = Response::new(reqwest::Body::wrap(ChannelBody(rx)));
+        let target = Target {
+            model_id: "example/model".into(),
+            kind: UpstreamKind::Anthropic,
+            company: "example".into(),
+            base_url: String::new(),
+            key: ai_engines::Secret::new("placeholder"),
+            model: UpstreamModel { name: "model".into(), vision: false, max_tokens: None },
+        };
+        let mut body = translated_stream(response.into(), false, target, Default::default()).into_body();
+        upstream.send(Bytes::from_static(b"data: {\"type\":\"message_start\"}\n\n")).await.unwrap();
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert!(String::from_utf8_lossy(&first).contains("assistant"));
+        (upstream, body)
+    }
+
+    #[tokio::test]
+    async fn translated_silent_response_ends_when_the_client_leaves() {
+        timeout(Duration::from_secs(3), async {
+            let (upstream, body) = started().await;
+            drop(body);
+            upstream.closed().await;
+        })
+        .await
+        .expect("the silent upstream response is still open");
+    }
+
+    #[tokio::test]
+    async fn translated_ping_only_response_ends_when_the_client_leaves() {
+        timeout(Duration::from_secs(3), async {
+            let (upstream, body) = started().await;
+            upstream.send(PING).await.unwrap();
+            drop(body);
+            while upstream.send(PING).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the upstream is still sending pings");
+    }
+
+    #[tokio::test]
+    async fn translated_connected_client_receives_the_end_after_pings() {
+        timeout(Duration::from_secs(3), async {
+            let (upstream, mut body) = started().await;
+            upstream.send(PING).await.unwrap();
+            upstream.send(Bytes::from_static(b"data: {\"type\":\"message_stop\"}\n\n")).await.unwrap();
+            let last = body.frame().await.unwrap().unwrap().into_data().unwrap();
+            assert_eq!(last, "data: [DONE]\n\n");
+            assert!(body.frame().await.is_none());
+            upstream.closed().await;
+        })
+        .await
+        .unwrap();
+    }
 }
