@@ -71,9 +71,8 @@ struct Saved {
     /// The names of the command's own environment variables.
     #[serde(default)]
     env_names: Vec<String>,
-    /// Whether a secrets file is kept.
-    #[serde(default)]
-    keyed: bool,
+    /// Older lists may omit the flag. Never infer permission to use a token.
+    keyed: Option<bool>,
     added_at: u64,
 }
 
@@ -239,6 +238,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The person's servers.
 pub struct Servers {
+    read_only: bool,
     dir: Option<PathBuf>,
     saved: Mutex<Vec<Saved>>,
     writing: Mutex<()>,
@@ -333,11 +333,23 @@ fn check_env_name(n: &str) -> bool {
 impl Servers {
     /// Reads the list kept in `dir`, the data folder.
     pub fn load(dir: Option<PathBuf>) -> Servers {
-        let saved = dir.as_deref().map(load_list).unwrap_or_default();
+        let mut saved = Vec::new();
+        let mut read_only = false;
         if let Some(d) = &dir {
-            sweep_orphans(d, &saved);
+            match load_list(d) {
+                Ok(Some(list)) => {
+                    sweep_orphans(d, &list);
+                    saved = list;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::error!("Cannot load {} ({e}). MCP server settings are read-only.", d.join(FILE).display());
+                    read_only = true;
+                }
+            }
         }
         Servers {
+            read_only,
             dir,
             saved: Mutex::new(saved),
             writing: Mutex::new(()),
@@ -360,7 +372,7 @@ impl Servers {
 
     fn read_secret(&self, s: &Saved) -> Secret {
         let Some(dir) = &self.dir else { return Secret::default() };
-        if !s.keyed {
+        if s.keyed != Some(true) {
             return Secret::default();
         }
         std::fs::read(Self::secret_path(dir, &s.id))
@@ -477,7 +489,7 @@ impl Servers {
             command: s.command.clone(),
             args: s.args.clone(),
             env_names: s.env_names.clone(),
-            keyed: s.keyed,
+            keyed: s.keyed.unwrap_or(false),
             on: s.on,
             state: state.into(),
             error: l.and_then(|l| l.error.clone()),
@@ -518,8 +530,18 @@ impl Servers {
         }
     }
 
+    fn writable_dir(&self) -> Result<PathBuf, Failure> {
+        if self.read_only {
+            return Err(server_error(
+                "Back up the MCP server files in keys, restore or repair mcp-servers.json, then restart the service."
+                    .into(),
+            ));
+        }
+        self.dir.clone().ok_or_else(no_data_folder)
+    }
+
     fn save(&self, next: Vec<Saved>) -> Result<(), Failure> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         let path = dir.join(FILE);
         let mut bytes = serde_json::to_vec_pretty(&next).map_err(|e| server_error(e.to_string()))?;
         bytes.push(b'\n');
@@ -531,7 +553,7 @@ impl Servers {
 
     /// Adds a server once it answers and lists its tools.
     pub async fn add(&self, body: AddServerBody, tools: &Tools) -> Result<McpServerView, Failure> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         let name = check_name(&body.name)?;
         let (url, command) = match (body.url.as_deref().map(str::trim), body.command.as_deref().map(str::trim)) {
             (Some(u), None) if !u.is_empty() => (Some(check_url(u)?.to_string()), None),
@@ -601,7 +623,7 @@ impl Servers {
             off: vec![],
             always: vec![],
             env_names: secret.env.iter().map(|(n, _)| n.clone()).collect(),
-            keyed,
+            keyed: Some(keyed),
             added_at: super::now_ms() / 1000,
         };
         let found = {
@@ -616,29 +638,33 @@ impl Servers {
                 format!("the server didn't answer as an MCP server: {e}"),
             ));
         }
+        #[cfg(windows)]
         if keyed {
-            #[cfg(windows)]
-            {
-                let d = dir.clone();
-                tokio::task::spawn_blocking(move || crate::discovery::make_data_folder_private(&d))
-                    .await
-                    .map_err(|e| server_error(e.to_string()))?
-                    .map_err(|e| {
-                        server_error(format!(
-                            "cannot make {} readable by your account alone ({e}), so the server was not added",
-                            dir.display()
-                        ))
-                    })?;
-            }
-            let bytes = serde_json::to_vec(&secret).map_err(|e| server_error(e.to_string()))?;
-            ai_keys::files::write_private(&Self::secret_path(&dir, &id), &bytes)
-                .map_err(|e| server_error(format!("cannot keep the server's token: {e}; it was not added")))?;
+            let d = dir.clone();
+            tokio::task::spawn_blocking(move || crate::discovery::make_data_folder_private(&d))
+                .await
+                .map_err(|e| server_error(e.to_string()))?
+                .map_err(|e| {
+                    server_error(format!(
+                        "cannot make {} readable by your account alone ({e}), so the server was not added",
+                        dir.display()
+                    ))
+                })?;
         }
         let w = lock(&self.writing);
         let mut next = lock(&self.saved).clone();
+        if next.len() >= MAX_SERVERS || next.iter().any(|s| s.id == id || slug(&s.name) == slug(&saved.name)) {
+            return Err(bad("The server list changed. Check the list and try again."));
+        }
+        if keyed {
+            let bytes = serde_json::to_vec(&secret).map_err(|e| server_error(e.to_string()))?;
+            stage_secret(&dir, &next, &id, &bytes)?;
+        }
         next.push(saved.clone());
         if let Err(e) = self.save(next) {
-            let _ = std::fs::remove_file(Self::secret_path(&dir, &id));
+            if keyed {
+                let _ = std::fs::remove_file(Self::secret_path(&dir, &id));
+            }
             return Err(e);
         }
         drop(w);
@@ -650,6 +676,7 @@ impl Servers {
     /// Turns a server or its tools on or off, or changes which tools run
     /// without asking.
     pub fn change(&self, id: &str, body: ChangeServerBody) -> Result<McpServerView, Failure> {
+        self.writable_dir()?;
         let _w = lock(&self.writing);
         let mut next = lock(&self.saved).clone();
         let s = next.iter_mut().find(|s| s.id == id).ok_or_else(|| missing(id))?;
@@ -689,7 +716,7 @@ impl Servers {
 
     /// Removes a server and its secrets file.
     pub fn remove(&self, id: &str) -> Result<McpServersReply, Failure> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         let w = lock(&self.writing);
         let mut next = lock(&self.saved).clone();
         let at = next.iter().position(|s| s.id == id).ok_or_else(|| missing(id))?;
@@ -811,6 +838,33 @@ fn server_error(m: String) -> Failure {
     (StatusCode::INTERNAL_SERVER_ERROR, "server_error", m)
 }
 
+// The caller holds the write lock through the final list save. If the
+// first add stops after creating the token, startup can now read [].
+fn stage_secret(dir: &Path, current: &[Saved], id: &str, bytes: &[u8]) -> Result<(), Failure> {
+    let changed = || server_error("The MCP server files changed. Check mcp-servers.json and restart.".into());
+    match load_list(dir).map_err(|_| changed())? {
+        Some(list) if list == current => {}
+        None if current.is_empty() => {
+            if !ai_keys::files::write_private_new(&dir.join(FILE), b"[]\n")
+                .map_err(|e| server_error(format!("Cannot start the MCP server list ({e}).")))?
+            {
+                return Err(changed());
+            }
+        }
+        _ => return Err(changed()),
+    }
+    if !ai_keys::files::write_private_new(&Servers::secret_path(dir, id), bytes)
+        .map_err(|e| server_error(format!("Cannot keep the MCP server file ({e}).")))?
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn server_id(id: &str) -> bool {
+    id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 /// Deletes each `keys/mcp-server-<id>.json` that no server in the list
 /// names with a secret: the file a crash leaves between keeping a server's
 /// token and keeping the list.
@@ -819,7 +873,7 @@ fn sweep_orphans(dir: &Path, saved: &[Saved]) {
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_prefix("mcp-server-").and_then(|n| n.strip_suffix(".json")) else { continue };
-        if saved.iter().any(|s| s.id == id && s.keyed) {
+        if !server_id(id) || saved.iter().any(|s| s.id == id && s.keyed == Some(true)) {
             continue;
         }
         match std::fs::remove_file(entry.path()) {
@@ -829,18 +883,52 @@ fn sweep_orphans(dir: &Path, saved: &[Saved]) {
     }
 }
 
-fn load_list(dir: &Path) -> Vec<Saved> {
+// Only a list we read from disk can authorize cleanup. A new data folder
+// has neither a list nor any saved server files.
+fn load_list(dir: &Path) -> std::io::Result<Option<Vec<Saved>>> {
+    use std::io::{Error, ErrorKind};
     let path = dir.join(FILE);
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::error!("{} is not the list of MCP servers ({e}); none is used", path.display());
-            Vec::new()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            log::error!("cannot read {}: {e}; no MCP server is used", path.display());
-            Vec::new()
+        Ok(bytes) => {
+            let mut list: Vec<Saved> = serde_json::from_slice(&bytes).map_err(|e| {
+                Error::other(format!("invalid MCP server list at line {}, column {}", e.line(), e.column()))
+            })?;
+            let mut ids = std::collections::HashSet::new();
+            for (index, server) in list.iter_mut().enumerate() {
+                if !server_id(&server.id) || !ids.insert(&server.id) {
+                    return Err(Error::other(format!("invalid or duplicate ID in MCP server entry {}", index + 1)));
+                }
+                if server.keyed.is_none() {
+                    match Servers::secret_path(dir, &server.id).symlink_metadata() {
+                        Err(e) if e.kind() == ErrorKind::NotFound => server.keyed = Some(false),
+                        Err(e) => return Err(e),
+                        Ok(_) => {
+                            return Err(Error::other(format!("MCP server entry {} needs a keyed flag", index + 1)))
+                        }
+                    }
+                }
+            }
+            Ok(Some(list))
         }
+        Err(e)
+            if e.kind() == ErrorKind::NotFound
+                && matches!(path.symlink_metadata(), Err(err) if err.kind() == ErrorKind::NotFound) =>
+        {
+            let files = match std::fs::read_dir(dir.join("keys")) {
+                Ok(files) => files,
+                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(err) => return Err(err),
+            };
+            for file in files {
+                let name = file?.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("mcp-server-") && name.ends_with(".json") {
+                    return Err(Error::other("the MCP server list is missing but server files remain"));
+                }
+            }
+            Ok(None)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -858,6 +946,109 @@ mod tests {
         assert_eq!(long.len(), 64);
         assert!(long.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'));
         assert_ne!(model_name("f", &"x".repeat(100)), model_name("f", &format!("{}y", "x".repeat(99))));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_server_list_preserves_files_and_blocks_changes_until_repaired() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ai-mcp-repair-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(FILE);
+        let secret = Servers::secret_path(&dir, "aaaa0001");
+        fs::create_dir(dir.join("keys")).unwrap();
+        fs::write(&secret, b"placeholder").unwrap();
+        let tools = Tools::load(None);
+        let check = async || {
+            let loaded = Servers::load(Some(dir.clone()));
+            assert_eq!(fs::read(&secret).unwrap(), b"placeholder");
+            let add = serde_json::from_value(json!({"name":"New"})).unwrap();
+            let edit = serde_json::from_value(json!({"on":false})).unwrap();
+            for result in [
+                loaded.add(add, &tools).await.map(|_| ()),
+                loaded.change("aaaa0001", edit).map(|_| ()),
+                loaded.remove("aaaa0001").map(|_| ()),
+            ] {
+                assert_eq!(result.unwrap_err().0, StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        };
+        check().await;
+        assert!(!path.exists());
+        fs::create_dir(&path).unwrap();
+        check().await;
+        fs::remove_dir(&path).unwrap();
+        let row = json!({"id":"aaaa0001","name":"One","url":"https://one.example","keyed":true,"addedAt":1});
+        let mut incomplete = row.clone();
+        incomplete.as_object_mut().unwrap().remove("keyed");
+        for text in [
+            "[".to_string(),
+            json!([row, {}]).to_string(),
+            json!([incomplete]).to_string(),
+            json!([row, row]).to_string(),
+        ] {
+            fs::write(&path, &text).unwrap();
+            check().await;
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        fs::write(&path, json!([row]).to_string()).unwrap();
+        let repaired = Servers::load(Some(dir.clone()));
+        assert_eq!(repaired.views().servers.len(), 1);
+        assert_eq!(fs::read(&secret).unwrap(), b"placeholder");
+        repaired.remove("aaaa0001").unwrap();
+        assert!(!secret.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stop_after_the_first_token_leaves_a_list_for_restart() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ai-mcp-interrupt-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(FILE);
+        let token = Servers::secret_path(&dir, "aaaa0001");
+        let other = Servers::secret_path(&dir, "notes");
+        for _ in 0..2 {
+            let before = Servers::load(Some(dir.clone()));
+            {
+                let _w = lock(&before.writing);
+                stage_secret(&dir, &[], "aaaa0001", b"pending").unwrap();
+            }
+            assert_eq!(fs::read(&path).unwrap(), b"[]\n");
+            assert_eq!(fs::read(&token).unwrap(), b"pending");
+            fs::write(&other, b"keep").unwrap();
+            assert!(stage_secret(&dir, &[], "aaaa0001", b"collision").is_err());
+            assert_eq!(fs::read(&token).unwrap(), b"pending");
+            let again = Servers::load(Some(dir.clone()));
+            assert!(!token.exists());
+            assert_eq!(fs::read(&other).unwrap(), b"keep");
+            again.save(vec![]).unwrap();
+        }
+        fs::remove_file(&path).unwrap();
+        assert!(stage_secret(&dir, &[], "aaaa0001", b"unknown").is_err());
+        assert!(!path.exists());
+        assert!(!token.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn first_use_allows_a_save_and_an_explicit_empty_list_allows_cleanup() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("ai-mcp-first-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("keys")).unwrap();
+        let other = dir.join("keys/other.key");
+        fs::write(&other, b"other").unwrap();
+        Servers::load(Some(dir.clone())).save(vec![]).unwrap();
+        let orphan = Servers::secret_path(&dir, "dead0000");
+        fs::write(&orphan, b"placeholder").unwrap();
+        Servers::load(Some(dir.clone()));
+        assert!(!orphan.exists());
+        assert_eq!(fs::read(other).unwrap(), b"other");
+        let legacy = json!([{"id":"aaaa0001","name":"Plain","url":"https://one.example","addedAt":1}]);
+        fs::write(dir.join(FILE), legacy.to_string()).unwrap();
+        let loaded = Servers::load(Some(dir.clone()));
+        assert!(!loaded.views().servers[0].keyed);
+        loaded.remove("aaaa0001").unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
