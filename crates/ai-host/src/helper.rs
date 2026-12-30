@@ -200,6 +200,50 @@ impl From<WireError> for HostError {
     }
 }
 
+const SESSION_MARK: &str = ".6529-ai-session";
+
+/// Claim only a folder we created. Never adopt an existing folder by name.
+pub fn create_session_dir(sessions: &Path, id: &SessionId) -> io::Result<()> {
+    std::fs::create_dir_all(sessions)?;
+    let dir = sessions.join(id.as_str());
+    std::fs::create_dir(&dir)?;
+    let path = dir.join(SESSION_MARK);
+    let result = std::fs::File::create_new(&path).and_then(|mut file| {
+        let written = std::io::Write::write_all(&mut file, id.as_str().as_bytes());
+        if written.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+        }
+        written
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    result
+}
+
+// A backend can refuse a session before making any files. Release only
+// that empty reservation. Leave partial work for the normal cleanup.
+fn release_empty_session(sessions: &Path, id: &SessionId) {
+    let dir = sessions.join(id.as_str());
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || !owns_session_dir(&dir, id) {
+        return;
+    }
+    let Ok(mut entries) = std::fs::read_dir(&dir) else { return };
+    if entries.all(|e| e.is_ok_and(|entry| entry.file_name() == SESSION_MARK)) {
+        drop(entries);
+        let _ = std::fs::remove_file(dir.join(SESSION_MARK));
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+/// Older folders without a marker need manual review.
+pub fn owns_session_dir(dir: &Path, id: &SessionId) -> bool {
+    let marker = dir.join(SESSION_MARK);
+    marker.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == id.as_str().len() as u64)
+        && std::fs::read(marker).is_ok_and(|bytes| bytes == id.as_str().as_bytes())
+}
+
 /// One offer the helper runs, as `Hello` reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferBounds {
@@ -339,6 +383,7 @@ fn invalid(why: impl Into<String>) -> HostError {
 
 /// One offer the helper runs, from its own config.
 pub struct HelperOffer {
+    pub sessions: PathBuf,
     pub backend: Arc<dyn Backend>,
     pub max: Limits,
     pub max_sessions: usize,
@@ -852,7 +897,16 @@ impl Helper {
             }
             None => None,
         };
-        let result = o.backend.create(spec, net, tar.as_deref()).await;
+        let result = match create_session_dir(&o.sessions, &spec.id) {
+            Ok(()) => {
+                let created = o.backend.create(spec, net, tar.as_deref()).await;
+                if created.is_err() {
+                    release_empty_session(&o.sessions, &spec.id);
+                }
+                created
+            }
+            Err(e) => Err(e.into()),
+        };
         if let Some(path) = tar {
             let _ = tokio::fs::remove_file(path).await;
         }
@@ -1171,7 +1225,7 @@ pub const HOST_BINDS: [&str; 9] = [
 /// The top-level folders a computer with a merged `/usr` links into it.
 const USR_LINKS: [&str; 6] = ["bin", "sbin", "lib", "lib32", "lib64", "libx32"];
 
-/// Makes, or makes again, the image of this computer's own programs in
+/// Makes or reuses the image of this computer's own programs in
 /// `images`: a small root folder whose `/usr` and the files in
 /// [`HOST_BINDS`] the gVisor backend mounts read-only from the computer.
 /// It needs a merged `/usr`, where `/bin` and the other top-level program
@@ -1183,14 +1237,31 @@ pub fn make_host_image(images: &Path) -> io::Result<Option<PathBuf>> {
         Ok(target) => target == Path::new("usr").join(d) || target == Path::new("/usr").join(d),
         Err(_) => !Path::new("/").join(d).exists(),
     });
-    let root = images.join(HOST_IMAGE);
     if !merged || !Path::new("/usr/bin").is_dir() {
         return Ok(None);
     }
-    if root.exists() && !root.join(HOST_IMAGE_MARK).is_file() {
-        return Ok(None);
+    host_image_in(images)
+}
+
+const HOST_IMAGE_READY: &str =
+    "This computer's programs, read-only: the sandbox helper mounts /usr and a few files of /etc here.\n";
+
+fn host_image_in(images: &Path) -> io::Result<Option<PathBuf>> {
+    let root = images.join(HOST_IMAGE);
+    std::fs::create_dir_all(images)?;
+    // Another offer may already be running sessions from this folder.
+    // Only the caller that created it can write into it.
+    match std::fs::create_dir(&root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let marker = root.join(HOST_IMAGE_MARK);
+            let ready = root.symlink_metadata()?.is_dir()
+                && marker.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == HOST_IMAGE_READY.len() as u64)
+                && std::fs::read(marker).is_ok_and(|bytes| bytes == HOST_IMAGE_READY.as_bytes());
+            return Ok(ready.then_some(root));
+        }
+        Err(e) => return Err(e),
     }
-    let _ = std::fs::remove_dir_all(&root);
     for d in [
         "usr",
         "etc/ssl/certs",
@@ -1223,11 +1294,8 @@ pub fn make_host_image(images: &Path) -> io::Result<Option<PathBuf>> {
     std::fs::write(root.join("etc/hostname"), "session\n")?;
     #[cfg(unix)]
     std::os::unix::fs::symlink("../usr/lib/os-release", root.join("etc/os-release"))?;
-    std::fs::write(
-        root.join(HOST_IMAGE_MARK),
-        "This computer's programs, read-only: the sandbox helper mounts /usr and a few files of /etc here.\n",
-    )?;
     readable_by_all(&root)?;
+    std::fs::write(root.join(HOST_IMAGE_MARK), HOST_IMAGE_READY)?;
     Ok(Some(root))
 }
 
@@ -1651,6 +1719,7 @@ mod tests {
         offers.insert(
             Offer::Vm,
             HelperOffer {
+                sessions: dir.join("sessions"),
                 backend: fake.clone(),
                 max,
                 max_sessions: 2,
@@ -1725,6 +1794,7 @@ mod tests {
         };
         let max = Limits { cpu_millis: 2000, memory_bytes: 2048 * MIB, disk_bytes: 4096 * MIB, pids: 512 };
         let mut o = HelperOffer {
+            sessions: PathBuf::from("/sessions"),
             backend: Arc::new(FakeBackend::default()),
             max,
             max_sessions: 2,
@@ -1805,6 +1875,26 @@ mod tests {
         assert!(s.fake.calls().is_empty(), "nothing was made");
         let canonical = std::fs::canonicalize(s.dir.join("images/rootfs")).unwrap();
         assert_eq!(image_path(&s.dir.join("images"), "rootfs", "folder").unwrap(), canonical.to_string_lossy());
+    }
+
+    #[tokio::test]
+    async fn a_failed_create_releases_only_an_empty_reservation() {
+        let s = setup("retry");
+        s.client.net_up(SessionRange::DEFAULT, DEFAULT_PROXY).await.unwrap();
+        let backend = s.client.backend(Offer::Vm, "gvisor");
+        s.fake.fail("create");
+        let session = spec("retry", "rootfs");
+        for _ in 0..2 {
+            assert!(backend.create(&session, &net(0), None).await.is_err());
+        }
+        assert_eq!(s.fake.calls(), ["create", "create"]);
+        let sessions = s.dir.join("sessions");
+        create_session_dir(&sessions, &session.id).unwrap();
+        let dir = sessions.join("retry");
+        std::fs::write(dir.join("workspace.ext4"), b"keep").unwrap();
+        release_empty_session(&sessions, &session.id);
+        assert!(owns_session_dir(&dir, &session.id));
+        assert_eq!(std::fs::read(dir.join("workspace.ext4")).unwrap(), b"keep");
     }
 
     #[tokio::test]
@@ -2057,6 +2147,25 @@ mod tests {
         assert_eq!(both.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["rootfs"]);
     }
 
+    #[test]
+    fn a_second_offer_leaves_the_first_offers_image_in_place() {
+        let dir = temp("shared-host");
+        let root = dir.join(HOST_IMAGE);
+        std::fs::create_dir(&root).unwrap();
+        let held = root.join("in-use");
+        std::fs::write(&held, b"first offer").unwrap();
+        let marker = root.join(HOST_IMAGE_MARK);
+        assert_eq!(host_image_in(&dir).unwrap(), None);
+        std::fs::write(&marker, b"unfinished").unwrap();
+        assert_eq!(host_image_in(&dir).unwrap(), None);
+        std::fs::write(&marker, HOST_IMAGE_READY).unwrap();
+        for _ in 0..2 {
+            assert_eq!(host_image_in(&dir).unwrap().as_ref(), Some(&root));
+            assert_eq!(std::fs::read(&held).unwrap(), b"first offer");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_host_image_is_a_skeleton_of_links_and_a_few_files() {
@@ -2070,8 +2179,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(root.join("etc")).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(std::fs::metadata(root.join("etc/passwd")).unwrap().permissions().mode() & 0o777, 0o644);
-        // Made again over itself, but never over a folder of someone else's.
-        assert!(make_host_image(&dir).unwrap().is_some());
+        // A second start must keep the directory a running session holds.
+        use std::os::unix::fs::MetadataExt;
+        let held = std::fs::File::open(&root).unwrap();
+        assert_eq!(make_host_image(&dir).unwrap().as_ref(), Some(&root));
+        assert_eq!(held.metadata().unwrap().ino(), root.metadata().unwrap().ino());
         std::fs::remove_file(root.join(HOST_IMAGE_MARK)).unwrap();
         assert!(make_host_image(&dir).unwrap().is_none());
     }
