@@ -168,6 +168,7 @@ pub struct ToolRecordsReply {
 
 /// The tools' settings, and what runs for them.
 pub struct Tools {
+    read_only: bool,
     dir: Option<PathBuf>,
     settings: Mutex<Settings>,
     /// Held across each change to `tools.json`.
@@ -191,11 +192,12 @@ impl Tools {
     /// Reads the settings kept in `dir`, the data folder. Without one,
     /// every tool stays off.
     pub fn load(dir: Option<PathBuf>) -> Tools {
-        let mut settings = dir.as_deref().map(load_settings).unwrap_or_default();
+        let (mut settings, read_only) = dir.as_deref().map(load_settings).unwrap_or_default();
         if let Some(d) = dir.as_deref() {
             fill_identities(d, &mut settings);
         }
         Tools {
+            read_only,
             dir,
             settings: Mutex::new(settings),
             writing: Mutex::new(()),
@@ -292,12 +294,23 @@ impl Tools {
         }
     }
 
+    fn writable_dir(&self) -> Result<PathBuf, Response<Body>> {
+        if self.read_only {
+            return Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "Check tools.json and the search key files, then restart the service.",
+            ));
+        }
+        self.dir.clone().ok_or_else(no_data_folder)
+    }
+
     /// Keeps a search key, in place of any kept before.
     async fn set_search_key(&self, body: SearchKeyBody, offers: &Offers) -> Result<ToolsReply, Response<Body>> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
         let key = search::check_key(&body.key).map_err(bad_request)?;
         #[cfg(windows)]
         {
+            let dir = self.writable_dir()?;
             let d = dir.clone();
             tokio::task::spawn_blocking(move || crate::discovery::make_data_folder_private(&d))
                 .await
@@ -313,32 +326,42 @@ impl Tools {
                     )
                 })?;
         }
-        let w = lock(&self.writing);
-        let before = self.settings();
-        search::save_key(&dir, body.provider, &key)
-            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", e))?;
-        let mut next = before.clone();
-        next.search_provider = Some(body.provider);
-        if let Err(e) = save_settings(&dir, &next) {
-            let _ = std::fs::remove_file(search::key_path(&dir, body.provider));
-            return Err(error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", e));
-        }
-        if let Some(old) = before.search_provider.filter(|p| *p != body.provider) {
-            let _ = std::fs::remove_file(search::key_path(&dir, old));
-        }
-        *lock(&self.settings) = next;
-        log::info!(
-            "tools: a search key for {} is kept in {}",
-            body.provider.name(),
-            search::key_path(&dir, body.provider).display()
-        );
-        drop(w);
+        self.keep_search_key(body.provider, &key)?;
         Ok(self.reply(offers))
+    }
+
+    fn keep_search_key(&self, provider: SearchProvider, key: &ai_engines::Secret) -> Result<(), Response<Body>> {
+        let dir = self.writable_dir()?;
+        let _w = lock(&self.writing);
+        let mut next = self.settings();
+        let path = search::key_path(&dir, provider);
+        let failed = |message: String| error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", message);
+        if next.search_provider == Some(provider) {
+            // Replacing the active key needs only the atomic key write.
+            search::save_key(&dir, provider, key).map_err(failed)?;
+        } else {
+            search::save_new_key(&dir, provider, key).map_err(failed)?;
+            let old = next.search_provider.replace(provider);
+            if let Err(e) = save_settings(&dir, &next) {
+                if let Err(undo) = std::fs::remove_file(&path) {
+                    return Err(failed(format!(
+                        "Could not save the provider or remove the new key file ({undo}). Check the search key files."
+                    )));
+                }
+                return Err(failed(e));
+            }
+            if let Some(old) = old {
+                let _ = std::fs::remove_file(search::key_path(&dir, old));
+            }
+            *lock(&self.settings) = next;
+        }
+        log::info!("tools: a search key for {} is kept in {}", provider.name(), path.display());
+        Ok(())
     }
 
     /// Deletes the kept search key.
     fn remove_search_key(&self, offers: &Offers) -> Result<ToolsReply, Response<Body>> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         let w = lock(&self.writing);
         let mut next = self.settings();
         if let Some(p) = next.search_provider.take() {
@@ -389,7 +412,7 @@ impl Tools {
     }
 
     fn change(&self, body: ToolSettingsBody, offers: &Offers) -> Result<ToolsReply, Response<Body>> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         if let Some(hosts) = &body.run_hosts {
             run::check_hosts(hosts).map_err(|e| bad_request(format!("runHosts: {e}")))?;
         }
@@ -459,7 +482,7 @@ impl Tools {
 
     /// Keeps a folder the person picked, or finds it picked already.
     fn pick(&self, body: PickFolderBody) -> Result<PickedFolder, Response<Body>> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         if !self.settings().folder {
             return Err(tool_off("a chat's folder", "A folder"));
         }
@@ -501,7 +524,7 @@ impl Tools {
 
     /// Forgets a picked folder. Nothing in it changes.
     fn forget(&self, id: &str) -> Result<PickedFolder, Response<Body>> {
-        let dir = self.dir.clone().ok_or_else(no_data_folder)?;
+        let dir = self.writable_dir()?;
         let _w = lock(&self.writing);
         let mut next = self.settings();
         let at = next.folders.iter().position(|f| f.id == id).ok_or_else(|| no_folder(id))?;
@@ -823,19 +846,29 @@ fn folder_definitions() -> Vec<Value> {
     ]
 }
 
-fn load_settings(dir: &Path) -> Settings {
+fn load_settings(dir: &Path) -> (Settings, bool) {
     let path = dir.join(FILE);
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::error!("{} is not the tools' settings ({e}); every tool stays off", path.display());
-            Settings::default()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(settings) => return (settings, false),
+            Err(_) => log::error!("{} is not a tools settings file", path.display()),
+        },
         Err(e) => {
-            log::error!("cannot read {}: {e}; every tool stays off", path.display());
-            Settings::default()
+            let absent =
+                |p: &Path| matches!(p.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound);
+            if e.kind() == std::io::ErrorKind::NotFound
+                && absent(&path)
+                && [SearchProvider::Brave, SearchProvider::Tavily]
+                    .into_iter()
+                    .all(|p| absent(&search::key_path(dir, p)))
+            {
+                return (Settings::default(), false);
+            }
+            log::error!("cannot read {}: {e}", path.display());
         }
     }
+    log::error!("Tool settings are read-only. Check tools.json and the search key files, then restart.");
+    (Settings::default(), true)
 }
 
 /// Gives each picked folder that an earlier release kept without an
@@ -949,5 +982,85 @@ pub(crate) async fn route(req: Request<Incoming>, ctx: &Ctx, rest: &str) -> Repl
             tools.on_folder(&b.folder, "delete_file", move |f, d| folder::delete(f, &path, d)).await
         }
         _ => Err(not_found()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use SearchProvider::{Brave, Tavily};
+
+    fn data(tag: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ai-search-{tag}-{stamp}"));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn replacing_a_search_key_does_not_need_a_settings_write() {
+        let dir = data("replace");
+        let tools = Tools::load(Some(dir.clone()));
+        let original = search::check_key("original").unwrap();
+        let replacement = search::check_key("replacement").unwrap();
+        tools.keep_search_key(Brave, &original).unwrap();
+        let path = dir.join(FILE);
+        let saved = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        tools.keep_search_key(Brave, &replacement).unwrap();
+        assert_eq!(fs::read(search::key_path(&dir, Brave)).unwrap(), b"replacement\n");
+        assert!(tools.keep_search_key(Tavily, &original).is_err());
+        assert!(!search::key_path(&dir, Tavily).exists());
+        assert_eq!(tools.settings().search_provider, Some(Brave));
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, &saved).unwrap();
+        let again = Tools::load(Some(dir.clone()));
+        assert_eq!(again.search_key().unwrap().0, Brave);
+        assert_eq!(fs::read(search::key_path(&dir, Brave)).unwrap(), b"replacement\n");
+        again.keep_search_key(Tavily, &original).unwrap();
+        assert!(!search::key_path(&dir, Brave).exists());
+        assert_eq!(Tools::load(Some(dir.clone())).search_key().unwrap().0, Tavily);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn incomplete_tool_settings_preserve_the_search_files_until_repair() {
+        let dir = data("repair");
+        let path = dir.join(FILE);
+        let active = search::key_path(&dir, Brave);
+        let other = search::key_path(&dir, Tavily);
+        let key = search::check_key("replacement").unwrap();
+        fs::create_dir(dir.join("keys")).unwrap();
+        fs::write(&active, b"original").unwrap();
+        let check = || {
+            let loaded = Tools::load(Some(dir.clone()));
+            assert!(loaded.keep_search_key(Brave, &key).is_err());
+            assert!(loaded.writable_dir().is_err());
+            assert_eq!(fs::read(&active).unwrap(), b"original");
+        };
+        check();
+        assert!(!path.exists());
+        fs::create_dir(&path).unwrap();
+        check();
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"{").unwrap();
+        check();
+        assert_eq!(fs::read(&path).unwrap(), b"{");
+        fs::write(&path, b"{}").unwrap();
+        let empty = Tools::load(Some(dir.clone()));
+        assert!(empty.writable_dir().is_ok());
+        assert!(empty.keep_search_key(Brave, &key).is_err());
+        assert_eq!(fs::read(&active).unwrap(), b"original");
+        fs::write(&path, br#"{"searchProvider":"brave","readPage":true}"#).unwrap();
+        let repaired = Tools::load(Some(dir.clone()));
+        fs::write(&other, b"keep").unwrap();
+        assert!(repaired.keep_search_key(Tavily, &key).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        repaired.keep_search_key(Brave, &key).unwrap();
+        assert_eq!(fs::read(&active).unwrap(), b"replacement\n");
+        assert!(Tools::load(Some(dir.clone())).settings().read_page);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
