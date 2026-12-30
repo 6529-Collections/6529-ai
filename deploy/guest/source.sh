@@ -17,7 +17,7 @@
 #   source/debian/   the packages in each image, and the Debian source
 #                    package of each, from the same snapshot.debian.org
 #                    snapshot, checked back to its pinned release file
-#   source/build/    build.sh, this script, debian_sources.py and
+#   source/build/    build.sh, this script, their Python helpers and
 #                    pins/guest.tsv as the commit COMMIT has them
 #   source/licenses/ the GPL version 2 and the Apache License 2.0, and
 #                    each package's copyright file from the images
@@ -47,6 +47,7 @@ for f in "$X86/6529-ai-guest-x86_64.tar.zst" "$ARM/6529-ai-guest-arm64.tar.zst" 
   "$X86/manifest.txt" "$ARM/manifest.txt" "$X86/copyright" "$ARM/copyright"; do
   [ -e "$f" ] || die "$f is missing; run deploy/guest/build.sh into that folder first"
 done
+python3 -I "$REPO/deploy/guest/inputs.py" verify "$X86" "$ARM"
 mkdir -p "$REL"
 REL="$(cd "$REL" && pwd)"
 WORK="${WORK:-$REL.work}"
@@ -95,7 +96,8 @@ tar -xJf "$S/linux/linux-$KVER.tar.xz" -O "linux-$KVER/COPYING" >"$S/licenses/CO
 tar -xJf "$S/linux/linux-$KVER.tar.xz" -O "linux-$KVER/LICENSES/preferred/GPL-2.0" >"$S/licenses/GPL-2.0"
 
 # --- How it was built. --------------------------------------------------------------
-cp "$REPO/deploy/guest/guard.py" "$REPO/deploy/guest/build.sh" "$REPO/deploy/guest/source.sh" "$REPO/deploy/guest/debian_sources.py" \
+cp "$REPO/deploy/guest/inputs.py" "$REPO/deploy/guest/guard.py" \
+  "$REPO/deploy/guest/build.sh" "$REPO/deploy/guest/source.sh" "$REPO/deploy/guest/debian_sources.py" \
   "$PINS" "$REPO/rust-toolchain.toml" "$S/build/"
 echo "$COMMIT" >"$S/build/COMMIT"
 cp "$REPO/LICENSE" "$S/licenses/Apache-2.0"
@@ -149,7 +151,7 @@ debian/
                                files it names, from snapshot.debian.org
   sources.tsv                  each file's SHA-256, and what it was
                                checked against
-build/                         build.sh, source.sh, debian_sources.py,
+build/                         build.sh, source.sh, guard.py, inputs.py, debian_sources.py,
                                guest.tsv and rust-toolchain.toml, as the
                                commit in build/COMMIT has them
 licenses/                      the GPL version 2 (GPL-2.0, COPYING-linux),

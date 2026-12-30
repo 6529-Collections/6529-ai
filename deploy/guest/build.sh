@@ -122,7 +122,7 @@ inrelease=$(fetch debian)
 log "Debian $SUITE at $STAMP: release file $(sha256sum "$inrelease" | cut -c1-16) matches the pin"
 SECURITY=$(pin debian-security url)
 SECURITY=${SECURITY%/dists/*}
-fetch debian-security >/dev/null
+security_release=$(fetch debian-security)
 MIRRORS=("deb $SNAPSHOT $SUITE main" "deb $SECURITY $SUITE-security main")
 # A snapshot's security release file expires a week after it was signed;
 # the pin is what vouches for it here.
@@ -132,8 +132,10 @@ APTOPT=(--aptopt='Acquire::Check-Valid-Until "false"')
 BUILDER="$WORK/builder"
 unset GUEST_REBUILT
 GUEST_BUILDER=$(guard check "$BUILDER")
+inputs() { python3 -I "$REPO/deploy/guest/inputs.py" "$@"; }
+builder_key=$(inputs key "$ARCH" "$SOURCE_DATE_EPOCH" "$inrelease" "$security_release")
 if [ "$GUEST_BUILDER" = null ] || [ ! -x "$BUILDER/usr/bin/gcc" ] || [ ! -x "$BUILDER/usr/bin/zstd" ] \
-  || [ "$(cat "$BUILDER/.snapshot" 2>/dev/null)" != "$STAMP" ]; then
+  || [ "$(cat "$BUILDER/.snapshot" 2>/dev/null)" != "$builder_key" ]; then
   log "making the build root"
   guard remove "$BUILDER"
   mmdebstrap --quiet --variant=minbase --keyring="$KEYRING" "${APTOPT[@]}" --format=directory \
@@ -141,7 +143,7 @@ if [ "$GUEST_BUILDER" = null ] || [ ! -x "$BUILDER/usr/bin/gcc" ] || [ ! -x "$BU
     "$SUITE" "$BUILDER" "${MIRRORS[@]}"
   GUEST_BUILDER=$(guard created)
   export GUEST_REBUILT=1
-  echo "$STAMP" >"$BUILDER/.snapshot"
+  echo "$builder_key" >"$BUILDER/.snapshot"
 fi
 export GUEST_BUILDER
 guard check
@@ -157,7 +159,10 @@ KERNEL_CONFIG=$(fetch "$KERNEL_ROW")
 KVER=$(pin linux release)
 SRC="$BUILDER/build/linux-$KVER"
 guard check "$SRC"
-if [ ! -f "$SRC/$KERNEL_FILE" ]; then
+# The recipe changes the pinned config. Include the build root's snapshot too.
+key=$(inputs key "$ARCH" "$builder_key" "$KERNEL_TAR" "$KERNEL_CONFIG" "$REPO/deploy/guest/build.sh")
+reuse=$(inputs reuse "$key" "$KERNEL_FILE" "$SRC")
+if [ "$reuse" != yes ]; then
   log "building Linux $KVER with $JOBS jobs"
   guard remove "$SRC"
   mkdir -p "$SRC"
@@ -193,6 +198,7 @@ if [ ! -f "$SRC/$KERNEL_FILE" ]; then
     KBUILD_BUILD_TIMESTAMP="@$SOURCE_DATE_EPOCH" KBUILD_BUILD_USER=ai6529 KBUILD_BUILD_HOST=ai6529 \
     KBUILD_BUILD_VERSION=1 >"$WORK/kernel-build.log" 2>&1 \
     || die "the kernel build failed; see $WORK/kernel-build.log"
+  inputs save "$key" "$KERNEL_FILE" "$SRC"
 fi
 install -m 644 "$SRC/$KERNEL_FILE" "$OUT/$KERNEL_OUT"
 install -m 644 "$SRC/.config" "$OUT/kernel.config"
@@ -237,12 +243,8 @@ sort -u "$WORK/sources.txt" >"$OUT/sources.txt"
 # Each package's copyright file, as the image holds it, for the source
 # bundle's licenses.
 guard remove "$OUT/copyright"
-guard remove "$WORK/doc"
-mkdir -p "$OUT/copyright" "$WORK/doc"
-tar -xf "$ROOT_TAR" -C "$WORK/doc" --wildcards './usr/share/doc/*/copyright'
-for f in "$WORK"/doc/usr/share/doc/*/copyright; do
-  install -m 644 "$f" "$OUT/copyright/$(basename "$(dirname "$f")")"
-done
+mkdir -p "$OUT/copyright"
+inputs collect "$ROOT_TAR" "$WORK/packages.txt" "$OUT/copyright"
 
 # The image has room for the files and a quarter more. It is mounted
 # read-only under an overlay, so it needs no journal.
