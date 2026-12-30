@@ -2,12 +2,14 @@
 
 import importlib.util
 import io
+import os
 from pathlib import Path, PurePosixPath
 import signal
 import stat
 import subprocess
+import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 GUEST = Path(__file__).resolve().parents[1] / "deploy" / "guest"
 spec = importlib.util.spec_from_file_location("guest_guard", GUEST / "guard.py")
@@ -165,20 +167,82 @@ class GuestGuard(unittest.TestCase):
         with patch.object(guard.sys, "stderr", io.StringIO()), self.assertRaises(RuntimeError):
             guard.inside(ROOTS, ["stub"])
 
-    def test_contention_stops_before_claim_and_releases_descriptors(self):
-        locks = Mock(LOCK_EX=2, LOCK_NB=4)
-        locks.flock.side_effect = [None, BlockingIOError]
-        with patch.dict(guard.sys.modules, {"fcntl": locks}), \
-                patch.object(guard.os, "O_DIRECTORY", 1, create=True), \
-                patch.object(guard.os, "O_NOFOLLOW", 2, create=True), \
-                patch.object(guard.os, "open", side_effect=[8, 9]), \
-                patch.object(guard.os, "close") as close, \
-                patch.object(guard.os, "fstat", return_value=Mock(st_dev=1, st_ino=9)), \
-                patch.object(Path, "mkdir"), self.assertRaises(BlockingIOError), \
-                guard.ExitStack() as stack:
-            guard.lock_folders(stack, Path("out"), Path("work"))
-        self.assertEqual(close.call_count, 2)
-        locks.flock.assert_called_with(9, 6)
+    def test_lock_descriptors_and_failure_cleanup(self):
+        for failure in ("none", "contention", "limit"):
+            locks = Mock(LOCK_EX=2, LOCK_NB=4, F_DUPFD_CLOEXEC=1030)
+            locks.fcntl.side_effect = [100, OSError("limit") if failure == "limit" else 101]
+            if failure == "contention":
+                locks.flock.side_effect = [None, BlockingIOError]
+            with self.subTest(failure=failure), patch.dict(sys.modules, {"fcntl": locks}), \
+                    patch.object(os, "O_DIRECTORY", 1, create=True), \
+                    patch.object(os, "O_NOFOLLOW", 2, create=True), \
+                    patch.object(os, "open", side_effect=[3, 3]), \
+                    patch.object(os, "close") as close, \
+                    patch.object(os, "fstat", return_value=Mock(st_dev=1, st_ino=9)), \
+                    patch.object(Path, "mkdir"):
+                with guard.ExitStack() as stack:
+                    if failure == "none":
+                        _, fds = guard.lock_folders(stack, Path("out"), Path("work"))
+                        self.assertEqual(fds, [100, 101])
+                    else:
+                        with self.assertRaises(OSError) as error:
+                            guard.lock_folders(stack, Path("out"), Path("work"))
+                        if failure == "limit":
+                            self.assertIn("open file limit", str(error.exception))
+                        else:
+                            self.assertIsInstance(error.exception, BlockingIOError)
+                    self.assertEqual(close.call_args_list, [call(3), call(3)])
+                self.assertEqual(locks.fcntl.call_args_list, [call(3, 1030, 100)] * 2)
+                held = [100] if failure == "limit" else [100, 101]
+                self.assertEqual(locks.flock.call_args_list, [call(fd, 6) for fd in held])
+                self.assertEqual(close.call_args_list[2:], [call(fd) for fd in reversed(held)])
+
+    def test_repeat_bootstrap_accepts_the_stamped_nested_work_folder(self):
+        out = Path("cache/guest-build")
+        work = out / "work"
+        marker = work / guard.MARK
+        entries = {out: [], work: []}
+        directory = Mock(st_mode=stat.S_IFDIR | 0o700)
+        regular = Mock(st_mode=stat.S_IFREG | 0o600, st_uid=0, st_nlink=1)
+
+        def status(path):
+            if path == marker and marker not in entries[work]:
+                raise FileNotFoundError
+            return directory if path in entries else regular
+
+        def create(path, **_):
+            entries.setdefault(path, [])
+            if path == work and work not in entries[out]:
+                entries[out].append(work)
+
+        locks = Mock(LOCK_EX=2, LOCK_NB=4, F_DUPFD_CLOEXEC=1030)
+        locks.fcntl.side_effect = [100, 101] * 2
+        with patch.dict(sys.modules, {"fcntl": locks}), \
+                patch.object(os, "O_DIRECTORY", 1, create=True), \
+                patch.object(os, "O_NOFOLLOW", 2, create=True), \
+                patch.object(os, "open", return_value=3), patch.object(os, "close"), \
+                patch.object(os, "fstat", return_value=Mock(st_dev=1, st_ino=9)), \
+                patch.object(Path, "lstat", status), patch.object(Path, "mkdir", create), \
+                patch.object(Path, "iterdir", lambda p: iter(entries.get(p, []))), \
+                patch.object(Path, "open", unittest.mock.mock_open()) as opened, \
+                patch.object(Path, "read_text") as read:
+            for mode in ("x", "w"):
+                guard.preflight(out, work)
+                with guard.ExitStack() as stack:
+                    roots, _ = guard.lock_folders(stack, out, work)
+                    claimed, stamp = guard.begin(roots)
+                    self.assertEqual(claimed, marker)
+                    opened.assert_called_with(mode)
+                    if mode == "x":
+                        entries[out].extend([out / "vmlinux", out / "rootfs.ext4"])
+                        entries[work].extend([marker, work / "builder"])
+                        entries[work / "builder"] = []
+                        stamp["dirs"] = guard.layout(out, work)
+                        read.return_value = guard.json.dumps(stamp)
+            self.assertEqual(locks.flock.call_count, 4)
+            read.return_value = "null"
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                guard.begin(roots)
 
     def test_unknown_output_stops_before_creating_work(self):
         out, work = Path("out"), Path("work")
@@ -234,3 +298,81 @@ class GuestGuard(unittest.TestCase):
         self.assertIn('guard remove "$BUILDER"', script)
         self.assertNotIn("rm -rf", script)
         self.assertIn("deploy/guest/guard.py", (GUEST / "source.sh").read_text())
+
+
+class GuestCompatibility(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux descriptor inheritance")
+    def test_shell_hook_can_use_a_single_digit_descriptor(self):
+        import fcntl
+
+        # Stand-ins for the directories. Only duplication and inheritance
+        # use real descriptors, all pointing to the test's stdout.
+        with guard.ExitStack() as stack:
+            with patch.object(Path, "mkdir"), patch.object(guard, "identity", return_value=[1, 9]), \
+                    patch.object(os, "open", side_effect=lambda *_: os.dup(1)), \
+                    patch.object(os, "fstat", return_value=Mock(st_dev=1, st_ino=9)), \
+                    patch.object(fcntl, "flock"):
+                _, fds = guard.lock_folders(stack, Path("out"), Path("work"))
+            # Simulate a hook which allocates six descriptors before /bin/sh.
+            stub = """
+import os, sys
+for fd in sys.argv[1:]:
+    os.fstat(int(fd))
+for _ in range(6):
+    hook = os.dup(1)
+assert hook < 10
+os.set_inheritable(hook, True)
+os.execv("/bin/sh", ["sh", "-c", f"printf ok >&{hook}"])
+"""
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-c", 'exec "$@"', "stub",
+                 sys.executable, "-I", "-c", stub, *map(str, fds)],
+                pass_fds=fds, capture_output=True, timeout=10, check=True, env={"PATH": os.defpath},
+            )
+            self.assertEqual(result.stdout, b"ok")
+
+    def test_bootstrap_repeats_after_the_service_takes_ownership_of_host(self):
+        bash = os.environ.get("GUEST_TEST_BASH", "") if os.name == "nt" else "/bin/bash"
+        if not Path(bash).is_file():
+            self.skipTest("needs Bash")
+        script = (GUEST.parent / "aws" / "bootstrap.sh").read_text()
+        start = script.index("make_guest_image() {")
+        function = script[start:script.index("\n}", start) + 2]
+        # Run just the function with shell builtins and no external commands.
+        self.assertEqual(function.count('"$REPO/deploy/guest/build.sh"'), 1)
+        function = function.replace('"$REPO/deploy/guest/build.sh"', "stub_build")
+        function = function.replace('"$DATA/guest-build.log"', "/dev/null")
+        stubs = """
+set -euo pipefail
+PATH=/no-commands
+DATA=/fixture
+exec 3>&1
+log() { :; }
+grep() { :; }
+die() { exit 23; }
+install() { printf 'install %s\\n' "$*"; }
+stub_build() {
+  printf 'build %s %s\\n' "$1" "$WORK" >&3
+  [[ $1 != "$DATA/host/"* && $WORK != "$DATA/host/"* || $owner == root ]] || return 1
+  [[ $state == clean ]]
+}
+owner=root
+state=clean
+"""
+        sequence = """
+make_guest_image
+owner=service
+make_guest_image
+state=interrupted
+make_guest_image
+"""
+        result = subprocess.run([bash, "--noprofile", "--norc", "-s"], text=True,
+                                env={"PATH": os.defpath}, input=stubs + function + sequence,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 23, result.stderr)
+        out = "/fixture/cache/guest-build"
+        build = f"build {out} {out}/work"
+        installed = [build, "install -d /fixture/host/kernels /fixture/host/images",
+                     f"install -m 644 {out}/vmlinux /fixture/host/kernels/vmlinux",
+                     f"install -m 644 {out}/rootfs.ext4 /fixture/host/images/ai6529-guest.ext4"]
+        self.assertEqual(result.stdout.splitlines(), installed * 2 + [build])

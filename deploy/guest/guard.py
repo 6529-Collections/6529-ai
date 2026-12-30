@@ -205,13 +205,35 @@ def lock_folders(stack, out, work):
     for path in (out, work):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         roots[path] = identity(path)
-        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
-        stack.callback(os.close, fd)
+        # Keep both locks in the build shell, but leave low descriptors
+        # free for mmdebstrap hooks. Some /bin/sh versions only redirect
+        # to a single digit. Duplicate into a free slot without overwriting one.
+        opened = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 100)
+            stack.callback(os.close, fd)
+        except OSError as error:
+            raise OSError(
+                f"cannot reserve a guest lock descriptor at 100 or above, check the open file limit: {error}"
+            ) from error
+        finally:
+            os.close(opened)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         info = os.fstat(fd)
         require([info.st_dev, info.st_ino] == roots[path], "guest folder changed before lock")
         fds.append(fd)
     return roots, fds
+
+
+def begin(roots):
+    """Claim only an empty pair or the exact layout of a completed build."""
+    out, work = roots
+    check(roots, {})
+    marker = work / MARK
+    prior = layout(out, work)
+    stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": prior}
+    claim(marker, stamp, not any(work.iterdir()) and all(p == work for p in out.iterdir()))
+    return marker, stamp
 
 
 def run(output, custom, previous):
@@ -236,11 +258,7 @@ def run(output, custom, previous):
     preflight(out, work)
     with ExitStack() as stack:
         roots, fds = lock_folders(stack, out, work)
-        check(roots, {})
-        marker = work / MARK
-        prior = layout(out, work)
-        stamp = {"roots": {str(k): v for k, v in roots.items()}, "dirs": prior}
-        claim(marker, stamp, not any(work.iterdir()) and all(p == work for p in out.iterdir()))
+        marker, stamp = begin(roots)
         stamp["namespace"] = namespace
         env = dict(os.environ, OUT=str(out), WORK=str(work), REPO=str(REPO),
                    GUEST_STATE=json.dumps(stamp), GUEST_LOCKS=json.dumps(fds))
