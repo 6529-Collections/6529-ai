@@ -1171,7 +1171,7 @@ pub const HOST_BINDS: [&str; 9] = [
 /// The top-level folders a computer with a merged `/usr` links into it.
 const USR_LINKS: [&str; 6] = ["bin", "sbin", "lib", "lib32", "lib64", "libx32"];
 
-/// Makes, or makes again, the image of this computer's own programs in
+/// Makes or reuses the image of this computer's own programs in
 /// `images`: a small root folder whose `/usr` and the files in
 /// [`HOST_BINDS`] the gVisor backend mounts read-only from the computer.
 /// It needs a merged `/usr`, where `/bin` and the other top-level program
@@ -1183,14 +1183,31 @@ pub fn make_host_image(images: &Path) -> io::Result<Option<PathBuf>> {
         Ok(target) => target == Path::new("usr").join(d) || target == Path::new("/usr").join(d),
         Err(_) => !Path::new("/").join(d).exists(),
     });
-    let root = images.join(HOST_IMAGE);
     if !merged || !Path::new("/usr/bin").is_dir() {
         return Ok(None);
     }
-    if root.exists() && !root.join(HOST_IMAGE_MARK).is_file() {
-        return Ok(None);
+    host_image_in(images)
+}
+
+const HOST_IMAGE_READY: &str =
+    "This computer's programs, read-only: the sandbox helper mounts /usr and a few files of /etc here.\n";
+
+fn host_image_in(images: &Path) -> io::Result<Option<PathBuf>> {
+    let root = images.join(HOST_IMAGE);
+    std::fs::create_dir_all(images)?;
+    // Another offer may already be running sessions from this folder.
+    // Only the caller that created it can write into it.
+    match std::fs::create_dir(&root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let marker = root.join(HOST_IMAGE_MARK);
+            let ready = root.symlink_metadata()?.is_dir()
+                && marker.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == HOST_IMAGE_READY.len() as u64)
+                && std::fs::read(marker).is_ok_and(|bytes| bytes == HOST_IMAGE_READY.as_bytes());
+            return Ok(ready.then_some(root));
+        }
+        Err(e) => return Err(e),
     }
-    let _ = std::fs::remove_dir_all(&root);
     for d in [
         "usr",
         "etc/ssl/certs",
@@ -1223,11 +1240,8 @@ pub fn make_host_image(images: &Path) -> io::Result<Option<PathBuf>> {
     std::fs::write(root.join("etc/hostname"), "session\n")?;
     #[cfg(unix)]
     std::os::unix::fs::symlink("../usr/lib/os-release", root.join("etc/os-release"))?;
-    std::fs::write(
-        root.join(HOST_IMAGE_MARK),
-        "This computer's programs, read-only: the sandbox helper mounts /usr and a few files of /etc here.\n",
-    )?;
     readable_by_all(&root)?;
+    std::fs::write(root.join(HOST_IMAGE_MARK), HOST_IMAGE_READY)?;
     Ok(Some(root))
 }
 
@@ -2057,6 +2071,25 @@ mod tests {
         assert_eq!(both.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["rootfs"]);
     }
 
+    #[test]
+    fn a_second_offer_leaves_the_first_offers_image_in_place() {
+        let dir = temp("shared-host");
+        let root = dir.join(HOST_IMAGE);
+        std::fs::create_dir(&root).unwrap();
+        let held = root.join("in-use");
+        std::fs::write(&held, b"first offer").unwrap();
+        let marker = root.join(HOST_IMAGE_MARK);
+        assert_eq!(host_image_in(&dir).unwrap(), None);
+        std::fs::write(&marker, b"unfinished").unwrap();
+        assert_eq!(host_image_in(&dir).unwrap(), None);
+        std::fs::write(&marker, HOST_IMAGE_READY).unwrap();
+        for _ in 0..2 {
+            assert_eq!(host_image_in(&dir).unwrap().as_ref(), Some(&root));
+            assert_eq!(std::fs::read(&held).unwrap(), b"first offer");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_host_image_is_a_skeleton_of_links_and_a_few_files() {
@@ -2070,8 +2103,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(root.join("etc")).unwrap().permissions().mode() & 0o777, 0o755);
         assert_eq!(std::fs::metadata(root.join("etc/passwd")).unwrap().permissions().mode() & 0o777, 0o644);
-        // Made again over itself, but never over a folder of someone else's.
-        assert!(make_host_image(&dir).unwrap().is_some());
+        // A second start must keep the directory a running session holds.
+        use std::os::unix::fs::MetadataExt;
+        let held = std::fs::File::open(&root).unwrap();
+        assert_eq!(make_host_image(&dir).unwrap().as_ref(), Some(&root));
+        assert_eq!(held.metadata().unwrap().ino(), root.metadata().unwrap().ino());
         std::fs::remove_file(root.join(HOST_IMAGE_MARK)).unwrap();
         assert!(make_host_image(&dir).unwrap().is_none());
     }
