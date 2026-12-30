@@ -145,6 +145,7 @@ pub struct Loras {
     /// `loras/` in the data folder, or None without one.
     dir: Option<PathBuf>,
     list: Mutex<Vec<Saved>>,
+    read_only: bool,
     /// Free space to keep on the data folder's disk, from the config's
     /// `disk_reserve_gb`.
     reserve: AtomicU64,
@@ -241,29 +242,35 @@ fn check_family(id: &str) -> Result<&'static Family, LoraError> {
 }
 
 impl Loras {
-    /// Reads `loras/loras.json` in `data_dir`. An entry whose file is gone
-    /// is dropped, and so are files no entry names: a delete the disk
-    /// refused while an engine held the file, or an upload cut off.
+    /// Only a complete list tells us which files we can delete.
     pub fn load(data_dir: Option<PathBuf>) -> Loras {
         let dir = data_dir.map(|d| d.join(DIR));
         let mut list = Vec::new();
+        let mut read_only = false;
         if let Some(dir) = &dir {
-            list = read_list(dir);
-            list.retain(|s: &Saved| dir.join(file_name(&s.id)).is_file());
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    let kept = name == LIST || list.iter().any(|s| file_name(&s.id) == name);
-                    if !kept && (name.ends_with(".safetensors") || name.ends_with(".part")) {
-                        match std::fs::remove_file(e.path()) {
-                            Ok(()) => log::info!("loras: deleted {name}, which no LoRA names"),
-                            Err(err) => log::warn!("loras: cannot delete {name}, which no LoRA names: {err}"),
-                        }
+            (list, read_only) = read_list(dir);
+            if read_only {
+                log::error!("LoRAs are read-only. Check {} and restart the service.", dir.display());
+            } else {
+                Self::remove_strays(dir, &list);
+            }
+        }
+        Loras { dir, list: Mutex::new(list), read_only, reserve: AtomicU64::new(0) }
+    }
+
+    fn remove_strays(dir: &Path, list: &[Saved]) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let kept = name == LIST || list.iter().any(|s| file_name(&s.id) == name);
+                if !kept && (name.ends_with(".safetensors") || name.ends_with(".part")) {
+                    match std::fs::remove_file(e.path()) {
+                        Ok(()) => log::info!("loras: deleted {name}, which no LoRA names"),
+                        Err(err) => log::warn!("loras: cannot delete {name}, which no LoRA names: {err}"),
                     }
                 }
             }
         }
-        Loras { dir, list: Mutex::new(list), reserve: AtomicU64::new(0) }
     }
 
     /// The free space an upload must leave on the disk, in bytes.
@@ -275,7 +282,10 @@ impl Loras {
         self.list.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn dir(&self) -> Result<&Path, LoraError> {
+    fn writable_dir(&self) -> Result<&Path, LoraError> {
+        if self.read_only {
+            return Err(LoraError::Disk("Check loras.json and the LoRA files, then restart the service.".into()));
+        }
         self.dir.as_deref().ok_or(LoraError::NoDataFolder)
     }
 
@@ -294,7 +304,7 @@ impl Loras {
     }
 
     fn save(&self, list: &[Saved]) -> Result<(), LoraError> {
-        let dir = self.dir()?;
+        let dir = self.writable_dir()?;
         let mut bytes = serde_json::to_vec_pretty(list).map_err(|e| LoraError::Disk(e.to_string()))?;
         bytes.push(b'\n');
         let path = dir.join(LIST);
@@ -332,7 +342,7 @@ impl Loras {
     /// Deletes LoRA `id`. A file an engine still holds open, as Windows
     /// can refuse, goes when the service next starts.
     pub fn delete(&self, id: &str) -> Result<LoraView, LoraError> {
-        let dir = self.dir()?.to_path_buf();
+        let dir = self.writable_dir()?.to_path_buf();
         let mut list = self.lock();
         let gone = list.iter().find(|s| s.id == id).cloned().ok_or_else(|| LoraError::NotFound(id.into()))?;
         let next: Vec<Saved> = list.iter().filter(|s| s.id != id).cloned().collect();
@@ -359,7 +369,7 @@ impl Loras {
         from_file: bool,
         bytes: u64,
     ) -> Result<LoraView, LoraError> {
-        let dir = self.dir()?;
+        let dir = self.writable_dir()?;
         let mut list = self.lock();
         if let Some(s) = list.iter().find(|s| s.id == id) {
             let _ = std::fs::remove_file(tmp);
@@ -388,30 +398,61 @@ impl Loras {
     }
 }
 
-fn read_list(dir: &Path) -> Vec<Saved> {
+// A first upload can leave a .part file before the list exists. A
+// finished file without a list needs recovery before we accept writes.
+fn first_use(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.all(|entry| {
+            entry.is_ok_and(|e| {
+                let name = e.file_name();
+                name != LIST && !name.to_string_lossy().ends_with(".safetensors")
+            })
+        }),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Returns the usable entries and whether changes must wait for repair.
+fn read_list(dir: &Path) -> (Vec<Saved>, bool) {
     let path = dir.join(LIST);
     let saved: Vec<Saved> = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::error!("{} is not a list of LoRAs ({e}); keeping none", path.display());
-            Vec::new()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(list) => list,
+            Err(e) => {
+                log::error!("{} is not a list of LoRAs ({e})", path.display());
+                return (Vec::new(), true);
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && first_use(dir) => return (Vec::new(), false),
         Err(e) => {
-            log::error!("cannot read {}: {e}; keeping no LoRA", path.display());
-            Vec::new()
+            log::error!("cannot read {}: {e}", path.display());
+            return (Vec::new(), true);
         }
     };
+    let mut read_only = false;
     let mut out: Vec<Saved> = Vec::new();
     for s in saved {
         // The ID names a file, so it holds nothing but hex.
         let family_ok = s.family.as_deref().is_none_or(|f| checks::family(f).is_some());
         if !is_id(&s.id) || out.iter().any(|o| o.id == s.id) || check_name(&s.name).is_err() || !family_ok {
             log::error!("{}: the entry {:?} is not valid; leaving it out", path.display(), s.id);
+            read_only = true;
             continue;
         }
         out.push(s);
     }
-    out
+    out.retain(|s| {
+        let file = dir.join(file_name(&s.id));
+        match file.metadata() {
+            Ok(meta) if meta.is_file() => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Ok(_) => log::error!("{} is not a file", file.display()),
+            Err(e) => log::error!("cannot check {}: {e}", file.display()),
+        }
+        read_only = true;
+        false
+    });
+    (out, read_only)
 }
 
 fn view(s: &Saved) -> LoraView {
@@ -517,7 +558,7 @@ impl Drop for Upload {
 /// soon as it has arrived, and a file that fails is read to its end and
 /// dropped, so the client sees the answer rather than a reset connection.
 async fn upload(req: Request<Incoming>, loras: &Loras, query: &str) -> Result<LoraView, LoraError> {
-    let dir = loras.dir()?.to_path_buf();
+    let dir = loras.writable_dir()?.to_path_buf();
     let name = query_value(query, "name")?;
     let asked_family = query_value(query, "family")?.filter(|f| !f.is_empty());
     if let Some(n) = &name {
@@ -888,6 +929,109 @@ mod tests {
         assert!(check_name("a\nb").is_err());
         assert!(check_family("sdxl").is_ok());
         assert!(check_family("SDXL").is_err());
+    }
+
+    #[test]
+    fn restart_keeps_weights_with_a_broken_list() {
+        check_recovery("broken", |path| std::fs::write(path, b"[").unwrap());
+    }
+
+    #[test]
+    fn restart_keeps_weights_with_an_unreadable_list() {
+        check_recovery("unreadable", |path| {
+            std::fs::remove_file(path).unwrap();
+            std::fs::create_dir(path).unwrap();
+        });
+    }
+
+    #[test]
+    fn restart_keeps_weights_without_a_list() {
+        check_recovery("absent", |path| std::fs::remove_file(path).unwrap());
+    }
+
+    fn check_recovery(tag: &str, damage: impl FnOnce(&Path)) {
+        let data = temp(tag);
+        let dir = data.join(DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join(LIST);
+        let tmp = dir.join(".upload.part");
+        let id = "a".repeat(64);
+        let loras = Loras::load(Some(data.clone()));
+        std::fs::write(&tmp, b"saved").unwrap();
+        loras.add(&tmp, &id, "One".into(), None, false, 5).unwrap();
+        let original = std::fs::read(&list).unwrap();
+        damage(&list);
+        let again = Loras::load(Some(data.clone()));
+        assert_eq!(std::fs::read(dir.join(file_name(&id))).unwrap(), b"saved");
+        std::fs::write(&tmp, b"new").unwrap();
+        assert!(matches!(again.add(&tmp, &id, "New".into(), None, false, 3), Err(LoraError::Disk(_))));
+        if list.is_dir() {
+            std::fs::remove_dir(&list).unwrap();
+        }
+        std::fs::write(&list, original).unwrap();
+        let repaired = Loras::load(Some(data.clone()));
+        assert_eq!(repaired.views(), loras.views());
+        repaired.delete(&id).unwrap();
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_partial_list_allows_reads_but_never_replaces_the_original() {
+        let data = temp("partial");
+        let dir = data.join(DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join(LIST);
+        let tmp = dir.join(".upload.part");
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let loras = Loras::load(Some(data.clone()));
+        for id in [&a, &b] {
+            std::fs::write(&tmp, id).unwrap();
+            loras.add(&tmp, id, id[..1].into(), None, false, 64).unwrap();
+        }
+        let mut partial = loras.lock().clone();
+        partial[1].family = Some("future".into());
+        let rejected = serde_json::to_vec(&partial).unwrap();
+        std::fs::write(&list, &rejected).unwrap();
+        for _ in 0..2 {
+            let again = Loras::load(Some(data.clone()));
+            assert!(again.find(&a).is_some());
+            assert!(again.find(&b).is_none());
+            let change = LoraChangeBody { name: "New".into(), family: None };
+            assert!(matches!(again.change(&a, change), Err(LoraError::Disk(_))));
+            assert!(matches!(again.delete(&a), Err(LoraError::Disk(_))));
+            assert_eq!(std::fs::read(&list).unwrap(), rejected);
+            assert_eq!(std::fs::read_to_string(dir.join(file_name(&b))).unwrap(), b);
+        }
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn restart_distinguishes_a_missing_weight_from_a_directory() {
+        let data = temp("metadata");
+        let dir = data.join(DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".upload.part");
+        std::fs::write(&tmp, b"unfinished").unwrap();
+        let loras = Loras::load(Some(data.clone()));
+        assert!(!tmp.exists());
+        let id = "a".repeat(64);
+        std::fs::write(&tmp, b"saved").unwrap();
+        loras.add(&tmp, &id, "One".into(), None, false, 5).unwrap();
+        let path = dir.join(file_name(&id));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(&tmp, b"pending").unwrap();
+        let again = Loras::load(Some(data.clone()));
+        assert!(again.views().is_empty());
+        assert!(matches!(again.writable_dir(), Err(LoraError::Disk(_))));
+        assert!(tmp.exists());
+        std::fs::remove_dir(path).unwrap();
+        let missing = Loras::load(Some(data.clone()));
+        assert!(missing.views().is_empty());
+        assert!(missing.writable_dir().is_ok());
+        assert!(!tmp.exists());
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
