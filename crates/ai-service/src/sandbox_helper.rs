@@ -475,7 +475,8 @@ mod tests {
         use ai_host::helper::create_session_dir;
         use ai_host::SessionId;
         use std::fs;
-        let root = std::env::temp_dir().join(format!("ai-cleanup-{}", std::process::id()));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("ai-cleanup-{}-{stamp}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let runner = RefuseUnmount::default();
         for name in ["photos", "not a session", ".templates"] {

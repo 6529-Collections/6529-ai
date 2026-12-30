@@ -207,8 +207,34 @@ pub fn create_session_dir(sessions: &Path, id: &SessionId) -> io::Result<()> {
     std::fs::create_dir_all(sessions)?;
     let dir = sessions.join(id.as_str());
     std::fs::create_dir(&dir)?;
-    let mut marker = std::fs::File::create_new(dir.join(SESSION_MARK))?;
-    std::io::Write::write_all(&mut marker, id.as_str().as_bytes())
+    let path = dir.join(SESSION_MARK);
+    let result = std::fs::File::create_new(&path).and_then(|mut file| {
+        let written = std::io::Write::write_all(&mut file, id.as_str().as_bytes());
+        if written.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+        }
+        written
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    result
+}
+
+// A backend can refuse a session before making any files. Release only
+// that empty reservation. Leave partial work for the normal cleanup.
+fn release_empty_session(sessions: &Path, id: &SessionId) {
+    let dir = sessions.join(id.as_str());
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || !owns_session_dir(&dir, id) {
+        return;
+    }
+    let Ok(mut entries) = std::fs::read_dir(&dir) else { return };
+    if entries.all(|e| e.is_ok_and(|entry| entry.file_name() == SESSION_MARK)) {
+        drop(entries);
+        let _ = std::fs::remove_file(dir.join(SESSION_MARK));
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 /// Older folders without a marker need manual review.
@@ -872,7 +898,13 @@ impl Helper {
             None => None,
         };
         let result = match create_session_dir(&o.sessions, &spec.id) {
-            Ok(()) => o.backend.create(spec, net, tar.as_deref()).await,
+            Ok(()) => {
+                let created = o.backend.create(spec, net, tar.as_deref()).await;
+                if created.is_err() {
+                    release_empty_session(&o.sessions, &spec.id);
+                }
+                created
+            }
             Err(e) => Err(e.into()),
         };
         if let Some(path) = tar {
@@ -1829,6 +1861,26 @@ mod tests {
         assert!(s.fake.calls().is_empty(), "nothing was made");
         let canonical = std::fs::canonicalize(s.dir.join("images/rootfs")).unwrap();
         assert_eq!(image_path(&s.dir.join("images"), "rootfs", "folder").unwrap(), canonical.to_string_lossy());
+    }
+
+    #[tokio::test]
+    async fn a_failed_create_releases_only_an_empty_reservation() {
+        let s = setup("retry");
+        s.client.net_up(SessionRange::DEFAULT, DEFAULT_PROXY).await.unwrap();
+        let backend = s.client.backend(Offer::Vm, "gvisor");
+        s.fake.fail("create");
+        let session = spec("retry", "rootfs");
+        for _ in 0..2 {
+            assert!(backend.create(&session, &net(0), None).await.is_err());
+        }
+        assert_eq!(s.fake.calls(), ["create", "create"]);
+        let sessions = s.dir.join("sessions");
+        create_session_dir(&sessions, &session.id).unwrap();
+        let dir = sessions.join("retry");
+        std::fs::write(dir.join("workspace.ext4"), b"keep").unwrap();
+        release_empty_session(&sessions, &session.id);
+        assert!(owns_session_dir(&dir, &session.id));
+        assert_eq!(std::fs::read(dir.join("workspace.ext4")).unwrap(), b"keep");
     }
 
     #[tokio::test]
