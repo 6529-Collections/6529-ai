@@ -14,7 +14,7 @@ workspace = true
 ai-types.workspace = true
 # CIDs for the registry's index and manifests: the versions ai-storage uses.
 cid = "=0.11.3"
-fs4 = "=1.1.0"
+fs4 = "=1.1.1"
 log = "=0.4.35"
 multihash = "=0.19.5"
 # reqwest with no root list of its own: tls.rs gives every client that
