@@ -9,6 +9,13 @@ newest first. Versions follow Semantic Versioning from the first release.
 development. The commits this page names through `0.1.0-rc.7` come from
 the history before the public repository's first commit.
 
+Changes for `0.1.0-rc.15`
+
+- If 6529 AI cannot read a complete list of LoRA adapters, MCP servers or models from other companies, it keeps the saved files and pauses changes to the affected list.
+- A failed switch between web search providers keeps the previous key. If a network change fails, the app keeps provider edits saved during the switch.
+- When a client disconnects from a translated Anthropic stream, 6529 AI closes the upstream response even if the stream is quiet.
+- On Linux, starting another offer keeps the image a running session uses. The sandbox helper checks that it created a session folder before removing it.
+
 Changes for `0.1.0-rc.14`
 
 - The web interface follows the browser language. Choose from 76 languages
