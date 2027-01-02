@@ -29,14 +29,7 @@ list gives the exact size of each published package.
 | `6529-ai-0.1.0-rc.11-linux-arm64-cpu.tar.gz`, `6529-ai_0.1.0-rc.11_arm64.deb` | Linux on 64-bit ARM with glibc 2.34 or later and systemd | The CPU | 124 MB, 92 MB |
 | `6529-ai-0.1.0-rc.11-linux-arm64-cuda.tar.gz`, `6529-ai-cuda_0.1.0-rc.11_arm64.deb` | The same, with an NVIDIA GPU and its driver 575 or later, such as NVIDIA's DGX Spark | The GPU, through CUDA 12.9 | 1.23 GB, 1.03 GB |
 
-Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take
-0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. In the Mac app of
-`0.1.0-rc.10`, `Contents/Resources/6529-ai` takes 682 MB, 457 MB of it
-MLX's engine. A file name carries the
-version as `Cargo.toml` gives it. Inside a `.deb`, `0.1.0-rc.14`
-becomes `0.1.0~rc.14`. Debian sorts a version with `~` before the same
-version without it, so 0.1.0 installs over the release candidate as an
-upgrade.
+Sizes are in units of 1,000,000 bytes. Installed, the CPU packages take 0.2 to 0.4 GB and each CUDA package 1.6 to 1.7 GB. In the Mac app of `0.1.0-rc.10`, `Contents/Resources/6529-ai` takes 682 MB, 457 MB of it MLX's engine. A file name carries the version as `Cargo.toml` gives it. Inside a `.deb`, `0.1.0-rc.15` becomes `0.1.0~rc.15`. Debian sorts a version with `~` before the same version without it, so 0.1.0 installs over the release candidate as an upgrade.
 
 Every package holds `6529-ai`, `6529-ai-cli`, `llama-server`,
 `whisper-server`, `sd-server`, Kubo 0.43.1 from
@@ -868,12 +861,7 @@ looks like.
       most 300 characters. `--previous` drops both deadline fields even
       when the minimum stays the same.
 
-      For `0.1.0-rc.14`, set `--severity normal` and omit `--reason`.
-      Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a
-      different minimum or deadline. Keep the date when support for
-      `0.1.0-rc.11` ended. Pass
-      `--deadline 2026-12-27T04:06:33Z` and use these words for
-      `--deadline-reason` on one line.
+      For `0.1.0-rc.15`, set `--severity normal` and omit `--reason`. Keep the minimum at `0.1.0-rc.12`. Stop if the served list has a different minimum or deadline. Keep the date when support for `0.1.0-rc.11` ended. Pass `--deadline 2026-12-27T04:06:33Z` and use these words for `--deadline-reason` on one line.
 
       > Update now. Support for 0.1.0-rc.11 ended on 27 December 2026 at 04:06:33 UTC because it can accept a release list with a single signature. It keeps running after that date. If automatic updates are off or unavailable, install the latest test release from https://6529.io/ai.
 
